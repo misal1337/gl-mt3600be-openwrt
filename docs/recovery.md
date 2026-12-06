@@ -13,8 +13,8 @@ happens to the firmware, the recovery page below still works.
 2. Give the PC's Ethernet adapter a fixed address:
    - IP address **192.168.1.2**, subnet mask **255.255.255.0**, no gateway, no DNS.
    - Windows: Settings > Network & internet > Ethernet > IP assignment > Edit > Manual > IPv4.
-3. Unplug the Beryl 7's power. Connect the PC to a **LAN** port of the Beryl.
-   Leave every other port (WAN, USB) unconnected.
+3. Unplug the Beryl 7's power. Connect the PC to the Beryl's **LAN** port (2.5G; not the WAN port).
+   Leave the WAN port and USB unconnected.
 4. Press and hold the **Reset** button, then plug the power in while holding it.
 5. Keep holding until the LED **flashes blue 7 times and then turns solid white**
    (about 5-10 seconds), then release.
@@ -25,7 +25,7 @@ happens to the firmware, the recovery page below still works.
 8. Set the PC's Ethernet adapter back to automatic (DHCP).
 
 If http://192.168.1.1 does not open: check the PC's address is 192.168.1.2,
-try the other LAN port, and repeat from step 4 (the LED sequence must be
+check the cable is in the LAN port (not WAN), and repeat from step 4 (the LED sequence must be
 blue ×7 then white).
 
 ## Installing this firmware
