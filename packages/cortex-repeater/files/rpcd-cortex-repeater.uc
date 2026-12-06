@@ -87,17 +87,17 @@ function net_of(cidr) {
 	const m = match(cidr ?? '', /^([0-9.]+)\/([0-9]+)$/);
 	if (!m) return null;
 	const p = map(split(m[1], '.'), (x) => +x);
-	const n = (p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) >>> 0;
+	const n = (p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) & 0xffffffff;
 	const bits = +m[2];
-	const mask = bits ? (0xffffffff << (32 - bits)) >>> 0 : 0;
-	return [ (n & mask) >>> 0, mask ];
+	const mask = bits ? (0xffffffff << (32 - bits)) & 0xffffffff : 0;
+	return [ n & mask, mask ];
 }
 
 function clash(a, b) {
 	const x = net_of(a), y = net_of(b);
 	if (!x || !y) return false;
-	const mask = (x[1] & y[1]) >>> 0;
-	return ((x[0] & mask) >>> 0) == ((y[0] & mask) >>> 0);
+	const mask = x[1] & y[1];
+	return (x[0] & mask) == (y[0] & mask);
 }
 
 function enc_ok(e) {

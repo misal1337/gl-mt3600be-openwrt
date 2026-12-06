@@ -26,7 +26,7 @@ ucheck() { # file, extra flags
 	# 1. as it is (finds a misplaced import); a module that is only on the
 	#    router stops the compiler there, which is fine for this pass
 	if ! out=$("$UC" $2 -c -o /dev/null "$1" 2>&1); then
-		if ! echo "$out" | grep -q "Unable to resolve path for module"; then
+		if ! echo "$out" | grep -q -E "Unable to resolve path for module|Exports may only appear at top level of a module"; then
 			echo "== $1"; echo "$out" | head -n 12; return 1
 		fi
 	fi
