@@ -56,7 +56,6 @@ define Package/cortex-update/install
 	$(INSTALL_DATA) ./files/rpcd-cortex-update.uc $(1)/usr/share/rpcd/ucode/cortex-update.uc
 	$(INSTALL_DATA) ./files/acl-cortex-update.json $(1)/usr/share/rpcd/acl.d/cortex-update.json
 	$(INSTALL_DATA) ./files/cortex-update.keep $(1)/lib/upgrade/keep.d/cortex-update
-	$(INSTALL_BIN) ./files/uci-defaults/50-cortex-update-repo $(1)/etc/uci-defaults/50-cortex-update-repo
 endef
 
 define Package/cortex-update/postinst

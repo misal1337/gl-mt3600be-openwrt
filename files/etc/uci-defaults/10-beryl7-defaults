@@ -1,0 +1,15 @@
+#!/bin/sh
+# Beryl 7 first-boot defaults (runs once per fresh flash; a sysupgrade that
+# keeps settings leaves them alone).
+#  - LAN 192.168.8.1, like GL.iNet's firmware, so devices and saved
+#    addresses keep working after switching firmware;
+#  - host name Beryl7.
+[ "$(uci -q get system.@system[0].hostname)" = OpenWrt ] && {
+	uci set system.@system[0].hostname=Beryl7
+	uci commit system
+}
+[ "$(uci -q get network.lan.ipaddr)" = 192.168.1.1 ] && {
+	uci set network.lan.ipaddr=192.168.8.1
+	uci commit network
+}
+exit 0

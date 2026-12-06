@@ -22,7 +22,8 @@ jobs:
           name: beryl7-cortex-${{ github.run_number }}
           path: |
             out/*.bin
-            out/*.sha256
+            out/SHA256SUMS
+            out/RELEASE
             out/*.manifest
             out/packages/
           if-no-files-found: error

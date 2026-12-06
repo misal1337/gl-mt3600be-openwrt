@@ -14,10 +14,10 @@
 
 import * as fs from 'fs';
 
-export const BOARD = 'nokia,g-2425g';
-export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
+export const BOARD = 'glinet,gl-mt3600be';
+export const ASSET = 'beryl7-cortex-sysupgrade.bin';
 export const SUMS = 'SHA256SUMS';
-export const REPO = 'dtechterminal/g2425g-openwrt';
+export const REPO = 'misal1337/beryl7-openwrt';
 export const TAG = '# cortex-update';
 /* the shipped default of uci cortex-update.settings.time (keep the .config in step) */
 export const DEFAULT_TIME = '03:00';
@@ -67,7 +67,7 @@ export function classify(installed, latest) {
 	return c < 0 ? 'upgrade' : c == 0 ? 'current' : 'newer';
 }
 
-/* /etc/g2425g-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted) */
+/* /etc/cortex-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted) */
 export function parse_release_file(text) {
 	const out = { release: null, flavour: null };
 
@@ -82,7 +82,7 @@ export function parse_release_file(text) {
 	return out;
 }
 
-const FLAVOUR_SH = '/lib/g2425g/flavour.sh';
+const FLAVOUR_SH = '/lib/cortex/flavour.sh';
 let image_flavour = null;	/* fixed when the image is built: asked once */
 
 /* does the read-only image hold an SSH key (a dev build)? */
@@ -106,12 +106,12 @@ function image_key(rom_key) {
 
 /*
  * What runs here: { release, flavour }. The flavour comes from
- * /lib/g2425g/flavour.sh (an SSH key in the read-only image means dev). A
+ * /lib/cortex/flavour.sh (an SSH key in the read-only image means dev). A
  * stamp that says dev also counts; when the two disagree, dev wins, as
  * dev is the one an update must not overwrite unasked.
  */
 export function installed(release_file, rom_key) {
-	const r = parse_release_file(fs.readfile(release_file ?? '/etc/g2425g-release'));
+	const r = parse_release_file(fs.readfile(release_file ?? '/etc/cortex-release'));
 
 	if (image_key(rom_key) || r.flavour == 'dev')
 		r.flavour = 'dev';

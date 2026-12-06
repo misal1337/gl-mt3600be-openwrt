@@ -79,16 +79,25 @@ find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -nam
 	-exec cp {} "$OUT/packages/" \;
 ls -l "$OUT/packages"
 
+log "release stamp"
+RELEASE=${RELEASE:-v$(date -u +%Y.%-m.%-d)}
+FILES=$WORK/files
+rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
+mkdir -p "$FILES/etc"
+printf 'RELEASE=%s\nFLAVOUR=release\nOPENWRT=%s\n' "$RELEASE" "$VER" > "$FILES/etc/cortex-release"
+
 log "Image Builder $VER"
 IB=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-imagebuilder-[^ ]*\.tar\.zst' | head -n1)")
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
-make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$TOP/files" \
+make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
 	EXTRA_IMAGE_NAME=cortex BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40
 
 IMG=$(ls "$OUT"/image/*"$PROFILE"*squashfs-sysupgrade.bin)
-cp "$IMG" "$OUT/"
-(cd "$OUT" && sha256sum "$(basename "$IMG")" > "$(basename "$IMG").sha256")
+# a fixed name: the in-UI updater (cortex-update) looks for it in releases
+cp "$IMG" "$OUT/beryl7-cortex-sysupgrade.bin"
+(cd "$OUT" && sha256sum beryl7-cortex-sysupgrade.bin > SHA256SUMS)
+echo "$RELEASE" > "$OUT/RELEASE"
 cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true
 log "done: $(basename "$IMG")"
 ls -l "$OUT"
