@@ -121,7 +121,7 @@ for page in admin admin/settings/updates admin/settings/vpn admin/settings/repea
 			bad "$page ($look): $(grep -o -E '(Unable to compile|Syntax error|Runtime error)[^<]{0,160}' "$W/page.html" | head -n 2)"
 		elif [ "$code" != 200 ] && [ "$code" != 404 ]; then
 			bad "$page ($look): HTTP $code"
-			[ -n "${shown500:-}" ] || { shown500=1; echo "--- page:"; head -c 4000 "$W/page.html"; echo; echo "--- uhttpd/luci log:"; S "logread | tail -n 20"; }
+			[ -n "${shown500:-}" ] || { shown500=1; echo "--- error:"; sed -n '/<pre/,/<\/pre>/p' "$W/page.html" | grep -v '^[[:space:]]*$' | head -n 40; echo "--- uhttpd/luci log:"; S "logread | tail -n 20"; }
 		else
 			echo "ok   $page ($look) $code"
 		fi
