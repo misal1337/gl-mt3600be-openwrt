@@ -28,7 +28,7 @@ export function now() {
 	const c = clock(true);
 
 	return c[0] * 1000 + c[1] / 1000000;
-}
+};
 
 /* ---------------------------------------------------------------------
  * statistics
@@ -36,7 +36,7 @@ export function now() {
 
 export function round1(v) {
 	return v == null ? null : int(v * 10 + (v < 0 ? -0.5 : 0.5)) / 10.0;
-}
+};
 
 function median(a) {
 	const s = sort([ ...a ], (x, y) => x - y);
@@ -63,7 +63,7 @@ export function latency_stats(rtts) {
 		jitter: n > 1 ? round1(j / (n - 1.0)) : 0,
 		min: round1(min(...rtts))
 	};
-}
+};
 
 /* bytes at time t on a cumulative [[ms, bytes], ...] curve (linear) */
 function at(samples, t) {
@@ -100,7 +100,7 @@ export function throughput(samples, ramp) {
 	const bytes = samples[n - 1][1] - at(samples, t0);
 
 	return round1(bytes * 8 / (end - t0) / 1000);
-}
+};
 
 /* current rate (Mbit/s) over the last `win` ms of the curve */
 export function live_rate(samples, win) {
@@ -114,7 +114,7 @@ export function live_rate(samples, win) {
 	if (end <= t0) return null;
 
 	return round1((samples[n - 1][1] - at(samples, t0)) * 8 / (end - t0) / 1000);
-}
+};
 
 /* ---------------------------------------------------------------------
  * schedule -> crontab line
@@ -134,7 +134,7 @@ export function router_seed(netdir) {
 	}
 
 	return null;
-}
+};
 
 /* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
 export function spread(seed, n) {
@@ -144,13 +144,13 @@ export function spread(seed, n) {
 		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
 
 	return h % n;
-}
+};
 
 export function parse_time(t) {
 	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
 
 	return m ? [ +m[1], +m[2] ] : null;
-}
+};
 
 /* validated schedule: { enabled, interval, hours, time, weekday } or error string */
 export function check_schedule(s) {
@@ -172,7 +172,7 @@ export function check_schedule(s) {
 		return { error: 'weekday', message: 'weekday must be 0 (Sunday) to 6' };
 
 	return out;
-}
+};
 
 /*
  * The crontab entry for a schedule, or null when it is off. Daily and
@@ -213,7 +213,7 @@ export function cron_entry(s, seed, cmd) {
 		line: `${m} ${h} * * ${s.interval == 'weekly' ? d : '*'} ${cmd} ${TAG}`,
 		minute: m, hour: h, weekday: s.interval == 'weekly' ? d : null
 	};
-}
+};
 
 /* crontab text with our line replaced (or removed when line is null) */
 export function crontab_merge(text, line) {
@@ -222,7 +222,7 @@ export function crontab_merge(text, line) {
 	if (line) push(keep, line);
 
 	return length(keep) ? join('\n', keep) + '\n' : '';
-}
+};
 
 /*
  * Put our line into root's crontab (or take it out when line is null).
@@ -272,7 +272,7 @@ export function crontab_update(line, path, install, lockdir) {
 	if (locked) fs.rmdir(lockdir);
 
 	return { changed: text != old, ok: ok };
-}
+};
 
 /* ---------------------------------------------------------------------
  * history: JSON lines, newest last, at most `max` entries
@@ -292,7 +292,7 @@ export function history_read(path, limit) {
 	}
 
 	return limit ? slice(out, -limit) : out;
-}
+};
 
 export function history_append(path, rec, cap) {
 	const all = history_read(path);
@@ -310,7 +310,7 @@ export function history_append(path, rec, cap) {
 		return false;
 
 	return fs.rename(tmp, path);
-}
+};
 
 /* ---------------------------------------------------------------------
  * server list (speedtest.net "servers" JSON)
@@ -336,7 +336,7 @@ export function parse_servers(text) {
 	}
 
 	return out;
-}
+};
 
 /* ---------------------------------------------------------------------
  * protocol
@@ -367,7 +367,7 @@ export function readline(s, tmo) {
 	}
 
 	return null;
-}
+};
 
 function split_host(hp) {
 	const i = rindex(hp, ':');
@@ -393,7 +393,7 @@ export function open(hostport, tmo) {
 	}
 
 	return s;
-}
+};
 
 export function ping(s, tmo) {
 	const t = now();
@@ -403,7 +403,7 @@ export function ping(s, tmo) {
 	const r = readline(s, tmo ?? 2000);
 
 	return r && substr(r, 0, 5) == 'PONG ' ? now() - t : null;
-}
+};
 
 /*
  * One timed transfer phase over `conns` (open sockets): kind 'down' or
@@ -541,7 +541,7 @@ export function transfer(kind, conns, dur, tick, payload) {
 		error: total == 0 && !cancelled ? 'no data moved' : null,
 		engine: 'userspace'
 	};
-}
+};
 
 /* ---------------------------------------------------------------------
  * kernel engine (kmod-cortex-speedtest)
@@ -591,12 +591,12 @@ export function kernel_open(path) {
 		close: () => f.close(),
 		error: () => last
 	};
-}
+};
 
 /* the request a stream of `kind` sends: [ size, depth, line ] */
 export function kernel_request(kind) {
 	return kind == 'down' ? [ REQ_BYTES, 2, `DOWNLOAD ${REQ_BYTES}` ] : [ REQ_BYTES, 1, `UPLOAD ${REQ_BYTES} 0` ];
-}
+};
 
 /*
  * transfer() on the kernel engine, same contract and result (engine:
@@ -672,4 +672,4 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 		engine: 'kernel',
 		nic: f?.dev ? { dev: f.dev, bytes: kind == 'down' ? f.dev_rx : f.dev_tx } : null
 	};
-}
+};

@@ -103,7 +103,7 @@ const APPLE_MODELS = {
 
 function lcs(s) {
 	return lc(s ?? '');
-}
+};
 
 function starts(s, p) {
 	return substr(s, 0, length(p)) == p;
@@ -139,7 +139,7 @@ function kw(l, toks, list) {
 	}
 
 	return false;
-}
+};
 
 function hexstr(s) {
 	return !length(replace(s, /[0-9a-f]/g, ''));
@@ -299,7 +299,7 @@ function host_special(l) {
 		return [ 'printer', null, 'printer', 65 ];
 
 	return null;
-}
+};
 
 // OUI vendor (short name, exact): [ class, os, icon, weight, brand ]
 const VENDORS = {
@@ -558,7 +558,7 @@ function vote(v, attr, value, weight, src) {
 	else if (weight > e.w) {
 		e.w = weight;
 	}
-}
+};
 
 function vote4(v, cls, os, icon, brand, w, wos, src) {
 	vote(v, 'class', cls, w, src);

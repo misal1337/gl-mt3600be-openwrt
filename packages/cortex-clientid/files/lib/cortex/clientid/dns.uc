@@ -73,7 +73,7 @@ function txt_strings(pkt, off, end) {
 	}
 
 	return out;
-}
+};
 
 function rdata(pkt, type, off, rdlen) {
 	switch (type) {

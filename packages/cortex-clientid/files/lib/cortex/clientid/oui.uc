@@ -129,7 +129,7 @@ function search(path, keylen, k) {
 			return substr(line, keylen + 1);
 
 	return null;
-}
+};
 
 // { vendor, source } for a MAC: source "oui", "private" (locally
 // administered, i.e. randomised) or null when the prefix is unknown.

@@ -50,7 +50,7 @@ export function write_atomic(path, text) {
 	if (!fs.writefile(tmp, text)) return false;
 
 	return fs.rename(tmp, path);
-}
+};
 
 export function read_json(path) {
 	let v;
@@ -58,7 +58,7 @@ export function read_json(path) {
 	try { v = json(fs.readfile(path) ?? ''); } catch (e) { v = null; }
 
 	return v;
-}
+};
 
 export function seed() {
 	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {
@@ -68,7 +68,7 @@ export function seed() {
 	}
 
 	return null;
-}
+};
 
 /* JSON-lines history file -> array (same format as cortex-speedtest's) */
 export function history_read(path) {
@@ -84,7 +84,7 @@ export function history_read(path) {
 	}
 
 	return out;
-}
+};
 
 /*
  * The phy of a wifi-device from its config, read-only, the way wifi-scripts'
@@ -121,7 +121,7 @@ export function phy_by_config(cfg, sysfs) {
 		return cfg.phy;
 
 	return null;
-}
+};
 
 /*
  * nl80211 radar and channel-switch events, in-process (the mlme multicast
@@ -153,7 +153,7 @@ export function listen(queue, wake) {
 		if (e.type == 'radar')
 			wake?.(e);
 	}, [ CMD_RADAR_DETECT, CMD_CH_SWITCH_NOTIFY ]);
-}
+};
 
 /*
  * The env for cortex.chanai.engine. opts: { ubus (connection), run: dir,
@@ -447,4 +447,4 @@ export function create(opts) {
 		write_history: (h) => write_atomic(`${run}/history.json`, sprintf('%J', h)),
 		write_state: (s) => write_atomic(`${run}/state.json`, sprintf('%J', s))
 	};
-}
+};

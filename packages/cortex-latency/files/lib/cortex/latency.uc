@@ -40,11 +40,11 @@ export function now() {
 	const c = clock(true);
 
 	return c[0] * 1000.0 + c[1] / 1000000.0;
-}
+};
 
 export function round1(v) {
 	return v == null ? null : int(v * 10 + (v < 0 ? -0.5 : 0.5)) / 10.0;
-}
+};
 
 /* ---------------------------------------------------------------------
  * validation
@@ -135,11 +135,11 @@ export function valid_host(h) {
 		return null;
 
 	return h;
-}
+};
 
 export function is_ip(h) {
 	return iptoarr(h ?? '') != null;
-}
+};
 
 /* display name: 1-32 characters, no control characters */
 export function valid_name(n) {
@@ -156,11 +156,11 @@ export function valid_name(n) {
 	const chars = length(match(n, /[\x01-\x7f]|[\xc0-\xff][\x80-\xbf]*/g) ?? []);
 
 	return chars >= 1 && chars <= 32 ? n : null;
-}
+};
 
 export function valid_id(id) {
 	return type(id) == 'string' && bytes_in(id, ID_BYTES) && match(id, /^[a-z][a-z0-9_]{0,15}$/) ? id : null;
-}
+};
 
 /* a new section id for a host: "cloudflare" for cloudflare.com, unique */
 export function make_id(host, taken) {
@@ -177,7 +177,7 @@ export function make_id(host, taken) {
 	for (let i = 2; ; i++)
 		if (!(`${base}${i}` in taken))
 			return `${base}${i}`;
-}
+};
 
 function truthy(v) {
 	return v === true || v == 1 || v == '1' || v == 'true' || v == 'on' || v == 'yes';
@@ -235,13 +235,13 @@ export function check_targets(list) {
 		}
 
 	return { targets: out };
-}
+};
 
 export function check_interval(v) {
 	v = +v;
 
 	return v in INTERVALS ? v : null;
-}
+};
 
 /* ---------------------------------------------------------------------
  * statistics
@@ -275,7 +275,7 @@ export function cycle(rtts, method, t) {
 		lost: length(rtts) - n,
 		m: method
 	};
-}
+};
 
 /*
  * Statistics over a list of cycle records (oldest first):
@@ -326,7 +326,7 @@ export function stats(recs) {
 		loss: sent ? round1(lost * 100.0 / sent) : null,
 		samples: length(recs)
 	};
-}
+};
 
 /* ---------------------------------------------------------------------
  * history: one text line per cycle, "t avg min max jit sent lost m"
@@ -342,7 +342,7 @@ function num(v) {
 
 export function fmt_line(r) {
 	return sprintf('%d %s %s %s %s %d %d %s', r.t, num(r.avg), num(r.min), num(r.max), num(r.jit), r.sent, r.lost, MCODE[r.m] ?? '-');
-}
+};
 
 export function parse_line(l) {
 	const f = split(trim(l ?? ''), ' ');
@@ -353,7 +353,7 @@ export function parse_line(l) {
 	const v = (x) => x == '-' ? null : +x;
 
 	return { t: +f[0], avg: v(f[1]), min: v(f[2]), max: v(f[3]), jit: v(f[4]), sent: +f[5], lost: +f[6], m: MNAME[f[7]] };
-}
+};
 
 /* history file: first line "# <host>", then records; returns [] when the host differs */
 export function hist_read(path, host, since) {
@@ -379,7 +379,7 @@ export function hist_read(path, host, since) {
 	}
 
 	return out;
-}
+};
 
 export function hist_write(path, host, recs) {
 	const tmp = `${path}.tmp`;
@@ -388,7 +388,7 @@ export function hist_write(path, host, recs) {
 		return false;
 
 	return fs.rename(tmp, path);
-}
+};
 
 export function hist_append(path, rec) {
 	const f = fs.open(path, 'a');
@@ -400,7 +400,7 @@ export function hist_append(path, rec) {
 	f.close();
 
 	return true;
-}
+};
 
 /*
  * Points for a chart: records -> [[t, avg, min, max, loss%]...], merged into
@@ -437,7 +437,7 @@ export function series(recs, step) {
 	flush();
 
 	return out;
-}
+};
 
 /* ---------------------------------------------------------------------
  * DNS
@@ -464,7 +464,7 @@ export function resolve(host, v6ok) {
 	}
 
 	return v6ok === false ? null : v6;
-}
+};
 
 /* ---------------------------------------------------------------------
  * ICMP echo
@@ -484,7 +484,7 @@ export function checksum(s) {
 		sum = (sum & 0xffff) + (sum >> 16);
 
 	return ~sum & 0xffff;
-}
+};
 
 /* echo request: type 8 (IPv4) or 128 (IPv6), id, seq, 16-byte payload */
 export function echo_packet(v6, id, seq) {
@@ -495,7 +495,7 @@ export function echo_packet(v6, id, seq) {
 	const ck = v6 ? 0 : checksum(head + chr(0, 0) + body);
 
 	return head + chr(ck >> 8, ck & 255) + body;
-}
+};
 
 /*
  * An echo reply: { id, seq } or null. raw: a raw IPv4 socket hands over the
@@ -518,7 +518,7 @@ export function parse_reply(pkt, v6, raw) {
 		return null;
 
 	return { id: (ord(pkt, off + 4) << 8) | ord(pkt, off + 5), seq: (ord(pkt, off + 6) << 8) | ord(pkt, off + 7) };
-}
+};
 
 /*
  * A ping socket (SOCK_DGRAM, when net.ipv4.ping_group_range allows it) or a
@@ -625,7 +625,7 @@ export function probe_icmp(addr, v6, count, tmo, gap) {
 	o.s.close();
 
 	return { rtts, error: null };
-}
+};
 
 /* ---------------------------------------------------------------------
  * TCP connect time
@@ -664,7 +664,7 @@ export function probe_tcp(addr, port, count, tmo, gap) {
 	}
 
 	return { rtts, error: length(filter(rtts, (v) => v != null)) ? null : err };
-}
+};
 
 /* ---------------------------------------------------------------------
  * favicons
@@ -692,14 +692,14 @@ export function sniff(d) {
 		return 'webp';
 
 	return null;
-}
+};
 
 /* looks like SVG/XML/HTML: refused even if a server calls it an image */
 export function is_svg(d) {
 	const head = lc(substr(replace(d ?? '', /^(\xef\xbb\xbf|[ \t\r\n])+/, ''), 0, 512));
 
 	return substr(head, 0, 1) == '<' || index(head, '<svg') >= 0;
-}
+};
 
 export const MIME = { png: 'image/png', ico: 'image/x-icon', gif: 'image/gif', jpeg: 'image/jpeg', webp: 'image/webp' };
 
@@ -711,7 +711,7 @@ export function data_uri(d) {
 		return null;
 
 	return `data:${MIME[t]};base64,${b64enc(d)}`;
-}
+};
 
 function attr(tag, name) {
 	const m = match(tag, regexp(`[ \t\r\n/]${name}[ \t\r\n]*=[ \t\r\n]*("([^"]*)"|'([^']*)'|([^ \t\r\n>]+))`, 'i'));
@@ -764,7 +764,7 @@ export function url_resolve(base, href) {
 	if (substr(dir, 0, length(o) + 1) != `${o}/`) dir = `${o}/`;
 
 	return dir + href;
-}
+};
 
 /*
  * A URL the router may fetch: HTTPS (or HTTP when allowed), a DNS name
@@ -789,7 +789,7 @@ export function safe_url(u, http_ok) {
 		return null;
 
 	return u;
-}
+};
 
 /*
  * Icon links of a page, best first: <link rel="icon">, "shortcut icon",
@@ -837,11 +837,11 @@ export function html_icons(html, base) {
 	}
 
 	return map(sort(out, (a, b) => a.score - b.score), (x) => x.url);
-}
+};
 
 export function sh_quote(s) {
 	return "'" + replace(s, "'", "'\\''") + "'";
-}
+};
 
 /*
  * One curl GET into `file`: { code, url (after redirects), size, error }.
@@ -910,7 +910,7 @@ export function curl(url, file, cap, o) {
 	}
 
 	return { code: +m[1], url: m[3], size, error: null };
-}
+};
 
 /*
  * Fetch the icon of a host: https://<host>/, its <link rel=icon> candidates
@@ -1003,4 +1003,4 @@ export function fetch_icon(host, tmp, o) {
 	}
 
 	return { ok: false, error: why ?? r.error ?? 'no icon found', tried };
-}
+};

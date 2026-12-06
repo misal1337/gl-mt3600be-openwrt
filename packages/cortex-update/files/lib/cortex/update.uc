@@ -31,7 +31,7 @@ export function parse_version(v) {
 	const m = match(v ?? '', /^v([0-9]{1,9}(\.[0-9]{1,9}){0,5})$/);
 
 	return m ? map(split(m[1], '.'), (p) => int(p)) : null;
-}
+};
 
 /* -1, 0 or 1; null when either side is not a v-tag */
 export function compare(a, b) {
@@ -46,7 +46,7 @@ export function compare(a, b) {
 	}
 
 	return 0;
-}
+};
 
 /*
  * installed vs latest:
@@ -65,7 +65,7 @@ export function classify(installed, latest) {
 	if (c == null) return 'unknown';
 
 	return c < 0 ? 'upgrade' : c == 0 ? 'current' : 'newer';
-}
+};
 
 /* /etc/cortex-release: RELEASE=... FLAVOUR=... (shell syntax, maybe quoted) */
 export function parse_release_file(text) {
@@ -80,7 +80,7 @@ export function parse_release_file(text) {
 	if (!(out.flavour in [ 'release', 'dev' ])) out.flavour = null;
 
 	return out;
-}
+};
 
 const FLAVOUR_SH = '/lib/cortex/flavour.sh';
 let image_flavour = null;	/* fixed when the image is built: asked once */
@@ -126,7 +126,7 @@ export function installed(release_file, rom_key) {
 	}
 
 	return r;
-}
+};
 
 /* ---------------------------------------------------------------------
  * GitHub release
@@ -189,7 +189,7 @@ export function parse_release(text, allow_http) {
 		return { error: `release ${out.tag} has no ${SUMS}` };
 
 	return out;
-}
+};
 
 /*
  * May the download of release asset `name` of `tag` come from `url`? Only
@@ -204,7 +204,7 @@ export function release_url_ok(url, repo, tag, name, allow_http) {
 		return true;
 
 	return lc(url) == lc(`https://github.com/${repo}/releases/download/${tag}/${name}`);
-}
+};
 
 /* SHA256SUMS text -> the hex hash of `name`, or null */
 export function parse_sums(text, name) {
@@ -215,7 +215,7 @@ export function parse_sums(text, name) {
 	}
 
 	return null;
-}
+};
 
 /* HTTP response headers (curl -D) -> { status, etag, remaining, reset } */
 export function parse_headers(text) {
@@ -240,7 +240,7 @@ export function parse_headers(text) {
 	}
 
 	return out;
-}
+};
 
 /* ---------------------------------------------------------------------
  * settings and schedule
@@ -250,7 +250,7 @@ export function parse_time(t) {
 	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
 
 	return m ? [ +m[1], +m[2] ] : null;
-}
+};
 
 const on = (v, dflt) => v == null ? dflt : (v === true || v == '1' || v == 'on' || v == 'true');
 
@@ -270,7 +270,7 @@ export function check_settings(s) {
 		return { error: 'repo', message: 'repo must be owner/name' };
 
 	return out;
-}
+};
 
 /* the per-router seed: the first MAC that is set and not all zeros, or null */
 export function router_seed(netdir) {
@@ -281,7 +281,7 @@ export function router_seed(netdir) {
 	}
 
 	return null;
-}
+};
 
 /* stable 0..n-1 from a per-router seed (MAC), so routers spread out */
 export function spread(seed, n) {
@@ -291,7 +291,7 @@ export function spread(seed, n) {
 		h = ((h * 33) ^ ord(seed, i)) & 0x7fffffff;
 
 	return h % n;
-}
+};
 
 /* the daily crontab entry, or null when checks are off: { line, minute, hour } */
 export function cron_entry(s, seed, cmd) {
@@ -313,7 +313,7 @@ export function cron_entry(s, seed, cmd) {
 	}
 
 	return { line: `${m} ${h} * * * ${cmd} ${TAG}`, minute: m, hour: h };
-}
+};
 
 /* crontab text with our line replaced (or removed when line is null) */
 export function crontab_merge(text, line) {
@@ -322,7 +322,7 @@ export function crontab_merge(text, line) {
 	if (line) push(keep, line);
 
 	return length(keep) ? join('\n', keep) + '\n' : '';
-}
+};
 
 /*
  * Put our line into root's crontab (or take it out when line is null).
@@ -372,7 +372,7 @@ export function crontab_update(line, path, install, lockdir) {
 	if (locked) fs.rmdir(lockdir);
 
 	return { changed: text != old, ok: ok };
-}
+};
 
 /* ---------------------------------------------------------------------
  * locks (directories with a pid file, under the run directory)
@@ -382,7 +382,7 @@ export function alive(pid) {
 	const cmd = pid > 0 ? fs.readfile(`/proc/${pid}/cmdline`) : null;
 
 	return cmd != null && index(cmd, 'cortex-update') >= 0;
-}
+};
 
 /* a run of `name` (check, download, install) holds its lock */
 export function busy(run, name) {
@@ -394,7 +394,7 @@ export function busy(run, name) {
 	const pid = +(fs.readfile(`${d}/pid`) ?? 0);
 
 	return alive(pid) || (!pid && time() - st.mtime < 15);
-}
+};
 
 /* ---------------------------------------------------------------------
  * run directory
@@ -405,7 +405,7 @@ export function euid() {
 	const m = match(fs.readfile('/proc/self/status') ?? '', /\nUid:[ \t]+[0-9]+[ \t]+([0-9]+)/);
 
 	return m ? +m[1] : null;
-}
+};
 
 /*
  * The state directory chooses which image is downloaded and what hash it
@@ -428,7 +428,7 @@ export function run_dir_check(path, uid) {
 		return `${path} is writable by others`;
 
 	return null;
-}
+};
 
 /* ---------------------------------------------------------------------
  * gates
@@ -439,7 +439,7 @@ export function mem_available(text) {
 	const m = match(text ?? '', /MemAvailable:[ \t]+([0-9]+) kB/);
 
 	return m ? +m[1] * 1024 : null;
-}
+};
 
 /* room for a download of `size` bytes: both RAM and /tmp need twice that */
 export function space_check(size, mem, tmp) {
@@ -454,7 +454,7 @@ export function space_check(size, mem, tmp) {
 		return { ok: false, error: `not enough space in /tmp: ${mb(tmp)} free, ${mb(need)} needed` };
 
 	return { ok: true };
-}
+};
 
 /*
  * May a scheduled run install `latest` by itself? Only when the owner
@@ -477,4 +477,4 @@ export function auto_gate(settings, inst, latest_tag) {
 		return { ok: false, reason: c == 0 ? 'already up to date' : 'the installed release is newer' };
 
 	return { ok: true, reason: `${inst.release} -> ${latest_tag}` };
-}
+};

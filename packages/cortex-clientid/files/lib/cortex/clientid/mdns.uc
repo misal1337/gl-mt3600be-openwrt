@@ -71,7 +71,7 @@ export function host_label(labels) {
 		return clean(labels[0], 63);
 
 	return null;
-}
+};
 
 // Facts from one message:
 // {

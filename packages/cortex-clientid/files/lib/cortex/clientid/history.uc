@@ -56,7 +56,7 @@ function ring(now) {
 	}
 
 	return r;
-}
+};
 
 function evict(h) {
 	let old = null;

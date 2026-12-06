@@ -51,7 +51,7 @@ export function key(s) {
 
 function has_digit(t) {
 	return match(t, /[0-9]/) != null;
-}
+};
 
 // Words that say little about which product it is: an extra one in a
 // candidate's name costs little.
@@ -227,7 +227,7 @@ function index_picker(db) {
 			}
 		}
 	}
-}
+};
 
 
 // The matcher and picker build their respective indexes in a child.
@@ -297,7 +297,7 @@ function catalog_device(db, c) {
 		dev_id: c.id, name: c.name, vendor: c.vid != '1' ? db.vendors[c.vid] ?? null : null,
 		category: c.grp, icon: c.icon
 	};
-}
+};
 
 export function lookup_device(db, id) {
 	const i = db?.byid[id];
@@ -425,7 +425,7 @@ function by_name(db, phrases) {
 	}
 
 	return null;
-}
+};
 
 // How well candidate c fits the model tokens q (null: not at all). In
 // family mode (fam) the query has no numbers, and a candidate's numbered

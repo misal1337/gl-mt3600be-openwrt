@@ -21,11 +21,11 @@ import * as st from 'cortex.speedtest';
 /* the per-router spread and the HH:MM parser of cortex-speedtest */
 export function spread(seed, n) {
 	return st.spread(seed, n);
-}
+};
 
 export function parse_time(t) {
 	return st.parse_time(t);
-}
+};
 
 /* scorer weights (lower cost is better); starting values, not UniFi's */
 export const W_EXT = 0.45, W_NEIGH = 0.25, W_NOISE = 0.15, W_CAP = 0.10, W_RADAR = 0.05;
@@ -88,7 +88,7 @@ export function num(v, dflt) {
 	const n = +v;
 
 	return (v == null || v === '' || n != n) ? dflt : n;
-}
+};
 
 function absf(x) {
 	return x < 0 ? -x : x;
@@ -100,7 +100,7 @@ function clamp(x, lo, hi) {
 
 export function round2(v) {
 	return v == null ? null : int(v * 100 + (v < 0 ? -0.5 : 0.5)) / 100.0;
-}
+};
 
 /* ---------------------------------------------------------------------
  * channels and frequencies
@@ -116,13 +116,13 @@ export function freq2chan(f) {
 	if (f > 5950 && f <= 7125) return int((f - 5950) / 5);
 
 	return null;
-}
+};
 
 export function band_of(f) {
 	f = +f;
 
 	return f < 3000 ? '2g' : (f < 5930 ? '5g' : '6g');
-}
+};
 
 export function chan2freq(ch, band) {
 	ch = +ch;
@@ -132,18 +132,18 @@ export function chan2freq(ch, band) {
 	if (band == '6g') return ch == 2 ? 5935 : 5950 + 5 * ch;
 
 	return null;
-}
+};
 
 export function nl_width(v) {
 	return NL_WIDTH[+v] ?? null;
-}
+};
 
 /* UCI htmode -> MHz, or null for "auto"/unknown */
 export function htmode_width(h) {
 	const m = match(h ?? '', /^(HT|VHT|HE|EHT)(20|40|80|160|320)$/);
 
 	return m ? +m[2] : (h == 'NOHT' ? 20 : null);
-}
+};
 
 /*
  * The block a primary channel spans at a width:
@@ -209,7 +209,7 @@ export function block_for(band, p, w, sec_hint) {
 		center_freq1: cf, sec: w == 20 ? 0 : sec,
 		low: cf - w / 2, high: cf + w / 2
 	};
-}
+};
 
 /* arguments for "ubus call hostapd switch_channel" (hostapd.uc) */
 export function csa_args(phy, b, count) {
@@ -222,7 +222,7 @@ export function csa_args(phy, b, count) {
 		oper_chwidth: b.width >= 160 ? 2 : (b.width == 80 ? 1 : 0),
 		csa_count: count ?? CSA_COUNT
 	};
-}
+};
 
 /* hostapd chanlist items ("36", "36 40", "36-48") -> sorted ints */
 export function parse_chanlist(v) {
@@ -242,7 +242,7 @@ export function parse_chanlist(v) {
 	}
 
 	return sort(map(keys(out), (k) => +k), (a, b) => a - b);
-}
+};
 
 /*
  * The user's channel plan: wireless.<radio> "channels" / "channel_list"
@@ -253,7 +253,7 @@ export function plan_from_uci(sec) {
 	const v = sec?.channels ?? sec?.channel_list ?? sec?.chanlist;
 
 	return parse_chanlist(v);
-}
+};
 
 /* ---------------------------------------------------------------------
  * what the phy and the regulatory domain allow
@@ -282,7 +282,7 @@ export function radar_widths(combos) {
 	}
 
 	return sort(map(keys(out), (k) => +k), (a, b) => a - b);
-}
+};
 
 export const DFS_REGIONS = [ 'unset', 'fcc', 'etsi', 'jp' ];
 
@@ -304,7 +304,7 @@ export function dfs_state(phy, width, opt_in) {
 		return { available: false, capable: true, reason: 'off' };
 
 	return { available: true, capable: true, reason: null };
-}
+};
 
 /*
  * Is 160 MHz possible on this radio? Informational only (Channel AI never
@@ -362,7 +362,7 @@ export function width160_state(phy) {
 		available: !length(reasons), reason: reasons[0] ?? null, reasons: reasons,
 		blocks: length(reasons) ? [] : blocks
 	};
-}
+};
 
 const DEFAULT_2G = [ 1, 6, 11 ];
 
@@ -381,7 +381,7 @@ export function band_default_2g(plan, overlap) {
 		if (c in plan) return true;
 
 	return false;
-}
+};
 
 /*
  * The channels of a radio for the UI and the candidate blocks for the
@@ -472,7 +472,7 @@ export function candidates(ctx) {
 	}
 
 	return { channels: channels, blocks: blocks, dfs: ds, band_default: bd };
-}
+};
 
 /* ---------------------------------------------------------------------
  * survey and scan input
@@ -501,7 +501,7 @@ export function survey_point(cur, prev) {
 		time: t,
 		noise: cur.noise != null && +cur.noise != 0 ? +cur.noise : null
 	};
-}
+};
 
 /* per-frequency survey points from two survey dumps around a scan */
 export function survey_delta(before, after) {
@@ -524,7 +524,7 @@ export function survey_delta(before, after) {
 	}
 
 	return out;
-}
+};
 
 /* merge several survey maps (several scans): mean ext, min noise */
 export function survey_merge(maps) {
@@ -546,7 +546,7 @@ export function survey_merge(maps) {
 		out[f] = { ext: a.ext / a.n, noise: a.noise };
 
 	return out;
-}
+};
 
 /* ---------------------------------------------------------------------
  * scoring
@@ -555,7 +555,7 @@ export function survey_merge(maps) {
 /* 1 at -50 dBm or stronger, linear down to 0 at -90 */
 export function rssi_weight(dbm) {
 	return clamp((num(dbm, -100) + 90) / 40.0, 0, 1);
-}
+};
 
 /* a neighbour's span in MHz from its primary, width and centre */
 function bss_span(n) {
@@ -573,7 +573,7 @@ export function overlap(n, b) {
 	const s = bss_span(n);
 
 	return (s[0] < b.high && s[1] > b.low) ? 0.5 : 0;
-}
+};
 
 /* the lowest noise reported in the band, the floor others are compared to */
 export function noise_floor(survey) {
@@ -583,7 +583,7 @@ export function noise_floor(survey) {
 		if (p.noise != null && (f == null || p.noise < f)) f = p.noise;
 
 	return f;
-}
+};
 
 /*
  * Cost of a block (lower is better):
@@ -658,7 +658,7 @@ export function score(b, input) {
 		noise: noise, unknown: unknown,
 		terms: { ext: ext, neighbours: nterm, noise: zterm, caps: cap, radar: dfs ? radar : 0 }
 	};
-}
+};
 
 function pub(s) {
 	return s ? {
@@ -685,7 +685,7 @@ export function reason_line(cur, best) {
 	const last = pop(bits);
 
 	return `Ch ${best.channel} has ${length(bits) ? join(', ', bits) + ' and ' : ''}${last}.`;
-}
+};
 
 /*
  * Plan one radio. input: { blocks (candidates().blocks), current: block of
@@ -745,7 +745,7 @@ export function plan(input) {
 		ranked: map(slice(ranked, 0, 12), pub),
 		pub_current: pub(cur), pub_proposed: pub(proposed), pub_best: pub(best)
 	};
-}
+};
 
 /*
  * Does the gain hold over the last passive samples of the current
@@ -776,7 +776,7 @@ export function confirm_samples(input, pl, samples) {
 	}
 
 	return n;
-}
+};
 
 /* ---------------------------------------------------------------------
  * policy
@@ -805,7 +805,7 @@ export function parse_calls(text, rc) {
 		return { active: false, known: true, calls: 0, why: 'asterisk not running' };
 
 	return { active: true, known: false, calls: null, why: 'unreadable' };
-}
+};
 
 /*
  * Are the radio's clients busy? stations: [{ rx, tx }] byte deltas per
@@ -823,7 +823,7 @@ export function clients_busy(sample, cfg, nightly) {
 		return { busy: true, reason: 'many_clients' };
 
 	return { busy: false, reason: null };
-}
+};
 
 /*
  * Station activity from two readings { key: { rx, tx } } dt seconds
@@ -861,7 +861,7 @@ export function station_activity(prev, cur, dt, cfg, steady) {
 			if (!(k in cur)) delete steady[k];
 
 	return { stations: n, busy_sta: busy, call_sta: calls, max_bytes: int(maxb) };
-}
+};
 
 /* last move of any kind on a radio, and when an automatic one is allowed */
 export function auto_allowed(history, radio, now) {
@@ -874,14 +874,14 @@ export function auto_allowed(history, radio, now) {
 	const next = last != null ? last + AUTO_GAP : null;
 
 	return { allowed: next == null || now >= next, last: last, next: next };
-}
+};
 
 /* "HH:MM" -> minutes */
 export function minutes(t) {
 	const p = parse_time(t);
 
 	return p ? p[0] * 60 + p[1] : null;
-}
+};
 
 /* window settings -> { start, end, len, slot } in minutes since midnight;
  * the slot is the per-router start (spread over the window, leaving 30
@@ -895,14 +895,14 @@ export function window_slot(cfg, seed) {
 	const room = max(1, len - 30);
 
 	return { start: s, end: e, len: len, slot: (s + spread(seed ?? '', room)) % 1440, offset: spread(seed ?? '', room) };
-}
+};
 
 /* minutes into the window (0..len-1) or null when outside */
 export function window_pos(w, mnow) {
 	const d = (mnow - w.start + 1440) % 1440;
 
 	return d < w.len ? d : null;
-}
+};
 
 /* radar history weight of a channel: +1 per event, decaying over 7 days */
 export function radar_weight(events, ch, now) {
@@ -913,7 +913,7 @@ export function radar_weight(events, ch, now) {
 			w += 1 - (now - e.t) * 1.0 / RADAR_DECAY;
 
 	return w;
-}
+};
 
 /* validated settings from uci strings (or JSON), with the defaults */
 export function check_settings(s) {
@@ -958,7 +958,7 @@ export function check_settings(s) {
 	out.survey_interval = clamp(int(out.survey_interval), 30, 600);
 
 	return out;
-}
+};
 
 /* ---------------------------------------------------------------------
  * scan results
@@ -1017,4 +1017,4 @@ export function parse_bss(e) {
 	if (out.width == 8080) out.width = 80;
 
 	return out;
-}
+};
