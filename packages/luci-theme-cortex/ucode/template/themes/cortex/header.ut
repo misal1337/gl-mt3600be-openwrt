@@ -3,6 +3,8 @@
  Structure derived from luci-theme-bootstrap's header (Apache-2.0).
  Licensed to the public under the Apache License 2.0.
 -#}
+{#- imports must stay at the top level of the template, outside any if -#}
+{% import { getuid, getspnam, get_translations } from 'luci.core'; -%}
 {#- "LuCI" button (header): with the cortex_classic cookie the stock LuCI
     look (luci-theme-bootstrap) is shown for every page, with a link back. -#}
 {% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
@@ -13,7 +15,6 @@
 {% else %}
 
 {%
-	import { getuid, getspnam, get_translations } from 'luci.core';
 
 	/* Cache key for every Cortex asset: changes whenever any theme or app
 	   file is replaced (package upgrade or hand copy). The browser would

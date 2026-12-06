@@ -1,0 +1,52 @@
+#!/bin/bash
+# Syntax check before building: every ucode script (.uc) and template (.ut)
+# with the real ucode compiler, every LuCI JavaScript file with node. A
+# broken template only shows on the router ("Error loading theme"), so it
+# must fail the build instead. Module imports that are only on the router
+# ("Unable to resolve ...") are not errors here.
+set -uo pipefail
+TOP=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${WORK:-$TOP/work}
+mkdir -p "$WORK"
+bad=0
+
+UC=$WORK/ucode-host/build/ucode
+if [ ! -x "$UC" ]; then
+	rm -rf "$WORK/ucode-host"
+	git clone -q --depth 1 https://github.com/jow-/ucode.git "$WORK/ucode-host" &&
+	cmake -S "$WORK/ucode-host" -B "$WORK/ucode-host/build" -DCMAKE_BUILD_TYPE=Release -DCOMPILE_SUPPORT=ON \
+		-DFS_SUPPORT=ON -DMATH_SUPPORT=ON -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
+		-DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DSOCKET_SUPPORT=OFF -DZLIB_SUPPORT=OFF \
+		-DDIGEST_SUPPORT=OFF -DDEBUG_SUPPORT=OFF -DLOG_SUPPORT=OFF -DIO_SUPPORT=OFF -DSTRUCT_SUPPORT=OFF >/dev/null &&
+	make -s -C "$WORK/ucode-host/build" -j"$(nproc)" >/dev/null 2>&1 || { echo "lint: could not build ucode"; exit 1; }
+fi
+
+ucheck() { # file, extra flags
+	local out
+	out=$("$UC" $2 -c -o /dev/null "$1" 2>&1) && return 0
+	echo "$out" | grep -q -i "unable to resolve\|unable to find\|no such file\|not found" &&
+		! echo "$out" | grep -q -i "syntax error" && return 0
+	echo "== $1"; echo "$out" | head -n 12; return 1
+}
+
+# the checker itself must work: a good template compiles, a broken one does not
+printf '{%% import { readfile } from "fs"; %%}{%% if (1): %%}x{%% endif %%}\n' > "$WORK/ok.ut"
+printf '{%% if (1): %%}{%% import { readfile } from "fs"; %%}{%% endif %%}\n' > "$WORK/bad.ut"
+ucheck "$WORK/ok.ut" -T >/dev/null || { echo "lint: ucode check does not work"; ucheck "$WORK/ok.ut" -T; exit 1; }
+ucheck "$WORK/bad.ut" -T >/dev/null 2>&1 && { echo "lint: ucode check misses a misplaced import"; exit 1; }
+
+while IFS= read -r f; do ucheck "$f" -T || bad=1; done < <(find "$TOP/packages" "$TOP/files" -name '*.ut' -not -path '*/tests/*')
+while IFS= read -r f; do
+	# executable scripts start with a shebang ucode skips; libraries do not have one
+	ucheck "$f" "" || bad=1
+done < <(find "$TOP/packages" "$TOP/files" -name '*.uc' -not -path '*/tests/*')
+
+# LuCI views are function bodies (they "return" at top level): compile as one
+while IFS= read -r f; do
+	node -e '
+		const s = require("fs").readFileSync(process.argv[1], "utf8");
+		try { new (Object.getPrototypeOf(async function () {}).constructor)(s); }
+		catch (e) { console.log("== " + process.argv[1] + "\n" + e.message); process.exit(1); }' "$f" || bad=1
+done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/tests/*')
+
+[ $bad = 0 ] && echo "lint: ok" || { echo "lint: FAILED"; exit 1; }

@@ -61,6 +61,9 @@ fetch() { # url -> extracted dir name on stdout
 mkdir -p "$WORK" "$OUT"
 rm -rf "$OUT"/*
 
+log "lint"
+bash "$TOP/ci/lint.sh"
+
 log "SDK $VER"
 SDK=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\.tar\.zst' | head -n1)")
 cd "$SDK"

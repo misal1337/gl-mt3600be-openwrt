@@ -10,10 +10,17 @@
 	uci set system.@system[0].hostname=Beryl7
 	uci commit system
 }
-[ "$(uci -q get network.lan.ipaddr)" = 192.168.1.1 ] && {
-	uci set network.lan.ipaddr=192.168.8.1
-	uci commit network
-}
+# OpenWrt 25.12 writes the LAN as "list ipaddr 192.168.1.1/24"; older
+# releases as "option ipaddr 192.168.1.1" (+ netmask): handle both
+case "$(uci -q get network.lan.ipaddr)" in
+	192.168.1.1/24)
+		uci -q delete network.lan.ipaddr
+		uci add_list network.lan.ipaddr=192.168.8.1/24
+		uci commit network ;;
+	192.168.1.1)
+		uci set network.lan.ipaddr=192.168.8.1
+		uci commit network ;;
+esac
 [ -z "$(uci -q get firewall.@defaults[0].flow_offloading)" ] && {
 	uci set firewall.@defaults[0].flow_offloading=1
 	uci set firewall.@defaults[0].flow_offloading_hw=1

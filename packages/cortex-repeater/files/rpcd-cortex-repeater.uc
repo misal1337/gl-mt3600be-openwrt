@@ -340,7 +340,14 @@ const methods = {
 			if (!match(ip ?? '', IP4)) return { ok: false, error: 'Enter an IPv4 address.' };
 			const c = cursor();
 			c.load('network');
-			c.set('network', 'lan', 'ipaddr', ip);
+			/* keep the form in use: list "a.b.c.d/nn" (25.12) or option a.b.c.d + netmask */
+			const cur = c.get('network', 'lan', 'ipaddr');
+			const one = type(cur) == 'array' ? cur[0] : cur;
+			const m = match(one ?? '', /\/([0-9]+)$/);
+			if (type(cur) == 'array' || m)
+				c.set('network', 'lan', 'ipaddr', [ `${ip}/${m ? m[1] : '24'}` ]);
+			else
+				c.set('network', 'lan', 'ipaddr', ip);
 			c.commit('network');
 			/* the page answers first; the LAN moves two seconds later */
 			bg('sleep 2; /etc/init.d/network reload; /etc/init.d/dnsmasq restart');
