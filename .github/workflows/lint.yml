@@ -1,0 +1,10 @@
+name: lint
+on:
+  workflow_dispatch:
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake libjson-c-dev >/dev/null
+      - run: bash ci/lint.sh

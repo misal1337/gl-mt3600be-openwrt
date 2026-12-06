@@ -10,15 +10,20 @@ WORK=${WORK:-$TOP/work}
 mkdir -p "$WORK"
 bad=0
 
+UCODE_REV=${UCODE_REV:-b885dd0fe1e974551fb1233ca5f3aa74d80b74d9}
 UC=$WORK/ucode-host/build/ucode
-if [ ! -x "$UC" ]; then
+if [ ! -x "$UC" ] || [ "$(cat "$WORK/ucode-host/.rev" 2>/dev/null)" != "$UCODE_REV" ]; then
 	rm -rf "$WORK/ucode-host"
-	git clone -q --depth 1 https://github.com/jow-/ucode.git "$WORK/ucode-host" &&
+	# the same ucode as OpenWrt 25.12.6 (ucode 2026.07.09~b885dd0f): newer
+	# releases accept syntax the router rejects
+	git init -q "$WORK/ucode-host" && git -C "$WORK/ucode-host" fetch -q --depth 1 https://github.com/jow-/ucode.git "$UCODE_REV" &&
+	git -C "$WORK/ucode-host" checkout -q FETCH_HEAD &&
 	cmake -S "$WORK/ucode-host" -B "$WORK/ucode-host/build" -DCMAKE_BUILD_TYPE=Release -DCOMPILE_SUPPORT=ON \
 		-DFS_SUPPORT=ON -DMATH_SUPPORT=ON -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
 		-DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DSOCKET_SUPPORT=OFF -DZLIB_SUPPORT=OFF \
 		-DDIGEST_SUPPORT=OFF -DDEBUG_SUPPORT=OFF -DLOG_SUPPORT=OFF -DIO_SUPPORT=OFF -DSTRUCT_SUPPORT=OFF >/dev/null &&
 	make -s -C "$WORK/ucode-host/build" -j"$(nproc)" >/dev/null 2>&1 || { echo "lint: could not build ucode"; exit 1; }
+	echo "$UCODE_REV" > "$WORK/ucode-host/.rev"
 fi
 
 ucheck() { # file, extra flags
