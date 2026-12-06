@@ -1,0 +1,23 @@
+India (WPC, GSR 1048(E) 2018): 5150-5350 and 5470-5725 MHz are open to
+Wi-Fi, with DFS and TPC required in 5250-5350 and 5470-5725 MHz. The
+upstream entry marks those ranges DFS but gives India no DFS region, so
+the kernel refuses radar detection (nl80211: DFS-UNSET) and no DFS
+channel can ever be used. Give it the ETSI radar patterns, which India's
+DFS requirement follows, and AUTO-BW between the two 80 MHz rules of
+5150-5350 MHz (as for other ETSI countries) so channels 36-64 can form a
+160 MHz block. Upper edge stays 5725 MHz: channel 144 (5710-5730) is not
+allowed, so U-NII-2C is channels 100-140.
+
+--- a/db.txt
++++ b/db.txt
+@@ -1012,7 +1012,7 @@
+-country IN:
++country IN: DFS-ETSI
+ 	(2402 - 2482 @ 40), (30)
+-	(5150 - 5250 @ 80), (30)
+-	(5250 - 5350 @ 80), (24), DFS
++	(5150 - 5250 @ 80), (30), AUTO-BW
++	(5250 - 5350 @ 80), (24), DFS, AUTO-BW
+ 	(5470 - 5725 @ 160), (24), DFS
+ 	(5725 - 5875 @ 80), (30)
+ 	(5925 - 6425 @ 320), (24), NO-OUTDOOR
