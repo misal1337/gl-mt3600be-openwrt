@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 <symbol id="glyph" viewBox="0 0 32 32">
-<!-- the N of the Nokia 2023 wordmark (brand-logo.svg), as in nokia.com's favicon -->
-<path transform="translate(5.32 4) scale(.3012)" d="M0 0v77.263h11.455v-51.06L70.98 79.686V63.667z" fill="currentColor"/>
+<!-- Beryl 7: a bold 7 (own drawing) -->
+<path d="M8.5 7h15v3.6L15.6 25h-4.3l7.6-14.4H8.5z" fill="currentColor"/>
 </symbol>
 <symbol id="mark" viewBox="0 0 32 32">
-<rect width="32" height="32" rx="8" fill="#005aff"/>
+<rect width="32" height="32" rx="8" fill="#0fa3a0"/>
 <use href="#glyph" color="#fff"/>
 </symbol>
 <use href="#mark"/>

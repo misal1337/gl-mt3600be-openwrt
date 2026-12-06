@@ -71,7 +71,7 @@
 	--u-up: #a354e3;
 
 	--u-header: var(--u-n02);
-	--u-logo-c: #005aff;
+	--u-logo-c: #0fa3a0;
 	--u-panel: var(--u-n01);
 	--u-card: #fff;
 	--u-cap-on: #fff;
@@ -157,7 +157,7 @@
 }
 
 :root[data-darkmode="true"] {
-	--u-logo-c: #5c9bff;
+	--u-logo-c: #4fd1c9;
 	--u-ink: 249, 250, 250;
 	--u-page: #131416;
 	--u-n01: #1c1e21;
@@ -341,7 +341,7 @@ form.inline { display: inline; margin-bottom: 0; }
 	flex: none;
 	width: 50px;
 	height: 50px;
-	background: #005aff;	/* nokia.com favicon blue */
+	background: #0fa3a0;	/* beryl (aquamarine) */
 	color: #fff;
 }
 

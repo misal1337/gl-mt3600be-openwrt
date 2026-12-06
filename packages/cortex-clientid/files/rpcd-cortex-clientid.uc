@@ -340,7 +340,7 @@ const methods = {
 	set_override: {
 		args: { mac: '', dev_id: 0, glyph: '' },
 		call: function(req) {
-			const { mac: addr, dev_id, glyph } = req.args ?? {};
+			const a = req.args ?? {}, addr = a.mac, dev_id = a.dev_id, glyph = a.glyph;
 			const mac = normmac(addr);
 
 			if (!mac || (glyph != null && (!valid_class(glyph) || !valid_icon(glyph))) ||

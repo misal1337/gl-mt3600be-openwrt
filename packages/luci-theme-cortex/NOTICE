@@ -1,14 +1,10 @@
 luci-theme-cortex
 =================
 
-Nokia and the Nokia logo are trademarks of Nokia Corporation. This project is
-not affiliated with or endorsed by Nokia; the logo is used only to identify the
-hardware it runs on.
-
-htdocs/luci-static/cortex/brand-logo.svg is the 2023 Nokia wordmark from
-Wikimedia Commons, https://commons.wikimedia.org/wiki/File:Nokia_2023.svg
-(listed there as public-domain text, but trademarked). It is not covered by
-this package's Apache-2.0 licence.
+The Beryl 7 icon (htdocs/luci-static/cortex/logo.svg, favicon.ico) and the
+"Beryl 7" wordmark (brand-logo.svg) are drawn for this project. "Beryl" is a
+GL.iNet product name, used only to identify the hardware this firmware runs
+on; this project is not affiliated with or endorsed by GL.iNet.
 
 OpenWrt logo (c) OpenWrt project, CC BY-SA 4.0, source:
 https://commons.wikimedia.org/wiki/File:OpenWrt_Logo.svg
@@ -16,11 +12,6 @@ htdocs/luci-static/cortex/openwrt-logo.svg is that file with the Inkscape
 metadata removed and coordinates rounded; its navy is a CSS variable so the
 login page can show the "White & Blue" colourway from OpenWrt's logo usage
 guidelines. It is not covered by this package's Apache-2.0 licence.
-
-htdocs/luci-static/cortex/favicon.ico is Nokia's own site icon, as served by
-https://www.nokia.com/ (16, 32 and 48 px; fetched 2026-12-02, unchanged). It is
-a Nokia trademark, used the same way, and is not covered by this package's
-Apache-2.0 licence.
 
 Logo order: an uploaded logo in /www/luci-static/cortex-custom/logo.svg or
 logo.png (Settings > System > Appearance), then brand-logo.svg, then the

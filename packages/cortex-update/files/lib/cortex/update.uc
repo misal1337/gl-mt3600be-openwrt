@@ -301,7 +301,8 @@ export function cron_entry(s, seed, cmd) {
 
 	cmd ??= '/usr/sbin/cortex-update auto >/dev/null 2>&1';
 
-	let [ h, m ] = parse_time(s.time);
+	const hm = parse_time(s.time);
+	let h = hm[0], m = hm[1];
 
 	/* a different spread than the speed test's, so the two do not line up */
 	m += spread('update-' + (seed ?? ''), 15);

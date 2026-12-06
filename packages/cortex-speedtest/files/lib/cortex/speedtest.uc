@@ -193,7 +193,8 @@ export function cron_entry(s, seed, cmd) {
 		return { line: `${m} ${s.hours == 1 ? '*' : `*/${s.hours}`} * * * ${cmd} ${TAG}`, minute: m, hour: null, weekday: null };
 	}
 
-	let [ h, m ] = parse_time(s.time);
+	const hm = parse_time(s.time);
+	let h = hm[0], m = hm[1];
 	let d = s.weekday;
 
 	m += spread(seed, 15);
@@ -376,7 +377,7 @@ function split_host(hp) {
 
 /* connect and greet; returns the socket or null */
 export function open(hostport, tmo) {
-	const [ h, p ] = split_host(hostport);
+	const hp = split_host(hostport), h = hp[0], p = hp[1];
 	const s = socket.connect(h, p, { socktype: socket.SOCK_STREAM }, tmo ?? 3000);
 
 	if (!s) return null;
@@ -605,7 +606,7 @@ export function kernel_request(kind) {
  * caller can run transfer() on them instead.
  */
 export function transfer_kernel(kind, conns, dur, tick, drv) {
-	const [ size, depth, req ] = kernel_request(kind);
+	const kr = kernel_request(kind), size = kr[0], depth = kr[1], req = kr[2];
 
 	dur = min(dur, PHASE_MAX_MS);
 

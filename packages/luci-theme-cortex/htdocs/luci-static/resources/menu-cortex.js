@@ -110,8 +110,11 @@ function store(k, v) {
 }
 
 /* the device section's heading: the board model without its vendor
-   ("Nokia G-2425G" -> "G-2425G"), as 11.1 shows "UDM SE" */
+   ("GL.iNet GL-MT3600BE" -> "Beryl 7"), as 11.1 shows "UDM SE" */
 function modelName(m) {
+	if (/MT3600BE/i.test(m || ''))
+		return 'Beryl 7';
+
 	const w = String(m || '').trim().split(/\s+/);
 
 	return w.length > 1 ? w.slice(1).join(' ') : w[0] || '';
