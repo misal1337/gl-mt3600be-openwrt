@@ -366,5 +366,39 @@
 				"/usr/bin/ttyd": "executable"
 			}
 		}
+	},
+	"admin/services/tailscale": {
+		"title": "Tailscale",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/tailscale-page"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex",
+				"cortex-tailscale"
+			],
+			"fs": {
+				"/usr/libexec/cortex-tailscale": "executable"
+			}
+		}
+	},
+	"admin/network/amneziawg": {
+		"title": "AmneziaWG",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/awg-page"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex",
+				"cortex-amneziawg"
+			],
+			"fs": {
+				"/usr/bin/awg": "executable"
+			}
+		}
 	}
 }
