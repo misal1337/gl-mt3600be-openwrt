@@ -1,0 +1,83 @@
+/*! Cortex sign-in page. Apache-2.0. */
+
+/* Split layout: the form on a plain pane at the left (a third of the
+   width, at least 360 px), the router's photo and name on a grey pane
+   filling the rest. Below 769 px the photo pane goes and the name
+   returns under the logo. Light and dark follow the theme mode. */
+
+body.cx-blank { background: #fff; color: #212327; color-scheme: light; }
+[data-darkmode="true"] body.cx-blank { background: #1b1d20; color: #dee0e3; color-scheme: dark; }
+
+.u-login {
+	flex: 1;
+	display: grid;
+	grid-template-columns: minmax(360px, 31.4%) 1fr;
+	min-height: 100vh;
+	min-height: 100dvh;
+}
+
+.u-login-pane { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 88px 40px 28px; }
+.u-login-head { margin-bottom: 52px; text-align: center; }
+.u-login-head .u-login-logo { display: block; width: auto; height: 40px; max-width: 260px; margin: 0 auto; object-fit: contain; }
+.u-login-head .u-login-mark { display: block; width: 40px; height: 40px; margin: 0 auto; border-radius: 10px; }
+.u-login-head h1.u-login-ver { display: none; margin-top: 16px; color: #808893; font-size: 13px; line-height: 18px; font-weight: 400; }
+
+.u-login-form { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: 404px; }
+.u-login-form .u-field { gap: 2px; color: #6b737e; font-size: 13px; line-height: 18px; }
+.u-login-form .u-field:focus-within { color: #006fff; }
+[data-darkmode="true"] .u-login-form .u-field { color: #969ba3; }
+[data-darkmode="true"] .u-login-form .u-field:focus-within { color: #5c9bff; }
+
+body.cx-blank .u-login-form .u-field input {
+	width: 100%;
+	height: 40px;
+	padding: 0 2px;
+	border: 0;
+	border-bottom: 1px solid #d5d8dc;
+	border-radius: 0;
+	background: transparent;
+	color: #212327;
+	font-size: 16px;
+	line-height: normal;
+	transition: border-color .15s, box-shadow .15s;
+}
+body.cx-blank .u-login-form .u-field input:focus { border-bottom-color: #006fff; box-shadow: 0 1px 0 #006fff; outline: none; }
+[data-darkmode="true"] body.cx-blank .u-login-form .u-field input { border-bottom-color: #3e434a; color: #f9fafa; }
+[data-darkmode="true"] body.cx-blank .u-login-form .u-field input:focus { border-bottom-color: #5c9bff; box-shadow: 0 1px 0 #5c9bff; }
+
+body.cx-blank .u-login-form .u-login-btn {
+	width: 100%;
+	height: 48px;
+	margin-top: 8px;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 6px;
+	background: #006fff;
+	color: #fff;
+	font-size: 16px;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: none;
+}
+body.cx-blank .u-login-form .u-login-btn:hover { background: #1a7dff; }
+.u-login .alert-message { margin: 0; }
+
+/* OpenWrt logo at the foot of the form pane: 22 px high (84 px wide,
+   above the 70 px minimum of OpenWrt's logo guidelines), clear space
+   >= 1/4 of its height; navy on light, white on dark */
+.u-login-owrt { display: block; flex: none; box-sizing: content-box; width: auto; height: 22px; aspect-ratio: 1154.613 / 304.8; margin-top: auto; padding: 40px 6px 6px; --owrt-navy: #072342; }
+[data-darkmode="true"] .u-login-owrt { --owrt-navy: #fff; }
+
+.u-login-hero { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 44px; min-width: 0; padding: 48px 32px; background: #f1f2f4; }
+[data-darkmode="true"] .u-login-hero { background: #131416; }
+.u-login-photo { display: block; width: auto; height: min(46vh, 446px); max-width: 80%; object-fit: contain; }
+.u-login-name { max-width: 90%; margin: 0; color: #212327; font-size: clamp(28px, 3.4vw, 48px); font-weight: 300; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+[data-darkmode="true"] .u-login-name { color: #dee0e3; }
+
+@media (max-width: 768px) {
+	.u-login { grid-template-columns: 1fr; }
+	.u-login-hero { display: none; }
+	.u-login-pane { padding: 64px 24px 24px; }
+	.u-login-head { margin-bottom: 40px; }
+	.u-login-head h1.u-login-ver { display: block; }
+}

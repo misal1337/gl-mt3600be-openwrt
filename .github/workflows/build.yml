@@ -1,0 +1,28 @@
+name: build
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gcc-multilib \
+            gettext git libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev \
+            file wget zstd libelf-dev
+      - name: Build firmware
+        run: ci/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beryl7-cortex-${{ github.run_number }}
+          path: |
+            out/*.bin
+            out/*.sha256
+            out/*.manifest
+            out/packages/
+          if-no-files-found: error

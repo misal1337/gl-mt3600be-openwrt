@@ -1,0 +1,156 @@
+#!/bin/sh
+# cortex-ip6share: one ISP /64 shared by several networks (NDP proxy).
+#
+# Several ISPs delegate a single /64 (Tata Play Fiber does), which leaves
+# no prefix for a second network. The LAN keeps the /64 as usual; every
+# other network marked "share the LAN's IPv6" (option cortex_ip6share '1':
+# a VLAN, a guest network, a WireGuard VPN server) gets addresses from the
+# same /64, and the router stitches the segments together:
+#
+#  - wired/wireless networks: the router puts a ::1-style address of the
+#    prefix on the network (noprefixroute) so odhcpd announces the /64 by
+#    RA there (SLAAC, "not on-link": hosts send everything to the router),
+#    and odhcpd's NDP relay (ndp 'relay', LAN as master) learns each host,
+#    routes its /128 to its network and answers neighbour discovery for it
+#    on the other networks;
+#  - WireGuard servers (no neighbour discovery): each client gets a fixed
+#    address <prefix>::f:0:<N> (option cortex_v6_id N on its peer), routed
+#    into the tunnel and proxied on the LAN and the shared networks; its
+#    allowed-ips follow the prefix (UCI and the running interface).
+#
+# The prefix is never stored: it is read from the LAN, so a new delegation
+# is followed on the next lan/wan event (hotplug 60-cortex-ip6share).
+# State of what was added: /var/run/cortex-ip6share, undone on every run.
+#
+#   cortex-ip6share apply    set up from the current config and prefix
+#   cortex-ip6share status   what is set up now
+
+. /lib/functions.sh
+
+STATE=/var/run/cortex-ip6share
+LANIF=lan
+
+log() { logger -t cortex-ip6share "$*"; }
+
+# the LAN's global /64 as "2001:db8:1:2", or nothing (ULA fd00::/8 skipped)
+lan_prefix() {
+	local dev a
+	dev=$(ifstatus "$LANIF" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+	[ -n "$dev" ] || dev=br-lan
+	a=$(ip -6 addr show dev "$dev" scope global 2>/dev/null |
+		sed -n 's|.*inet6 \([0-9a-f:]*\)/64 .*|\1|p' | grep -v -i '^f[cd]' | head -1)
+	[ -n "$a" ] || return 0
+	echo "$a" | awk '{
+		n = split($0, g, ":"); out = ""; k = 0
+		for (i = 1; i <= n; i++) {
+			if (g[i] == "") {
+				if (i == 1 || i == n) continue
+				for (j = 0; j < 9 - n + (g[1] == "") + (g[n] == ""); j++) { out = out (k++ ? ":" : "") "0" }
+			} else out = out (k++ ? ":" : "") g[i]
+		}
+		split(out, h, ":"); printf "%s:%s:%s:%s\n", h[1], h[2], h[3], h[4]
+	}'
+}
+
+undo() {
+	local l
+	[ -f "$STATE/added" ] || return 0
+	while read -r l; do
+		set -- $l
+		case "$1" in
+			proxy) ip -6 neigh del proxy "$2" dev "$3" 2>/dev/null ;;
+			route) ip -6 route del "$2" dev "$3" 2>/dev/null ;;
+			addr) ip -6 addr del "$2" dev "$3" 2>/dev/null ;;
+		esac
+	done < "$STATE/added"
+	rm -f "$STATE/added"
+}
+
+add() { echo "$*" >> "$STATE/added"; }
+
+l3dev() { ifstatus "$1" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null; }
+
+# collect the shared networks: wired ones in SHARED, WireGuard in WGS
+collect() {
+	local s=$1 on proto dis
+	config_get on "$s" cortex_ip6share 0
+	config_get proto "$s" proto
+	config_get dis "$s" disabled 0
+	[ "$on" = 1 ] && [ "$dis" != 1 ] && [ "$s" != "$LANIF" ] || return 0
+	if [ "$proto" = wireguard ]; then WGS="$WGS $s"; else SHARED="$SHARED $s"; fi
+}
+
+wg_peer() {
+	local s=$1 id pub dis a6 d
+	config_get id "$s" cortex_v6_id
+	config_get pub "$s" public_key
+	config_get dis "$s" disabled 0
+	case "$id" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$id" -ge 1 ] && [ "$id" -le 65535 ] && [ -n "$pub" ] && [ "$dis" != 1 ] || return 0
+	a6=$(printf '%s::f:0:%x' "$PFX" "$id")
+	# the peer's allowed-ips: its IPv4 entries plus this /128. Written back to
+	# UCI when the prefix changed (netifd reads it on the next ifup) and set
+	# on the running interface now.
+	local ips old new
+	config_get ips "$s" allowed_ips
+	old=$(for a in $ips; do echo "$a"; done | grep ':' | tr '\n' ' ')
+	new=$(for a in $ips; do echo "$a"; done | grep -v ':' | tr '\n' ' ')
+	if [ "$old" != "$a6/128 " ]; then
+		uci -q delete "network.$s.allowed_ips"
+		for a in $new "$a6/128"; do uci -q add_list "network.$s.allowed_ips=$a"; done
+		CHANGED=1
+	fi
+	wg set "$WGIF" peer "$pub" allowed-ips "$(echo $new "$a6/128" | tr ' ' ',')" 2>/dev/null
+	ip -6 route replace "$a6/128" dev "$WGIF" && add route "$a6/128" "$WGIF"
+	for d in $PROXYDEVS; do
+		ip -6 neigh replace proxy "$a6" dev "$d" && add proxy "$a6" "$d"
+	done
+}
+
+apply() {
+	local s d PROXYDEVS=
+	mkdir -p "$STATE"
+	undo
+	SHARED= WGS= CHANGED=
+	config_load network
+	config_foreach collect interface
+	PFX=$(lan_prefix)
+	echo "${PFX:+$PFX::/64}" > "$STATE/prefix"
+	echo "$SHARED $WGS" > "$STATE/networks"
+	[ -n "$PFX" ] && [ -n "$SHARED$WGS" ] || return 0
+
+	LANDEV=$(l3dev "$LANIF"); [ -n "$LANDEV" ] || LANDEV=br-lan
+	PROXYDEVS=$LANDEV
+	sysctl -q -w net.ipv6.conf.all.forwarding=1
+	sysctl -q -w "net.ipv6.conf.$LANDEV.proxy_ndp=1"
+
+	# wired networks: an address from the prefix so odhcpd announces it
+	for s in $SHARED; do
+		d=$(l3dev "$s"); [ -n "$d" ] || continue
+		sysctl -q -w "net.ipv6.conf.$d.proxy_ndp=1"
+		ip -6 addr replace "$PFX::f:1:$(printf %x "$(ifindex "$d")")/64" dev "$d" noprefixroute nodad &&
+			add addr "$PFX::f:1:$(printf %x "$(ifindex "$d")")/64" "$d"
+		PROXYDEVS="$PROXYDEVS $d"
+	done
+
+	# WireGuard: fixed client addresses, proxied on every other network
+	for s in $WGS; do
+		WGIF=$(l3dev "$s"); [ -n "$WGIF" ] || WGIF=$s
+		ip link show "$WGIF" >/dev/null 2>&1 || continue
+		ip -6 addr replace "$PFX::f:0:0/128" dev "$WGIF" nodad && add addr "$PFX::f:0:0/128" "$WGIF"
+		config_foreach wg_peer "wireguard_$s"
+	done
+	[ "$CHANGED" = 1 ] && uci -q commit network
+	log "sharing $PFX::/64 with:$SHARED$WGS"
+}
+
+ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || echo 0; }
+
+case "$1" in
+	apply) apply ;;
+	status)
+		echo "prefix: $(cat "$STATE/prefix" 2>/dev/null)"
+		echo "networks: $(cat "$STATE/networks" 2>/dev/null)"
+		cat "$STATE/added" 2>/dev/null ;;
+	*) sed -n '2,25p' "$0"; exit 1 ;;
+esac

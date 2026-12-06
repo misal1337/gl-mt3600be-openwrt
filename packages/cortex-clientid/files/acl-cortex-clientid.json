@@ -1,0 +1,16 @@
+{
+	"cortex-clientid": {
+		"description": "Grant access to client identification, aliases and device icons",
+		"read": {
+			"ubus": {
+				"cortex.clientid": [ "list", "schema", "history", "get_settings", "get_override", "search_devices" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings", "set_override" ]
+			},
+			"uci": [ "cortex" ]
+		}
+	}
+}

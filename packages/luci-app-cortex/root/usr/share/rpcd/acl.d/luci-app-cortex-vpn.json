@@ -1,0 +1,20 @@
+{
+	"luci-app-cortex-vpn": {
+		"description": "Grant access to the Cortex VPN and CyberSecure settings: WireGuard servers, clients and keys, the adblock-fast switch and status, Encrypted DNS (DNS over HTTPS servers and switch) and DNS redirection",
+		"read": {
+			"ubus": {
+				"network.interface": [ "dump" ],
+				"luci.wireguard": [ "getWgInstances" ],
+				"luci.adblock-fast": [ "getInitStatus" ],
+				"service": [ "list" ]
+			},
+			"uci": [ "network", "firewall", "adblock-fast", "https-dns-proxy", "cortex" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.wireguard": [ "generateKeyPair", "getPublicAndPrivateKeyFromPrivate", "generatePsk" ]
+			},
+			"uci": [ "network", "firewall", "adblock-fast", "https-dns-proxy", "cortex" ]
+		}
+	}
+}

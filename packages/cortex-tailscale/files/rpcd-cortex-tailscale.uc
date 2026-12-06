@@ -1,0 +1,281 @@
+// rpcd ucode plugin: object "cortex.tailscale" for the Cortex VPN page.
+//
+//   status   -> { installed, version, latest, running, enabled, job, api_key,
+//                 backend: <tailscale status --json, trimmed>, prefs }
+//   check    -> { installed, latest }          asks pkgs.tailscale.com
+//   job      { action: install|remove }         background installer
+//   login    { authkey?, hostname? }            "Bind": the page polls status
+//                                               for AuthURL / Running
+//   logout                                      "Unbind"
+//   connect  { up: bool }                       tailscale up / down
+//   set      { exit_node, exit_node_allow_lan, advertise_exit_node,
+//              advertise_routes: [], accept_routes, accept_dns, hostname,
+//              shields_up, ssh, auto_update }   tailscale set (only the
+//                                               keys given)
+//   set_ip   { ipv4 }                           Tailscale API (needs the key)
+//   api_key  { key }                            stored in UCI, never returned
+//   service  { enabled }
+'use strict';
+
+import { readfile, writefile, popen, access, unlink } from 'fs';
+import { cursor } from 'uci';
+
+const TS = '/usr/sbin/tailscale';
+const INST = '/usr/libexec/cortex-tailscale';
+const JOB = '/var/run/cortex-tailscale.job';
+const LATEST = '/var/run/cortex-tailscale.latest';
+const LOGIN_LOG = '/var/run/cortex-tailscale.login';
+const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
+const CIDR = /^[0-9a-fA-F:.]+\/[0-9]{1,3}$/;
+const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+
+function q(s) { return "'" + replace(`${s}`, "'", "'\\''") + "'"; }
+
+function sh(cmd) {
+	const p = popen(`${cmd} 2>&1`, 'r');
+	if (!p) return { code: -1, out: '' };
+	const out = p.read('all') ?? '';
+	const code = p.close();
+	return { code, out };
+}
+
+function bg(cmd) {
+	/* detached: rpcd must not wait for it */
+	system(`( ${cmd} ) </dev/null >/dev/null 2>&1 &`);
+}
+
+function kv(path) {
+	const o = {};
+	for (let l in split(readfile(path) ?? '', '\n')) {
+		const m = match(l, /^([a-z]+)=(.*)$/);
+		if (m) o[m[1]] = m[1] == 'time' ? +m[2] : m[2];
+	}
+	return length(o) ? o : null;
+}
+
+function version() {
+	if (!access(TS)) return null;
+	return trim(split(sh(`${TS} version`).out, '\n')[0]) || null;
+}
+
+function running() {
+	return !!length(trim(sh('pidof tailscaled').out));
+}
+
+function peer(p) {
+	return p ? {
+		id: p.ID, name: p.HostName, dns: rtrim(p.DNSName ?? '', '.'), ips: p.TailscaleIPs ?? [],
+		os: p.OS, online: !!p.Online, exit_node: !!p.ExitNode, exit_node_option: !!p.ExitNodeOption,
+		last_seen: p.LastSeen, rx: p.RxBytes, tx: p.TxBytes, relay: p.Relay, direct: p.CurAddr || null
+	} : null;
+}
+
+function backend() {
+	const r = sh(`${TS} status --json`);
+	let j;
+	try { j = json(r.out); } catch (e) { return { error: trim(r.out) || 'tailscaled is not running' }; }
+
+	const peers = [];
+	for (let k, p in j.Peer ?? {}) push(peers, peer(p));
+
+	return {
+		state: j.BackendState, auth_url: j.AuthURL || null, self: peer(j.Self),
+		tailnet: j.CurrentTailnet?.Name ?? null, magic_dns: j.CurrentTailnet?.MagicDNSSuffix ?? null,
+		health: j.Health ?? [], peers: sort(peers, (a, b) => a.name > b.name ? 1 : -1),
+		login_log: trim(readfile(LOGIN_LOG) ?? '') || null
+	};
+}
+
+function prefs() {
+	const r = sh(`${TS} debug prefs`);
+	let p;
+	try { p = json(r.out); } catch (e) { return null; }
+
+	return {
+		want_running: !!p.WantRunning, hostname: p.Hostname || '', exit_node_id: p.ExitNodeID || '',
+		exit_node_ip: p.ExitNodeIP || '', exit_node_allow_lan: !!p.ExitNodeAllowLANAccess,
+		advertise_routes: filter(p.AdvertiseRoutes ?? [], (r) => r != '0.0.0.0/0' && r != '::/0'),
+		advertise_exit_node: length(filter(p.AdvertiseRoutes ?? [], (r) => r == '0.0.0.0/0')) > 0,
+		accept_routes: !!p.RouteAll, accept_dns: !!p.CorpDNS, shields_up: !!p.ShieldsUp, ssh: !!p.RunSSH,
+		auto_update: !!p.AutoUpdate?.Apply
+	};
+}
+
+const B = (v) => v ? 'true' : 'false';
+
+const methods = {
+	status: {
+		call: function() {
+			const c = cursor();
+			c.load('cortex-tailscale');
+			const inst = !!access(TS) && !!access('/usr/sbin/tailscaled');
+			const run = inst && running();
+			const lt = kv(LATEST);
+
+			return {
+				installed: inst, version: inst ? version() : null, latest: lt?.version ?? null,
+				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
+				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
+				backend: run ? backend() : null, prefs: run ? prefs() : null
+			};
+		}
+	},
+
+	check: {
+		call: function() {
+			const v = trim(sh(`curl -fsS --max-time 20 'https://pkgs.tailscale.com/stable/?mode=json' | jsonfilter -e '@.TarballsVersion'`).out);
+			if (match(v, /^[0-9]+\.[0-9]+\.[0-9]+$/))
+				writefile(LATEST, `version=${v}\ntime=${time()}\n`);
+			return { installed: version(), latest: match(v, /^[0-9.]+$/) ? v : null };
+		}
+	},
+
+	job: {
+		args: { action: '' },
+		call: function(req) {
+			const a = req.args?.action;
+			if (a != 'install' && a != 'remove') return { ok: false, error: 'Unknown action.' };
+			writefile(JOB, `state=running\nmessage=Starting\ntime=${time()}\n`);
+			bg(`${INST} ${a}`);
+			return { ok: true };
+		}
+	},
+
+	login: {
+		args: { authkey: '', hostname: '' },
+		call: function(req) {
+			const key = req.args?.authkey ?? '', host = req.args?.hostname ?? '';
+			if (length(key) && !match(key, /^tskey-[A-Za-z0-9-]+$/)) return { ok: false, error: 'That does not look like a Tailscale auth key (tskey-...).' };
+			if (length(host) && !match(host, HOST)) return { ok: false, error: 'Use letters, digits and hyphens for the name.' };
+			unlink(LOGIN_LOG);
+			/* the key goes through a file, not the command line */
+			let keyarg = '';
+			if (length(key)) {
+				writefile('/var/run/cortex-tailscale.key', key);
+				system('chmod 600 /var/run/cortex-tailscale.key');
+				keyarg = ' --auth-key=file:/var/run/cortex-tailscale.key';
+			}
+			bg(`${TS} login --timeout=600s${keyarg}${length(host) ? ` --hostname=${q(host)}` : ''} >${LOGIN_LOG} 2>&1; rm -f /var/run/cortex-tailscale.key`);
+			return { ok: true };
+		}
+	},
+
+	logout: {
+		call: function() {
+			const r = sh(`${TS} logout`);
+			return { ok: r.code == 0, error: r.code ? trim(r.out) : null };
+		}
+	},
+
+	connect: {
+		args: { up: true },
+		call: function(req) {
+			const r = sh(req.args?.up ? `${TS} up --timeout=30s` : `${TS} down`);
+			return { ok: r.code == 0, error: r.code ? trim(r.out) : null };
+		}
+	},
+
+	set: {
+		args: { exit_node: '', exit_node_allow_lan: false, advertise_exit_node: false, advertise_routes: [],
+			accept_routes: false, accept_dns: false, hostname: '', shields_up: false, ssh: false, auto_update: false },
+		call: function(req) {
+			const a = req.args ?? {};
+			const f = [];
+
+			if (exists(a, 'exit_node')) {
+				if (length(a.exit_node) && !match(a.exit_node, IP4) && !match(a.exit_node, HOST) && !match(a.exit_node, /^[0-9a-fA-F:]+$/))
+					return { ok: false, error: 'Pick an exit node from the list.' };
+				push(f, `--exit-node=${q(a.exit_node ?? '')}`);
+			}
+			if (exists(a, 'exit_node_allow_lan')) push(f, `--exit-node-allow-lan-access=${B(a.exit_node_allow_lan)}`);
+			if (exists(a, 'advertise_exit_node')) push(f, `--advertise-exit-node=${B(a.advertise_exit_node)}`);
+			if (exists(a, 'advertise_routes')) {
+				for (let r in a.advertise_routes ?? [])
+					if (!match(r, CIDR)) return { ok: false, error: `"${r}" is not a subnet like 192.168.8.0/24.` };
+				push(f, `--advertise-routes=${q(join(',', a.advertise_routes ?? []))}`);
+			}
+			if (exists(a, 'accept_routes')) push(f, `--accept-routes=${B(a.accept_routes)}`);
+			if (exists(a, 'accept_dns')) push(f, `--accept-dns=${B(a.accept_dns)}`);
+			if (exists(a, 'shields_up')) push(f, `--shields-up=${B(a.shields_up)}`);
+			if (exists(a, 'ssh')) push(f, `--ssh=${B(a.ssh)}`);
+			if (exists(a, 'auto_update')) push(f, `--auto-update=${B(a.auto_update)}`);
+			if (exists(a, 'hostname')) {
+				if (length(a.hostname) && !match(a.hostname, HOST)) return { ok: false, error: 'Use letters, digits and hyphens for the name.' };
+				push(f, `--hostname=${q(a.hostname ?? '')}`);
+			}
+
+			if (!length(f)) return { ok: true };
+
+			const r = sh(`${TS} set ${join(' ', f)}`);
+			return { ok: r.code == 0, error: r.code ? trim(r.out) : null };
+		}
+	},
+
+	api_key: {
+		args: { key: '' },
+		call: function(req) {
+			const k = req.args?.key ?? '';
+			if (length(k) && !match(k, /^tskey-api-[A-Za-z0-9-]+$/)) return { ok: false, error: 'An API access token starts with tskey-api-.' };
+			const c = cursor();
+			c.load('cortex-tailscale');
+			if (length(k)) c.set('cortex-tailscale', 'main', 'api_key', k);
+			else c.delete('cortex-tailscale', 'main', 'api_key');
+			c.commit('cortex-tailscale');
+			return { ok: true };
+		}
+	},
+
+	set_ip: {
+		args: { ipv4: '' },
+		call: function(req) {
+			const ip = req.args?.ipv4 ?? '';
+			const n = map(split(ip, '.'), (x) => +x);
+			/* the tailnet range is 100.64.0.0/10 */
+			if (!match(ip, IP4) || n[0] != 100 || n[1] < 64 || n[1] > 127)
+				return { ok: false, error: 'Pick an address from 100.64.0.0 to 100.127.255.255.' };
+
+			const c = cursor();
+			c.load('cortex-tailscale');
+			const key = c.get('cortex-tailscale', 'main', 'api_key');
+			if (!key) return { ok: false, error: 'Add a Tailscale API access token first.' };
+
+			const id = backend()?.self?.id;
+			if (!id) return { ok: false, error: 'This router is not logged in to Tailscale.' };
+
+			/* the token goes to curl on stdin (-K -), not on its command line */
+			const out = '/var/run/cortex-tailscale.api';
+			const p = popen(`curl -sS --max-time 20 -o ${out} -w '%{http_code}' -K - 'https://api.tailscale.com/api/v2/device/${replace(id, /[^A-Za-z0-9]/g, '')}/ip' -X POST -H 'Content-Type: application/json' --data ${q(sprintf('{"ipv4":"%s"}', ip))} >${out}.code 2>&1`, 'w');
+			if (!p) return { ok: false, error: 'curl is missing.' };
+			p.write(`header = "Authorization: Bearer ${key}"\n`);
+			p.close();
+
+			const code = trim(readfile(`${out}.code`) ?? '');
+			const body = trim(readfile(out) ?? '');
+			unlink(out);
+			unlink(`${out}.code`);
+			let msg = null;
+			try { msg = json(body)?.message; } catch (e) {}
+
+			if (code != '200')
+				return { ok: false, error: msg || (code == '401' || code == '403' ? 'The API access token was refused.' : `Tailscale API error (${code || 'no answer'}).`) };
+
+			/* the new address reaches this router with its next netmap */
+			return { ok: true };
+		}
+	},
+
+	service: {
+		args: { enabled: true },
+		call: function(req) {
+			const on = !!req.args?.enabled;
+			const c = cursor();
+			c.load('cortex-tailscale');
+			c.set('cortex-tailscale', 'main', 'enabled', on ? '1' : '0');
+			c.commit('cortex-tailscale');
+			system(on ? '/etc/init.d/tailscale enable; /etc/init.d/tailscale restart' : '/etc/init.d/tailscale stop; /etc/init.d/tailscale disable');
+			return { ok: true };
+		}
+	}
+};
+
+return { 'cortex.tailscale': methods };

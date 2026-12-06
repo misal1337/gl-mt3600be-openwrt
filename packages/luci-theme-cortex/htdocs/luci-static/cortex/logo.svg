@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<symbol id="glyph" viewBox="0 0 32 32">
+<!-- the N of the Nokia 2023 wordmark (brand-logo.svg), as in nokia.com's favicon -->
+<path transform="translate(5.32 4) scale(.3012)" d="M0 0v77.263h11.455v-51.06L70.98 79.686V63.667z" fill="currentColor"/>
+</symbol>
+<symbol id="mark" viewBox="0 0 32 32">
+<rect width="32" height="32" rx="8" fill="#005aff"/>
+<use href="#glyph" color="#fff"/>
+</symbol>
+<use href="#mark"/>
+</svg>

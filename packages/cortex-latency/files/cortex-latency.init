@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+# Internet latency monitor for the Cortex UI: one small ucode daemon at
+# nice 10 that probes the targets in uci cortex-latency every interval.
+
+START=95
+USE_PROCD=1
+
+start_service() {
+	[ "$(uci -q get cortex-latency.settings.enabled)" = "0" ] && return 0
+
+	procd_open_instance
+	procd_set_param command /usr/sbin/cortex-latency daemon --quiet 1
+	procd_set_param nice 10
+	procd_set_param respawn 3600 10 5
+	procd_set_param file /etc/config/cortex-latency
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger "cortex-latency"
+}

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Serve LuCI through uhttpd's ucode handler (package uhttpd-mod-ucode) when
+# it is installed: the dispatcher is loaded once instead of starting a CGI
+# process per page, which on this CPU halves the time to the first byte of
+# every LuCI page (about 250 -> 120 ms). luci-base sets the same option when
+# it is installed on a running system, but not in a firmware image.
+[ -f /usr/lib/uhttpd_ucode.so ] || exit 0
+uci -q get uhttpd.main >/dev/null || exit 0
+uci -q get uhttpd.main.ucode_prefix | grep -q '/cgi-bin/luci' && exit 0
+uci add_list uhttpd.main.ucode_prefix='/cgi-bin/luci=/usr/share/ucode/luci/uhttpd.uc'
+uci commit uhttpd
+exit 0

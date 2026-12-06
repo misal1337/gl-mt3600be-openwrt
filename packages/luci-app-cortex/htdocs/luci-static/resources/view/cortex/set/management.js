@@ -1,0 +1,344 @@
+'use strict';
+'require view';
+'require dom';
+'require uci';
+'require ui';
+'require rpc';
+'require cortex.data as data';
+'require cortex.set as set';
+'require cortex.slot as slot';
+'require cortex.update as upd';
+'require cortex.brand as brand';
+'require cortex.voice as voice';
+
+/*
+ * Settings > Management (11.1 layout): memory, one staged form (name, time
+ * zone, country, language, NTP, SSH), backups, Advanced, TR-069 (the
+ * provider's management server: what the router takes from it and the
+ * record of what it pushed, cortex/voice.js) and Controls (slots, setup
+ * wizard, restart). Firmware updates: Settings › Updates.
+ * Old System links (#password, #backups, ...) land on their section.
+ * Licensed to the public under the Apache License 2.0.
+ */
+
+const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
+const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
+const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
+const callInfo = rpc.declare({ object: 'system', method: 'info', expect: { '': {} } });
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
+const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
+
+/* the regulatory countries the radios know: any radio will do, but one may list nothing */
+function countries() {
+	return set.quiet(uci.load('wireless'), null).then(() => {
+		const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
+		const next = (i) => i >= radios.length ? Promise.resolve([]) :
+			set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
+
+		return next(0);
+	});
+}
+
+const mb = (n) => n >= 1073741824 ? _('%.2f GB').format(n / 1073741824) : _('%d MB').format(Math.round(n / 1048576));
+
+return view.extend({
+	load() {
+		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
+			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
+			set.quiet(callIsp(), {}) ]);
+	},
+
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp ]) {
+		/* System › Firmware moved to Updates; a trial boot keeps it here */
+		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
+			location.replace(L.url('admin/settings/updates'));
+			return E('div');
+		}
+
+		this.zones = zones || {};
+		this.devIcons = devIcons;
+		this.ispOn = isp?.enabled !== false;
+		this.slot = st;
+		this.info = info || {};
+		this.board = board || {};
+		this.voice = vs;
+		this.countries = (cl || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
+		this.root = E('div', { 'class': 'u-set u-mgmt' });
+		this.draw();
+		window.addEventListener('hashchange', () => this.jump());
+		requestAnimationFrame(() => this.jump());
+
+		return this.root;
+	},
+
+	/* #section -> scroll there (and open the password form) */
+	jump() {
+		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#firmware': 'controls', '#branding': 'advanced',
+			'#cwmp': 'cwmp', '#tr069': 'cwmp' }[location.hash];
+		const node = id && this.root.querySelector(`[data-sec="${id}"]`);
+
+		if (id == 'password')
+			this.pwOpen(true);
+
+		node?.scrollIntoView({ block: 'start' });
+	},
+
+	/* 11.1's Memory Usage card: one bar, used / cache / free */
+	memory() {
+		const m = this.info.memory;
+
+		if (!m?.total)
+			return '';
+
+		const cache = (m.buffered || 0) + (m.cached || 0);
+		const used = Math.max(0, m.total - (m.available ?? (m.free + cache)));
+		const pct = (n) => `${Math.max(0, Math.min(100, n * 100 / m.total)).toFixed(1)}%`;
+
+		return set.box(E('span', {}, [ _('Memory Usage'), ' ', E('span', { 'class': 'u-muted' }, [ `${this.board.model || ''} ${mb(m.total)}`.trim() ]) ]), null, [
+			E('div', { 'class': 'u-mem' }, [
+				E('span', { 'class': 'u-mem-used', 'style': `width:${pct(used)}` }),
+				E('span', { 'class': 'u-mem-cache', 'style': `width:${pct(Math.min(cache, m.total - used))}` })
+			]),
+			E('div', { 'class': 'u-mem-key' }, [
+				E('span', {}, [ E('i', { 'class': 'u-mem-used' }), _('Used %s').format(mb(used)) ]),
+				E('span', {}, [ E('i', { 'class': 'u-mem-cache' }), _('Cache %s').format(mb(cache)) ]),
+				E('span', {}, [ E('i'), _('Free %s').format(mb(m.free || 0)) ])
+			])
+		], null, 'mgmt-mem');
+	},
+
+	draw() {
+		const sys = uci.sections('system', 'system')[0] || {};
+		const ntp = uci.get('system', 'ntp') || {};
+		const f = new set.Form();
+		const zn = Object.keys(this.zones).sort();
+		/* the WiFi country of every radio and the LuCI language. Radios that
+		 * disagree show '*' until a country is picked, which then goes to all */
+		const radios = uci.sections('wireless', 'wifi-device');
+		const ccs = [ ...new Set(radios.map((d) => d.country || '')) ];
+		const cl = this.countries.map((x) => [ x.iso3166, `${x.country} (${x.iso3166})` ]);
+		const cc = ccs.length > 1 ? (cl.length ? '*' : '') : ccs[0] || '';
+		const lang = uci.get('luci', 'main') ? uci.get('luci', 'main', 'lang') || 'auto' : null;
+		const langs = Object.entries(Object.assign({ en: 'English' }, uci.get('luci', 'languages'))).filter(([ k ]) => k[0] != '.');
+		const ssh = uci.sections('dropbear', 'dropbear');
+		const sshOn = ssh.some((d) => d.enable != '0');
+
+		if (sys.zonename && zn.indexOf(sys.zonename) < 0) zn.unshift(sys.zonename);
+
+		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
+		f.select('zonename', _('Location / Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
+		if (radios.length && cl.length)
+			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
+				cc && cc != '*' && !cl.some(([ k ]) => k == cc) ? [ [ cc, cc ] ] : [], cl),
+				{ help: _('Sets the WiFi radio rules (channels and transmit power) on every radio.') });
+		else if (radios.length)
+			f.input('country', _('Country/Region'), cc, { placeholder: 'IN',
+				validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });
+		if (lang != null)
+			f.select('lang', _('Language'), lang, [ [ 'auto', _('Same as this browser') ] ].concat(langs));
+		f.check('ntp', _('Network Time Protocol (NTP)'), ntp.enabled != '0', _('Auto'));
+		f.input('servers', _('NTP Servers'), L.toArray(ntp.server).join(' '), { show: (v) => v.ntp,
+			validate: (v) => v.split(/\s+/).filter(Boolean).length ? null : _('Enter at least one server.') });
+		f.check('ntpd', _('NTP Server for Clients'), ntp.enable_server == '1', _('Answer time requests from the local network'), { show: (v) => v.ntp });
+		if (ssh.length)
+			f.check('ssh', _('SSH'), sshOn, _('SSH server (dropbear)'), { help: _('Turning it off also stops SSH logins with a key. Changes apply with Apply Changes.') });
+
+		const general = set.editor({
+			flat: true,
+			form: f,
+			back: () => { [ 'system', 'dropbear', 'luci', 'wireless' ].forEach((c) => uci.unload(c)); Promise.all([ uci.load('system'), set.quiet(uci.load('dropbear'), null),
+				set.quiet(uci.load('luci'), null), set.quiet(uci.load('wireless'), null) ]).then(() => this.draw()); },
+			save: (v) => {
+				const sid = sys['.name'];
+
+				set.put('system', sid, 'hostname', v.hostname);
+
+				if (v.country != null && v.country != cc)
+					radios.forEach((d) => set.put('wireless', d['.name'], 'country', v.country));
+
+				if (v.lang != null && v.lang != lang)
+					set.put('luci', 'main', 'lang', v.lang);
+
+				if (v.zonename != (sys.zonename || 'UTC')) {
+					set.put('system', sid, 'zonename', v.zonename);
+					set.put('system', sid, 'timezone', this.zones[v.zonename]?.tzstring || 'UTC0');
+				}
+
+				if (v.ssh != null && v.ssh != sshOn)
+					ssh.forEach((d) => set.put('dropbear', d['.name'], 'enable', v.ssh ? (d.enable == '1' ? '1' : null) : '0'));
+
+				if (!uci.get('system', 'ntp'))
+					uci.add('system', 'timeserver', 'ntp');
+
+				set.put('system', 'ntp', 'enabled', v.ntp ? (ntp.enabled == '1' ? '1' : null) : '0');
+				set.put('system', 'ntp', 'server', v.ntp ? v.servers.split(/\s+/).filter(Boolean) : L.toArray(ntp.server));
+				set.put('system', 'ntp', 'enable_server', v.ntp && v.ntpd ? '1' : (ntp.enable_server == '0' ? '0' : null));
+			}
+		});
+
+		dom.content(this.root, [
+			this.memory(),
+			general,
+			this.section('backups', null, this.backups()),
+			this.section('advanced', _('Advanced'), this.advanced()),
+			this.section('cwmp', _('TR-069'), this.cwmp()),
+			this.section('controls', _('Controls'), this.controls())
+		]);
+	},
+
+	section(id, title, rows) {
+		return E('div', { 'class': 'u-form', 'data-sec': id }, [ title ? E('div', { 'class': 'u-fhead' }, [ title ]) : '' ].concat(rows));
+	},
+
+	row(label, ctl, cls) {
+		return E('div', { 'class': `u-frow${cls ? ` ${cls}` : ''}` }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl u-fstatic' }, Array.isArray(ctl) ? ctl : [ ctl ]) ]);
+	},
+
+	link(icon, label, o) {
+		return E(o.href ? 'a' : 'button', Object.assign({ 'class': 'u-link u-bk-act' }, o.href ? { 'href': o.href } : { 'type': 'button', 'click': o.click }),
+			[ icon ? data.icon(icon) : '', E('span', {}, [ label ]) ]);
+	},
+
+	/*
+	 * Backup Files: Download streams LuCI's configuration archive
+	 * (cgi-backup, as System › Backup / Flash Firmware does); Restore goes to
+	 * LuCI's restore, which checks the archive and asks before it reboots.
+	 * OpenWrt keeps no automatic backups.
+	 */
+	backups() {
+		const download = (ev) => {
+			const form = E('form', { 'method': 'post', 'action': `${L.env.cgi_base}/cgi-backup`, 'enctype': 'application/x-www-form-urlencoded' },
+				E('input', { 'type': 'hidden', 'name': 'sessionid', 'value': rpc.getSessionID() }));
+
+			ev.currentTarget.parentNode.appendChild(form);
+			form.submit();
+			form.remove();
+		};
+
+		return [
+			this.row(_('Automatic Backups'), E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': _('OpenWrt keeps no automatic configuration backups.') }, [
+				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', { 'class': 'u-muted' }, [ _('Off') ]) ])),
+			this.row(_('Backup Files'), E('div', { 'class': 'u-bk-col' }, [
+				this.link(null, _('Download Backup'), { click: download }),
+				this.link(null, _('Restore from Backup'), { href: L.url('admin/system/flash') }),
+				E('p', { 'class': 'u-fhelp' }, [ _('Backups are downloaded to this computer and are not stored on the router. Restoring a backup reboots the router.') ])
+			]))
+		];
+	},
+
+	pwOpen(on) {
+		if (this.pw) this.pw.hidden = !on;
+		if (on) this.pw?.querySelector('input')?.focus();
+	},
+
+	/* password (applied at once through rpcd, like LuCI's own page), appearance, logo */
+	advanced() {
+		const nopw = !!document.querySelector('#maincontent .u-banner');
+		const pf = new set.Form();
+		const pmsg = E('div', { 'class': 'u-acts-msg', 'role': 'status' });
+		const leds = uci.sections('system', 'led').length;
+
+		pf.input('pw', _('New Password'), '', { password: true, validate: (v) => v.length >= 8 ? null : _('Use at least 8 characters.') });
+		pf.input('pw2', _('Confirm Password'), '', { password: true, validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
+		pf.text('', E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => {
+			if (!pf.validate()) return;
+
+			callSetPassword('root', pf.values().pw).then((ok) => {
+				dom.content(pmsg, ok ? _('Password set. Log in with it from now on.') : _('The password could not be set.'));
+				pmsg.className = `u-acts-msg ${ok ? 'u-ok' : 'u-bad'}`;
+			});
+		} }, [ _('Set Password') ]));
+		pf.refresh();
+		this.pw = E('div', { 'class': 'u-mgmt-pw', 'data-sec': 'password', 'hidden': nopw ? null : '' }, [
+			E('p', { 'class': 'u-muted' }, [ _('The password of the root account, for this web interface and SSH.') ]), pf.node, pmsg ]);
+
+		const mode = document.documentElement.getAttribute('data-cx-mode') || 'auto';
+		const af = new set.Form(() => {
+			const v = af.values();
+
+			window.cortexSetMode?.(v.mode);
+
+			/* applied at once, for every browser (cortex-clientid) */
+			if (v.devIcons != this.devIcons)
+				data.setDeviceIcons(v.devIcons).then((on) => { this.devIcons = on; }).catch(() => {});
+			if (v.ispOn != this.ispOn)
+				callIspSet(!!v.ispOn).then((r) => { this.ispOn = r?.enabled !== false; }).catch(() => {});
+		});
+
+		af.radios('mode', _('Theme'), mode, [ [ 'light', _('Light') ], [ 'dark', _('Dark') ], [ 'auto', _('System') ] ],
+			{ helpPopover: true, help: _('Saved in this browser.') });
+		af.check('devIcons', _('Device icons from ui.com'), this.devIcons, _('Show product pictures of clients'), {
+			help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
+		});
+		af.check('ispOn', _('ISP lookup'), this.ispOn, _('Show the name and logo of your Internet provider'), {
+			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and names it from a built-in list of Indian providers. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
+		});
+		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
+
+		return [
+			this.row(_('Password'), [
+				nopw ? set.info(_('No administrator password is set. Anyone on your network can sign in and change this router.')) : '',
+				this.link(null, _('Change Password'), { click: () => this.pwOpen(this.pw.hidden) })
+			], nopw ? 'warn' : null),
+			this.pw,
+			af.node,
+			this.row(_('LED / Screen'), this.link(null, leds ? _('LEDs: %d configured').format(leds) : _('LED Configuration'), { href: L.url('admin/system/leds') })),
+			this.row(_('More'), E('div', { 'class': 'u-bk-col' }, [
+				this.link(null, _('Scheduled Tasks'), { href: L.url('admin/system/crontab') }),
+				this.link(null, _('All system settings (LuCI)'), { href: L.url('admin/system/system') })
+			]))
+		];
+	},
+
+	/* TR-069 (g2425g-cwmp through cortex.voice): settings, status, record */
+	cwmp() {
+		const st = this.voice;
+
+		if (!st?.cwmp?.installed)
+			return [ this.row(_('TR-069'), E('span', { 'class': 'u-muted' }, [ _('Not included in this firmware.') ])) ];
+
+		return [
+			voice.bar(),
+			...voice.management(st),
+			set.box(_('TR-069 Status'), 'server-cog', voice.session(st), null, 'mgmt-cwmp-status'),
+			set.box(_('Settings Pushed by the Provider'), 'list-checks', voice.record(st), null, 'mgmt-cwmp-record')
+		];
+	},
+
+	/* firmware slots, the setup wizard and a restart with a confirmation */
+	controls() {
+		const reboot = (ev) => {
+			const opener = ev.currentTarget;
+			const close = () => { ui.hideModal(); opener.focus(); };
+			const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Cancel') ]);
+
+			ui.showModal(_('Restart the router?'), [
+				E('p', {}, [ _('The router restarts now. Every device loses its connection for about two minutes.') ]),
+				E('div', { 'class': 'button-row' }, [ cancel,
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => callReboot().then((r) => {
+						if (r != 0) throw new Error(_('The reboot command failed with code %d').format(r));
+
+						ui.showModal(_('Rebooting…'), [ E('p', { 'class': 'spinning' }, [ _('Waiting for the router to come back…') ]) ]);
+						window.setTimeout(() => ui.awaitReconnect(), 15000);
+					}).catch((e) => { ui.hideModal(); ui.addNotification(null, E('p', {}, [ e.message ])); }) }, [ _('Restart') ])
+				])
+			]);
+			requestAnimationFrame(() => requestAnimationFrame(() => {
+				if (cancel.isConnected && document.body.classList.contains('modal-overlay-active'))
+					cancel.focus();
+			}));
+		};
+
+		return [
+			this.slot ? set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) : '',
+			this.row(_('Firmware'), this.link(null, _('Updates') + ' ›', { href: L.url('admin/settings/updates') })),
+			this.row(_('Setup'), this.link('list-checks', _('Run setup again'), { href: L.url('admin/setup') })),
+			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ]))
+		];
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

@@ -1,0 +1,87 @@
+#!/bin/sh
+# Cortex setup wizard: decide once whether this router still needs it.
+#
+# The wizard (Settings view cortex/setup) opens by itself after login while
+# cortex.setup.done is not 1. This script marks a router that is already
+# set up as done, so only a fresh router sees the wizard:
+#
+#   dev        the G-2425G dev flavour (an SSH key in the image): the
+#              owner's own box, never;
+#   password   root has a password (release images ship with none);
+#   customised the configuration was changed: the board defaults were
+#              already applied on an earlier boot (g2425g_defaults, set by
+#              99-g2425g-slotb-test, which runs after this script), a host
+#              name other than OpenWrt, a WiFi network switched on, a LAN address
+#              other than the stock ones, or SSH keys added.
+#
+# When it runs: uci-defaults run on the first boot of an image and again on
+# the first boot after every sysupgrade, after the kept configuration is
+# restored. /etc/config/cortex is kept over sysupgrade
+# (/lib/upgrade/keep.d/luci-app-cortex), so a router that finished or
+# skipped the wizard keeps that; one upgraded from a firmware without the
+# wizard is caught by the checks above. It never sets done back to 0.
+#
+# The marker only decides whether the wizard opens by itself. It can always
+# be opened again from Settings > System > Maintenance ("Run setup again").
+
+# R: a fixture root for the host test (tests/setup/defaults.sh); empty on
+# the router
+R=${CORTEX_SETUP_ROOT:-}
+
+[ -f "$R/etc/config/cortex" ] || touch "$R/etc/config/cortex"
+[ "$(uci -q get cortex.setup)" = setup ] || uci -q set cortex.setup=setup
+
+if [ "$(uci -q get cortex.setup.done)" = 1 ]; then
+	uci -q commit cortex
+	exit 0
+fi
+
+reason=
+
+if [ -f "$R/lib/g2425g/flavour.sh" ]; then
+	. "$R/lib/g2425g/flavour.sh"
+	[ "$(g2425g_flavour)" = dev ] && reason=dev
+fi
+
+if [ -z "$reason" ]; then
+	pw=$(sed -n 's/^root:\([^:]*\):.*/\1/p' "$R/etc/shadow" 2>/dev/null)
+	[ -n "$pw" ] && reason=password
+fi
+
+if [ -z "$reason" ]; then
+	host=$(uci -q get system.@system[0].hostname)
+	lan=$(uci -q get network.lan.ipaddr)
+
+	if [ "$(uci -q get system.@system[0].g2425g_defaults)" = 1 ]; then
+		reason=customised
+	elif [ -n "$host" ] && [ "$host" != OpenWrt ]; then
+		reason=customised
+	elif [ -s "$R/etc/dropbear/authorized_keys" ]; then
+		reason=customised
+	else
+		case "$lan" in
+			''|192.168.1.1|192.168.1.254|192.168.1.1/24|192.168.1.254/24) ;;
+			*) reason=customised ;;
+		esac
+	fi
+
+	if [ -z "$reason" ]; then
+		# a WiFi network that is switched on, on a radio that is on (wifi
+		# config writes disabled '1' on each new wifi-iface)
+		for wif in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do
+			[ "$(uci -q get "wireless.$wif.disabled")" = 1 ] && continue
+			radio=$(uci -q get "wireless.$wif.device")
+			[ -n "$radio" ] && [ "$(uci -q get "wireless.$radio.disabled")" = 1 ] && continue
+			reason=customised
+			break
+		done
+	fi
+fi
+
+if [ -n "$reason" ]; then
+	uci -q set cortex.setup.done=1
+	uci -q set cortex.setup.reason="$reason"
+fi
+
+uci -q commit cortex
+exit 0

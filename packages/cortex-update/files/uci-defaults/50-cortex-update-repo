@@ -1,0 +1,7 @@
+#!/bin/sh
+# The GitHub repository was renamed from g2425g-openwrt-port to g2425g-openwrt.
+# Keep update checks pointed at the new name on routers that saved the old one.
+[ "$(uci -q get cortex-update.settings.repo)" = "dtechterminal/g2425g-openwrt-port" ] || exit 0
+uci set cortex-update.settings.repo='dtechterminal/g2425g-openwrt'
+uci commit cortex-update
+exit 0

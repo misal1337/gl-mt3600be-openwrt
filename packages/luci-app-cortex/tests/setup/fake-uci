@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+# A fake uci(1) for the host test of 82_luci-cortex-setup: the get, set,
+# show and commit forms that script uses, on a JSON state file named by
+# $FAKE_UCI_STATE: { config: { section: { ".type": type, option: value } } }
+# (sections in file order; "@type[N]" addresses the Nth section of a type).
+# Commits are counted in the state under "_commits".
+import json
+import os
+import sys
+
+path = os.environ['FAKE_UCI_STATE']
+args = [a for a in sys.argv[1:] if a != '-q']
+
+with open(path) as f:
+    st = json.load(f)
+
+
+def save():
+    with open(path, 'w') as f:
+        json.dump(st, f, indent=1)
+
+
+def section(conf, sec):
+    secs = st.get(conf, {})
+    if sec.startswith('@') and sec.endswith(']'):
+        typ, idx = sec[1:-1].split('[')
+        names = [n for n, s in secs.items() if s.get('.type') == typ]
+        idx = int(idx)
+        return names[idx] if -len(names) <= idx < len(names) else None
+    return sec if sec in secs else None
+
+
+def show(v):
+    return ' '.join(v) if isinstance(v, list) else str(v)
+
+
+cmd, rest = args[0], args[1:]
+
+if cmd == 'get':
+    parts = rest[0].split('.', 2)
+    name = section(parts[0], parts[1]) if len(parts) > 1 else None
+    if name is None:
+        sys.exit(1)
+    s = st[parts[0]][name]
+    key = parts[2] if len(parts) > 2 else '.type'
+    if key not in s:
+        sys.exit(1)
+    print(show(s[key]))
+elif cmd == 'set':
+    lhs, val = rest[0].split('=', 1)
+    parts = lhs.split('.', 2)
+    conf = st.setdefault(parts[0], {})
+    if len(parts) == 2:
+        conf.setdefault(parts[1], {})['.type'] = val
+    else:
+        name = section(parts[0], parts[1])
+        if name is None:
+            sys.exit(1)
+        conf[name][parts[2]] = val
+    save()
+elif cmd == 'show':
+    for name, s in st.get(rest[0], {}).items():
+        print('%s.%s=%s' % (rest[0], name, s.get('.type')))
+        for k, v in s.items():
+            if k != '.type':
+                print("%s.%s.%s='%s'" % (rest[0], name, k, show(v)))
+elif cmd == 'commit':
+    c = st.setdefault('_commits', {})
+    c[rest[0]] = c.get(rest[0], 0) + 1
+    save()
+else:
+    sys.exit(2)

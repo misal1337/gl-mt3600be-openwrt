@@ -1,0 +1,79 @@
+#!/usr/bin/ucode -S
+// cortex-isp: look up the ISP of this router's Internet connection once,
+// for the dashboard's ISP row (name, and the AS number for its logo).
+//
+// Asks Cloudflare's speed test metadata endpoint, which answers with the
+// caller's public address, AS number and AS organisation. The name shown is
+// the brand from /usr/share/cortex/asn-names.tsv (every Indian AS, built by
+// tools/asn/gen-asn-names.py from APNIC Labs' list), or else the AS
+// organisation shortened here. Only the AS number, that name, the
+// organisation and the country code are written
+// to /tmp/cortex/isp.json; the address and location in the answer are
+// dropped here and never stored. Started in the background by the rpcd
+// object cortex.isp, never more than once at a time.
+//
+// usage: cortex-isp <key>    (key: what the result belongs to, see cortex-isp.uc)
+//
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import { popen, open, writefile, rename, mkdir, unlink } from 'fs';
+
+const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`;
+const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-names.tsv';
+
+/* trailing words that describe the business, not the brand:
+   "HATHWAY CABLE AND DATACOM LIMITED" -> "Hathway",
+   "Reliance Jio Infocomm Limited" -> "Reliance Jio" */
+const GENERIC = /^(and|&|of|the|cable|cables|datacom|data|broadband|internet|infocomm|infocom|communications?|telecom|telecommunications?|telecoms|networks?|net|services?|solutions?|technologies|technology|tech|systems?|online|digital|fiber|fibre|isp|india|holdings?|group|enterprises?|ventures?|infotech|infra|infrastructure|wireless|mobile)$/;
+
+const SUFFIX = /^(limited|ltd|pvt|private|inc|incorporated|llc|corp|corporation|co|company|plc|gmbh|ag|sa|bv|srl|pte|pty|as|ab|oy|spa|kk|jsc|ojsc|pjsc)$/;
+function short_name(org) {
+	let w = split(trim(replace(org ?? '', /[.,]/g, ' ')), /\s+/);
+
+	while (length(w) > 1 && (match(lc(w[-1]), SUFFIX) || match(lc(w[-1]), GENERIC)))
+		pop(w);
+
+	/* a lone short word in capitals is an acronym: BSNL, ACT */
+	if (length(w) == 1 && length(w[0]) <= 5)
+		return w[0];
+
+	return join(' ', map(w, (x) => (x == uc(x) && length(x) > 2) ? uc(substr(x, 0, 1)) + lc(substr(x, 1)) : x));
+}
+
+/* the brand for an AS number from the table: "<asn>\t<name>" lines */
+function known_name(asn) {
+	const f = open(NAMES, 'r'), want = `${asn}\t`;
+	let l, name = null;
+
+	while (f && (l = f.read('line')) != null && length(l) > 0)
+		if (index(l, want) == 0) {
+			name = trim(substr(l, length(want)));
+			break;
+		}
+
+	f?.close();
+	return length(name) ? name : null;
+}
+
+mkdir(DIR);
+
+const p = popen(`uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${URL}' 2>/dev/null`, 'r');
+const body = p?.read('all');
+
+p?.close();
+
+let d = null;
+
+try { d = json(body ?? ''); }
+catch (e) { d = null; }
+
+const asn = +(d?.asn ?? 0);
+const res = asn > 0
+	? { asn, name: known_name(asn) ?? short_name(d.asOrganization), org: d.asOrganization ?? null, country: d.country ?? null, time: time(), key: ARGV[0] ?? null, error: null }
+	: { asn: null, name: null, org: null, country: null, time: time(), key: ARGV[0] ?? null, error: body == null ? 'no answer' : 'no AS number in the answer' };
+
+writefile(`${OUT}.tmp`, sprintf('%J\n', res));
+rename(`${OUT}.tmp`, OUT);
+unlink(`${DIR}/isp.running`);

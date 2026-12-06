@@ -1,0 +1,429 @@
+'use strict';
+'require baseclass';
+'require uci';
+'require cortex.set as set';
+'require cortex.vlan as vlan';
+'require cortex.vlanui as vui';
+
+/*
+ * WAN connections (DHCP, static, PPPoE) on a port of this router, in the
+ * "wan" firewall zone: the UCI staging shared by Settings › Internet and
+ * the setup wizard. Everything here only stages UCI changes; applying is
+ * LuCI's Save & Apply. Licensed to the public under the Apache License 2.0.
+ *
+ * read(s) turns a connection into the editor's values and save(n, v)
+ * writes them back field by field: a field equal to what read() gave is
+ * not written at all, so an untouched connection stages nothing, values
+ * kept in an equivalent form (keepalive "5,1", "a.b.c.d/nn" addresses, an
+ * unset default) stay as written, and keys the caller leaves out of v (the
+ * setup wizard) leave the configuration alone. Changing the protocol
+ * rewrites everything and drops the old protocol's options.
+ *
+ * Besides the interface itself a connection may own:
+ *   "<name>6"     IPv6 companion: dhcpv6 (DHCPv6, SLAAC) or static, on the
+ *                 same device or on "@<name>" (PPPoE static IPv6);
+ *   "<name>_ip"   additional IPv4 addresses: static on "@<name>";
+ *   device <dev>  "mtu 1508" for PPPoE at 1500 bytes (RFC 4638).
+ */
+
+const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
+const KEYS = {
+	static: [ 'ipaddr', 'netmask', 'gateway' ],
+	pppoe: [ 'username', 'password', 'ipv6', 'reqprefix', 'service', 'ac', 'host_uniq', 'keepalive', 'keepalive_adaptive', 'demand',
+		'padi_attempts', 'padi_timeout', 'pppd_options' ],
+	dhcp: [ 'hostname', 'vendorid', 'clientid', 'sendopts' ]
+};
+const dnsServers = (value) => String(value || '').split(/[\s,]+/).filter(Boolean);
+const empty = (x) => x == null || x === '' || (Array.isArray(x) && !x.length);
+const same = (a, b) => L.toArray(a).join(' ') === L.toArray(b).join(' ');
+const one = (l) => l.length > 1 ? l : (l[0] || null);
+const slaac = (c) => c.reqaddress == 'none' && c.reqprefix == 'no';
+
+/* uci set/unset unless the current value is equivalent (an unset option counts as def) */
+function putEq(sid, opt, val, def) {
+	const cur = uci.get('network', sid, opt);
+	const a = empty(cur) ? def : cur;
+	const b = empty(val) ? def : val;
+
+	if (empty(a) && empty(b) || !empty(a) && !empty(b) && same(a, b))
+		return;
+
+	set.put('network', sid, opt, empty(val) ? null : val);
+}
+
+return baseclass.extend({
+	WAN_PROTO: WAN_PROTO,
+	dnsServers: dnsServers,
+
+	wanZone() {
+		return uci.sections('firewall', 'zone').filter((z) => z.name == 'wan')[0];
+	},
+
+	/* WAN connections: interfaces in the wan zone with a WAN protocol,
+	   without the companions and address aliases a connection owns */
+	wans() {
+		const zn = L.toArray(this.wanZone()?.network);
+		const all = uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 && WAN_PROTO.test(s.proto || ''));
+		const owned = new Set();
+
+		all.forEach((s) => { if (this.companion(s['.name'])?.ours) owned.add(`${s['.name']}6`); });
+
+		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@');
+	},
+
+	bridge() {
+		return uci.sections('network', 'device').filter((d) => d.name == 'br-lan')[0];
+	},
+
+	/* a free name for a new connection and its IPv6 companion: wan, wan2, ... */
+	freeName() {
+		const taken = new Set(uci.sections('network', 'interface').map((x) => x['.name']));
+		let name = 'wan';
+
+		for (let suffix = 2; taken.has(name) || taken.has(`${name}6`); suffix++)
+			name = `wan${suffix}`;
+
+		return name;
+	},
+
+	/* "<n>6": { s, ours }; ours when it is a DHCPv6 or static interface on
+	   the connection's device or on "@<n>" */
+	companion(n) {
+		const s = n ? uci.get('network', `${n}6`) : null;
+		const dev = uci.get('network', n, 'device');
+
+		return s ? { s, ours: s['.type'] == 'interface' && /^(dhcpv6|static)$/.test(s.proto || '') && !!s.device && (s.device == dev || s.device == `@${n}`) } : null;
+	},
+
+	/* the static interface on "@<n>" that carries additional IPv4 addresses */
+	alias(n) {
+		return uci.sections('network', 'interface').filter((x) => x['.name'] != `${n}6` && x.proto == 'static' &&
+			x.device == `@${n}` && L.toArray(x.ipaddr).length)[0] || null;
+	},
+
+	aliasIps(a) {
+		const bits = a?.netmask ? set.mask2bits(a.netmask) ?? 32 : 32;
+
+		return L.toArray(a?.ipaddr).map((ip) => ip.indexOf('/') > 0 ? ip : `${ip}/${bits}`);
+	},
+
+	/* devices that need "mtu 1508" for PPPoE at 1500: the port, and its VLAN */
+	mtuDevs(dev) {
+		const port = String(dev || '').split('.')[0];
+
+		return !port || port[0] == '@' ? [] : (dev == port ? [ port ] : [ port, dev ]);
+	},
+
+	/*
+	 * The editor's values for connection s (null: a new one). Field names
+	 * are the keys of save()'s v.
+	 */
+	read(s) {
+		const n = s?.['.name'];
+		const proto = s?.proto || 'dhcp';
+		const ppp = proto == 'pppoe';
+		const [ port, vid ] = String(s?.device || '').split('.');
+		const comp = n ? this.companion(n) : null;
+		const c6 = comp?.ours ? comp.s : null;
+		const dns = L.toArray(s?.dns);
+		const d4 = ppp ? dns.filter((a) => a.indexOf(':') < 0) : dns;
+		const d6 = ppp ? dns.filter((a) => a.indexOf(':') >= 0) : L.toArray(c6?.dns);
+		const ka = String(s?.keepalive || '').split(/[\s,]+/).filter(Boolean);
+		const [ addr, bits ] = proto == 'static' ? (set.cidr(s) || '').split('/') : [];
+		const pd = String((ppp && !c6 ? s?.reqprefix : c6?.reqprefix) || '');
+		let mode = s ? 'off' : 'dhcpv6';
+
+		if (ppp && s.ipv6 != '0')
+			mode = c6 ? (c6.proto == 'static' ? 'static' : slaac(c6) ? 'slaac' : 'dhcpv6') : s.ipv6 == '1' ? 'off' : s.reqprefix == 'no' ? 'slaac' : 'dhcpv6';
+		else if (!ppp && c6)
+			mode = c6.proto == 'static' ? 'static' : slaac(c6) ? 'slaac' : 'dhcpv6';
+
+		return {
+			port: port || '', tagged: !!vid, vlan: vid || '', proto,
+			address: addr || '', netmask: bits ? set.bits2mask(+bits) : '', gateway: s?.gateway || '',
+			user: s?.username || '', pass: s?.password || '',
+			macaddr: s?.macaddr || '', mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
+			service: s?.service || '', ac: s?.ac || '', hostuniq: s?.host_uniq || '',
+			lcpfail: ka[0] ?? '5', lcpint: ka[1] ?? (ka.length ? '5' : '1'), lcpadaptive: s?.keepalive_adaptive != '0',
+			demand: s?.demand || '', padiattempts: s?.padi_attempts || '', paditimeout: s?.padi_timeout || '', pppdopts: s?.pppd_options || '',
+			hostname: s?.hostname || '', vendorid: s?.vendorid || '', clientid: s?.clientid || '', sendopts: L.toArray(s?.sendopts),
+			dns4auto: proto != 'static' && !(d4.length || s?.peerdns == '0' && !(ppp && d6.length)),
+			dns1: d4[0] || '', dns2: d4.slice(1).join(' '),
+			extraips: n ? this.aliasIps(this.alias(n)) : [],
+			v6mode: mode, v6opts: L.toArray(c6?.proto == 'dhcpv6' ? c6.sendopts : null),
+			pdauto: !/^\d+$/.test(pd), pdsize: /^\d+$/.test(pd) ? pd : '',
+			dns6auto: !(d6.length || !ppp && c6?.peerdns == '0'),
+			dns6a: d6[0] || '', dns6b: d6.slice(1).join(' '),
+			ip6addr: L.toArray(c6?.proto == 'static' ? c6.ip6addr : null).join(' '),
+			ip6gw: c6?.proto == 'static' ? c6.ip6gw || '' : '',
+			ip6prefix: L.toArray(c6?.proto == 'static' ? c6.ip6prefix : null).join(' ')
+		};
+	},
+
+	/* the setup wizard's keys: dnsmode/dns and a v6 boolean */
+	compat(v, was) {
+		const o = Object.assign({}, v);
+
+		if (o.dnsmode !== undefined && o.dns4auto === undefined) {
+			const l = dnsServers(o.dns).filter((a) => o.proto != 'pppoe' || a.indexOf(':') < 0);
+			/* "manual" with only IPv6 servers (PPPoE): IPv4 stays as read */
+			const auto = o.dnsmode != 'manual' || !l.length && o.proto == was.proto && was.dns4auto;
+
+			Object.assign(o, { dns4auto: o.proto != 'static' && auto, dns1: l[0] || '', dns2: l.slice(1).join(' ') });
+		}
+
+		/* v6: a DHCPv6 companion or PPPoE IPv6; any other IPv6 setup stays */
+		if (o.v6 !== undefined && o.v6mode === undefined)
+			o.v6mode = o.v6 ? (was.v6mode != 'off' ? was.v6mode : 'dhcpv6') : (was.v6mode == 'static' && o.proto != 'pppoe' ? 'static' : 'off');
+
+		return o;
+	},
+
+	/*
+	 * Stage connection n (null: a new one named v.name).
+	 * v: read()'s fields, or the wizard's { port, tagged, vlan, proto,
+	 *    address, netmask, gateway, user, pass, dnsmode, dns, v6, mtu, name }
+	 * ports: the router's built-in Ethernet port names.
+	 */
+	save(n, v, ports) {
+		const name = n || v.name;
+		const put = (sid, k, x) => set.put('network', sid, k, x);
+		const was = this.read(n ? uci.get('network', n) : null);
+		const oldDev = n ? uci.get('network', n, 'device') : null;
+		const c6 = n ? this.companion(n) : null;
+		const al = n ? this.alias(n) : null;
+		const z = this.wanZone();
+		const join = (x) => { if (z && L.toArray(z.network).indexOf(x) < 0) set.put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ])); };
+
+		v = this.compat(v, was);
+
+		const protoCh = !n || was.proto != v.proto;
+		const ch = (...ks) => ks.some((k) => v[k] !== undefined && (protoCh || JSON.stringify(v[k]) !== JSON.stringify(was[k])));
+		const val = (k) => v[k] !== undefined ? v[k] : was[k];
+		const ppp = v.proto == 'pppoe';
+		const dev = v.tagged ? `${v.port}.${v.vlan}` : v.port;
+		const devCh = !!n && oldDev != dev;
+
+		if (!n) {
+			uci.add('network', 'interface', name);
+			join(name);
+		}
+
+		put(name, 'proto', v.proto);
+		put(name, 'device', dev);
+
+		/* the old protocol's options go */
+		if (n && protoCh) {
+			(KEYS[was.proto] || []).forEach((k) => put(name, k, null));
+			if (v.proto == 'static') put(name, 'peerdns', null);
+		}
+
+		if (v.proto == 'static') {
+			if (ch('address', 'netmask')) {
+				put(name, 'ipaddr', v.address);
+				put(name, 'netmask', v.netmask);
+			}
+			if (ch('gateway')) put(name, 'gateway', v.gateway);
+		}
+		else if (ppp) {
+			if (ch('user')) put(name, 'username', v.user);
+			if (ch('pass')) put(name, 'password', v.pass);
+			[ [ 'service', 'service' ], [ 'ac', 'ac' ], [ 'hostuniq', 'host_uniq' ], [ 'demand', 'demand' ], [ 'padiattempts', 'padi_attempts' ],
+				[ 'paditimeout', 'padi_timeout' ], [ 'pppdopts', 'pppd_options' ] ].forEach(([ k, o ]) => { if (ch(k)) putEq(name, o, v[k]); });
+			if (ch('lcpfail', 'lcpint')) putEq(name, 'keepalive', `${val('lcpfail')} ${val('lcpint')}`, '5 1');
+			if (ch('lcpadaptive')) putEq(name, 'keepalive_adaptive', v.lcpadaptive ? '1' : '0', '1');
+		}
+		else if (v.proto == 'dhcp') {
+			[ 'hostname', 'vendorid', 'clientid', 'sendopts' ].forEach((k) => { if (ch(k)) putEq(name, k, v[k]); });
+		}
+
+		if (ch('macaddr')) putEq(name, 'macaddr', v.macaddr);
+
+		/* MTU; "Use 1500 MTU" over PPPoE needs 1508-byte frames on the port */
+		const was1500 = was.proto == 'pppoe' && was.mtu1500;
+		const now1500 = ppp && (v.mtu1500 !== undefined ? !!v.mtu1500 : String(val('mtu')) == '1500');
+
+		if (ch('mtu', 'mtu1500')) putEq(name, 'mtu', now1500 ? '1500' : v.mtu);
+
+		const oldDevs = was1500 ? this.mtuDevs(oldDev) : [];
+		const newDevs = now1500 ? this.mtuDevs(dev) : [];
+
+		if (oldDevs.join() != newDevs.join()) {
+			oldDevs.filter((d) => newDevs.indexOf(d) < 0).forEach((d) => this.devMtu(d, false, name));
+			newDevs.forEach((d) => this.devMtu(d, true, name));
+		}
+
+		/* DNS: IPv4 servers on the interface; over PPPoE the IPv6 ones too */
+		const mode = val('v6mode');
+		const l4 = [ val('dns1'), ...dnsServers(val('dns2')) ].filter(Boolean);
+		const l6 = [ val('dns6a'), ...dnsServers(val('dns6b')) ].filter(Boolean);
+		const man4 = v.proto == 'static' || !val('dns4auto');
+
+		if (ppp && ch('dns4auto', 'dns1', 'dns2', 'dns6auto', 'dns6a', 'dns6b', 'v6mode')) {
+			const man6 = mode != 'off' && l6.length > 0 && (mode == 'static' || !val('dns6auto'));
+
+			putEq(name, 'peerdns', man4 || man6 ? '0' : null, '1');
+			putEq(name, 'dns', (man4 ? l4 : []).concat(man6 ? l6 : []));
+		}
+		else if (!ppp && ch('dns4auto', 'dns1', 'dns2')) {
+			if (v.proto != 'static') putEq(name, 'peerdns', man4 ? '0' : null, '1');
+			putEq(name, 'dns', man4 ? l4 : null);
+		}
+
+		/* additional IPv4 addresses */
+		if (ch('extraips')) this.aliasSave(name, val('extraips'), al, join);
+
+		/* IPv6: PPPoE runs DHCPv6 itself (ipv6 auto); otherwise "<name>6" */
+		const six = `${name}6`;
+		const cs = c6?.ours ? c6.s : null;
+		const csProto = cs?.proto;
+		const csDev = cs?.device;
+		const want = ppp ? (mode == 'static' ? 'static' : null) : (mode == 'off' ? null : mode == 'static' ? 'static' : 'dhcpv6');
+		const v6ch = ch('v6mode', 'pdauto', 'pdsize');
+		const pd = val('pdauto') ? 'auto' : String(val('pdsize'));
+
+		if (ppp && (v6ch || protoCh)) {
+			/* written out for a new PPPoE connection, as the wizard always did */
+			(protoCh ? (sid, k, x) => put(sid, k, x) : putEq)(name, 'ipv6', mode == 'off' ? '0' : mode == 'static' ? '1' : 'auto', 'auto');
+			putEq(name, 'reqprefix', mode == 'slaac' ? 'no' : mode == 'dhcpv6' ? pd : null, 'auto');
+		}
+
+		if (c6 && !c6.ours) {
+			/* another interface has the name: left alone (the editor refuses) */
+		}
+		else if (!want) {
+			if (cs && (v6ch || protoCh)) this.drop(six);
+		}
+		else {
+			if (!cs) {
+				uci.add('network', 'interface', six);
+				join(six);
+			}
+
+			if (!cs || v6ch || protoCh || devCh) {
+				put(six, 'proto', want);
+				put(six, 'device', ppp || csDev == `@${name}` ? `@${name}` : dev);
+				if (cs && csProto != want)
+					(want == 'static' ? [ 'reqaddress', 'reqprefix', 'sendopts', 'peerdns' ] : [ 'ip6addr', 'ip6gw', 'ip6prefix' ]).forEach((k) => put(six, k, null));
+				if (want == 'dhcpv6') {
+					putEq(six, 'reqaddress', mode == 'slaac' ? 'none' : 'try', 'try');
+					putEq(six, 'reqprefix', mode == 'slaac' ? 'no' : pd, 'auto');
+				}
+			}
+
+			const fresh = !cs || csProto != want;
+
+			if (want == 'dhcpv6' && (fresh || ch('v6opts'))) putEq(six, 'sendopts', val('v6opts'));
+			if (want == 'static' && (fresh || ch('ip6addr', 'ip6gw', 'ip6prefix'))) {
+				putEq(six, 'ip6addr', one(dnsServers(val('ip6addr'))));
+				putEq(six, 'ip6gw', val('ip6gw'));
+				putEq(six, 'ip6prefix', one(dnsServers(val('ip6prefix'))));
+			}
+			if (!ppp && (fresh || v6ch || ch('dns6auto', 'dns6a', 'dns6b'))) {
+				const man6 = want == 'static' || !val('dns6auto');
+
+				if (want != 'static') putEq(six, 'peerdns', man6 ? '0' : null, '1');
+				putEq(six, 'dns', man6 ? l6 : null);
+			}
+		}
+
+		/* the port leaves the LAN bridge */
+		const b = this.bridge();
+
+		if (b && L.toArray(b.ports).indexOf(v.port) >= 0) {
+			const vm = vlan.model(vui.io);	/* before the port list changes */
+			const rest = L.toArray(b.ports).filter((p) => p != v.port);
+
+			set.put('network', b['.name'], 'ports', rest);
+
+			/* and every bridge VLAN (cortex/vlan.js) */
+			if (vm?.filtering)
+				vlan.write(vui.io, vm, { ports: rest });
+		}
+	},
+
+	/* additional addresses: "<name>_ip" (or a free name) on "@<name>" */
+	aliasSave(name, list, al, join) {
+		if (!list.length) {
+			if (al) this.drop(al['.name']);
+			return;
+		}
+
+		if (al && same(this.aliasIps(al), list))
+			return;
+
+		let sid = al?.['.name'];
+
+		if (!sid) {
+			sid = `${name}_ip`;
+			for (let i = 2; uci.get('network', sid); i++)
+				sid = `${name}_ip${i}`;
+			uci.add('network', 'interface', sid);
+			join(sid);
+			set.put('network', sid, 'proto', 'static');
+			set.put('network', sid, 'device', `@${name}`);
+		}
+
+		set.put('network', sid, 'ipaddr', list);
+		set.put('network', sid, 'netmask', null);
+	},
+
+	/* "mtu 1508" on device d: a "config device" section, reused or created;
+	   released only when no other PPPoE connection at 1500 uses d */
+	devMtu(d, on, self) {
+		const sec = uci.sections('network', 'device').filter((x) => x.name == d)[0];
+
+		if (on) {
+			const sid = sec?.['.name'] || uci.add('network', 'device');
+
+			if (!sec) set.put('network', sid, 'name', d);
+			if (!(+uci.get('network', sid, 'mtu') >= 1508)) set.put('network', sid, 'mtu', '1508');
+			return;
+		}
+
+		if (!sec || sec.mtu != '1508' || this.wans().some((w) => w['.name'] != self && w.proto == 'pppoe' && w.mtu == '1500' && this.mtuDevs(w.device).indexOf(d) >= 0))
+			return;
+
+		if (Object.keys(sec).some((k) => k[0] != '.' && k != 'name' && k != 'mtu'))
+			set.put('network', sec['.name'], 'mtu', null);
+		else
+			uci.remove('network', sec['.name']);
+	},
+
+	/* an interface and its firewall zone membership */
+	drop(sid) {
+		uci.remove('network', sid);
+		uci.sections('firewall', 'zone').forEach((z) => {
+			const l = L.toArray(z.network);
+
+			if (l.indexOf(sid) >= 0) set.put('firewall', z['.name'], 'network', l.filter((x) => x != sid));
+		});
+	},
+
+	remove(n, ports) {
+		const s = uci.get('network', n);
+		const port = String(s?.device || '').split('.')[0];
+		const al = this.alias(n);
+
+		if (s?.proto == 'pppoe' && s.mtu == '1500')
+			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, false, n));
+		if (this.companion(n)?.ours) this.drop(`${n}6`);
+		if (al) this.drop(al['.name']);
+		this.drop(n);
+
+		/* give the port back to the LAN when nothing else uses it */
+		const b = this.bridge();
+		const used = uci.sections('network', 'interface').some((x) => String(x.device || '').split('.')[0] == port);
+
+		if (b && port && (ports || []).indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0) {
+			const vm = vlan.model(vui.io);
+			const all = L.toArray(b.ports).concat([ port ]);
+
+			set.put('network', b['.name'], 'ports', all);
+
+			/* back as Default untagged + Allow All */
+			if (vm?.filtering)
+				vlan.write(vui.io, vm, { ports: all });
+		}
+	}
+});

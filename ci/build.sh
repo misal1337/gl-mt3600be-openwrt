@@ -1,0 +1,94 @@
+#!/bin/bash
+# Build the Beryl 7 firmware on Linux x86_64 (GitHub Actions):
+#   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
+#      Tailscale, AmneziaWG module + tools) against the release kernel;
+#   2. the Image Builder 25.12.6 makes the sysupgrade image from the release
+#      packages plus ours, with files/ on top.
+# Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
+set -euo pipefail
+
+VER=25.12.6
+TARGET=mediatek/filogic
+PROFILE=glinet_gl-mt3600be
+BASE=https://downloads.openwrt.org/releases/$VER/targets/$TARGET
+TOP=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${WORK:-$TOP/work}
+OUT=$TOP/out
+JOBS=$(nproc)
+
+# our packages, in the order they are compiled
+OURS=(amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale
+	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
+	cortex-latency cortex-speedtest cortex-update)
+
+# what goes into the image besides the device defaults
+IMAGE_PACKAGES=(
+	# web UI: LuCI (with the stock look for the LuCI button) and Cortex
+	luci luci-ssl luci-theme-bootstrap luci-theme-cortex luci-app-cortex
+	luci-mod-network luci-mod-status luci-mod-system luci-proto-ipv6 luci-proto-ppp
+	rpcd-mod-ucode rpcd-mod-iwinfo rpcd-mod-file rpcd-mod-rrdns uhttpd-mod-ucode
+	ucode-mod-html ucode-mod-log ucode-mod-math ucode-mod-socket ucode-mod-nl80211 ucode-mod-uloop
+	cortex-chanai cortex-clientid cortex-latency cortex-speedtest kmod-cortex-speedtest cortex-update
+	# Wi-Fi with WPA3 and 802.11r (replaces wpad-basic)
+	-wpad-basic-mbedtls wpad-mbedtls
+	# VPNs
+	cortex-tailscale kmod-tun
+	cortex-amneziawg amneziawg-tools kmod-amneziawg
+	wireguard-tools kmod-wireguard luci-proto-wireguard
+	# features the Cortex pages use
+	nlbwmon luci-app-nlbwmon sqm-scripts luci-app-sqm kmod-sched-cake
+	collectd collectd-mod-cpu collectd-mod-interface collectd-mod-iwinfo collectd-mod-load
+	collectd-mod-memory collectd-mod-network collectd-mod-rrdtool luci-app-statistics
+	miniupnpd-nftables luci-app-upnp ddns-scripts ddns-scripts-services luci-app-ddns
+	https-dns-proxy luci-app-https-dns-proxy adblock-fast luci-app-adblock-fast
+	# web terminal (root login) and tools
+	ttyd luci-app-ttyd curl ca-bundle jsonfilter ip-full ethtool resolveip
+	luci-app-firewall luci-app-package-manager
+)
+
+log() { printf '\n=== %s\n' "$*"; }
+
+fetch() { # url -> extracted dir name on stdout
+	local url=$1 f
+	f=$(basename "$url")
+	[ -f "$WORK/$f" ] || curl -fsSL --retry 3 -o "$WORK/$f" "$url"
+	tar --zstd -xf "$WORK/$f" -C "$WORK"
+	echo "$WORK/${f%.tar.zst}"
+}
+
+mkdir -p "$WORK" "$OUT"
+rm -rf "$OUT"/*
+
+log "SDK $VER"
+SDK=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\.tar\.zst' | head -n1)")
+cd "$SDK"
+./scripts/feeds update -a >/dev/null
+./scripts/feeds install -a >/dev/null
+rm -rf package/beryl7 && ln -s "$TOP/packages" package/beryl7
+make defconfig >/dev/null
+for p in "${OURS[@]}"; do
+	log "compile $p"
+	make -j"$JOBS" "package/$p/compile" V=s >"$WORK/build-$p.log" 2>&1 || {
+		tail -n 120 "$WORK/build-$p.log"; echo "FAILED: $p"; exit 1; }
+done
+
+log "collect packages"
+mkdir -p "$OUT/packages"
+find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
+	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' \) \
+	-exec cp {} "$OUT/packages/" \;
+ls -l "$OUT/packages"
+
+log "Image Builder $VER"
+IB=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-imagebuilder-[^ ]*\.tar\.zst' | head -n1)")
+cp "$OUT"/packages/*.apk "$IB/packages/"
+cd "$IB"
+make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$TOP/files" \
+	EXTRA_IMAGE_NAME=cortex BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40
+
+IMG=$(ls "$OUT"/image/*"$PROFILE"*squashfs-sysupgrade.bin)
+cp "$IMG" "$OUT/"
+(cd "$OUT" && sha256sum "$(basename "$IMG")" > "$(basename "$IMG").sha256")
+cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true
+log "done: $(basename "$IMG")"
+ls -l "$OUT"

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Re-run the shared-/64 setup (/usr/sbin/cortex-ip6share) when the LAN's
+# prefix can have changed (lan, wan, wan_6 up or updated) or a network
+# that shares it comes up.
+case "$ACTION" in ifup|ifupdate) ;; *) exit 0 ;; esac
+case "$INTERFACE" in
+	lan|wan|wan6|wan_6) ;;
+	*) [ "$(uci -q get "network.$INTERFACE.cortex_ip6share")" = 1 ] || exit 0 ;;
+esac
+[ -x /usr/sbin/cortex-ip6share ] && /usr/sbin/cortex-ip6share apply
+exit 0

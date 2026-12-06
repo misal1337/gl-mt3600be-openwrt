@@ -1,0 +1,567 @@
+'use strict';
+'require baseclass';
+'require dom';
+'require uci';
+'require ui';
+'require rpc';
+'require cortex.data as data';
+
+/*
+ * Building blocks for the Cortex settings pages (WiFi, Networks, Internet,
+ * Security, System): bordered boxes, list tables, a two-column form with
+ * validation and dependent rows, and the editor page with its action bar.
+ * Editors only stage UCI changes; applying goes through LuCI's own
+ * ui.changes.apply() (Save & Apply with rollback). Licensed to the public
+ * under the Apache License 2.0.
+ */
+
+const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
+const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
+const callRadios = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
+const callFreqs = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { 'results': [] } });
+const callPowers = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params: [ 'device' ], expect: { 'results': [] } });
+const callPorts = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
+const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
+
+const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+let nextHelpId = 0;
+
+function ip2n(ip) {
+	return IP4.test(ip) ? ip.split('.').reduce((n, o) => n * 256 + +o, 0) : null;
+}
+
+function n2ip(n) {
+	return [ n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255 ].join('.');
+}
+
+/* "2001:db8::1" -> "2001:db8:0:0:0:0:0:1" (eight groups), or '' */
+function v6expand(a) {
+	const h = String(a || '').split('::');
+
+	if (h.length > 2) return '';
+
+	const l = h[0] ? h[0].split(':') : [], r = h.length == 2 && h[1] ? h[1].split(':') : [];
+	const fill = h.length == 2 ? 8 - l.length - r.length : 0;
+
+	if (fill < 0 || l.length + fill + r.length != 8) return '';
+
+	return l.concat(Array(fill).fill('0'), r).join(':');
+}
+
+function quiet(p, fb) {
+	return Promise.resolve(p).catch(() => fb);
+}
+
+const Form = baseclass.extend({
+	__init__(onchange) {
+		this.rows = [];
+		this.onchange = onchange;
+		this.node = E('div', { 'class': 'u-form' });
+	},
+
+	/* f: { key, label, help, helpPopover, icon, show(values), validate(v, values), get(), set(v), ctl }
+	   icon: a sprite icon name, drawn in a tile in front of the row */
+	add(f, label) {
+		const err = E('div', { 'class': 'u-ferr' });
+		const hint = f.help && E('div', { 'class': 'u-fhelp' }, Array.isArray(f.help) ? f.help : [ f.help ]);
+		const heading = E('div', { 'class': 'u-flabel' }, [ label || '' ]);
+		const popover = hint && f.helpPopover && typeof label == 'string' && label && 'showPopover' in HTMLElement.prototype;
+		if (popover) {
+			const id = `u-field-help-${++nextHelpId}`;
+			hint.id = id;
+			hint.setAttribute('popover', 'auto');
+			heading.appendChild(E('button', {
+				'type': 'button', 'class': 'u-help-trigger', 'popovertarget': id,
+				'aria-label': _('Help for %s').format(label)
+			}, [ data.icon('info') ]));
+			heading.appendChild(hint);
+		}
+		const ctl = E('div', { 'class': 'u-fctl' }, [ f.ctl, !popover && hint ? hint : '', err ]);
+
+		f.err = err;
+		f.row = f.icon ?
+			E('div', { 'class': `u-frow u-frow-ic${f.cls ? ` ${f.cls}` : ''}` }, [
+				E('span', { 'class': 'u-frow-icon' }, [ data.icon(f.icon) ]), E('div', { 'class': 'u-frow-main' }, [ heading, ctl ]) ]) :
+			E('div', { 'class': `u-frow${f.cls ? ` ${f.cls}` : ''}` }, [ heading, ctl ]);
+		f.init = JSON.stringify(f.get ? f.get() : null);
+		this.rows.push(f);
+		this.node.appendChild(f.row);
+
+		return f;
+	},
+
+	changed() {
+		this.refresh();
+		this.onchange?.(this);
+		this.node.dispatchEvent(new Event('cortex-form-change'));
+	},
+
+	input(key, label, val, o) {
+		o = o || {};
+
+		const i = E('input', { 'type': o.password ? 'password' : (o.type || 'text'), 'class': 'cbi-input-text', 'value': val ?? '',
+			'aria-label': typeof label == 'string' && label ? label : null, 'placeholder': o.placeholder || '',
+			'autocomplete': o.password ? 'new-password' : 'off', 'input': () => this.changed() });
+		const ctl = o.password ? E('div', { 'class': 'u-pw' }, [ i, E('button', {
+			'type': 'button', 'class': 'u-pw-reveal', 'aria-label': _('Show password'), 'aria-pressed': 'false',
+			'click': (ev) => {
+				const show = i.type === 'password';
+				i.type = show ? 'text' : 'password';
+				ev.currentTarget.setAttribute('aria-pressed', String(show));
+				dom.content(ev.currentTarget, data.icon(show ? 'eye-off' : 'eye'));
+			}
+		}, [ data.icon('eye') ]) ]) : i;
+
+		return this.add(Object.assign({ key, ctl, get: () => o.trim === false ? i.value : i.value.trim(), set: (v) => { i.value = v ?? ''; } }, o), label);
+	},
+
+	select(key, label, val, choices, o) {
+		const s = E('select', { 'class': 'cbi-input-select', 'aria-label': typeof label == 'string' && label ? label : null,
+			'change': () => this.changed() },
+			choices.map(([ v, t ]) => E('option', { 'value': v, 'selected': String(v) == String(val ?? '') ? '' : null }, [ t ])));
+
+		return this.add(Object.assign({ key, ctl: s, get: () => s.value }, o), label);
+	},
+
+	/* o.toggle: a switch at the end of the line instead of a checkbox in front */
+	check(key, label, val, text, o) {
+		const c = E('input', { 'type': 'checkbox', 'checked': val ? '' : null, 'change': () => this.changed() });
+		const ctl = o?.toggle ?
+			E('label', { 'class': 'u-fcheck u-ftoggle' }, [ E('span', {}, [ text || '' ]), (c.className = 'u-toggle', c.setAttribute('role', 'switch'), c) ]) :
+			E('label', { 'class': 'u-fcheck' }, [ c, text ? E('span', {}, [ text ]) : '' ]);
+
+		return this.add(Object.assign({ key, ctl, get: () => c.checked }, o), label);
+	},
+
+	/* checkboxes for several values: choices [[v, text]], val: [v...] */
+	multi(key, label, val, choices, o) {
+		const boxes = choices.map(([ v, t ]) => [ v, E('input', { 'type': 'checkbox', 'checked': (val || []).indexOf(v) >= 0 ? '' : null, 'change': () => this.changed() }), t ]);
+
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios', 'role': 'group', 'aria-label': label }, boxes.map(([ , c, t ]) => E('label', { 'class': 'u-fcheck' }, [ c, E('span', {}, [ t ]) ]))),
+			get: () => boxes.filter((b) => b[1].checked).map((b) => b[0]) }, o), label);
+	},
+
+	/* choices: [[v, text, disabled]] */
+	radios(key, label, val, choices, o) {
+		const name = `r${Math.random().toString(36).slice(2, 8)}`;
+		const rs = choices.map(([ v, t, dis ]) => [ v, E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null,
+			'disabled': dis ? '' : null, 'change': () => this.changed() }), t ]);
+
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': label }, rs.map(([ , r, t ]) => E('label', { 'class': `u-fcheck${r.disabled ? ' u-fdis' : ''}` }, [ r, E('span', {}, [ t ]) ]))),
+			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
+	},
+
+	/* choice cards: choices [[v, title, description, icon, disabled]]; one
+	   radio group, so arrow keys and screen readers work as for radios */
+	cards(key, label, val, choices, o) {
+		const name = `c${Math.random().toString(36).slice(2, 8)}`;
+		const rs = choices.map(([ v, title, desc, icon, dis ]) => {
+			const r = E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null,
+				'disabled': dis ? '' : null, 'change': () => this.changed() });
+
+			return [ v, r, E('label', { 'class': `u-card${dis ? ' u-fdis' : ''}` }, [ r,
+				icon ? E('span', { 'class': 'u-card-ic' }, [ data.icon(icon) ]) : '',
+				E('span', { 'class': 'u-card-txt' }, [ E('strong', {}, [ title ]), desc ? E('span', {}, [ desc ]) : '' ]),
+				E('span', { 'class': 'u-card-tick' }, [ data.icon('check') ]) ]) ];
+		});
+
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-cards', 'role': 'radiogroup', 'aria-label': typeof label == 'string' ? label : null }, rs.map((r) => r[2])),
+			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
+	},
+
+	/* segmented chips (channel width) */
+	chips(key, label, val, choices, o) {
+		let cur = String(val);
+		const take = (index) => {
+			cur = String(choices[index][0]);
+			buttons.forEach((button, i) => {
+				button.setAttribute('aria-checked', String(i === index));
+				button.tabIndex = i === index ? 0 : -1;
+			});
+			buttons[index].focus();
+			this.changed();
+		};
+		const active = choices.findIndex(([ v ]) => String(v) === cur);
+		const buttons = choices.map(([ , text ], index) => E('button', { 'type': 'button', 'role': 'radio',
+			'aria-checked': String(index === active), 'tabindex': index === Math.max(active, 0) ? 0 : -1,
+			'click': () => take(index), 'keydown': (ev) => {
+				const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+				if (move) {
+					ev.preventDefault();
+					take((index + move + choices.length) % choices.length);
+				}
+			}
+		}, [ text ]));
+		const box = E('div', { 'class': 'u-chips', 'role': 'radiogroup', 'aria-label': label }, buttons);
+
+		return this.add(Object.assign({ key, ctl: box, get: () => cur }, o), label);
+	},
+
+	/* static content row */
+	text(label, node, o) {
+		return this.add(Object.assign({ ctl: E('div', { 'class': 'u-fstatic' }, [ node ]) }, o), label);
+	},
+
+	head(title, o) {
+		const h = E('div', { 'class': 'u-fhead' }, [ title ]);
+
+		this.node.appendChild(h);
+		this.rows.push(Object.assign({ row: h }, o));
+
+		return h;
+	},
+
+	/* "Advanced" switch: rows added after it with { adv: true } follow it */
+	fold(title) {
+		this.advOpen = false;
+
+		this.foldButton = E('button', { 'type': 'button', 'class': 'u-fold', 'aria-expanded': 'false', 'click': () => {
+			this.advOpen = !this.advOpen;
+			this.refresh();
+		} }, [ title || _('Advanced'), data.icon('chevron-down') ]);
+
+		this.node.appendChild(E('div', { 'class': 'u-frow u-frow-fold' }, [ E('div', { 'class': 'u-flabel' }), this.foldButton ]));
+	},
+
+	values() {
+		const v = {};
+
+		this.rows.forEach((f) => { if (f.key && f.get) v[f.key] = f.get(); });
+
+		return v;
+	},
+
+	refresh() {
+		const v = this.values();
+		this.foldButton?.setAttribute('aria-expanded', String(this.advOpen));
+
+		this.rows.forEach((f) => {
+			const on = (!f.show || f.show(v)) && (!f.adv || this.advOpen);
+
+			f.row.hidden = !on;
+			f.off = !(!f.show || f.show(v));
+		});
+	},
+
+	dirty() {
+		return this.rows.some((f) => f.key && f.get && JSON.stringify(f.get()) != f.init);
+	},
+
+	markClean(values) {
+		this.rows.forEach((f) => {
+			if (f.key && f.get)
+				f.init = JSON.stringify(values[f.key]);
+		});
+	},
+
+	/* Marks invalid rows; returns true when all visible rows are valid. */
+	validate() {
+		const v = this.values();
+		let ok = true;
+
+		this.rows.forEach((f) => {
+			const msg = (!f.off && f.validate) ? f.validate(v[f.key], v) : null;
+
+			if (!f.err)
+				return;
+
+			dom.content(f.err, msg || '');
+			f.row.classList.toggle('u-invalid', !!msg);
+
+			if (msg && ok && f.adv && !this.advOpen) {
+				this.advOpen = true;
+				this.refresh();
+			}
+
+			ok = ok && !msg;
+		});
+
+		if (!ok)
+			this.node.querySelector('.u-invalid')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+
+		return ok;
+	}
+});
+
+return baseclass.extend({
+	Form: Form,
+	IP4: IP4,
+	ip2n: ip2n,
+	v6expand: v6expand,
+	n2ip: n2ip,
+	quiet: quiet,
+
+	useStyles() {
+		if (!document.querySelector('link[data-cortex-set]'))
+			document.head.appendChild(E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/set.css')}?v=${L.env.resource_version}`, 'data-cortex-set': '' }));
+
+		return data.useStyles();
+	},
+
+	ifaces: () => quiet(callIfaces(), []),
+	leases: () => quiet(callLeases(), {}),
+	radios: () => quiet(callRadios(), {}),
+	freqs: (dev) => quiet(callFreqs(dev), []),
+	powers: (dev) => quiet(callPowers(dev), []),
+	ports: () => quiet(callPorts(), []),
+
+	/* netmask "255.255.255.0" <-> prefix 24 */
+	mask2bits(m) {
+		const n = ip2n(m);
+
+		return (n == null) ? (/^\d+$/.test(m) ? +m : null) : n.toString(2).replace(/0+$/, '').length;
+	},
+
+	bits2mask: (b) => n2ip(b ? (0xffffffff << (32 - b)) >>> 0 : 0),
+
+	/* "a.b.c.d/nn" from an interface's ipaddr/netmask (either style) */
+	cidr(s) {
+		const ip = L.toArray(s?.ipaddr)[0];
+
+		if (!ip) return null;
+		if (ip.indexOf('/') > 0) return ip;
+
+		return `${ip}/${this.mask2bits(s.netmask || '255.255.255.0') ?? 24}`;
+	},
+
+	vCidr(v) {
+		const m = /^([\d.]+)\/(\d+)$/.exec(v || '');
+
+		return (m && IP4.test(m[1]) && +m[2] >= 8 && +m[2] <= 30) ? null : _('Enter an address with prefix length, e.g. 192.168.10.1/24.');
+	},
+
+	vIp: (v, req) => (!v && !req) || IP4.test(v) ? null : _('Enter a valid IPv4 address.'),
+	vPort: (v, req) => (!v && !req) || /^\d{1,5}(-\d{1,5})?$/.test(v) && v.split('-').every((p) => +p >= 1 && +p <= 65535) ? null : _('Enter a port or range (1-65535).'),
+	vName: (v) => /^[a-zA-Z0-9_]{1,15}$/.test(v || '') ? null : _('Use 1-15 letters, digits or underscores.'),
+
+	/* Bordered box with an optional heading, collapse chevron and link row. */
+	box(title, icon, body, links, id) {
+		const shut = id && !!(() => { try { return JSON.parse(localStorage.getItem(`cortex.box.${id}`)); } catch (e) { return false; } })();
+		const node = E('section', { 'class': `u-sbox${shut ? ' shut' : ''}` });
+		const content = E('div', { 'class': 'u-sbox-inner', 'inert': shut ? '' : null }, [].concat(body, [ this.links(links) ]));
+
+		if (title)
+			node.appendChild(E('div', { 'class': 'u-sbox-h' }, [
+				icon ? data.icon(icon) : '', E('span', {}, [ title ]),
+				id ? E('button', { 'type': 'button', 'class': 'u-sbox-fold', 'aria-label': shut ? _('Expand') : _('Collapse'),
+					'aria-expanded': String(!shut), 'click': (ev) => {
+					const s = node.classList.toggle('shut');
+					content.inert = s;
+					ev.currentTarget.setAttribute('aria-expanded', String(!s));
+					ev.currentTarget.setAttribute('aria-label', s ? _('Expand') : _('Collapse'));
+					try { localStorage.setItem(`cortex.box.${id}`, JSON.stringify(s)); } catch (e) {}
+				} }, [ data.icon('chevron-up') ]) : ''
+			]));
+
+		node.appendChild(E('div', { 'class': 'u-sbox-b' }, [ content ]));
+
+		return node;
+	},
+
+	/* "Create New | Manage" */
+	links(items) {
+		items = (items || []).filter(Boolean);
+
+		return items.length ? E('div', { 'class': 'u-slinks' }, items.map(([ t, fn ]) => typeof fn == 'string' ?
+			E('a', { 'href': fn }, [ t ]) : E('button', { 'type': 'button', 'class': 'u-link', 'click': fn }, [ t ]))) : '';
+	},
+
+	/* cols: [[title, fn(row) -> node|string, cls]], onclick(row) */
+	table(cols, rows, onclick, empty) {
+		if (!rows.length && empty)
+			return E('div', { 'class': 'u-sempty' }, [ empty ]);
+
+		return E('div', { 'class': 'u-stbl-wrap' }, E('table', { 'class': 'u-stbl' }, [
+			E('thead', {}, E('tr', {}, cols.map(([ t, , c ]) => E('th', { 'class': c || null }, [ t ])))),
+			E('tbody', {}, rows.map((r) => E('tr', { 'class': onclick ? 'u-click' : null, 'tabindex': onclick ? 0 : null,
+				'click': onclick ? () => onclick(r) : null,
+				'keydown': onclick ? (ev) => { if (ev.key == 'Enter') onclick(r); } : null
+			}, cols.map(([ , fn, c ]) => E('td', { 'class': c || null }, [ fn(r) ?? '-' ])))))
+		]));
+	},
+
+	chip: (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]),
+
+	status(on, txt) {
+		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? ' ok' : ''}` }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
+	},
+
+	/*
+	 * Editor page: back link, title, form and the action bar.
+	 * o: { back, title, form, creating, setup, applyLabel, save() -> promise (stages UCI), remove() }
+	 * o.untilDirty: a new form shows no action until something is entered
+	 */
+	editor(o) {
+		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
+		const fail = (e) => { dom.content(msg, e?.message || String(e)); msg.className = 'u-ebar-msg u-bad'; };
+		let saving = false;
+		let creating = !!o.creating;
+		const isPending = () => creating || o.form.dirty();
+		/* The bar stays empty while an existing form is untouched and offers
+		   Cancel and Apply Changes once it differs. A new form offers its
+		   primary action at once (o.untilDirty: once edited) and Save for
+		   Later in the setup flows or once something was entered. */
+		const syncActions = () => {
+			const dirty = o.form.dirty();
+			o.form.node.inert = saving;
+			for (const button of [ cancel, headerBack, remove ]) {
+				if (button)
+					button.disabled = saving;
+			}
+			for (const [ b, on ] of [ [ cancel, dirty && !creating ], [ save, creating && (!!o.setup || dirty) ], [ apply, creating && !o.untilDirty || dirty ] ]) {
+				const focused = document.activeElement === b;
+				b.hidden = !on;
+				b.disabled = saving;
+				if (b.hidden && focused)
+					headerBack?.focus();
+			}
+			bar.hidden = cancel.hidden && save.hidden && apply.hidden && !msg.firstChild;
+		};
+		const stage = async (operation) => {
+		if (saving)
+			return;
+
+			saving = true;
+			syncActions();
+			try {
+				await operation();
+			}
+			catch (e) {
+				fail(e);
+			}
+			finally {
+				saving = false;
+				syncActions();
+			}
+		};
+		const refreshChanges = async (leaving) => {
+			try {
+				await ui.changes.init();
+				return true;
+			}
+		catch {
+				const notice = _('Changes were staged. Reload this page to refresh Unsaved Changes before applying.');
+				if (leaving)
+					ui.addNotification(null, E('p', {}, [ notice ]), 'warning');
+				else
+					fail(new Error(notice));
+				return false;
+			}
+		};
+		const submit = (applyNow) => {
+			if (saving || !isPending())
+				return;
+			if (!o.form.validate()) {
+				fail(new Error(_('Check the highlighted fields.')));
+				return;
+			}
+
+			const values = o.form.values();
+			return stage(async () => {
+				await o.save(values);
+				await uci.save();
+				const leave = o.saved || (creating ? o.back : null);
+				creating = false;
+				o.form.markClean(values);
+				const ready = await refreshChanges(!!leave);
+
+				if (ready && !applyNow)
+					ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
+				leave?.();
+				if (ready && applyNow)
+					ui.changes.apply(true);
+			});
+		};
+		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);
+		const headerBack = o.flat ? null : E('button', { 'type': 'button', 'class': 'u-back', 'click': o.back, 'aria-label': _('Back') }, [ data.icon('chevron-left') ]);
+		const save = E('button', { 'type': 'button', 'class': 'btn', 'click': () => submit(false) }, [ _('Save for Later') ]);
+		const apply = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => submit(true) },
+			[ o.applyLabel || _('Apply Changes') ]);
+		const bar = E('div', { 'class': 'u-ebar' }, [ msg, cancel, save, apply ]);
+		const remove = o.remove ? E('button', { 'type': 'button', 'class': 'u-link u-bad', 'click': () => {
+			ui.showModal(o.removeLabel || _('Remove'), [
+				E('p', {}, [ o.removeText || _('Remove this entry?') ]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+					E('button', { 'class': 'btn cbi-button-negative important', 'click': () => {
+						ui.hideModal();
+						return stage(async () => {
+							await o.remove();
+							await uci.save();
+							await refreshChanges(true);
+							o.back();
+						});
+					} }, [ o.removeLabel || _('Remove') ])
+				])
+			]);
+		} }, [ o.removeLabel || _('Remove') ]) : null;
+
+		o.form.refresh();
+		o.form.node.addEventListener('cortex-form-change', syncActions);
+		syncActions();
+
+		return E('div', { 'class': o.setup ? 'u-editor u-setup-editor' : 'u-editor' }, [
+			o.title ? E('div', { 'class': 'u-ehead' }, [
+				headerBack || '',
+				E('h2', {}, [ o.title ])
+			]) : '',
+			o.note ? E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ o.note ]) ]) : '',
+			o.form.node,
+			remove ? E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), remove ]) : '',
+			bar
+		]);
+	},
+
+	/* Network roles, shared by the overview and the editors. */
+	zoneOf: (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0],
+
+	lans() {
+		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' &&
+			!/^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|wireguard|openvpn|l2tp|pptp|6in4|6to4|6rd|dslite|map|gre|vxlan)$/.test(s.proto || '') &&
+			this.zoneOf(s['.name'])?.name != 'wan');
+	},
+
+	wans() {
+		const zn = L.toArray(uci.sections('firewall', 'zone').filter((z) => z.name == 'wan')[0]?.network);
+
+		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 &&
+			/^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/.test(s.proto || ''));
+	},
+
+	/* "192.168.1.0/24" for a static interface */
+	subnet(s) {
+		const m = /^([\d.]+)\/(\d+)$/.exec(this.cidr(s) || '');
+
+		if (!m) return null;
+
+		const b = +m[2];
+
+		return `${n2ip(b ? (ip2n(m[1]) & ((0xffffffff << (32 - b)) >>> 0)) >>> 0 : 0)}/${b}`;
+	},
+
+	/* uci.set/unset that only records a change when the value differs */
+	put(conf, sid, opt, val) {
+		const cur = uci.get(conf, sid, opt);
+		const empty = val == null || val === '' || (Array.isArray(val) && !val.length);
+
+		if (empty)
+			return cur != null ? uci.unset(conf, sid, opt) : null;
+
+		if (cur != null && L.toArray(cur).join('\n') === L.toArray(val).join('\n') && Array.isArray(cur) == Array.isArray(val))
+			return null;
+
+		if (cur != null && !Array.isArray(cur) && Array.isArray(val) && val.length == 1 && cur === val[0])
+			return null;
+
+		uci.set(conf, sid, opt, val);
+	},
+
+	info(text) {
+		return E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
+	},
+
+	/* Pending UCI changes for these configs, as a count. */
+	pending(configs) {
+		return quiet(callChanges(), {}).then((c) => (configs || Object.keys(c)).reduce((n, k) => n + (c[k] || []).length, 0));
+	}
+});

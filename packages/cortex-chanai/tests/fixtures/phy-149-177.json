@@ -1,0 +1,107 @@
+{
+ "band": "5g",
+ "freqs": [
+  {
+   "freq": 5745,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5765,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5785,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5805,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5825,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5845,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5865,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5885,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  }
+ ],
+ "interface_combinations": [
+  {
+   "limits": [
+    {
+     "types": {
+      "ap": true
+     },
+     "max": 4
+    },
+    {
+     "types": {
+      "managed": true
+     },
+     "max": 1
+    }
+   ],
+   "maxnum": 4,
+   "num_channels": 1
+  }
+ ],
+ "dfs_region": 0,
+ "country": "IN"
+}

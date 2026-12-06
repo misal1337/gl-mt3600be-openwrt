@@ -1,0 +1,92 @@
+#!/usr/bin/ucode -S
+// cortex-live: live traffic counters for the Cortex dashboard, pushed to
+// the browser as server-sent events.
+//
+// Publishes the ubus object cortex.live. While at least one client is
+// subscribed (uhttpd forwards a subscription per browser tab from
+// GET /ubus/subscribe/cortex.live, after checking the session's ACL), it
+// sends a "rates" notification every PERIOD ms:
+//   { t: <router monotonic ms>, d: { <netdev>: [ rx_bytes, tx_bytes ], ... } }
+// The browser computes the rates from consecutive samples using t, so the
+// spacing is the router's, not the network's. With no subscriber it does
+// nothing but wait. "sample" returns one sample on request (the polling
+// fallback and tests use it).
+//
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import * as ubus from 'ubus';
+import * as uloop from 'uloop';
+import { lsdir, readfile } from 'fs';
+
+const PERIOD = 250;
+const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
+
+function now_ms() {
+	const c = clock(true);
+
+	return c[0] * 1000 + int(c[1] / 1000000);
+}
+
+function sample() {
+	const d = {};
+
+	for (let n in lsdir('/sys/class/net') ?? []) {
+		if (match(n, SKIP))
+			continue;
+
+		const rx = readfile(`/sys/class/net/${n}/statistics/rx_bytes`);
+		const tx = readfile(`/sys/class/net/${n}/statistics/tx_bytes`);
+
+		if (rx != null && tx != null)
+			d[n] = [ +rx, +tx ];
+	}
+
+	return { t: now_ms(), d };
+}
+
+uloop.init();
+
+const conn = ubus.connect();
+
+if (!conn)
+	die('cortex-live: no ubus connection');
+
+let obj, timer = null, next = 0;
+
+function tick() {
+	if (!obj.subscribed()) {
+		timer = null;
+		return;
+	}
+
+	obj.notify('rates', sample());
+
+	/* keep the period steady: aim at the next multiple, never closer than 50 ms */
+	next += PERIOD;
+	const n = now_ms();
+
+	if (next < n + 50)
+		next = n + PERIOD;
+
+	timer.set(next - n);
+}
+
+obj = conn.publish('cortex.live', {
+	sample: {
+		call: function(req) {
+			return sample();
+		}
+	}
+}, function() {
+	if (obj.subscribed() && !timer) {
+		next = now_ms();
+		timer = uloop.timer(0, tick);
+	}
+});
+
+if (!obj)
+	die(`cortex-live: publish failed: ${ubus.error()}`);
+
+uloop.run();

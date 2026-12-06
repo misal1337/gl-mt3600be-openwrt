@@ -1,0 +1,302 @@
+{
+ "band": "5g",
+ "freqs": [
+  {
+   "freq": 5180,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5200,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5220,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5240,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5260,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5280,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5300,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5320,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5500,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5520,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5540,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5560,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5580,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5600,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5620,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5640,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5660,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5680,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5700,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5720,
+   "disabled": false,
+   "no_ir": true,
+   "radar": true,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5745,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5765,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5785,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5805,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5825,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": true,
+   "no_ht40_plus": true,
+   "no_80mhz": true,
+   "no_160mhz": true
+  },
+  {
+   "freq": 5845,
+   "disabled": true,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5865,
+   "disabled": true,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  },
+  {
+   "freq": 5885,
+   "disabled": true,
+   "no_ir": false,
+   "radar": false,
+   "no_ht40_minus": false,
+   "no_ht40_plus": false,
+   "no_80mhz": false,
+   "no_160mhz": false
+  }
+ ],
+ "interface_combinations": [
+  {
+   "limits": [
+    {
+     "types": {
+      "ap": true
+     },
+     "max": 4
+    }
+   ],
+   "maxnum": 4,
+   "num_channels": 1,
+   "radar_detect_widths": 15
+  }
+ ],
+ "dfs_region": 2,
+ "country": "IN"
+}

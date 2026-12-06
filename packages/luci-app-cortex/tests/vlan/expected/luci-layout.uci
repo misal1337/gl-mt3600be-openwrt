@@ -1,0 +1,58 @@
+package network
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'lan1'
+	list ports 'lan2'
+	list ports 'lan3'
+	list ports 'lan4'
+	option igmp_snooping '1'
+	list cortex_tagged 'lan1:all'
+	list cortex_tagged 'lan2:none'
+	list cortex_tagged 'lan3:all'
+	list cortex_tagged 'lan4:all'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '1'
+	list ports 'lan1:u*'
+	list ports 'lan2:u*'
+	list ports 'lan3'
+	list ports 'lan4:u*'
+	option mcast_snooping '1'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '20'
+	list ports 'lan1:t'
+	list ports 'lan3:t*'
+	list ports 'lan4:t'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '99'
+	list ports 'lan3:t'
+	list ports 'lan4:t'
+
+config interface 'lan'
+	option device 'br-lan.1'
+	option proto 'static'
+	option ipaddr '192.168.1.254'
+	option netmask '255.255.255.0'
+
+config interface 'guest'
+	option device 'br-lan.20'
+	option proto 'static'
+	option ipaddr '192.168.20.1'
+	option netmask '255.255.255.0'
+	option custom_thing 'kept'
+
+package firewall
+
+config zone
+	option name 'lan'
+	list network 'lan'
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'

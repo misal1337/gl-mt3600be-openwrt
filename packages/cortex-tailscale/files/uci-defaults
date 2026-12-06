@@ -1,0 +1,30 @@
+#!/bin/sh
+# Tailscale network and firewall zone: the tailnet may reach this router
+# and the LAN; LAN clients reach the tailnet (masqueraded, so subnet routes
+# and exit nodes work without routes back to the LAN); the tailnet may use
+# the WAN when this router is an exit node.
+uci -q get network.tailscale >/dev/null || {
+	uci set network.tailscale=interface
+	uci set network.tailscale.proto=none
+	uci set network.tailscale.device=tailscale0
+	uci commit network
+}
+
+zone=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)\.name='tailscale'$/\1/p" | head -n1)
+[ -n "$zone" ] || {
+	zone=$(uci add firewall zone)
+	uci set firewall.$zone.name=tailscale
+	uci add_list firewall.$zone.network=tailscale
+	uci set firewall.$zone.input=ACCEPT
+	uci set firewall.$zone.output=ACCEPT
+	uci set firewall.$zone.forward=ACCEPT
+	uci set firewall.$zone.masq=1
+	uci set firewall.$zone.mtu_fix=1
+	for p in lan:tailscale tailscale:lan tailscale:wan; do
+		f=$(uci add firewall forwarding)
+		uci set firewall.$f.src=${p%%:*}
+		uci set firewall.$f.dest=${p##*:}
+	done
+	uci commit firewall
+}
+exit 0

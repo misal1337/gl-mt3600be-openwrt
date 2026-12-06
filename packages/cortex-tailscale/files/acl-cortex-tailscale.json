@@ -1,0 +1,11 @@
+{
+	"cortex-tailscale": {
+		"description": "Tailscale (Cortex VPN page)",
+		"read": {
+			"ubus": { "cortex.tailscale": [ "status", "check" ] }
+		},
+		"write": {
+			"ubus": { "cortex.tailscale": [ "job", "login", "logout", "connect", "set", "set_ip", "api_key", "service" ] }
+		}
+	}
+}

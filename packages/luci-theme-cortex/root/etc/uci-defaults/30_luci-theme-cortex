@@ -1,0 +1,31 @@
+#!/bin/sh
+
+changed=0
+
+set_opt() {
+	local key=$1
+	local val=$2
+
+	if ! uci -q get "luci.$key" >/dev/null 2>&1; then
+		uci set "luci.$key=$val"
+		changed=1
+	fi
+}
+
+set_opt themes.Cortex /luci-static/cortex
+
+# First registration makes Cortex the active theme; an upgrade or a later
+# run leaves the owner's choice alone.
+if [ "$PKG_UPGRADE" != 1 ] && [ $changed = 1 ]; then
+	uci set luci.main.mediaurlbase=/luci-static/cortex
+fi
+
+set_opt themes.CortexDark /luci-static/cortex-dark
+set_opt themes.CortexLight /luci-static/cortex-light
+
+if [ $changed = 1 ]; then
+	uci commit luci
+	rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* >/dev/null 2>&1
+fi
+
+exit 0

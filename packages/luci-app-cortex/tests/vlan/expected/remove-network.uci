@@ -1,0 +1,59 @@
+package network
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'lan1'
+	list ports 'lan2'
+	list ports 'lan3'
+	list ports 'lan4'
+	option stp '1'
+	list cortex_tagged 'lan1:all'
+	list cortex_tagged 'lan2:none'
+	list cortex_tagged 'lan3:custom'
+	list cortex_tagged 'lan4:all'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.1.254'
+	option netmask '255.255.255.0'
+
+config interface 'guest'
+	option device 'br-lan.20'
+	option proto 'static'
+	option ipaddr '192.168.20.1'
+	option netmask '255.255.255.0'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '1'
+	list ports 'lan1:u*'
+	list ports 'lan2:u*'
+	list ports 'lan3:u*'
+	list ports 'lan4:u*'
+	option local_pvid '1'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '20'
+	list ports 'lan1:t'
+	list ports 'lan4:t'
+
+package firewall
+
+config zone
+	option name 'lan'
+	list network 'lan'
+	list network 'guest'
+	list network 'iot'
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'
+
+config zone
+	option name 'wan'
+	list network 'wan'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'DROP'

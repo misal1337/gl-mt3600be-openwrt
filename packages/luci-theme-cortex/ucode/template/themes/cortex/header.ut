@@ -1,0 +1,417 @@
+{#
+ Cortex theme for LuCI - page header.
+ Structure derived from luci-theme-bootstrap's header (Apache-2.0).
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+{%
+	import { getuid, getspnam, get_translations } from 'luci.core';
+
+	/* Cache key for every Cortex asset: changes whenever any theme or app
+	   file is replaced (package upgrade or hand copy). The browser would
+	   otherwise keep old CSS/JS next to new templates. */
+	const fs = require('fs');
+	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
+	let cxsum = 0;
+
+	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
+		const st = fs.stat(docroot + f);
+		if (st) cxsum += st.mtime + st.size;
+	}
+
+	for (let d in [ `${resource}/cortex`, `${resource}/view/cortex`, `${resource}/view/cortex/set` ])
+		for (let n in (fs.lsdir(docroot + d) ?? [])) {
+			const st = fs.stat(`${docroot}${d}/${n}`);
+			if (st) cxsum += st.mtime + st.size;
+		}
+
+	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+
+	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
+	   then the theme's shipped wordmark, then the built-in glyph tile. The
+	   URL carries the file's mtime so a new upload shows at once; the width
+	   follows the image's aspect ratio at the CSS height. */
+	const cxbrand = ((root) => {
+		for (let c in [ [ `${root}/cortex-custom/logo.svg`, 'svg' ], [ `${root}/cortex-custom/logo.png`, 'png' ], [ `${media}/brand-logo.svg`, 'svg' ] ]) {
+			const st = fs.stat(docroot + c[0]);
+
+			if (st?.type != 'file' || !st.size)
+				continue;
+
+			let ratio = 4;
+
+			if (c[1] == 'svg') {
+				const head = fs.readfile(docroot + c[0], 2048) ?? '';
+				const vb = match(head, /viewBox="[-0-9.]+[ ,]+[-0-9.]+[ ,]+([0-9.]+)[ ,]+([0-9.]+)"/);
+
+				if (vb && +vb[2] > 0) ratio = +vb[1] / +vb[2];
+			}
+			else {
+				const h = fs.readfile(docroot + c[0], 24) ?? '';
+				const be = (o) => ((ord(h, o) << 24) | (ord(h, o + 1) << 16) | (ord(h, o + 2) << 8) | ord(h, o + 3));
+
+				if (length(h) == 24 && be(20) > 0) ratio = be(16) / be(20);
+			}
+
+			ratio = ratio < 1 ? 1 : (ratio > 8 ? 8 : ratio);
+
+			return { url: `${c[0]}?v=${st.mtime}-${st.size}`, svg: c[1] == 'svg', r: sprintf('%.3f', ratio), custom: index(c[0], '/cortex-custom/') >= 0 };
+		}
+
+		return null;
+	})(replace(media, /\/[^\/]*$/, ''));
+	/* the login page (sysauth.ut) reads the logo through this object */
+	if (type(cx_out) == 'object') {
+		cx_out.brand = cxbrand;
+		cx_out.v = cxv;
+	}
+
+	const cxfav = fs.stat(`${docroot}${replace(media, /\/[^\/]*$/, '')}/cortex-custom/favicon.svg`);
+
+	/* Modules this page will L.require, found by following the 'require'
+	   lines from luci.js's own (ui, rpc, form), the menu script and the
+	   view. The module cache below fetches the missing ones in parallel
+	   right away instead of one dependency level at a time. The list and
+	   the luci.js URL are kept in /tmp per asset version and view. */
+	const cachef = '/tmp/luci-cortex-mods.json';
+	const vkey = dispatched?.action?.type == 'view' && !blank_page ? dispatched.action.path : '';
+	let mc = null;
+
+	try { mc = json(fs.readfile(cachef) ?? 'null'); } catch (e) { mc = null; }
+
+	if (mc?.v != cxv) {
+		/* luci-base's header (a precompiled template) holds the luci.js URL */
+		const lb = fs.readfile('/usr/share/ucode/luci/template/header.ut') ?? '';
+		const li = index(lb, '/luci.js?v=');
+		const m = li >= 0 ? match(substr(lb, li + 11, 64), /^[^"{ \t\r\n]*-/) : null;
+
+		mc = { v: cxv, luci: m ? `${resource}/luci.js?v=${m[0]}${pkgs_update_time}` : null, mods: {} };
+	}
+
+	let preload = mc.mods[vkey];
+
+	if (!preload) {
+		const BUILTIN = { baseclass: 1, dom: 1, poll: 1, request: 1, session: 1, view: 1 };
+		const seen = {};
+		let queue = [ 'ui', 'rpc', 'form', 'menu-cortex' ];
+
+		preload = [];
+
+		if (vkey)
+			push(queue, `view.${replace(vkey, /\//g, '.')}`);
+
+		for (let depth = 0; depth < 5 && length(queue); depth++) {
+			const next = [];
+
+			for (let name in queue) {
+				if (seen[name] || BUILTIN[name]) continue;
+				seen[name] = true;
+
+				const rel = `${replace(name, /\./g, '/')}.js`;
+				const fh = fs.open(`${docroot}${resource}/${rel}`, 'r');
+				if (!fh) continue;
+
+				const head = fh.read(2048) ?? '';
+				fh.close();
+				push(preload, rel);
+
+				for (let m in match(head, /["']require ([A-Za-z0-9_.-]+)/g) ?? [])
+					push(next, m[1]);
+			}
+
+			queue = next;
+		}
+
+		mc.mods[vkey] = preload;
+
+		const tmpf = `${cachef}.${join('', clock())}`;
+		if (fs.writefile(tmpf, sprintf('%J', mc)))
+			fs.rename(tmpf, cachef);
+	}
+
+	/* the translation catalog, inline instead of a separate CGI request */
+	const tr = [];
+	get_translations((k, v) => push(tr, sprintf('"%08x":%J', k, v)));
+
+	const boardinfo = ubus.call('system', 'board') ?? {};
+	const hostname = boardinfo.hostname ?? '?';
+	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
+
+	/* Page kind, decided on the server so the frame does not jump once the
+	   menu script runs:
+	   app  - a Cortex view without a side column (dashboard, the setup
+	          wizard, which also hides the rail) or the plain LuCI log tabs
+	   side - a Cortex view with a 277 px filter panel (incl. logs/events)
+	   set  - every other LuCI page: the 220 px settings navigation */
+	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
+	const p1 = ctx.path[1], p2 = ctx.path[2];
+	let kind = 'set';
+
+	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || p1 == 'setup' || (p1 == 'status' && p2 == 'logs' && ctx.path[3] != 'events'))
+		kind = 'app';
+	else if (SIDE_VIEWS[p1] || (p1 == 'status' && p2 == 'logs'))
+		kind = 'side';
+
+	const url = (p) => dispatcher.build_url(p);
+
+	/* The application frame. 'classic' is the UniFi Network 10.6 frame: a
+	   50 px header holding a 50x50 application tile and a quiet app label,
+	   and the 50 px icon rail. Pages never test this; a later 'console'
+	   frame (11.x portal header) only needs its own branch below and its
+	   body.u-frame-console rules in cascade.css. */
+	const CX_FRAME = 'classic';
+
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}">
+	<head>
+		<meta charset="utf-8">
+		<title>{{ striptags(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="darkreader-lock">
+		<meta name="theme-color" content="#f4f5f6">
+		<script>
+			(function() {
+				var root = document.documentElement, pref = null;
+				try { pref = localStorage.getItem('cortex.mode'); } catch (e) {}
+				var forced = root.getAttribute('data-theme-default');
+				var mq = window.matchMedia('(prefers-color-scheme: dark)');
+				function apply() {
+					var m = pref || (forced === 'true' ? 'dark' : forced === 'false' ? 'light' : 'auto');
+					var dark = (m === 'dark' || (m === 'auto' && mq.matches));
+					var tc = document.querySelector('meta[name="theme-color"]');
+					root.setAttribute('data-cx-mode', m);
+					root.setAttribute('data-darkmode', dark ? 'true' : 'false');
+					if (tc) tc.setAttribute('content', dark ? '#282b2f' : '#f4f5f6');
+				}
+				window.cortexSetMode = function(m) {
+					pref = (m === 'auto') ? null : m;
+					try { pref ? localStorage.setItem('cortex.mode', pref) : localStorage.removeItem('cortex.mode'); } catch (e) {}
+					apply();
+				};
+				mq.addEventListener('change', apply);
+				apply();
+			})();
+		</script>
+		{#- luci.js takes base URL and module version (the ?v= used by every
+		    L.require) from the first luci.js script tag in the document; this
+		    inert copy adds the Cortex stamp so views and modules are refetched
+		    after an update. The real luci.js tag follows from luci-base. -#}
+		<script type="text/plain" src="{{ resource }}/luci.js?v={{ cxv }}"></script>
+		{#- The address this page was requested from: the Port Manager finds the
+		    browser's port with it (neighbour table + bridge FDB) to warn before a
+		    change cuts this session off. -#}
+		<meta name="cx-remote" content="{{ replace(http.getenv('REMOTE_ADDR') ?? '', /[^0-9a-fA-F:.]/g, '') }}">
+		{% if (mc.luci): %}
+		<link rel="preload" href="{{ mc.luci }}" as="script">
+		{% endif %}
+		{#- Module and menu cache. luci.js loads every module (L.require) with
+		    a GET XHR of <resources>/<name>.js?v=<version>. Browsers do not
+		    cache anything from a site whose certificate they do not trust
+		    (the router's self-signed one), so each page used to download
+		    every module again, one dependency level per round trip. This
+		    keeps the module sources of the current version in localStorage
+		    and answers those XHRs from it; modules not stored yet are
+		    fetched in parallel right here and shared with luci.js's request.
+		    The menu tree (admin/menu, ~0.5 s of server time) is kept per
+		    tab by LuCI; it is also kept here per session and version so a
+		    new tab does not fetch it again, and when it must be fetched it
+		    starts now instead of after ui.js. Only GETs of versioned .js
+		    files under the resource path and of admin/menu are touched;
+		    without localStorage it still deduplicates and prefetches. -#}
+		<script>
+		(function(V, P, M, MU, S) {
+			var ls = null, mem = {}, wait = {}, X = XMLHttpRequest.prototype, open = X.open, send = X.send;
+			var SK = 'luci-session-store', MH = V + ':' + hash(S), MK = 'cxm:/session';
+			function hash(s) { for (var h = 2166136261, i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }
+			try {
+				ls = window.localStorage;
+				if (ls.getItem('cxm.v') != V) {
+					for (var i = ls.length - 1; i >= 0; i--) { var k = ls.key(i); if (k && k.slice(0, 4) == 'cxm:') ls.removeItem(k); }
+					ls.setItem('cxm.v', V);
+				}
+			} catch (e) { ls = null; }
+			function get(u) { if (u in mem) return mem[u]; try { return ls ? ls.getItem('cxm:' + u) : null; } catch (e) { return null; } }
+			function put(u, t) { mem[u] = t; try { if (ls) ls.setItem('cxm:' + u, t); } catch (e) {} }
+			function serve(x, u, t, ct) {
+				var d = { readyState: 4, status: 200, statusText: 'OK', responseText: t, response: t, responseURL: location.origin + u };
+				for (var k in d) Object.defineProperty(x, k, { value: d[k], configurable: true });
+				x.getAllResponseHeaders = function() { return 'content-type: ' + ct + '\r\n'; };
+				x.getResponseHeader = function(h) { return /^content-type$/i.test(h) ? ct : null; };
+				Promise.resolve().then(function() { ['readystatechange', 'load', 'loadend'].forEach(function(e) { x.dispatchEvent(new Event(e)); }); });
+			}
+			/* LuCI keeps the menu tree, the system feature list (luci getFeatures,
+			   ~0.6 s), the preload class list and the rpc URL per tab; keep them per
+			   session and version too, and seed a new tab's copy from it */
+			var KEEP = [ 'menu', 'features', 'preload', 'rpcBaseURL' ], menuNeeded = false;
+			try {
+				var st = JSON.parse(sessionStorage.getItem(SK) || 'null');
+				var c = ls && JSON.parse(ls.getItem(MK) || 'null');
+				if (!st || typeof st[S] != 'object' || !st[S]) { st = {}; st[S] = {}; }
+				if (c && c.h == MH && c.d) {
+					KEEP.forEach(function(k) { if (st[S][k] == null && c.d[k] != null) st[S][k] = c.d[k]; });
+					sessionStorage.setItem(SK, JSON.stringify(st));
+				}
+				menuNeeded = !st[S].menu;
+				var keep = function() {
+					var st = JSON.parse(sessionStorage.getItem(SK) || 'null'), d = {};
+					if (!ls || !st || !st[S]) return;
+					KEEP.forEach(function(k) { if (st[S][k] != null) d[k] = st[S][k]; });
+					ls.setItem(MK, JSON.stringify({ h: MH, d: d }));
+				};
+				addEventListener('pagehide', keep);
+				document.addEventListener('visibilitychange', function() { if (document.visibilityState == 'hidden') keep(); });
+			} catch (e) {}
+			X.open = function(m, u) {
+				var a = null;
+				try { a = new URL(u, location.href); } catch (e) {}
+				this._cxm = null;
+				if (a && String(m).toUpperCase() == 'GET' && a.origin == location.origin) {
+					if (a.pathname.indexOf(P) == 0 && /\.js$/.test(a.pathname) && a.search == '?v=' + V) this._cxm = a.pathname + a.search;
+					else if (MU && a.pathname == MU) this._cxm = MU;
+				}
+				return open.apply(this, arguments);
+			};
+			X.send = function() {
+				var x = this, u = x._cxm, args = arguments, menu = (u == MU), ct = menu ? 'application/json' : 'text/javascript', t;
+				if (!u) return send.apply(x, args);
+				if (!menu && (t = get(u)) != null) return serve(x, u, t, ct);
+				if (menu && !x._cxpre && mem[u] != null) { t = mem[u]; delete mem[u]; return serve(x, u, t, ct); }
+				if (wait[u]) { wait[u].push(function(t) { if (t != null) serve(x, u, t, ct); else send.apply(x, args); }); return; }
+				if (menu && !x._cxpre && !wait[u]) return send.apply(x, args);
+				wait[u] = [];
+				x.addEventListener('loadend', function() {
+					var t = x.status == 200 ? x.responseText : null, w = wait[u] || [];
+					if (t != null) { if (!menu) put(u, t); else if (!w.length) mem[u] = t; }
+					delete wait[u];
+					w.forEach(function(f) { f(t); });
+				});
+				return send.apply(x, args);
+			};
+			function pre(u) { var x = new XMLHttpRequest(); x.open('GET', u); x._cxpre = true; x.send(); }
+			if (menuNeeded && MU) pre(MU);
+			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
+		})('{{ cxv }}', '{{ resource }}/', {{ sprintf('%J', preload) }}, {{ sprintf('%J', blank_page ? null : url('admin/menu')) }}, {{ sprintf('%J', ctx.authsession ?? '') }});
+		</script>
+		<link rel="preload" href="{{ media }}/fonts/GoogleSans-Latin.woff2?v=14.000" as="font" type="font/woff2" crossorigin>
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
+		{% if (cxfav?.type == 'file'): %}
+		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
+		{% else %}
+		<link rel="icon" href="{{ media }}/favicon.ico?v={{ cxv }}" sizes="16x16 32x32 48x48" type="image/x-icon">
+		{% endif %}
+		{% if (dispatched?.css): %}
+		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}">
+		{% endif %}
+		{% if (css): %}
+		<style title="text/css">{{ css }}</style>
+		{% endif %}
+		<script>window.TR={{ '{' + replace(join(',', tr), '</', '<\\/') + '}' }};</script>
+		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time ?? 0 }}"></script>
+	</head>
+
+	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
+		{% if (!blank_page): %}
+		<header id="u-header">
+			{% if (CX_FRAME == 'classic'): %}
+			{#- 10.6 classic: the application tile (the Nokia N on Nokia blue, as
+			    in nokia.com's favicon; never a UniFi mark), then the app label: the brand wordmark (shipped
+			    Nokia logo or an upload) and the router's name. -#}
+			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
+				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
+			</a>
+			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
+				{% if (cxbrand?.svg): %}
+				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Nokia' }}"></span>
+				{% elif (cxbrand): %}
+				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
+				{% endif %}
+				<span class="u-appname-t">{{ striptags(hostname) }}</span>
+			</span>
+			{% endif %}
+			<div id="indicators"></div>
+			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
+			</button>
+			<div id="u-usermenu" role="menu" hidden>
+				<div class="u-um-head">
+					<strong>{{ striptags(hostname) }}</strong>
+					<span>{{ striptags(boardinfo.model ?? '') }}</span>
+				</div>
+				<div class="u-um-label">{{ _('Appearance') }}</div>
+				<div class="u-cap" role="group" aria-label="{{ _('Appearance') }}">
+					<button type="button" data-mode="light">{{ _('Light') }}</button>
+					<button type="button" data-mode="dark">{{ _('Dark') }}</button>
+					<button type="button" data-mode="auto">{{ _('System') }}</button>
+				</div>
+				{% if (dispatcher.lookup('admin/system/reboot')): %}
+				<a class="u-um-item" role="menuitem" href="{{ url('admin/system/reboot') }}">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-power"/></svg>{{ _('Reboot') }}
+				</a>
+				{% endif %}
+				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-log-out"/></svg>{{ _('Log out') }}
+				</a>
+				<div class="u-um-ver">{{ version.distname }} {{ version.distversion }} &middot; {{ version.luciname }}</div>
+			</div>
+		</header>
+
+		<nav id="u-rail" aria-label="{{ _('Main menu') }}">
+			<ul id="u-railtop"></ul>
+			<ul id="u-railbot"></ul>
+		</nav>
+
+		{% if (kind == 'set'): %}
+		<aside id="u-side" class="u-snav" aria-label="{{ _('Settings') }}">
+			<label class="u-search">
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-search"/></svg>
+				<input type="search" id="u-snav-q" placeholder="{{ _('Search Settings') }}" aria-label="{{ _('Search Settings') }}">
+			</label>
+			<ul class="u-snav-list" id="u-snav-list"></ul>
+			<div class="u-snav-foot">
+				<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">{{ version.distname }} {{ version.distversion }} ({{ version.distrevision }})</a>
+				<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{{ version.luciname }} ({{ version.luciversion }})</a>
+				{% if (lua_active): %}<span>{{ _('Lua compatibility mode active') }}</span>{% endif %}
+			</div>
+		</aside>
+		{% elif (kind == 'side'): %}
+		<aside id="u-side" class="u-sidep" aria-label="{{ _('Filters') }}"></aside>
+		{% endif %}
+		<div id="u-scrim"></div>
+
+		<main id="u-main">
+			<div id="maincontent" class="container">
+				{#- the setup wizard asks for the password itself, as its first step -#}
+				{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'): %}
+				<div class="alert-message warning u-banner">
+					<h4>{{ _('No password set!') }}</h4>
+					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+					{% if (dispatcher.lookup("admin/settings/system")): %}
+					<a href="{{ url("admin/settings/system") }}#password">{{ _('Set password') }} ›</a>
+					{% elif (dispatcher.lookup("admin/system/admin")): %}
+					<a href="{{ url("admin/system/admin") }}">{{ _('Set password') }} ›</a>
+					{% endif %}
+				</div>
+				{% endif %}
+
+				{% if (boardinfo.rootfs_type == "initramfs"): %}
+				<div class="alert-message warning u-banner">
+					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+					{% if (dispatcher.lookup("admin/system/flash")): %}
+					<a href="{{ url("admin/system/flash") }}">{{ _('Firmware upgrade') }} ›</a>
+					{% endif %}
+				</div>
+				{% endif %}
+
+				<noscript>
+					<div class="alert-message warning">
+						<h4>{{ _('JavaScript required!') }}</h4>
+						<p>{{ _('You must enable JavaScript in your browser or LuCI will not work properly.') }}</p>
+					</div>
+				</noscript>
+
+				<div id="tabmenu" style="display:none"></div>
+		{% endif %}

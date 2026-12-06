@@ -1,0 +1,54 @@
+# A layout made with LuCI's bridge VLAN filtering tab: lan on br-lan.1,
+# an L2-only VLAN 99 (no network), options Cortex does not manage.
+package network
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'lan1'
+	list ports 'lan2'
+	list ports 'lan3'
+	list ports 'lan4'
+	option igmp_snooping '1'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '1'
+	list ports 'lan1:u*'
+	list ports 'lan2:u*'
+	list ports 'lan3'
+	option mcast_snooping '1'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '20'
+	list ports 'lan1:t'
+	list ports 'lan3:t*'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '99'
+	list ports 'lan3:t'
+	list ports 'lan4:u*'
+
+config interface 'lan'
+	option device 'br-lan.1'
+	option proto 'static'
+	option ipaddr '192.168.1.254'
+	option netmask '255.255.255.0'
+
+config interface 'guest'
+	option device 'br-lan.20'
+	option proto 'static'
+	option ipaddr '192.168.20.1'
+	option netmask '255.255.255.0'
+	option custom_thing 'kept'
+
+package firewall
+
+config zone
+	option name 'lan'
+	list network 'lan'
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'

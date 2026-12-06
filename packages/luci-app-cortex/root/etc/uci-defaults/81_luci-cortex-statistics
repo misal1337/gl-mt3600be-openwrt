@@ -1,0 +1,76 @@
+#!/bin/sh
+# Traffic history for the Cortex charts (dashboard, ports, Wi-Fi): collectd
+# (luci-app-statistics) records the LAN ports, the WAN device(s) and the
+# Wi-Fi interfaces once a minute. The RRD files stay in RAM (/tmp/rrd, the
+# OpenWrt default) and start again after each reboot.
+#
+# Runs once: the marker option cortex_defaults survives upgrades, so later
+# images leave the owner's statistics settings alone. Only values still at
+# the OpenWrt defaults are changed.
+[ -f /etc/config/luci_statistics ] || exit 0
+uci -q get luci_statistics.collectd >/dev/null || exit 0
+
+# uplinks that only exist at runtime: PPPoE (pppoe-wan), the fibre ONU
+# netdev and its VLANs (pon0, pon0.4051) and WireGuard. Added once to a
+# list this script wrote earlier (marker cortex_defaults set, no uplink
+# pattern yet), so a fibre uplink gets its history after an upgrade too.
+UPLINKS='/^(pppoe-|pon[0-9]|wg)/'
+
+# MIN/MAX archives next to AVERAGE: the dashboard's "Peak throughput"
+# reads MAX, which RRASingle=1 (the OpenWrt default) never writes. About
+# 3x the RRD size in RAM (a few MB). Existing files keep their layout until
+# they are recreated (they are in RAM, so at the next boot).
+if [ "$(uci -q get luci_statistics.collectd_rrdtool.RRASingle)" = 1 ] &&
+   [ "$(uci -q get luci_statistics.collectd_rrdtool.cortex_peak)" != 1 ]; then
+	uci set luci_statistics.collectd_rrdtool.RRASingle=0
+	uci set luci_statistics.collectd_rrdtool.cortex_peak=1
+	uci commit luci_statistics
+fi
+
+if [ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ]; then
+	ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) "
+	case "$ifs" in
+	*" $UPLINKS "*) ;;
+	*" br-lan lan1 lan2 lan3 lan4 "*)
+		[ "$(uci -q get luci_statistics.collectd_interface.IgnoreSelected)" = 1 ] ||
+			{ uci add_list luci_statistics.collectd_interface.Interfaces="$UPLINKS"; uci commit luci_statistics; } ;;
+	esac
+	exit 0
+fi
+
+# 60 s step instead of the default 30 s: half the writes, the same charts
+[ "$(uci -q get luci_statistics.collectd.Interval)" = 30 ] &&
+	uci set luci_statistics.collectd.Interval=60
+
+# interface plugin: from the default (br-lan only) to every port
+if [ -f /usr/lib/collectd/interface.so ]; then
+	ifs=$(uci -q get luci_statistics.collectd_interface.Interfaces)
+
+	if [ -z "$ifs" ] || [ "$ifs" = br-lan ]; then
+		uci -q get luci_statistics.collectd_interface >/dev/null ||
+			uci set luci_statistics.collectd_interface=statistics
+		uci -q delete luci_statistics.collectd_interface.Interfaces
+		for i in br-lan lan1 lan2 lan3 lan4 \
+			$(uci -q get network.wan.device) $(uci -q get network.wan6.device) \
+			"$UPLINKS" '/^phy[0-9]+-/' '/^wlan[0-9]/'; do
+			case " $added " in *" $i "*) continue ;; esac
+			added="$added $i"
+			uci add_list luci_statistics.collectd_interface.Interfaces="$i"
+		done
+		uci set luci_statistics.collectd_interface.IgnoreSelected=0
+		uci set luci_statistics.collectd_interface.enable=1
+	fi
+fi
+
+# Wi-Fi signal, bitrate and stations, if a plugin is installed and the
+# owner has not configured it
+for p in iwinfo wireless; do
+	[ -f /usr/lib/collectd/$p.so ] || continue
+	uci -q get luci_statistics.collectd_$p >/dev/null && continue
+	uci set luci_statistics.collectd_$p=statistics
+	uci set luci_statistics.collectd_$p.enable=1
+done
+
+uci set luci_statistics.collectd.cortex_defaults=1
+uci commit luci_statistics
+exit 0

@@ -1,0 +1,14 @@
+{#
+ Cortex theme for LuCI - page footer.
+ The version line lives in the settings navigation and the user menu.
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+		{% if (!blank_page): %}
+			</div>
+			<ul class="breadcrumb" id="modemenu" style="display:none"></ul>
+		</main>
+		<script>L.require('menu-cortex')</script>
+		{% endif %}
+	</body>
+</html>

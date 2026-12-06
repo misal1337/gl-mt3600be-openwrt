@@ -1,0 +1,908 @@
+'use strict';
+'require view';
+'require poll';
+'require rpc';
+'require dom';
+'require fs';
+'require uci';
+'require cortex.data as data';
+'require cortex.ui as cui';
+'require cortex.slot as slot';
+'require cortex.chart as chart';
+'require cortex.speedtest as speedtest';
+'require cortex.latency as latency';
+'require cortex.dashw as dashw';
+'require cortex.hw as hw';
+
+/*
+ * Cortex dashboard (UniFi Network 11.1 layout): the console column (this
+ * router, device chain, gateway, uptime, firmware state, the uplink with
+ * its 24 h reachability, IPv4 address, period usage, live throughput with
+ * a scrolling sparkline, internet latency and the speed test), Default
+ * WiFi Speeds, the chart card (collectd history, the newest point kept
+ * live, latency overlay and the health bar) and the widget cards
+ * (cortex/dashw.js). Styles: cortex/dash.css.
+ *
+ * Live throughput: the cortex.live server-sent event stream (every 250 ms),
+ * or a network.device status read every 500 ms if it is unavailable; only
+ * while the tab is visible. The
+ * source is the uplink's own device: the WAN device, or on a router that
+ * reaches the Internet through its LAN, the one LAN port that is up.
+ * Those counters come from the hardware (switch MIB, frame-engine GDM),
+ * so flows the PPE forwards are included; the bridge (br-lan) only counts
+ * what reaches the CPU. Licensed to the public under the Apache License 2.0.
+ */
+
+const callChanai = rpc.declare({ object: 'cortex.chanai', method: 'status', expect: { '': {} } });
+const callUpdate = rpc.declare({ object: 'cortex.update', method: 'status', expect: { '': {} } });
+const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
+const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
+const LIVE = 500, STREAM = 250, SPAN = 20000;
+
+function chartEmpty(title, text) {
+	return E('div', { 'class': 'u-cgrid' }, [
+		E('div', { 'class': 'u-cgrid-g' }, Array.from({ length: 6 }, () => E('i'))),
+		E('div', { 'class': 'u-cgrid-m' }, [ cui.icon('chart-column'), E('div', {}, [ E('strong', {}, [ title ]), text ? E('span', {}, [ text ]) : '' ]) ])
+	]);
+}
+
+function chainItem(icon, n, label) {
+	return E('span', { 'class': 'u-chain-i', 'data-tip': label }, [ cui.icon(icon), String(n) ]);
+}
+
+function upLong(s) {
+	s = Math.max(0, Math.floor(+s || 0));
+	const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+
+	return `${d ? `${d}d ` : ''}${d || h ? `${h}h ` : ''}${m}m ${s % 60}s`;
+}
+
+/* the device whose counters stand for Internet traffic (see the header) */
+function uplinkDev(s) {
+	const u = s.uplink;
+	const w = u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0];
+	const up = s.ports.filter((p) => p.up);
+
+	if (u?.kind == 'fibre')
+		return { name: u.device, label: _('Fibre (GPON)'), facing: false };
+	if (w)
+		return { name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false };
+	if (s.lan && up.length == 1)
+		return { name: up[0].device, label: _('LAN uplink'), facing: false };
+	if (s.lan)
+		return { name: s.lan.l3_device || s.lan.device, label: _('Local LAN bridge'), facing: true };
+
+	return null;
+}
+
+return view.extend({
+	load() {
+		const css = document.querySelector('link[data-cortex-dash]') || document.head.appendChild(
+			E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/dash.css')}?v=${L.env.resource_version}`, 'data-cortex-dash': '' }));
+
+		return Promise.all([ data.useStyles(), data.load(), slot.status(),
+			L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'periods' ], 'json'), null),
+			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null),
+			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
+			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
+			L.resolveDefault(uci.load('sqm'), null),
+			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
+			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
+	},
+
+	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {
+		this.snap = snap;
+		this.isp = isp;
+		this.devIcons = devIcons;
+		this.haveSqm = sqm != null;
+		this.snapAt = Date.now();
+		this.chanai = chanai;
+		this.upd = upd;
+		this.latSt = lat;
+		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
+		this.periodStart = dashw.period(periods, interval);
+		this.dev = uplinkDev(snap);
+		this.names = {};
+		String(protos || '').split('\n').forEach((l) => { const m = l.match(/^(\d+)\s+(\d+)\s+(.+)$/); if (m) this.names[`${m[1]} ${m[2]}`] = m[3].trim(); });
+		const savedRange = cui.store('cortex.dash.range');
+		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : '1h';
+		this.chartView = cui.store('cortex.dash.source-view') == 'wifi' ? 'wifi' : 'internet';
+		this.historyRequest = 0;
+		this.historyTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+		this.live = null;
+		this.last = {};
+		this.samples = [];
+		this.tail = [];
+		this.hist = null;
+		this.sparkEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		[ [ 'class', 'u-dspark' ], [ 'viewBox', '0 0 100 48' ], [ 'preserveAspectRatio', 'none' ], [ 'aria-hidden', 'true' ] ].forEach(([ k, v ]) => this.sparkEl.setAttribute(k, v));
+		this.liveEl = E('span', { 'class': 'u-live' }, [ '-' ]);
+		this.uptimeEl = E('span', {}, [ upLong(snap.info?.uptime) ]);
+		this.ispEl = E('span', {}, [ '' ]);
+		this.console = E('div', { 'class': 'u-dcol' });
+
+		/* a speed test borrows the throughput row and its sparkline */
+		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; } });
+		this.speed.load();
+		this.chartBody = E('div', { 'class': 'u-chart-box' });
+		this.healthEl = E('div', { 'class': 'u-dhealth', 'hidden': '' });
+		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
+			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
+			this.tail = [];
+			this.history();
+		} });
+		this.metricMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Chart metric'), 'change': () => this.history() }, [
+			E('option', { 'value': 'avg' }, [ _('Average throughput') ]),
+			E('option', { 'value': 'peak' }, [ _('Peak throughput') ])
+		]);
+		this.updateSources();
+		this.latency = latency.widget({ open: () => {
+			this.wpanel?.close();
+			this.lpanel ??= new cui.Panel({});
+			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
+		} });
+		this.latency.load();
+		this.widgets = E('div', { 'class': 'u-dgrid' });
+
+		this.chart = chart.create({
+			title: _('Throughput'),
+			height: 430,
+			vgrid: true,
+			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' },
+				{ label: _('Latency'), cls: 'lat', axis: 'y2' } ],
+			fmt: (v) => data.fmtRate(v),
+			y2fmt: (v) => `${Math.round(v)} ms`,
+			tooltip: (d, i, hidden) => dashw.tooltip(this.historyTime, d, i, hidden),
+			hidden: cui.store('cortex.dash.hidden') || [],
+			onToggle: (h) => cui.store('cortex.dash.hidden', h)
+		});
+		this.chart.tip.classList.add('u-dash-tip');
+
+		const root = this.root = E('div', { 'class': 'u-dash' }, [
+			this.console,
+			E('div', { 'class': 'u-dmain' }, [
+				dashw.box(null, [
+					E('div', { 'class': 'u-chart-bar' }, [
+						cui.cap([ { id: 'internet', label: _('Internet') }, { id: 'wifi', label: _('WiFi') } ], this.chartView, (view) => {
+							this.chartView = view;
+							cui.store('cortex.dash.source-view', view);
+							this.tail = [];
+							this.updateSources();
+							this.history();
+						}, 'u-cap-sm'),
+						this.sourceMenu,
+						this.metricMenu,
+						this.chart.legend,
+						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
+							this.range = r;
+							cui.store('cortex.dash.range', r);
+							this.history();
+						}, 'u-cap-sm')
+					]),
+					this.chartBody,
+					this.healthEl
+				], null, 'u-chart-card'),
+				this.widgets
+			])
+		]);
+
+		this.slotBox = E('div', {});
+		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
+
+		slotDraw(st);
+		if (st)
+			poll.add(() => slot.status().then(slotDraw), 60);
+
+		this.draw();
+		this.history();
+		this.uptime();
+		this.loadApps().then(() => dashw.draw(this));
+		this.startLive();
+
+		data.poll(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? L.resolveDefault(callChanai(), this.chanai) : this.chanai ]).then(([ s, c ]) => {
+			this.snap = s;
+			this.snapAt = Date.now();
+			this.chanai = c;
+			const dev = uplinkDev(s);
+			if (dev?.name != this.dev?.name) { this.dev = dev; this.samples = []; }
+			if (this.updateSources())
+				this.history();
+			this.draw();
+		}), 30);
+		poll.add(() => this.history(), 60);
+		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
+		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
+			this.upd = u;
+			this.isp = isp;
+			this.latSt = l || this.latSt;
+			this.uptime();
+			this.draw();
+		}), 300);
+		this.ispWait();
+
+		return E('div', {}, [ this.slotBox, root ]);
+	},
+
+	/*
+	 * Live counters: the cortex.live event stream (uhttpd server-sent events,
+	 * pushed by the router every STREAM ms with its own timestamps), or a LIVE
+	 * ms poll of network.device status when the stream is unavailable (then
+	 * the stream is tried again every 30 s). Neither runs while the tab is
+	 * hidden; a poll never has two reads in flight.
+	 */
+	startLive() {
+		this.runPoll = () => {
+			window.clearTimeout(this.liveTimer);
+			if (this.stream || this.busy || document.hidden || (this.root.isConnected === false && this.shown))
+				return;
+			this.shown ||= this.root.isConnected;
+			this.busy = true;
+			const t0 = Date.now();
+			this.tick().catch(() => {}).finally(() => {
+				this.busy = false;
+				if (!document.hidden && !this.stream)
+					this.liveTimer = window.setTimeout(this.runPoll, Math.max(200, LIVE - (Date.now() - t0)));
+			});
+		};
+
+		document.addEventListener('visibilitychange', () => {
+			window.clearTimeout(this.liveTimer);
+			/* the gap is not one sample: start the rates again */
+			this.last = {};
+			if (document.hidden)
+				this.stopStream();
+			else {
+				this.openStream();
+				this.glide();
+			}
+		});
+		this.openStream();
+		this.glide();
+	},
+
+	stopStream() {
+		const s = this.stream;
+
+		this.stream = null;
+		s?.abort();
+	},
+
+	openStream() {
+		this.stopStream();
+		window.clearTimeout(this.streamTimer);
+		this.last = {};
+		this.tOff = null;
+
+		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid || Date.now() < (this.streamRetry || 0))
+			return this.runPoll();
+
+		const ctl = this.stream = new AbortController();
+
+		fetch(`${L.env.ubuspath || '/ubus/'}subscribe/cortex.live`, {
+			headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: ctl.signal
+		}).then((res) => {
+			if (!res.ok || !/event-stream/.test(res.headers.get('Content-Type') || ''))
+				throw new Error('no event stream');
+
+			const reader = res.body.getReader(), dec = new TextDecoder();
+			let buf = '';
+			const pump = () => reader.read().then(({ done, value }) => {
+				if (done)
+					throw new Error('event stream ended');
+
+				buf += dec.decode(value, { stream: true });
+
+				for (let k; (k = buf.indexOf('\n\n')) >= 0; ) {
+					const ev = buf.slice(0, k);
+					const data = ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5)).join('\n');
+
+					buf = buf.slice(k + 2);
+					if (data && this.stream === ctl) {
+						try { this.feed(JSON.parse(data)); }
+						catch (e) {}
+					}
+				}
+
+				return pump();
+			});
+
+			return pump();
+		}).catch(() => {
+			if (this.stream !== ctl)
+				return;	/* stopped on purpose */
+
+			this.stream = null;
+			this.streamRetry = Date.now() + 30000;
+			this.last = {};
+			this.runPoll();
+			this.streamTimer = window.setTimeout(() => {
+				if (!document.hidden && !this.stream)
+					this.openStream();
+			}, 30000);
+		});
+	},
+
+	/* one pushed sample: { t: router ms, d: { netdev: [ rx_bytes, tx_bytes ] } } */
+	feed(msg) {
+		const cd = this.chartDev(), now = Date.now();
+
+		/* place samples on the browser clock by the router's own spacing:
+		   router time plus the smallest delay seen, so jitter in delivery
+		   does not show as jitter in the chart */
+		if (this.tOff == null || now - msg.t < this.tOff)
+			this.tOff = now - msg.t;
+
+		dom.content(this.uptimeEl, upLong((this.snap.info?.uptime || 0) + (now - this.snapAt) / 1000));
+
+		for (const n of new Set([ this.dev?.name, cd?.name ].filter(Boolean))) {
+			const c = msg?.d?.[n];
+
+			if (Array.isArray(c))
+				this.count(n, +msg.t, c[0], c[1], +msg.t + this.tOff, cd);
+		}
+	},
+
+	chartDev() {
+		return this.sources.get(this.sourceMenu.value);
+	},
+
+	tick() {
+		const cd = this.chartDev();
+		const names = [ ...new Set([ this.dev?.name, cd?.name ].filter(Boolean)) ];
+
+		dom.content(this.uptimeEl, upLong((this.snap.info?.uptime || 0) + (Date.now() - this.snapAt) / 1000));
+
+		if (!names.length)
+			return Promise.resolve();
+
+		return Promise.all(names.map((n) => L.resolveDefault(callDev(n), null))).then((res) => {
+			const now = Date.now();
+
+			names.forEach((n, i) => {
+				const s = res[i]?.statistics;
+
+				if (s)
+					this.count(n, now, s.rx_bytes, s.tx_bytes, now, cd);
+			});
+		});
+	},
+
+	/* rates from two counter readings `t` ms apart, drawn at browser time `now` */
+	count(n, t, rxb, txb, now, cd) {
+		const l = this.last[n];
+
+		this.last[n] = { t, rx: rxb, tx: txb };
+
+		if (!l || t <= l.t || rxb < l.rx || txb < l.tx)
+			return;
+
+		const dt = (t - l.t) / 1000, rx = (rxb - l.rx) * 8 / dt, tx = (txb - l.tx) * 8 / dt;
+
+		if (n == this.dev?.name) {
+			this.live = this.dev.facing ? [ tx, rx ] : [ rx, tx ];
+			this.samples = this.samples.filter((p) => p[0] > now - SPAN - LIVE).concat([ [ now, ...this.live ] ]);
+			if (!this.testing)
+				this.spark();
+			dom.content(this.liveEl, this.rate2(this.live));
+		}
+
+		if (n == cd?.name) {
+			const row = [ now, ...(cd.facing ? [ tx, rx ] : [ rx, tx ]) ];
+
+			this.tail.push(row);
+			this.drawChart();
+		}
+	},
+
+	/* the sparkline: the live samples of the last SPAN, entering on the right */
+	spark() {
+		chart.spark(this.sparkEl, this.samples, SPAN, Date.now(), this.delay());
+	},
+
+	/*
+	 * A speed test in the sparkline, as UniFi draws it: its download and
+	 * upload figures (the average so far, then the result) every 300 ms on
+	 * the same scrolling time line as live throughput. Upload appears when
+	 * its phase starts.
+	 */
+	testMode(on) {
+		this.testing = on;
+		this.testRows = [];
+		window.clearInterval(this.testTimer);
+		if (on)
+			this.testTimer = window.setInterval(() => this.testFeed(), 300);
+		this.draw();
+		if (!on)
+			this.spark();
+	},
+
+	testFeed() {
+		const st = this.testSt || {}, now = Date.now();
+		const avg = (a) => { const x = (a || []).filter((v) => v != null); return x.length ? x.reduce((m, v) => m + v, 0) / x.length : 0; };
+		const down = st.down ?? (st.phase == 'download' || st.phase == 'upload' ? avg(st.live?.down) : 0);
+		const up = st.up ?? (st.phase == 'upload' ? avg(st.live?.up) : null);
+
+		this.testRows = this.testRows.filter((r) => r[0] > now - SPAN - 1000).concat([ [ now, down * 1e6, up == null ? null : up * 1e6 ] ]);
+		chart.spark(this.sparkEl, this.testRows, SPAN, now, this.delay());
+	},
+
+	/* how far the sparkline trails real time: one sample and a margin, so
+	   the newest point is already there when it scrolls into view */
+	delay() {
+		return (this.stream ? STREAM : LIVE) + 150;
+	},
+
+	/* every frame while visible: slide the sparkline */
+	glide() {
+		if (this.glideOn || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+			return;
+
+		this.glideOn = true;
+
+		const frame = () => {
+			if (document.hidden || (this.root.isConnected === false && this.shown)) {
+				this.glideOn = false;
+				return;
+			}
+
+			chart.sparkScroll(this.sparkEl, Date.now());
+			window.requestAnimationFrame(frame);
+		};
+
+		window.requestAnimationFrame(frame);
+	},
+
+	rate2(r) {
+		return [
+			E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(r[0]) ]), ' ',
+			E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(r[1]) ])
+		];
+	},
+
+	updateSources() {
+		const up = this.dev && !this.dev.facing ? [ this.dev ] : [];
+		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false }));
+		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('Local LAN bridge'), facing: true };
+		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
+			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
+		})) : up.concat(wired, lan ? [ lan ] : []);
+		this.sources = new Map();
+		sources.forEach((s) => { if (s.name && !this.sources.has(s.name)) this.sources.set(s.name, s); });
+		const preferred = cui.store(`cortex.dash.source.${this.chartView}`);
+		const catalog = JSON.stringify(Array.from(this.sources.values()));
+		if (catalog === this.sourceCatalog)
+			return false;
+		this.sourceCatalog = catalog;
+		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ `${label} · ${name}` ]));
+		this.sourceMenu.disabled = !options.length;
+		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
+		if (this.sources.has(preferred))
+			this.sourceMenu.value = preferred;
+		return true;
+	},
+
+	/* latency history of the enabled targets (cortex-latency keeps 24 h) */
+	latHist(range) {
+		const ts = (this.latSt?.targets || []).filter((t) => t.enabled).slice(0, 3);
+
+		return Promise.all(ts.map((t) => L.resolveDefault(callLatHist(t.id, range), null)));
+	},
+
+	/* latency points into the chart's buckets: [avg, min, max, loss%] or null */
+	alignLat(times, lists) {
+		const out = times.map(() => null), step = times.length > 1 ? times[1] - times[0] : 60000;
+
+		(lists || []).forEach((r) => (r?.points || []).forEach(([ t, avg, min, max, loss ]) => {
+			const i = Math.ceil((t * 1000 - times[0]) / step);
+
+			if (i < 0 || i >= times.length)
+				return;
+
+			const o = out[i] ??= { n: 0, na: 0, avg: 0, min: Infinity, max: 0, loss: 0 };
+
+			o.n++;
+			o.loss += +loss || 0;
+			if (avg != null) { o.na++; o.avg += avg; o.min = Math.min(o.min, min ?? avg); o.max = Math.max(o.max, max ?? avg); }
+		}));
+
+		return out.map((o) => o && [ o.na ? o.avg / o.na : null, o.na ? o.min : null, o.na ? o.max : null, o.loss / o.n ]);
+	},
+
+	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
+	ispTag(isp) {
+		/* kept between redraws so the logo does not reload */
+		const key = `${isp.asn}/${isp.name}`;
+
+		if (this.ispNode?.key == key)
+			return this.ispNode.el;
+
+		const img = E('img', { 'class': 'u-disp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy',
+			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
+
+		/* no logo for this AS: the name alone */
+		img.addEventListener('error', () => img.remove());
+
+		const el = E('span', { 'class': 'u-disp-n' }, [ isp.asn ? img : '', isp.name ]);
+
+		this.ispNode = { key, el };
+		return el;
+	},
+
+	/* the router looks the ISP up in the background on first use: ask
+	   again shortly instead of waiting for the next five-minute poll */
+	ispWait(n = 0) {
+		if (!this.isp?.pending || n >= 6)
+			return;
+
+		window.setTimeout(() => L.resolveDefault(callIsp(), this.isp).then((r) => {
+			this.isp = r;
+			r?.pending ? this.ispWait(n + 1) : this.draw();
+		}), 3000);
+	},
+
+	/*
+	 * Reachability of the uplink from the latency probes, over the history
+	 * there is (at most 24 h; it is kept in RAM, so it starts again at each
+	 * boot): for each 5-minute point the best target's loss, averaged.
+	 * -> { pct, span (seconds covered) } or null; also fills the console row
+	 */
+	uptime() {
+		return this.latHist('24h').then((lists) => {
+			const best = {};
+
+			lists.forEach((r) => (r?.points || []).forEach((p) => { best[p[0]] = Math.min(best[p[0]] ?? 100, +p[4] || 0); }));
+
+			const ts = Object.keys(best).map(Number);
+			const v = Object.values(best);
+			const pct = v.length ? 100 - v.reduce((a, b) => a + b, 0) / v.length : null;
+			const span = ts.length ? Math.max(...ts) - Math.min(...ts) + 300 : 0;
+			const full = span >= 86400 - 600;
+			const range = full ? _('24 h') : '%t'.format(span).replace(/ ?\d+s$/, '') || _('5 min');
+
+			this.ispEl.className = pct == null ? '' : pct >= 99 ? 'u-dok' : 'u-dwarn';
+			this.ispEl.dataset.tip = pct == null ? '' : full ? _('Share of latency probes answered in the last 24 hours') :
+				_('Share of latency probes answered in the last %s (the history starts again after each reboot)').format(range);
+			dom.content(this.ispEl, pct == null ? '' : full ? `${pct.toFixed(2)}%` : [ `${pct.toFixed(2)}%`, E('span', { 'class': 'u-muted' }, [ ` · ${range}` ]) ]);
+
+			return pct == null ? null : { pct, span, full, range };
+		});
+	},
+
+	/* Top Apps and the Application card: the bandwidth monitor's totals per
+	   protocol and port, download (rx of the local hosts) and upload */
+	loadApps() {
+		return L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ], 'json'), null).then((j) => {
+			if (!j || !Array.isArray(j.columns)) {
+				this.apps = null;
+				return;
+			}
+
+			const col = {}, by = {};
+
+			j.columns.forEach((c, i) => col[c] = i);
+			(j.data || []).forEach((r) => {
+				const proto = r[col.proto], port = r[col.port];
+				const name = this.names[`${PROTO[String(proto).toUpperCase()] ?? proto} ${port}`] || [ proto, port || null ].filter(Boolean).join('/');
+
+				const a = by[name] ||= { name, rx: 0, tx: 0 };
+
+				a.rx += r[col.rx_bytes] || 0;
+				a.tx += r[col.tx_bytes] || 0;
+			});
+			this.apps = Object.values(by).map((a) => Object.assign(a, { bytes: a.rx + a.tx })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+		});
+	},
+
+	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
+	history() {
+		const host = this.snap.board?.hostname;
+		const range = this.range, R = chart.RANGES[range] ?? {};
+		const source = this.chartDev();
+		const metric = this.metricMenu.value;
+		const request = ++this.historyRequest;
+
+		const lr = this.chartView == 'internet' && { '1h': '1h', '1d': '24h' }[range];
+
+		if (!source || !host) {
+			this.hist = null;
+			this.chart.hide();
+			this.healthEl.hidden = true;
+			dom.content(this.chartBody, this.chartView == 'wifi' ? chartEmpty(_('No WiFi Clients Found'), _('Turn on a WiFi radio and add WiFi clients to see performance data.')) :
+				chartEmpty(_('Needs More Data'), _('The router has no interface with traffic counters.')));
+			return Promise.resolve();
+		}
+
+		const file = `/tmp/rrd/${host}/interface-${source.name}/if_octets.rrd`;
+		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]).then(([ average, maximum, lat ]) => {
+			if (request !== this.historyRequest)
+				return;
+			const current = metric == 'peak' ? maximum : average;
+			const times = current?.times || [];
+			const valuesFor = (sample) => {
+				const indices = new Map(sample?.times.map((time, i) => [ time, i ]));
+				return (source.facing ? [ 1, 0 ] : [ 0, 1 ]).map((k) => times.map((time) => {
+					const value = sample?.cols[k]?.[indices.get(time)];
+					return value == null ? null : value * 8;
+				}));
+			};
+			const avg = valuesFor(average), peak = valuesFor(maximum);
+			const values = metric == 'peak' ? peak : avg;
+			const latv = this.alignLat(times, lat);
+
+			this.drawHealth(latv);
+
+			if (values[0].filter((v) => v != null).length < 5) {
+				this.hist = null;
+				this.chart.hide();
+				dom.content(this.chartBody, chartEmpty(_('Needs More Data'),
+					metric == 'peak' && !maximum ? _('This interface does not have a peak-rate archive.') :
+						_('The statistics service keeps available history in RAM and starts again after each reboot.')));
+				return;
+			}
+
+			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv },
+				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
+			/* fade in only a different chart (range, source, metric), not the minute refresh */
+			const key = `${range}/${source.name}/${metric}`;
+
+			this.drawChart(key != this.histKey);
+			this.histKey = key;
+
+			if (this.chartBody.firstChild !== this.chart.node)
+				dom.content(this.chartBody, this.chart.node);
+		});
+	},
+
+	/* the history plus one live point: the 500 ms samples since its last row */
+	drawChart(fade) {
+		const h = this.hist;
+
+		if (!h)
+			return;
+
+		const end = h.times[h.times.length - 1] || 0;
+
+		this.tail = this.tail.filter((p) => p[0] > end);
+
+		if (!this.tail.length)
+			return this.chart.update(fade ? Object.assign({ fade }, h) : h);
+
+		const n = this.tail.length, now = this.tail[n - 1][0];
+		const avg = [ 1, 2 ].map((k) => this.tail.reduce((a, p) => a + p[k], 0) / n);
+		const max = [ 1, 2 ].map((k) => Math.max(...this.tail.map((p) => p[k])));
+		const pick = this.metricMenu.value == 'peak' ? max : avg;
+
+		this.chart.update({ fade, times: h.times.concat([ now ]), labels: h.labels,
+			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), h.values[2].concat([ null ]) ],
+			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ null ]) } });
+	},
+
+	/* green while the latency probes were answered, orange with loss, red when none were */
+	drawHealth(latv) {
+		const known = latv.some(Boolean);
+
+		this.healthEl.hidden = !known;
+		dom.content(this.healthEl, known ? latv.map((l) => E('i', { 'class': !l ? 'none' : l[3] >= 100 ? 'bad' : l[3] > 0 ? 'warn' : '' })) : []);
+	},
+
+	/* the 11.1 console: identity, gateway, uptime, firmware, uplink, usage, throughput */
+	draw() {
+		const s = this.snap;
+		const b = s.board || {};
+		const online = s.clients.filter((c) => c.online);
+		const aps = s.radios.filter((r) => !r.disabled).length;
+		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
+		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
+		const ui = s.uplink?.iface;
+		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
+		const ip6 = this.uplinkIp6(s, ui);
+		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
+		const u = this.upd;
+		/* Cortex (this firmware's release) and the OpenWrt it is built on */
+		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
+		const fwState = fwNew ? _('Update Available') :
+			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || '-';
+		const fwTip = u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) : null;
+		const rel = b.release || {};
+		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
+		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+		const ai = (name) => (this.chanai?.radios || []).filter((x) => x.name == name)[0];
+		const widths = (r) => {
+			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];
+			const five = !/^2/.test(r.band);
+			const w160 = ai(r.name)?.width160?.available === true;
+			const dfs = ai(r.name)?.dfs?.available === true;
+
+			return E('div', { 'class': 'u-wspeed' }, [ E('span', { 'class': 'u-wspeed-b' }, [ r.band.replace(/\s*GHz/, ' GHz') ]),
+				...(five ? [ '20', '40', '80', '160' ] : [ '20', '40' ]).map((w) => E('span', {
+					'class': `u-wspeed-w${w == cur ? ' on' : ''}${r.disabled ? ' off' : ''}${w == '160' && !w160 ? ' na' : ''}`,
+					'data-tip': w == '160' && !w160 ? _('160 MHz is not available on this radio') : null }, [ w ])),
+				five ? E('span', { 'class': `u-wspeed-w dfs${dfs ? '' : ' na'}`, 'data-tip': dfs ? _('DFS channels in use') : _('DFS channels are not available on this radio') }, [ 'DFS' ]) : '' ]);
+		};
+
+		dom.content(this.console, [
+			E('section', { 'class': 'u-box u-console' }, [
+				E('div', { 'class': 'u-dident' }, [ /G-2425G/.test(b.model || '')
+					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.webp')}?v=${L.env.resource_version}`, 'alt': '', 'width': 46, 'height': 38 })
+					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]) ]),
+				E('div', { 'class': 'u-chain' }, [
+					chainItem('router', 1, _('Gateway')),
+					E('i', { 'class': 'u-chain-l' }),
+					chainItem('ethernet-port', s.ports.filter((p) => p.up).length, _('Ports in use')),
+					E('i', { 'class': 'u-chain-l dot' }),
+					chainItem('wifi', aps, _('Radios on')),
+					E('i', { 'class': 'u-chain-l dot' }),
+					chainItem('monitor-smartphone', online.length, _('Clients online'))
+				]),
+				E('div', {}, cui.kv([
+					[ _('Gateway IP'), (s.lan?.['ipv4-address'] || [])[0]?.address || '-' ],
+					[ _('System Uptime'), this.uptimeEl ],
+					[ `Cortex ${u?.installed?.release || ''}`.trim(),
+						E('a', { 'class': `u-dfw${fwNew ? ' new' : ''}`, 'href': L.url('admin/settings/updates'), 'data-tip': fwTip }, [ fwState ]) ],
+					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ]
+				])),
+				E('div', { 'class': 'u-dsep' }),
+				E('div', {}, cui.kv([
+					/* the ISP (logo and name) in place of the globe and interface, once known */
+					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
+						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : ui.interface.toUpperCase()} · AS${+isp.asn}` : null },
+						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : ui.interface.toUpperCase()) : _('Internet') ]),
+						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
+					[ _('IPv4 Address'), ip4 || '-' ],
+					[ _('IPv6 Address'), ip6 ? E('span', { 'class': 'u-ip6', 'data-tip': ip6 }, [ ip6 ]) : '-' ],
+					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
+						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
+					this.testing ? [ _('Speed Test'), this.speed.values ] :
+						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
+				])),
+				this.dev || this.testing ? this.sparkEl : '',
+				this.testing ? this.speed.info : '',
+				this.latency.bar,
+				this.speed.node
+			]),
+			s.radios.length ? E('section', { 'class': 'u-box u-console' }, [
+				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
+					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),
+				E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]),
+				...s.radios.map(widths)
+			]) : '',
+			this.qosCard(),
+			E('button', { 'type': 'button', 'class': 'u-link u-dlink', 'click': () => dashw.customize(this) }, [ _('Dashboard Widgets') ])
+		]);
+
+		dashw.draw(this);
+	},
+
+	/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's
+	   address from the delegated prefix (ISPs that only delegate put none on the WAN) */
+	uplinkIp6(s, ui) {
+		const name = ui?.interface;
+		const g = (i) => (i?.['ipv6-address'] || []).map((a) => a.address).filter((a) => !/^(fe80|fd|fc)/i.test(a))[0];
+		const all = s.ifaces || [];
+		const six = all.filter((i) => i.interface == `${name}_6` || i.interface == `${name}6`);
+
+		return g(ui) || six.map(g).filter(Boolean)[0] ||
+			all.filter((i) => i.interface != name).map((i) => (i['ipv6-prefix-assignment'] || []).map((p) => p['local-address']?.address).filter((a) => a && !/^(fd|fc)/i.test(a))[0]).filter(Boolean)[0];
+	},
+
+	/*
+	 * The uplink's side panel, as UniFi opens it from the ISP on the
+	 * dashboard: Wired Connectivity Details (status, provider, interface,
+	 * port, addresses), Connection (throughput, latency, loss, uptime),
+	 * Physical & Link Details (fibre optics, or the Ethernet link), SLA
+	 * Monitor (the latency targets: latency and availability over 24 h) and
+	 * Capacity (Smart Queues' rates). Everything comes from what the
+	 * router measures; nothing is estimated.
+	 */
+	ispPanel() {
+		const s = this.snap;
+		const ui = s.uplink?.iface;
+
+		if (!ui)
+			return;
+
+		const fibre = s.uplink.kind == 'fibre';
+		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : ui.interface.toUpperCase()})`;
+		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
+		const dev = s.devices?.[ui.l3_device || ui.device] || {};
+		const lower = s.devices?.[ui.device] || {};
+		const ok = (t) => E('span', { 'class': 'u-dok' }, [ t ]);
+		const warn = (t) => E('span', { 'class': 'u-dwarn' }, [ t ]);
+		const ip6 = this.uplinkIp6(s, ui);
+		const ms = (v) => v == null ? '-' : `${Math.round(v)} ms`;
+
+		this.wpanel?.close();
+		this.lpanel?.close();
+		this.ipanel ??= new cui.Panel({});
+		this.ipanel.open(title, [ { id: 'isp', icon: 'binoculars', label: _('Overview'), render: () => body } ], 'isp');
+
+		Promise.all([ fibre ? hw.gponStatus() : null, this.latHist('24h'), this.uptime() ]).then(([ g, hist, up ]) => {
+			const win = up || { full: false, range: null };
+			const targets = (this.latSt?.targets || []).filter((t) => t.enabled);
+			/* per target: share of 24 h probes answered (100 - mean loss of its points) */
+			const avail = targets.map((t, i) => {
+				const pts = (hist[i]?.points || []).filter((p) => p[4] != null);
+				return pts.length ? 100 - pts.reduce((a, p) => a + +p[4], 0) / pts.length : null;
+			});
+			const cur = targets.map((t) => t.current).filter((v) => v != null);
+			const loss = targets.map((t) => t.loss).filter((v) => v != null);
+			const lat = cur.length ? Math.min(...cur) : null;
+			const lossNow = loss.length ? Math.min(...loss) : null;
+			const up24 = avail.filter((v) => v != null);
+			const uptime24 = up24.length ? Math.max(...up24) : null;
+			const level = lat == null ? null : lat <= 50 && (lossNow ?? 0) < 2 ? 'good' : lat <= 150 && (lossNow ?? 0) < 10 ? 'fair' : 'poor';
+			const gt = fibre ? hw.gponText(g) : null;
+			const q = (uci.sections('sqm', 'queue') || []).filter((x) => x.enabled == '1' && (x.interface == ui.l3_device || x.interface == ui.device || x.interface == ui.interface))[0];
+			const mbit = (k) => `${Math.round(+k / 1000)} Mbps`;
+			const passing = up24.length && up24.every((v) => v >= 99);
+
+			dom.content(body, [
+				cui.section(_('Wired Connectivity Details'), cui.kv([
+					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
+					[ _('Service Provider'), isp ? this.ispTag(isp) : '-' ],
+					[ _('Interface'), ui.interface.toUpperCase() ],
+					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
+					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
+					[ _('IPv4 Address'), (ui['ipv4-address'] || [])[0]?.address || '-' ],
+					[ _('IPv6 Address'), ip6 ? E('span', { 'class': 'u-ip6', 'data-tip': ip6 }, [ ip6 ]) : '-' ]
+				])),
+				cui.section(_('Connection'), cui.kv([
+					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],
+					[ _('Latency'), ms(lat) ],
+					[ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ],
+					[ win.full ? _('Internet Uptime (24h)') : _('Internet Uptime (%s)').format(win.range || '-'), uptime24 == null ? '-' : `${+uptime24.toFixed(2)}%` ],
+					[ _('Connected For'), ui.uptime ? data.fmtDuration(ui.uptime) : '-' ]
+				]), { extra: level ? E('span', { 'class': level == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[level] ]) : null }),
+				fibre ? cui.section(_('Physical & Link Details'), cui.kv([
+					[ _('Registration'), gt.registered ? ok(gt.short) : warn(gt.short || '-') ],
+					[ _('Received Power'), gt.rx ],
+					[ _('Transmit Power'), gt.txpower ],
+					[ _('Optics Temperature'), gt.temp ],
+					[ _('ONU-ID'), gt.onuId ]
+				])) : cui.section(_('Physical & Link Details'), cui.kv([
+					[ _('Speed'), lower.speed ? ok(lower.speed) : '-' ],
+					[ _('Duplex'), lower.duplex || '-' ]
+				])),
+				targets.length ? cui.section(_('SLA Monitor'), targets.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
+					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.current == null ? ' off' : ''}` }), ' ', `${t.method == 'tcp' || t.probe == 'tcp' ? 'TCP' : 'Ping'} (${t.host})` ]) ],
+					[ _('Latency'), ms(t.current) ],
+					[ win.full ? _('Availability') : _('Availability (%s)').format(win.range || '-'), avail[i] == null ? '-' : `${+avail[i].toFixed(2)}%` ]
+				]))), { extra: up24.length ? (passing ? ok(_('Passing')) : warn(_('Degraded'))) : null }) : '',
+				q ? cui.section(_('Capacity'), cui.kv([
+					[ _('ISP Download Capacity'), +q.download ? mbit(q.download) : '-' ],
+					[ _('ISP Upload Capacity'), +q.upload ? mbit(q.upload) : '-' ]
+				])) : ''
+			]);
+		});
+	},
+
+	/* Smart Queues (sqm-scripts, cake): cake serves sparse, latency-sensitive
+	   flows (calls, games, DNS) ahead of bulk transfers, so the card shows
+	   those kinds of traffic. Hidden when sqm-scripts is not installed. */
+	qosCard() {
+		const qs = uci.sections('sqm', 'queue');
+
+		if (!this.haveSqm)
+			return '';
+
+		const q = qs.filter((x) => x.enabled == '1')[0];
+		const mbit = (k) => (+k > 0 ? String(Math.round(+k / 100) / 10) : '-');
+		const kinds = [ [ 'phone-call', _('Voice calls') ], [ 'video', _('Video calls') ], [ 'gamepad-2', _('Gaming') ], [ 'globe', _('DNS and browsing') ] ];
+
+		return E('section', { 'class': 'u-box u-console' }, [
+			E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/internet') }, [ E('span', {}, [ _('Traffic Prioritization') ]),
+				E('span', {}, [ q ? _('Active') : _('Off'), cui.icon('chevron-right') ]) ]),
+			E('div', { 'class': 'u-dqos' }, kinds.map(([ i, t ]) => E('span', { 'class': `u-dqos-i${q ? '' : ' off'}`, 'data-tip': t, 'aria-label': t }, [ cui.icon(i) ]))),
+			E('div', { 'class': 'u-wspeed-l' }, [ q
+				? _('Smart Queues on %s: ↓ %s, ↑ %s Mbit/s. Calls and games go first when the line is busy.').format(q.interface || '?', mbit(q.download), mbit(q.upload))
+				: _('Turn on Smart Queues so calls and games stay smooth when the line is busy.') ])
+		]);
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

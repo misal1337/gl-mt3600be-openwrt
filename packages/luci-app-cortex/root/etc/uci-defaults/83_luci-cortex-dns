@@ -1,0 +1,55 @@
+#!/bin/sh
+# DNS switches of Settings › CyberSecure, kept apart so each can be on
+# without the others:
+# - Redirect DNS: firewall redirect cortex_dns_redirect sends LAN DNS
+#   (port 53, IPv4 and IPv6) aimed at any server to the router's own
+#   resolver, for devices with a hard-coded DNS server; rule
+#   cortex_dot_block rejects DNS over TLS (853) towards the WAN so such
+#   devices fall back to port 53. Both are created off.
+# - Ad Blocking (adblock-fast) filters what is asked of the router and no
+#   longer brings its own redirect (force_dns 0): that is Redirect DNS.
+# Runs once (marker cortex.doh.dns_defaults).
+[ "$(uci -q get cortex.doh.dns_defaults)" = 1 ] && exit 0
+[ -f /etc/config/cortex ] || touch /etc/config/cortex
+uci -q get cortex.doh >/dev/null || uci set cortex.doh=doh
+
+if [ -f /etc/config/firewall ]; then
+	# adblock-fast's redirect was on: carry it over as Redirect DNS
+	redir=0
+	[ "$(uci -q get adblock-fast.config.enabled)" = 1 ] &&
+		[ "$(uci -q get adblock-fast.config.force_dns)" != 0 ] && redir=1
+
+	if ! uci -q get firewall.cortex_dns_redirect >/dev/null; then
+		uci set firewall.cortex_dns_redirect=redirect
+		uci set firewall.cortex_dns_redirect.name='Redirect DNS to the router'
+		uci set firewall.cortex_dns_redirect.src=lan
+		uci set firewall.cortex_dns_redirect.src_dport=53
+		uci set firewall.cortex_dns_redirect.dest_port=53
+		uci set firewall.cortex_dns_redirect.proto='tcp udp'
+		uci set firewall.cortex_dns_redirect.family=any
+		uci set firewall.cortex_dns_redirect.target=DNAT
+		uci set firewall.cortex_dns_redirect.reflection=0
+		uci set firewall.cortex_dns_redirect.enabled=$redir
+	fi
+	if ! uci -q get firewall.cortex_dot_block >/dev/null; then
+		uci set firewall.cortex_dot_block=rule
+		uci set firewall.cortex_dot_block.name='Block DNS over TLS'
+		uci set firewall.cortex_dot_block.src=lan
+		uci set firewall.cortex_dot_block.dest=wan
+		uci set firewall.cortex_dot_block.dest_port=853
+		uci set firewall.cortex_dot_block.proto='tcp udp'
+		uci set firewall.cortex_dot_block.family=any
+		uci set firewall.cortex_dot_block.target=REJECT
+		uci set firewall.cortex_dot_block.enabled=$redir
+	fi
+	uci commit firewall
+fi
+
+if [ -f /etc/config/adblock-fast ] && [ "$(uci -q get adblock-fast.config.force_dns)" != 0 ]; then
+	uci set adblock-fast.config.force_dns=0
+	uci commit adblock-fast
+fi
+
+uci set cortex.doh.dns_defaults=1
+uci commit cortex
+exit 0

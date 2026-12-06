@@ -1,0 +1,17 @@
+{
+	"cortex-latency": {
+		"description": "Grant access to the internet latency monitor (status, history, favicons; editing the targets)",
+		"read": {
+			"ubus": {
+				"cortex.latency": [ "status", "history", "icons" ]
+			},
+			"uci": [ "cortex-latency" ]
+		},
+		"write": {
+			"ubus": {
+				"cortex.latency": [ "set_targets", "refresh_icon" ]
+			},
+			"uci": [ "cortex-latency" ]
+		}
+	}
+}

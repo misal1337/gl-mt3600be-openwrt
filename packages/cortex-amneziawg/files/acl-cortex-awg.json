@@ -1,0 +1,13 @@
+{
+	"cortex-amneziawg": {
+		"description": "AmneziaWG tunnels (Cortex VPN page)",
+		"read": {
+			"ubus": { "cortex.awg": [ "status", "parse", "get" ] },
+			"uci": [ "network", "firewall" ]
+		},
+		"write": {
+			"ubus": { "cortex.awg": [ "save", "remove" ] },
+			"uci": [ "network", "firewall" ]
+		}
+	}
+}

@@ -1,0 +1,76 @@
+{
+	"luci-app-cortex": {
+		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), client actions, client naming and the settings pages (including the Policy Engine, Updates and Management, and the Internet page's SQM, UPnP and Dynamic DNS settings)",
+		"read": {
+			"ubus": {
+				"system": [ "board", "info" ],
+				"network.interface": [ "dump" ],
+				"network.device": [ "status" ],
+				"cortex.live": [ ":subscribe", "sample" ],
+				"cortex.isp": [ "status" ],
+				"network.wireless": [ "status" ],
+				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
+				"luci": [ "getBuiltinEthernetPorts", "getTimezones", "getLEDs" ],
+				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist", "countrylist" ],
+				"file": [ "read", "list", "exec" ],
+				"uci": [ "get", "changes" ],
+				"cortex.clientid": [ "list", "history", "get_settings" ],
+				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
+				"cortex.brand": [ "logo" ],
+				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
+				"luci.upnp": [ "get_status" ]
+			},
+			"file": {
+				"/sys/devices/system/cpu/online": [ "read" ],
+				"/sys/class/net/*/brforward": [ "read" ],
+				"/sys/class/net/*/brif": [ "list" ],
+				"/sys/class/net/*/brif/*/port_no": [ "read" ],
+				"/sys/devices/virtual/net/*/brforward": [ "read" ],
+				"/sys/devices/virtual/net/*/brif": [ "list" ],
+				"/sys/devices/*/brport/port_no": [ "read" ],
+				"/usr/sbin/nlbw -c json -g mac": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*": [ "exec" ],
+				"/usr/libexec/nlbwmon-action periods": [ "exec" ],
+				"/usr/libexec/nlbwmon-action download *": [ "exec" ],
+				"/usr/share/nlbwmon/protocols": [ "read" ],
+				"/sbin/logread": [ "exec" ],
+				"/sbin/ip -[46] route show table all": [ "exec" ],
+				"/usr/share/ddns/default": [ "list" ],
+				"/usr/share/ddns/default/*": [ "read" ],
+				"/usr/share/ddns/custom": [ "list" ],
+				"/usr/share/ddns/custom/*": [ "read" ],
+				"/usr/share/ddns/list": [ "read" ]
+			},
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear" ],
+			"cgi-io": [ "exec" ]
+		},
+		"write": {
+			"ubus": {
+				"hostapd.*": [ "del_client" ],
+				"uci": [ "add", "set", "delete", "order", "rename", "revert" ],
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
+				"cortex.isp": [ "set_settings" ],
+				"cortex.brand": [ "logo_set", "logo_remove" ],
+				"luci": [ "setPassword" ],
+				"system": [ "reboot" ]
+			},
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear" ]
+		}
+	},
+	"luci-app-cortex-setup": {
+		"description": "Grant access to the Cortex setup wizard: first-run state, the WiFi country list, the hardware NAT switch for the next boot, and the settings it offers (SSH, ad blocking, UPnP, language)",
+		"read": {
+			"ubus": {
+				"cortex.setup": [ "status" ],
+				"iwinfo": [ "countrylist" ]
+			},
+			"uci": [ "cortex", "dropbear", "luci", "adblock-fast", "upnpd" ]
+		},
+		"write": {
+			"ubus": {
+				"cortex.setup": [ "set_done", "set_ppe" ]
+			},
+			"uci": [ "cortex", "dropbear", "luci", "adblock-fast", "upnpd" ]
+		}
+	}
+}

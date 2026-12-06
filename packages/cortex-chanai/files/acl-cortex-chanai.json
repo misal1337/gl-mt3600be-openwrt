@@ -1,0 +1,17 @@
+{
+	"cortex-chanai": {
+		"description": "Grant access to Channel AI (status, history, settings, optimize, apply or dismiss a channel plan, channel plan)",
+		"read": {
+			"ubus": {
+				"cortex.chanai": [ "status", "history", "get_settings", "environment" ]
+			},
+			"uci": [ "cortex-chanai", "wireless" ]
+		},
+		"write": {
+			"ubus": {
+				"cortex.chanai": [ "set_settings", "optimize", "apply", "dismiss", "set_plan" ]
+			},
+			"uci": [ "cortex-chanai", "wireless" ]
+		}
+	}
+}

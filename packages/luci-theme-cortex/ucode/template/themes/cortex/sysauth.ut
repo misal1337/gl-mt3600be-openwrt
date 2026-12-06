@@ -1,0 +1,83 @@
+{#
+ Cortex theme for LuCI - login page.
+ Field handling follows luci-theme-bootstrap's sysauth (Apache-2.0).
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+{% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
+{% const board = ubus.call('system', 'board') ?? {}; %}
+{# the product photo is of the G-2425G with external antennas; other boards get the name alone #}
+{% const photo = match(board.model ?? '', /G-2425G/) ? `${media}/router.webp?v=${cx.v}` : null; %}
+
+<link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
+<main class="u-login">
+<section class="u-login-pane">
+	<div class="u-login-head">
+		{% if (cx.brand?.svg): %}
+		<span class="u-login-logo" style="aspect-ratio:{{ cx.brand.r }};--u-logo-src:url('{{ cx.brand.url }}')" role="img" aria-label="{{ _('Logo') }}"></span>
+		{% elif (cx.brand): %}
+		<img class="u-login-logo" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
+		{% else %}
+		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
+		{% endif %}
+		{# the router's name; on wide screens it moves under the photo #}
+		<h1 class="u-login-ver">{{ striptags(board.hostname ?? '') }}</h1>
+	</div>
+
+	<form method="post" class="u-login-form">
+		{% if (auth_message): %}
+		<div class="alert-message{% if (auth_plugin): %} warning{% endif %}">{{ auth_message }}</div>
+		{% elif (fuser): %}
+		<div class="alert-message error">{{ _('Invalid username and/or password! Please try again.') }}</div>
+		{% endif %}
+
+		<label class="u-field">
+			<span>{{ _('Username') }}</span>
+			<input name="luci_username" id="luci_username" type="text" autocomplete="username" value="{{ entityencode(duser, true) }}">
+		</label>
+		<label class="u-field">
+			<span>{{ _('Password') }}</span>
+			<input name="luci_password" id="luci_password" type="password" autocomplete="current-password" autofocus>
+		</label>
+
+		{% for (let field in (auth_fields ?? [])): %}
+		<label class="u-field">
+			<span>{{ _(field.label ?? field.name) }}</span>
+			<input
+				name="{{ field.name }}"
+				id="{{ field.name }}"
+				type="{{ field.type ?? 'text' }}"
+				{% if (field.placeholder): %}placeholder="{{ field.placeholder }}"{% endif %}
+				{% if (field.inputmode): %}inputmode="{{ field.inputmode }}"{% endif %}
+				{% if (field.pattern): %}pattern="{{ field.pattern }}"{% endif %}
+				{% if (field.maxlength): %}maxlength="{{ field.maxlength }}"{% endif %}
+				{% if (field.autocomplete): %}autocomplete="{{ field.autocomplete }}"{% endif %}
+				{% if (field.required): %}required{% endif %}
+			>
+		</label>
+		{% endfor %}
+		{% if (auth_html): %}
+		<div class="u-field">{{ auth_html }}</div>
+		{% endif %}
+		{% for (let asset in (auth_assets ?? [])): %}
+			{% if (asset.type == 'script'): %}
+			<script src="{{ asset.src }}"></script>
+			{% endif %}
+		{% endfor %}
+
+		{# The 10.6 "Remember me" row is left out: a LuCI session lasts until sign-out or its timeout either way #}
+		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Sign In') }}</button>
+	</form>
+
+	{# the OpenWrt logo, "White & Blue" colourway; the only OpenWrt mention on this page #}
+	<svg class="u-login-owrt" viewBox="0 0 1154.613 304.8" role="img" aria-label="OpenWrt"><use href="{{ media }}/openwrt-logo.svg?v={{ cx.v }}#logo"/></svg>
+</section>
+<aside class="u-login-hero" aria-hidden="true">
+	{% if (photo): %}
+	<img class="u-login-photo" src="{{ photo }}" width="348" height="446" alt="" decoding="async">
+	{% endif %}
+	<p class="u-login-name">{{ striptags(board.hostname ?? '') }}</p>
+</aside>
+</main>
+
+{% include('footer', { blank_page: true }) %}

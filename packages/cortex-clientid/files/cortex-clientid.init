@@ -1,0 +1,41 @@
+#!/bin/sh /etc/rc.common
+# Client identification collector for the Cortex UI (see cortex-clientid.uc).
+
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	config_load cortex
+	local enabled
+	config_get_bool enabled clientid enabled 1
+	[ "$enabled" = 1 ] || return 0
+
+	procd_open_instance
+	procd_set_param command /usr/sbin/cortex-clientid
+	procd_set_param respawn 3600 5 5
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+# The daemon binds its sockets to the LAN device. When the config or that
+# interface changes (netifd recreating the bridge, a new address), SIGHUP
+# makes it read the LAN again and bind anew; a restart would drop the
+# traffic history it keeps in RAM. An unchanged instance is not restarted
+# by procd, so the signal is what does the work: the daemon re-reads all of
+# cortex.clientid (network, device, rdns, mdns, netbios, dhcp, debug,
+# max_clients, sweep_interval, persist_interval) and binds again when
+# needed. It takes over SIGHUP first thing at start, so a signal that
+# reaches an instance procd has only just started is harmless.
+reload_service() {
+	rc_procd start_service "$@"
+	procd_send_signal cortex-clientid '*' HUP
+}
+
+service_triggers() {
+	local net
+	config_load cortex
+	config_get net clientid network lan
+	procd_add_reload_trigger cortex
+	procd_add_reload_interface_trigger "$net"
+}

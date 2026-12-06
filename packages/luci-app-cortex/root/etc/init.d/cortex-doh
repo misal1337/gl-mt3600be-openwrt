@@ -1,0 +1,118 @@
+#!/bin/sh /etc/rc.common
+# Encrypted DNS switch for Settings › CyberSecure. The page stages
+# cortex.doh.enabled (1 or 0) and this applies it: on enables and starts
+# https-dns-proxy, off stops and disables it and leaves dnsmasq on the
+# ISP's resolvers. The switch is not kept in https-dns-proxy's own config:
+# a change there fires that package's trigger, which (it has no
+# reload_service) starts the proxy again while this stops it.
+#
+# The proxy's own stop puts back the dnsmasq servers it saved at its first
+# start. That copy can already hold its own listeners (127.0.0.1#5053...),
+# which would leave dnsmasq forwarding to ports nothing listens on, so off
+# also drops those and the saved copy.
+
+START=19
+USE_PROCD=1
+EXTRA_COMMANDS=prune
+EXTRA_HELP="	prune	drop dnsmasq forwarders to DoH listeners that no longer exist"
+
+HDP=/etc/init.d/https-dns-proxy
+
+doh_on() {
+	[ "$(uci -q get cortex.doh.enabled)" != 0 ]
+}
+
+# dnsmasq servers that point at a https-dns-proxy listener
+hdp_listeners() {
+	local p
+	for p in $(uci -q show https-dns-proxy | sed -n "s/.*\.listen_port='\([0-9]*\)'/\1/p"); do
+		echo "127.0.0.1#$p"
+	done
+}
+
+dnsmasq_clean() {
+	local cfg="$1" s l changed=
+	# the proxy's canary domains (iCloud Private Relay, Firefox DoH
+	# canary) are answered NXDOMAIN only while it runs
+	for l in /mask.icloud.com/ /mask-h2.icloud.com/ /use-application-dns.net/ $(hdp_listeners); do
+		for s in $(uci -q get "dhcp.$cfg.server"); do
+			[ "$s" = "$l" ] && { uci -q del_list "dhcp.$cfg.server=$s"; changed=1; }
+		done
+	done
+	uci -q get "dhcp.$cfg.doh_backup_server" >/dev/null && { uci -q delete "dhcp.$cfg.doh_backup_server"; changed=1; }
+	uci -q get "dhcp.$cfg.doh_server" >/dev/null && { uci -q delete "dhcp.$cfg.doh_server"; changed=1; }
+	# no forwarders left: back to the resolvers the WAN hands out
+	if [ -z "$(uci -q get "dhcp.$cfg.server" | tr ' ' '\n' | grep -v '^/')" ] &&
+	   [ "$(uci -q get "dhcp.$cfg.noresolv")" = 1 ]; then
+		uci -q delete "dhcp.$cfg.noresolv"; changed=1
+	fi
+	uci -q get "dhcp.$cfg.doh_backup_noresolv" >/dev/null && { uci -q delete "dhcp.$cfg.doh_backup_noresolv"; changed=1; }
+	[ -n "$changed" ] && echo "$cfg"
+}
+
+apply() {
+	[ -x "$HDP" ] || return 0
+	if doh_on; then
+		$HDP enabled || $HDP enable
+		$HDP running || $HDP start
+		return 0
+	fi
+	$HDP running && $HDP stop
+	$HDP enabled && $HDP disable
+	. /lib/functions.sh
+	local changed=
+	config_load dhcp
+	_clean() { [ -n "$(dnsmasq_clean "$1")" ] && changed=1; }
+	config_foreach _clean dnsmasq
+	if [ -n "$changed" ]; then
+		uci commit dhcp
+		/etc/init.d/dnsmasq restart
+	fi
+	logger -t cortex-doh "Encrypted DNS off: dnsmasq uses the WAN's DNS servers"
+}
+
+# A removed DoH server leaves its 127.0.0.1#port in dnsmasq (the proxy's
+# restart only removes the listeners it still has). Runs a few seconds
+# after a https-dns-proxy change, once the proxy has restarted; touches
+# dnsmasq only, never the proxy.
+prune() {
+	sleep 5
+	. /lib/functions.sh
+	local live changed=
+	live=" $(hdp_listeners | tr '\n' ' ') "
+	_prune() {
+		local cfg="$1" s
+		for s in $(uci -q get "dhcp.$cfg.server") $(uci -q get "dhcp.$cfg.doh_server"); do
+			case "$s" in
+			127.0.0.1#505[0-9]|127.0.0.1#50[6-9][0-9]) ;;
+			*) continue ;;
+			esac
+			case "$live" in *" $s "*) continue ;; esac
+			uci -q del_list "dhcp.$cfg.server=$s"
+			uci -q del_list "dhcp.$cfg.doh_server=$s"
+			uci -q del_list "dhcp.$cfg.doh_backup_server=$s"
+			changed=1
+		done
+	}
+	config_load dhcp
+	config_foreach _prune dnsmasq
+	if [ -n "$changed" ]; then
+		uci commit dhcp
+		/etc/init.d/dnsmasq reload
+		logger -t cortex-doh "removed dnsmasq forwarders to DoH servers that are gone"
+	fi
+}
+
+start_service() {
+	# at boot only the off state needs work: https-dns-proxy starts itself
+	doh_on || apply
+}
+
+reload_service() {
+	apply
+}
+
+service_triggers() {
+	procd_add_config_trigger "config.change" "cortex" /etc/init.d/cortex-doh reload
+	procd_add_config_trigger "config.change" "https-dns-proxy" /etc/init.d/cortex-doh prune
+}

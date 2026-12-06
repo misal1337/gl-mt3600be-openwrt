@@ -1,0 +1,105 @@
+{
+ "band": "2g",
+ "freqs": [
+  {
+   "freq": 2412,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2417,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2422,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2427,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2432,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2437,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2442,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2447,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2452,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2457,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2462,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2467,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  },
+  {
+   "freq": 2472,
+   "disabled": false,
+   "no_ir": false,
+   "radar": false
+  }
+ ],
+ "interface_combinations": [
+  {
+   "limits": [
+    {
+     "types": {
+      "ap": true
+     },
+     "max": 4
+    },
+    {
+     "types": {
+      "managed": true
+     },
+     "max": 1
+    }
+   ],
+   "maxnum": 4,
+   "num_channels": 1
+  }
+ ],
+ "dfs_region": 0,
+ "country": "IN"
+}
