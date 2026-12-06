@@ -17,7 +17,7 @@ Not affiliated with GL.iNet, Ubiquiti or Tailscale.
 
 No opening the case and no serial cable: the Beryl 7's recovery page lives in its bootloader (U-Boot), which neither this firmware nor GL.iNet's ever overwrites.
 
-1. Download the latest **stable** GL.iNet firmware for the Beryl 7 (GL-MT3600BE) from GL.iNet's download center (dl.gl-inet.com, model MT3600BE). Check its SHA-256 against the one shown there (Windows: `certutil -hashfile <file> SHA256`).
+1. Download a **stable** GL.iNet firmware for the Beryl 7 (GL-MT3600BE) from https://dl.gl-inet.com/router/mt3600be/stable (pick the version you want; the newest is at the top). Check its SHA-256 against the one shown there (Windows: `certutil -hashfile <file> SHA256`).
 2. Set the PC's Ethernet adapter to IP **192.168.1.2**, mask **255.255.255.0**, no gateway. Turn off Wi-Fi and any VPN or Tailscale on the PC.
 3. Unplug the Beryl's power. Connect the PC to the Beryl's **LAN port** (the 2.5G one, not WAN); leave the WAN port and USB unplugged.
 4. Hold **Reset** and plug the power in. Release once the LED **flashes blue 7 times and then turns solid white**.

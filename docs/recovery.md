@@ -45,8 +45,9 @@ Later updates: Settings > Updates in the web UI (settings kept), or upload a new
 
 ## Going back to GL.iNet firmware
 
-1. Download the latest **stable** GL.iNet firmware for the Beryl 7 (GL-MT3600BE) from
-   GL.iNet's download center (dl.gl-inet.com, model MT3600BE). Check its SHA-256
+1. Download a **stable** GL.iNet firmware for the Beryl 7 (GL-MT3600BE) from
+   https://dl.gl-inet.com/router/mt3600be/stable (pick the version you want;
+   the newest is at the top). Check its SHA-256
    against the one shown there (Windows: `certutil -hashfile <file> SHA256`).
 2. Flash it with the **U-Boot recovery page** above (steps 1-8). Do not use
    OpenWrt's own upgrade page for GL.iNet firmware.
