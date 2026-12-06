@@ -1,0 +1,5 @@
+#!/bin/sh
+# Wi-Fi names, if the radios are already in the config (otherwise the
+# ieee80211 hotplug script does it when they appear)
+/bin/sh /lib/beryl7/default-ssids.sh
+exit 0
