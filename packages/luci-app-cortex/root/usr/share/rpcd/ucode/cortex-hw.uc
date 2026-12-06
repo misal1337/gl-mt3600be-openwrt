@@ -243,10 +243,13 @@ const methods = {
 	offload: {
 		call: function() {
 			const ppe = trim(readfile(PPE_PARAM) ?? '');
+			/* MediaTek (Beryl 7, MT7987): the PPE of mtk_soc_eth is always there and
+			   fw4 binds 'flags offload' flowtables to it */
+			const mtk = !!access('/sys/bus/platform/drivers/mtk_soc_eth');
 			const out = {
 				software: !!(access('/sys/module/nf_flow_table') || access('/sys/module/nft_flow_offload')),
-				hardware: ppe == 'Y' || ppe == '1',
-				hardware_driver: ppe != '',
+				hardware: mtk || ppe == 'Y' || ppe == '1',
+				hardware_driver: mtk || ppe != '',
 				flows: { total: +trim(readfile('/proc/sys/net/netfilter/nf_conntrack_count') ?? '0') || 0, software: 0, hardware: 0 }
 			};
 			const ct = open('/proc/net/nf_conntrack', 'r');

@@ -7,7 +7,9 @@
 			"path": "cortex/dashboard"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/topology": {
@@ -18,7 +20,9 @@
 			"path": "cortex/topology"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/devices": {
@@ -29,7 +33,9 @@
 			"path": "cortex/devices"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/clients": {
@@ -40,7 +46,9 @@
 			"path": "cortex/clients"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/ports": {
@@ -51,7 +59,9 @@
 			"path": "cortex/ports"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/insights": {
@@ -62,7 +72,9 @@
 			"path": "cortex/insights"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ],
+			"acl": [
+				"luci-app-cortex"
+			],
 			"fs": {
 				"/usr/sbin/nlbw": "executable"
 			}
@@ -76,7 +88,9 @@
 			"path": "cortex/logs"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings": {
@@ -86,7 +100,9 @@
 			"type": "firstchild"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/overview": {
@@ -97,7 +113,9 @@
 			"path": "cortex/set/overview"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/wifi": {
@@ -108,7 +126,9 @@
 			"path": "cortex/set/wifi"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/wifi/chanai": {
@@ -117,7 +137,10 @@
 			"path": "cortex/set/chanai"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex", "cortex-chanai" ],
+			"acl": [
+				"luci-app-cortex",
+				"cortex-chanai"
+			],
 			"fs": {
 				"/usr/sbin/cortex-chanai": "executable"
 			}
@@ -131,7 +154,9 @@
 			"path": "cortex/set/networks"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/internet": {
@@ -142,7 +167,26 @@
 			"path": "cortex/set/internet"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
+		}
+	},
+	"admin/settings/repeater": {
+		"title": "Repeater",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/repeater"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex",
+				"cortex-repeater"
+			],
+			"fs": {
+				"/usr/share/rpcd/ucode/cortex-repeater.uc": "file"
+			}
 		}
 	},
 	"admin/settings/vpn": {
@@ -153,7 +197,9 @@
 			"path": "cortex/set/vpn"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex-vpn" ]
+			"acl": [
+				"luci-app-cortex-vpn"
+			]
 		}
 	},
 	"admin/settings/cybersecure": {
@@ -164,7 +210,9 @@
 			"path": "cortex/set/cybersecure"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex-vpn" ]
+			"acl": [
+				"luci-app-cortex-vpn"
+			]
 		}
 	},
 	"admin/settings/security": {
@@ -173,7 +221,9 @@
 			"path": "admin/settings/policy/table"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/policy": {
@@ -183,7 +233,9 @@
 			"type": "firstchild"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/policy/zones": {
@@ -194,7 +246,9 @@
 			"path": "cortex/set/zones"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/policy/objects": {
@@ -205,7 +259,9 @@
 			"path": "cortex/set/objects"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/policy/table": {
@@ -216,7 +272,9 @@
 			"path": "cortex/set/policytable"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/policy/routing": {
@@ -227,7 +285,9 @@
 			"path": "cortex/set/routing"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/policy/policies": {
@@ -236,7 +296,9 @@
 			"path": "admin/settings/policy/zones"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/updates": {
@@ -247,7 +309,9 @@
 			"path": "cortex/set/updates"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/management": {
@@ -258,37 +322,9 @@
 			"path": "cortex/set/management"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
-		}
-	},
-	"admin/settings/hardware": {
-		"title": "Hardware extensions",
-		"order": 22,
-		"action": {
-			"type": "firstchild"
-		},
-		"depends": {
-			"acl": [ "luci-app-cortex" ]
-		}
-	},
-	"admin/settings/hardware/phone": {
-		"title": "Phone",
-		"order": 1,
-		"action": {
-			"type": "view",
-			"path": "cortex/set/phone"
-		},
-		"depends": {
-			"acl": [ "luci-app-cortex" ]
-		}
-	},
-	"admin/settings/phone": {
-		"action": {
-			"type": "alias",
-			"path": "admin/settings/hardware/phone"
-		},
-		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/settings/system": {
@@ -297,7 +333,9 @@
 			"path": "admin/settings/management"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex" ]
+			"acl": [
+				"luci-app-cortex"
+			]
 		}
 	},
 	"admin/setup": {
@@ -306,7 +344,27 @@
 			"path": "cortex/setup"
 		},
 		"depends": {
-			"acl": [ "luci-app-cortex", "luci-app-cortex-setup" ]
+			"acl": [
+				"luci-app-cortex",
+				"luci-app-cortex-setup"
+			]
+		}
+	},
+	"admin/settings/terminal": {
+		"title": "Terminal",
+		"order": 23,
+		"action": {
+			"type": "view",
+			"path": "cortex/set/terminal"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex",
+				"luci-app-ttyd"
+			],
+			"fs": {
+				"/usr/bin/ttyd": "executable"
+			}
 		}
 	}
 }

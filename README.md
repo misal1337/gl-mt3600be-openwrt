@@ -1,7 +1,14 @@
-# Beryl 7 Cortex firmware
+# OpenWrt for the GL.iNet Beryl 7 (GL-MT3600BE)
 
-OpenWrt 25.12.6 for the GL.iNet Beryl 7 (GL-MT3600BE) with the Cortex web UI
-(from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt), GPL-2.0),
-Tailscale (official build, `tailscale update` works) and AmneziaWG.
+Firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** only: OpenWrt 25.12 with
+- the Cortex web interface (from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt), GPL-2.0), UniFi-style;
+- Wi-Fi repeater for hotel / café Wi-Fi, including login (captive portal) pages, shared with every client;
+- Tailscale (official build, installed from the web page; `tailscale update` works in the shell);
+- AmneziaWG;
+- LuCI and a root web terminal.
 
-Not affiliated with GL.iNet, Ubiquiti or Tailscale. Recovery: docs/recovery.md.
+No GL.iNet software and no cloud services: the router contacts only what you turn on.
+
+Flashing, recovery (no opening the case) and going back to GL.iNet firmware: [docs/recovery.md](docs/recovery.md).
+
+Not affiliated with GL.iNet, Ubiquiti or Tailscale.

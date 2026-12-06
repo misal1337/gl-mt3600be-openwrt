@@ -17,7 +17,7 @@ OUT=$TOP/out
 JOBS=$(nproc)
 
 # our packages, in the order they are compiled
-OURS=(amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale
+OURS=(mt76 amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update)
 
@@ -33,6 +33,8 @@ IMAGE_PACKAGES=(
 	-wpad-basic-mbedtls wpad-mbedtls
 	# VPNs
 	cortex-tailscale kmod-tun
+	# hotel / café Wi-Fi as uplink, captive portal login on the clients
+	cortex-repeater travelmate luci-app-travelmate
 	cortex-amneziawg amneziawg-tools kmod-amneziawg
 	wireguard-tools kmod-wireguard luci-proto-wireguard
 	# features the Cortex pages use
@@ -75,12 +77,13 @@ done
 log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
-	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' \) \
+	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'mt76*' -o -name 'amneziawg-tools*' \) \
 	-exec cp {} "$OUT/packages/" \;
 ls -l "$OUT/packages"
 
 log "release stamp"
-RELEASE=${RELEASE:-v$(date -u +%Y.%-m.%-d)}
+RELEASE=${RELEASE:-${GITHUB_REF_NAME:-}}
+case "$RELEASE" in v[0-9]*) ;; *) RELEASE=v$(date -u +%Y.%-m.%-d) ;; esac
 FILES=$WORK/files
 rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
 mkdir -p "$FILES/etc"

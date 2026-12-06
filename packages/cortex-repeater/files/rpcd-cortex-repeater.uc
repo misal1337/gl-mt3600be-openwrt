@@ -1,0 +1,352 @@
+// rpcd ucode plugin: object "cortex.repeater" for the Cortex Internet page,
+// "Wi-Fi Repeater" (hotel / café Wi-Fi as the Internet uplink).
+//
+// The work is done by OpenWrt's travelmate: every saved network is a
+// wireless wifi-iface (mode sta, network trm_wwan, initially disabled) plus a
+// travelmate "uplink" section; travelmate picks the first one in range,
+// checks the Internet and captive portals (detectportal.firefox.com), and
+// adds a portal's domain to dnsmasq's rebind allowlist so the hotel login
+// page opens on the clients. Clients behind the router then share the one
+// login (the hotel sees only the router's MAC; "macaddr" can clone the MAC
+// of a device that was already logged in).
+//
+//   status  -> { enabled, running, state, station: {radio, ssid, bssid},
+//                mac, portal, wwan: {up, ipv4, gateway, device}, quality,
+//                lan, clash, uplinks: [...], radios: [{name, band}] }
+//   scan    { radio }      -> { results: [{ssid, bssid, channel, quality,
+//                               signal, encryption}] }
+//   add     { radio, ssid, bssid?, encryption, key?, macaddr?, hidden? }
+//   update  { id, key?, macaddr? }
+//   remove  { id }
+//   prefer  { id }         try this network first, reconnect now
+//   enable  { on }         travelmate on/off
+//   relan   { ipaddr }     move the LAN when the hotel uses the same subnet
+'use strict';
+
+import { readfile, popen, access } from 'fs';
+import { cursor } from 'uci';
+
+const RT = '/var/run/travelmate/travelmate.runtime.json';
+const IFACE = 'trm_wwan';
+const SSID_OK = (s) => type(s) == 'string' && length(s) >= 1 && length(s) <= 32;
+const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
+const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
+const ENC = [ 'none', 'owe', 'psk', 'psk2', 'psk-mixed', 'sae', 'sae-mixed' ];
+
+function q(s) { return "'" + replace(`${s}`, "'", "'\\''") + "'"; }
+
+function sh(cmd) {
+	const p = popen(`${cmd} 2>/dev/null`, 'r');
+	if (!p) return '';
+	const out = p.read('all');
+	p.close();
+	return out ?? '';
+}
+
+function ubus(path, method, args) {
+	try { return json(sh(`ubus call ${path} ${method} ${q(sprintf('%J', args ?? {}))}`)); } catch (e) { return null; }
+}
+
+function bg(cmd) {
+	system(`( ${cmd} ) </dev/null >/dev/null 2>&1 &`);
+}
+
+function restart() {
+	bg('sleep 1; /etc/init.d/travelmate restart');
+}
+
+function radios() {
+	const c = cursor(), out = [];
+	c.load('wireless');
+	c.foreach('wireless', 'wifi-device', (s) => {
+		push(out, { name: s['.name'], band: s.band ?? null, disabled: s.disabled == '1' });
+	});
+	return out;
+}
+
+/* the saved networks: sta wifi-ifaces on trm_wwan, with their travelmate uplink */
+function uplinks(c) {
+	const ups = [];
+	c.foreach('travelmate', 'uplink', (u) => push(ups, u));
+
+	const out = [];
+	c.foreach('wireless', 'wifi-iface', (s) => {
+		if (s.mode != 'sta' || s.network != IFACE) return;
+		const u = filter(ups, (x) => x.device == s.device && x.ssid == s.ssid && (x.bssid ?? '') == (s.bssid ?? ''))[0];
+		push(out, {
+			id: s['.name'], radio: s.device, ssid: s.ssid, bssid: s.bssid ?? null,
+			encryption: s.encryption ?? 'none', has_key: !!length(s.key ?? ''),
+			macaddr: u?.macaddr ?? null, enabled: u ? u.enabled != '0' : true,
+			active: s.disabled != '1', open_added: u?.opensta == '1', uplink: u?.['.name'] ?? null
+		});
+	});
+	return out;
+}
+
+function net_of(cidr) {
+	const m = match(cidr ?? '', /^([0-9.]+)\/([0-9]+)$/);
+	if (!m) return null;
+	const p = map(split(m[1], '.'), (x) => +x);
+	const n = (p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) >>> 0;
+	const bits = +m[2];
+	const mask = bits ? (0xffffffff << (32 - bits)) >>> 0 : 0;
+	return [ (n & mask) >>> 0, mask ];
+}
+
+function clash(a, b) {
+	const x = net_of(a), y = net_of(b);
+	if (!x || !y) return false;
+	const mask = (x[1] & y[1]) >>> 0;
+	return ((x[0] & mask) >>> 0) == ((y[0] & mask) >>> 0);
+}
+
+function enc_ok(e) {
+	return index(ENC, e) >= 0;
+}
+
+function key_ok(enc, key) {
+	if (enc == 'none' || enc == 'owe') return true;
+	return type(key) == 'string' && (match(key, /^[\x20-\x7e]{8,63}$/) || match(key, /^[0-9A-Fa-f]{64}$/));
+}
+
+const methods = {
+	status: {
+		call: function() {
+			const c = cursor();
+			c.load('travelmate'); c.load('wireless'); c.load('network');
+
+			let rt = null;
+			try { rt = json(readfile(RT) ?? '')?.data; } catch (e) {}
+
+			const st = ubus(`network.interface.${IFACE}`, 'status') ?? {};
+			const v4 = st['ipv4-address']?.[0];
+			const gw = filter(st.route ?? [], (r) => r.target == '0.0.0.0')[0]?.nexthop ?? null;
+			const wan = v4 ? `${v4.address}/${v4.mask}` : null;
+
+			const lan = ubus('network.interface.lan', 'status') ?? {};
+			const l4 = lan['ipv4-address']?.[0];
+			const lancidr = l4 ? `${l4.address}/${l4.mask}` : null;
+
+			/* "radio1/Hotel WiFi/aa:bb:..." */
+			const sid = split(rt?.station_id ?? '-/-/-', '/');
+			const status = rt?.travelmate_status ?? '';
+			const pm = match(status, /net cp '([^']+)'/);
+
+			let quality = null;
+			if (st.l3_device || st.device) {
+				const info = ubus('iwinfo', 'info', { device: st.l3_device ?? st.device });
+				if (info?.quality != null && info?.quality_max)
+					quality = int(info.quality * 100 / info.quality_max);
+			}
+
+			return {
+				enabled: c.get('travelmate', 'global', 'trm_enabled') == '1',
+				running: !!length(trim(sh('pgrep -f travelmate-service'))),
+				state: status || null,
+				portal: pm ? pm[1] : null,
+				internet: !!match(status, /net ok/),
+				station: { radio: sid[0] != '-' ? sid[0] : null, ssid: length(sid) > 2 && sid[1] != '-' ? join('/', slice(sid, 1, -1)) : null,
+					bssid: sid[-1] != '-' ? sid[-1] : null },
+				mac: rt?.station_mac != '-' ? rt?.station_mac : null,
+				wwan: { up: !!st.up, ipv4: wan, gateway: gw, device: st.l3_device ?? st.device ?? null },
+				quality,
+				lan: lancidr,
+				clash: !!(wan && lancidr && clash(wan, lancidr)),
+				uplinks: uplinks(c),
+				radios: radios()
+			};
+		}
+	},
+
+	scan: {
+		args: { radio: '' },
+		call: function(req) {
+			const radio = req.args?.radio;
+			const w = ubus('network.wireless', 'status') ?? {};
+			let dev = null;
+
+			for (let name, r in w) {
+				if (radio && name != radio) continue;
+				for (let i in r.interfaces ?? [])
+					if (i.ifname) { dev = i.ifname; break; }
+				if (dev) break;
+			}
+			if (!dev) return { results: [], error: 'Turn on a Wi-Fi network on this band first: scanning needs a running radio.' };
+
+			const r = ubus('iwinfo', 'scan', { device: dev }) ?? {};
+			const out = [];
+
+			for (let x in r.results ?? []) {
+				const e = x.encryption ?? {};
+				let enc = 'none';
+				if (e.enabled) {
+					const auth = e.authentication ?? [], wpa = e.wpa ?? [];
+					if (index(auth, '802.1x') >= 0) enc = 'enterprise';
+					else if (index(auth, 'sae') >= 0) enc = index(auth, 'psk') >= 0 ? 'sae-mixed' : 'sae';
+					else if (index(auth, 'owe') >= 0) enc = 'owe';
+					else if (index(wpa, 2) >= 0) enc = index(wpa, 1) >= 0 ? 'psk-mixed' : 'psk2';
+					else if (index(wpa, 1) >= 0) enc = 'psk';
+					else enc = 'wep';
+				}
+				push(out, { ssid: x.ssid ?? '', bssid: x.bssid, channel: x.channel, band: x.band ?? null,
+					quality: x.quality_max ? int(x.quality * 100 / x.quality_max) : null, signal: x.signal, encryption: enc });
+			}
+
+			return { results: sort(out, (a, b) => (b.signal ?? -100) - (a.signal ?? -100)) };
+		}
+	},
+
+	add: {
+		args: { radio: '', ssid: '', bssid: '', encryption: '', key: '', macaddr: '', hidden: false },
+		call: function(req) {
+			const a = req.args ?? {};
+			const c = cursor();
+			c.load('wireless'); c.load('travelmate');
+
+			if (!c.get('wireless', a.radio)) return { ok: false, error: 'Unknown radio.' };
+			if (!SSID_OK(a.ssid)) return { ok: false, error: 'Enter the network name (1-32 characters).' };
+			if (!enc_ok(a.encryption)) return { ok: false, error: 'This kind of Wi-Fi security is not supported (WEP and Enterprise are not).' };
+			if (!key_ok(a.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
+			if (length(a.bssid ?? '') && !match(a.bssid, MAC)) return { ok: false, error: 'Bad BSSID.' };
+			if (length(a.macaddr ?? '') && !match(a.macaddr, MAC)) return { ok: false, error: 'Enter a MAC address like 12:34:56:78:9a:bc.' };
+
+			for (let u in uplinks(c))
+				if (u.radio == a.radio && u.ssid == a.ssid && (u.bssid ?? '') == (a.bssid ?? ''))
+					return { ok: false, error: 'This network is already saved. Edit it instead.' };
+
+			let n = 1;
+			while (c.get('wireless', `trm_uplink${n}`)) n++;
+			const id = `trm_uplink${n}`;
+
+			c.set('wireless', id, 'wifi-iface');
+			c.set('wireless', id, 'mode', 'sta');
+			c.set('wireless', id, 'network', IFACE);
+			c.set('wireless', id, 'device', a.radio);
+			c.set('wireless', id, 'ssid', a.ssid);
+			if (length(a.bssid ?? '')) c.set('wireless', id, 'bssid', lc(a.bssid));
+			c.set('wireless', id, 'encryption', a.encryption);
+			if (a.encryption != 'none' && a.encryption != 'owe') c.set('wireless', id, 'key', a.key);
+			c.set('wireless', id, 'disabled', '1');
+			/* try the newest network first */
+			c.reorder('wireless', id, 0);
+
+			const u = c.add('travelmate', 'uplink');
+			c.set('travelmate', u, 'device', a.radio);
+			c.set('travelmate', u, 'ssid', a.ssid);
+			if (length(a.bssid ?? '')) c.set('travelmate', u, 'bssid', lc(a.bssid));
+			if (length(a.macaddr ?? '')) c.set('travelmate', u, 'macaddr', lc(a.macaddr));
+			c.set('travelmate', u, 'enabled', '1');
+			c.set('travelmate', 'global', 'trm_enabled', '1');
+
+			c.commit('wireless');
+			c.commit('travelmate');
+			bg('sleep 1; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
+
+			return { ok: true, id };
+		}
+	},
+
+	update: {
+		args: { id: '', key: '', macaddr: '' },
+		call: function(req) {
+			const a = req.args ?? {};
+			const c = cursor();
+			c.load('wireless'); c.load('travelmate');
+
+			const u = filter(uplinks(c), (x) => x.id == a.id)[0];
+			if (!u) return { ok: false, error: 'Unknown network.' };
+
+			if (exists(a, 'key') && length(a.key)) {
+				if (!key_ok(u.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
+				c.set('wireless', a.id, 'key', a.key);
+			}
+			if (exists(a, 'macaddr') && u.uplink) {
+				if (length(a.macaddr) && !match(a.macaddr, MAC)) return { ok: false, error: 'Enter a MAC address like 12:34:56:78:9a:bc.' };
+				if (length(a.macaddr)) c.set('travelmate', u.uplink, 'macaddr', lc(a.macaddr));
+				else c.delete('travelmate', u.uplink, 'macaddr');
+				/* travelmate puts it on the wifi-iface when it connects */
+				c.delete('wireless', a.id, 'macaddr');
+			}
+
+			c.commit('wireless');
+			c.commit('travelmate');
+			restart();
+			return { ok: true };
+		}
+	},
+
+	remove: {
+		args: { id: '' },
+		call: function(req) {
+			const c = cursor();
+			c.load('wireless'); c.load('travelmate');
+
+			const u = filter(uplinks(c), (x) => x.id == req.args?.id)[0];
+			if (!u) return { ok: false, error: 'Unknown network.' };
+
+			c.delete('wireless', u.id);
+			if (u.uplink) c.delete('travelmate', u.uplink);
+			c.commit('wireless');
+			c.commit('travelmate');
+			bg('sleep 1; wifi reload; /etc/init.d/travelmate restart');
+			return { ok: true };
+		}
+	},
+
+	prefer: {
+		args: { id: '' },
+		call: function(req) {
+			const c = cursor();
+			c.load('wireless'); c.load('travelmate');
+
+			const u = filter(uplinks(c), (x) => x.id == req.args?.id)[0];
+			if (!u) return { ok: false, error: 'Unknown network.' };
+
+			/* first in line, others stay saved; switch now */
+			for (let x in uplinks(c))
+				if (x.id != u.id && x.active) c.set('wireless', x.id, 'disabled', '1');
+			c.reorder('wireless', u.id, 0);
+			if (u.uplink) c.set('travelmate', u.uplink, 'enabled', '1');
+			c.set('travelmate', 'global', 'trm_enabled', '1');
+			c.commit('wireless');
+			c.commit('travelmate');
+			bg('sleep 1; wifi reload; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
+			return { ok: true };
+		}
+	},
+
+	enable: {
+		args: { on: true },
+		call: function(req) {
+			const on = !!req.args?.on;
+			const c = cursor();
+			c.load('travelmate'); c.load('wireless');
+			c.set('travelmate', 'global', 'trm_enabled', on ? '1' : '0');
+			if (!on)
+				for (let x in uplinks(c))
+					if (x.active) c.set('wireless', x.id, 'disabled', '1');
+			c.commit('travelmate');
+			c.commit('wireless');
+			bg(on ? 'sleep 1; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart'
+				: 'sleep 1; /etc/init.d/travelmate stop; /etc/init.d/travelmate disable; wifi reload');
+			return { ok: true };
+		}
+	},
+
+	relan: {
+		args: { ipaddr: '' },
+		call: function(req) {
+			const ip = req.args?.ipaddr;
+			if (!match(ip ?? '', IP4)) return { ok: false, error: 'Enter an IPv4 address.' };
+			const c = cursor();
+			c.load('network');
+			c.set('network', 'lan', 'ipaddr', ip);
+			c.commit('network');
+			/* the page answers first; the LAN moves two seconds later */
+			bg('sleep 2; /etc/init.d/network reload; /etc/init.d/dnsmasq restart');
+			return { ok: true };
+		}
+	}
+};
+
+return { 'cortex.repeater': methods };

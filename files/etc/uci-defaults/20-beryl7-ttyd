@@ -1,0 +1,13 @@
+#!/bin/sh
+# Web terminal (ttyd): root login (/bin/login) on the LAN only, over HTTPS
+# with the web interface's own certificate (/etc/uhttpd.crt, made by
+# uhttpd on its first start, before ttyd starts).
+uci -q get ttyd.@ttyd[0] >/dev/null || uci add ttyd ttyd >/dev/null
+uci set ttyd.@ttyd[0].interface=@lan
+uci set ttyd.@ttyd[0].command=/bin/login
+uci set ttyd.@ttyd[0].port=7681
+uci set ttyd.@ttyd[0].ssl=1
+uci set ttyd.@ttyd[0].ssl_cert=/etc/uhttpd.crt
+uci set ttyd.@ttyd[0].ssl_key=/etc/uhttpd.key
+uci commit ttyd
+exit 0

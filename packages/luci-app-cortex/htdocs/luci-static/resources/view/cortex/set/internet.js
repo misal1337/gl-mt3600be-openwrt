@@ -34,7 +34,7 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => g)),
 			L.resolveDefault(callIsp(), null) ]);
 	},
@@ -167,9 +167,10 @@ return view.extend({
 		const portRows = (this.snap?.ports || []);
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
-			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), [ [ _('Acceleration notes on GitHub'), `${hw.NOTES}hw-accel.md` ] ], 'internet-offload')),
-			this.fibre(),
-			this.ponIdentity(),
+			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), null, 'internet-offload')),
+			/* fibre (GPON) only on hardware that has it, not on the Beryl 7 */
+			this.gpon?.ri?.partition ? this.fibre() : '',
+			this.gpon?.ri?.partition ? this.ponIdentity() : '',
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',

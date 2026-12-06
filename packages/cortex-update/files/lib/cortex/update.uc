@@ -17,7 +17,7 @@ import * as fs from 'fs';
 export const BOARD = 'glinet,gl-mt3600be';
 export const ASSET = 'beryl7-cortex-sysupgrade.bin';
 export const SUMS = 'SHA256SUMS';
-export const REPO = 'misal1337/beryl7-openwrt';
+export const REPO = 'misal1337/gl-mt3600be-openwrt';
 export const TAG = '# cortex-update';
 /* the shipped default of uci cortex-update.settings.time (keep the .config in step) */
 export const DEFAULT_TIME = '03:00';

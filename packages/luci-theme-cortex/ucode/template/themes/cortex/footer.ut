@@ -4,11 +4,15 @@
  Licensed to the public under the Apache License 2.0.
 -#}
 
-		{% if (!blank_page): %}
+		{% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
+{% include('themes/bootstrap/footer') %}
+{% elif (!blank_page): %}
 			</div>
 			<ul class="breadcrumb" id="modemenu" style="display:none"></ul>
 		</main>
 		<script>L.require('menu-cortex')</script>
 		{% endif %}
+{% if (!(http.getcookie('cortex_classic') == '1' && !blank_page)): %}
 	</body>
 </html>
+{% endif %}

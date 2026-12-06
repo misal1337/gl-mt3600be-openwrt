@@ -3,6 +3,14 @@
  Structure derived from luci-theme-bootstrap's header (Apache-2.0).
  Licensed to the public under the Apache License 2.0.
 -#}
+{#- "LuCI" button (header): with the cortex_classic cookie the stock LuCI
+    look (luci-theme-bootstrap) is shown for every page, with a link back. -#}
+{% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
+{% include('themes/bootstrap/header', { media: replace(media, /[^/]+$/, 'bootstrap'), theme: 'bootstrap' }) %}
+<div style="position:fixed;right:16px;bottom:16px;z-index:2000">
+	<a class="btn cbi-button-action important" href="{{ url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to Cortex') }}</a>
+</div>
+{% else %}
 
 {%
 	import { getuid, getspnam, get_translations } from 'luci.core';
@@ -316,15 +324,13 @@
 		{% if (!blank_page): %}
 		<header id="u-header">
 			{% if (CX_FRAME == 'classic'): %}
-			{#- 10.6 classic: the application tile (the Nokia N on Nokia blue, as
-			    in nokia.com's favicon; never a UniFi mark), then the app label: the brand wordmark (shipped
-			    Nokia logo or an upload) and the router's name. -#}
+			{#- 10.6 classic: the application tile (the project mark; never a UniFi mark), then the app label: the brand wordmark (an upload, if any) and the router's name. -#}
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
 				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
 			</a>
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
 				{% if (cxbrand?.svg): %}
-				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Nokia' }}"></span>
+				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Beryl 7' }}"></span>
 				{% elif (cxbrand): %}
 				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
 				{% endif %}
@@ -332,6 +338,10 @@
 			</span>
 			{% endif %}
 			<div id="indicators"></div>
+			{#- like GL.iNet's "Advanced Settings": the full LuCI interface -#}
+			<a class="u-iconbtn u-luci" href="{{ url('admin/status/overview') }}" title="{{ _('Open LuCI (advanced settings)') }}"
+				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none"
+				onclick="document.cookie='cortex_classic=1; path=/; SameSite=Strict'">LuCI</a>
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
 			</button>
@@ -349,6 +359,11 @@
 				{% if (dispatcher.lookup('admin/system/reboot')): %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/system/reboot') }}">
 					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-power"/></svg>{{ _('Reboot') }}
+				</a>
+				{% endif %}
+				{% if (dispatcher.lookup('admin/settings/terminal')): %}
+				<a class="u-um-item" role="menuitem" href="{{ url('admin/settings/terminal') }}">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-square-terminal"/></svg>{{ _('Terminal') }}
 				</a>
 				{% endif %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
@@ -415,3 +430,4 @@
 
 				<div id="tabmenu" style="display:none"></div>
 		{% endif %}
+{% endif %}

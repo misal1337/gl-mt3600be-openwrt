@@ -1,0 +1,237 @@
+'use strict';
+'require view';
+'require dom';
+'require rpc';
+'require ui';
+'require cortex.set as set';
+'require cortex.ui as cui';
+'require cortex.data as data';
+
+/*
+ * Settings > Repeater: use hotel, café or friend's Wi-Fi as the Internet
+ * uplink and share it with everything behind this router. Backend: rpcd
+ * cortex.repeater (package cortex-repeater) on top of travelmate, which
+ * also finds captive portals; the login page then opens on any client.
+ * Licensed to the public under the Apache License 2.0.
+ */
+
+const callStatus = rpc.declare({ object: 'cortex.repeater', method: 'status' });
+const callScan = rpc.declare({ object: 'cortex.repeater', method: 'scan', params: [ 'radio' ] });
+const callAdd = rpc.declare({ object: 'cortex.repeater', method: 'add', params: [ 'radio', 'ssid', 'bssid', 'encryption', 'key', 'macaddr', 'hidden' ] });
+const callUpdate = rpc.declare({ object: 'cortex.repeater', method: 'update', params: [ 'id', 'key', 'macaddr' ] });
+const callRemove = rpc.declare({ object: 'cortex.repeater', method: 'remove', params: [ 'id' ] });
+const callPrefer = rpc.declare({ object: 'cortex.repeater', method: 'prefer', params: [ 'id' ] });
+const callEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable', params: [ 'on' ] });
+const callRelan = rpc.declare({ object: 'cortex.repeater', method: 'relan', params: [ 'ipaddr' ] });
+
+/* an http:// page every portal intercepts (Mozilla's, the same travelmate checks) */
+const PORTAL_URL = 'http://detectportal.firefox.com/canonical.html';
+const ENC = { none: _('Open'), owe: _('Enhanced Open'), psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', wep: 'WEP', enterprise: _('Enterprise') };
+const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
+const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
+const bandName = (b) => ({ '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' })[b] || b || '';
+const bars = (q) => q == null ? '-' : `${q}%`;
+
+return view.extend({
+	load() {
+		return Promise.all([ set.useStyles(), L.resolveDefault(callStatus(), {}), set.leases() ]);
+	},
+
+	render([ , st, leases ]) {
+		this.st = st || {};
+		this.leases = (leases?.dhcp_leases || []).filter((l) => l.macaddr);
+		this.scan = null;
+		this.radio = (this.st.radios || []).filter((r) => !r.disabled && r.band == '5g')[0]?.name ||
+			(this.st.radios || []).filter((r) => !r.disabled)[0]?.name || '';
+		this.root = E('div', { 'class': 'u-set' });
+		this.draw();
+		this.poll();
+		return this.root;
+	},
+
+	poll() {
+		clearTimeout(this.timer);
+		this.timer = setTimeout(() => {
+			if (!this.root.isConnected) return;
+			L.resolveDefault(callStatus(), null).then((s) => {
+				if (s) { this.st = s; if (!document.querySelector('.u-dform')?.offsetParent) this.draw(); }
+				this.poll();
+			});
+		}, 5000);
+	},
+
+	act(p, ok) {
+		return p.then((r) => {
+			if (r && r.ok === false)
+				ui.addNotification(null, E('p', {}, [ r.error || _('Failed.') ]), 'danger');
+			else if (ok)
+				ui.addNotification(null, E('p', {}, [ ok ]), 'info');
+			return L.resolveDefault(callStatus(), this.st).then((s) => { this.st = s; this.draw(); return r; });
+		});
+	},
+
+	draw() {
+		dom.content(this.root, [ this.statusBox(), this.scanBox(), this.savedBox() ]);
+	},
+
+	statusBox() {
+		const s = this.st, w = s.wwan || {};
+		const linked = w.up && s.station?.ssid;
+		let text, on = false;
+
+		if (!s.enabled) text = _('Off');
+		else if (s.portal) text = _('Connected to %s, login needed').format(s.station.ssid);
+		else if (linked && s.internet) { text = _('Connected to %s').format(s.station.ssid); on = true; }
+		else if (linked) text = _('Connected to %s, checking Internet').format(s.station.ssid);
+		else if ((s.uplinks || []).length) text = _('Searching for a saved network…');
+		else text = _('No saved networks yet');
+
+		const rows = [
+			[ _('Status'), set.status(on, text) ],
+			linked ? [ _('Signal'), bars(s.quality) ] : null,
+			w.ipv4 ? [ _('IP Address'), w.ipv4 ] : null,
+			w.gateway ? [ _('Gateway'), w.gateway ] : null,
+			s.mac ? [ _('MAC Address'), s.mac ] : null
+		].filter(Boolean);
+
+		const body = [
+			E('p', { 'class': 'u-muted' }, [ _('Use hotel, café or other Wi-Fi as the Internet connection and share it with every device on this router. The cable WAN is preferred when it is connected.') ]),
+			E('table', { 'class': 'u-kv' }, rows.map(([ k, v ]) => E('tr', {}, [ E('th', {}, [ k ]), E('td', {}, [ v ]) ])))
+		];
+
+		if (s.portal)
+			body.push(E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				_('This network shows a login page (%s). Open it on a phone or laptop connected to this router and sign in with the room number or password you were given. Every device behind the router then uses that one login.').format(s.portal), ' ',
+				E('a', { 'href': PORTAL_URL, 'target': '_blank', 'rel': 'noopener' }, [ _('Open Login Page') ]) ]) ]));
+
+		if (s.clash) {
+			const lan = (s.lan || '').split('/')[0].split('.');
+			const alt = lan.length == 4 ? `${lan[0]}.${lan[1]}.${(+lan[2] + 1) % 255 || 9}.1` : '192.168.9.1';
+			body.push(E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
+				_('This network uses the same addresses as your LAN (%s), so the Internet cannot work. Move the LAN to %s; reconnect your device afterwards and open the new address.').format(s.lan, alt), ' ',
+				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callRelan(alt)).then(() =>
+					setTimeout(() => { location.href = `${location.protocol}//${alt}${location.pathname}`; }, 8000)) }, [ _('Move LAN to %s').format(alt) ]) ]) ]));
+		}
+
+		return set.box(_('Repeater'), 'wifi', body, [
+			[ s.enabled ? _('Turn Off') : _('Turn On'), () => this.act(callEnable(!s.enabled)) ],
+			[ _('Travelmate (LuCI)'), L.url('admin/services/travelmate') ]
+		]);
+	},
+
+	scanBox() {
+		const radios = (this.st.radios || []).filter((r) => !r.disabled);
+		const sel = E('select', { 'class': 'cbi-input-select', 'change': (ev) => { this.radio = ev.target.value; this.scan = null; this.draw(); } },
+			radios.map((r) => E('option', { 'value': r.name, 'selected': r.name == this.radio ? '' : null }, [ bandName(r.band) || r.name ])));
+		const results = this.scan?.results || [];
+		const known = (x) => (this.st.uplinks || []).some((u) => u.ssid == x.ssid && u.radio == this.radio);
+
+		return set.box(_('Available Networks'), 'search', [
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Band') ]), E('div', { 'class': 'u-fctl' }, [ sel, ' ',
+				btn(this.scanning ? _('Scanning…') : _('Scan'), () => this.doScan(), 'cbi-button-positive important') ]) ]),
+			this.scan?.error ? set.info(this.scan.error) : '',
+			this.scan ? set.table([
+				[ _('Network'), (x) => x.ssid || E('em', {}, [ _('hidden') ]) ],
+				[ _('Signal'), (x) => `${bars(x.quality)}${x.signal ? ` (${x.signal} dBm)` : ''}` ],
+				[ _('Channel'), (x) => String(x.channel ?? '-') ],
+				[ _('Security'), (x) => ENC[x.encryption] || x.encryption ],
+				[ '', (x) => known(x) ? set.chip(_('Saved'), 'ok') : '' ]
+			], results.filter((x) => x.ssid), (x) => this.join(x), _('No networks found.')) : ''
+		], [ [ _('Join Hidden Network'), () => this.join(null) ] ]);
+	},
+
+	doScan() {
+		if (this.scanning) return;
+		this.scanning = true;
+		this.draw();
+		return L.resolveDefault(callScan(this.radio), { results: [], error: _('Scan failed.') }).then((r) => {
+			this.scanning = false;
+			this.scan = r;
+			this.draw();
+		});
+	},
+
+	savedBox() {
+		const ups = this.st.uplinks || [];
+		const cur = this.st.station || {};
+		const radio = (n) => bandName((this.st.radios || []).filter((r) => r.name == n)[0]?.band) || n;
+
+		return set.box(_('Saved Networks'), 'list', [
+			E('p', { 'class': 'u-muted' }, [ _('The router joins the first saved network in range, top first.') ]),
+			set.table([
+				[ _('Network'), (u) => set.status(u.ssid == cur.ssid && u.radio == cur.radio && this.st.wwan?.up, u.ssid) ],
+				[ _('Band'), (u) => radio(u.radio) ],
+				[ _('Security'), (u) => ENC[u.encryption] || u.encryption ],
+				[ _('MAC Address'), (u) => u.macaddr ? _('Cloned: %s').format(u.macaddr) : _('Router') ]
+			], ups, (u) => this.edit(u), _('Scan and pick a network to join.'))
+		]);
+	},
+
+	macField(f, val) {
+		const choices = [ [ '', _('The router\'s own') ] ]
+			.concat(this.leases.map((l) => [ l.macaddr.toLowerCase(), `${l.hostname || l.ipaddr} (${l.macaddr.toLowerCase()})` ]))
+			.concat([ [ 'custom', _('Other…') ] ]);
+		const inList = !val || choices.some(([ v ]) => v == val);
+
+		f.select('mac', _('MAC Address'), inList ? (val || '') : 'custom', choices, {
+			help: _('Hotels often allow a limited number of devices per room. Clone the MAC address of a phone or laptop that already logged in, and the whole router counts as that device.') });
+		f.input('mac_custom', '', inList ? '' : val, { placeholder: '12:34:56:78:9a:bc', show: (v) => v.mac == 'custom',
+			validate: (v, all) => all.mac != 'custom' || MAC.test(v) ? null : _('Enter a MAC address like 12:34:56:78:9a:bc.') });
+	},
+
+	macOf: (v) => v.mac == 'custom' ? v.mac_custom : v.mac,
+
+	join(x) {
+		const f = new set.Form();
+		const enc = x?.encryption || 'psk2';
+
+		if (x && (x.encryption == 'wep' || x.encryption == 'enterprise'))
+			return ui.addNotification(null, E('p', {}, [ _('%s networks are not supported.').format(ENC[x.encryption]) ]), 'warning');
+
+		if (!x) {
+			f.input('ssid', _('Network Name'), '', { validate: (v) => v && v.length <= 32 ? null : _('Enter the network name (1-32 characters).') });
+			f.select('encryption', _('Security'), 'psk2', [ 'psk2', 'sae-mixed', 'sae', 'psk-mixed', 'none', 'owe' ].map((e) => [ e, ENC[e] ]));
+		}
+		f.input('key', _('Password'), '', { password: true,
+			show: (v) => (x ? enc : v.encryption) != 'none' && (x ? enc : v.encryption) != 'owe',
+			help: _('The Wi-Fi password, not the room number: the room number goes into the login page afterwards.'),
+			validate: (v, all) => ((x ? enc : all.encryption) == 'none' || (x ? enc : all.encryption) == 'owe' || /^[\x20-\x7e]{8,63}$/.test(v) || /^[0-9A-Fa-f]{64}$/.test(v)) ? null : _('The password must be 8-63 characters.') });
+		this.macField(f, '');
+		if (x)
+			f.check('lock', _('Access Point'), false, _('Only this access point (%s)').format(x.bssid), { help: _('Off: any access point with this name.') });
+
+		cui.drawer(x ? x.ssid : _('Join Hidden Network'), (close) => E('div', {}, [ f.node,
+			E('div', { 'class': 'u-slinks' }, [ btn(_('Join'), () => {
+				if (!f.validate()) return;
+				const v = f.values();
+				return this.act(callAdd(this.radio, x ? x.ssid : v.ssid, x && v.lock ? x.bssid : '', x ? enc : v.encryption,
+					v.key || '', this.macOf(v) || '', !x), _('Joining… this takes up to a minute.')).then((r) => { if (r?.ok !== false) close(); });
+			}, 'cbi-button-positive important') ]) ]));
+		f.refresh();
+	},
+
+	edit(u) {
+		const f = new set.Form();
+
+		if (u.encryption != 'none' && u.encryption != 'owe')
+			f.input('key', _('Password'), '', { password: true, placeholder: _('Unchanged'),
+				validate: (v) => !v || /^[\x20-\x7e]{8,63}$/.test(v) || /^[0-9A-Fa-f]{64}$/.test(v) ? null : _('The password must be 8-63 characters.') });
+		this.macField(f, u.macaddr || '');
+
+		cui.drawer(u.ssid, (close) => E('div', {}, [ f.node,
+			E('div', { 'class': 'u-slinks' }, [
+				btn(_('Save'), () => {
+					if (!f.validate()) return;
+					const v = f.values();
+					return this.act(callUpdate(u.id, v.key || '', this.macOf(v) || ''), _('Saved.')).then(() => close());
+				}, 'cbi-button-positive important'),
+				btn(_('Connect Now'), () => this.act(callPrefer(u.id), _('Switching to %s…').format(u.ssid)).then(() => close())),
+				btn(_('Forget'), () => this.act(callRemove(u.id)).then(() => close()), 'cbi-button-negative')
+			]) ]));
+		f.refresh();
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

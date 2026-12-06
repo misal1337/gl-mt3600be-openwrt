@@ -138,6 +138,10 @@ return baseclass.extend({
 		else if (!ppp && c6)
 			mode = c6.proto == 'static' ? 'static' : slaac(c6) ? 'slaac' : 'dhcpv6';
 
+		/* IPv6 Passthrough: DHCPv6 on the WAN, relayed to the LAN by odhcpd */
+		if (c6?.cortex_v6pass == '1' && mode == 'dhcpv6')
+			mode = 'passthrough';
+
 		return {
 			port: port || '', tagged: !!vid, vlan: vid || '', proto,
 			address: addr || '', netmask: bits ? set.bits2mask(+bits) : '', gateway: s?.gateway || '',
@@ -278,14 +282,19 @@ return baseclass.extend({
 		const cs = c6?.ours ? c6.s : null;
 		const csProto = cs?.proto;
 		const csDev = cs?.device;
-		const want = ppp ? (mode == 'static' ? 'static' : null) : (mode == 'off' ? null : mode == 'static' ? 'static' : 'dhcpv6');
+		const pass = mode == 'passthrough';
+		const want = ppp ? (mode == 'static' ? 'static' : pass ? 'dhcpv6' : null) : (mode == 'off' ? null : mode == 'static' ? 'static' : 'dhcpv6');
 		const v6ch = ch('v6mode', 'pdauto', 'pdsize');
 		const pd = val('pdauto') ? 'auto' : String(val('pdsize'));
 
 		if (ppp && (v6ch || protoCh)) {
 			/* written out for a new PPPoE connection, as the wizard always did */
-			(protoCh ? (sid, k, x) => put(sid, k, x) : putEq)(name, 'ipv6', mode == 'off' ? '0' : mode == 'static' ? '1' : 'auto', 'auto');
+			(protoCh ? (sid, k, x) => put(sid, k, x) : putEq)(name, 'ipv6', mode == 'off' ? '0' : mode == 'static' || pass ? '1' : 'auto', 'auto');
 			putEq(name, 'reqprefix', mode == 'slaac' ? 'no' : mode == 'dhcpv6' ? pd : null, 'auto');
+		}
+
+		if (v6ch || protoCh) {
+			this.relay6(six, want && pass);
 		}
 
 		if (c6 && !c6.ours) {
@@ -300,6 +309,7 @@ return baseclass.extend({
 				join(six);
 			}
 
+			put(six, 'cortex_v6pass', pass ? '1' : null);
 			if (!cs || v6ch || protoCh || devCh) {
 				put(six, 'proto', want);
 				put(six, 'device', ppp || csDev == `@${name}` ? `@${name}` : dev);
@@ -391,6 +401,33 @@ return baseclass.extend({
 	},
 
 	/* an interface and its firewall zone membership */
+	/*
+	 * IPv6 Passthrough: odhcpd relays RA, DHCPv6 and NDP between the WAN6
+	 * interface (master) and the LAN, so LAN clients get addresses from the
+	 * ISP's own /64, as if connected directly. Off: the LAN goes back to
+	 * odhcpd's server mode with the delegated prefix.
+	 */
+	relay6(six, on) {
+		if (!uci.sections('dhcp').length) return;
+		const lan = uci.sections('dhcp', 'dhcp').filter((s) => s.interface == 'lan')[0];
+		let w = uci.sections('dhcp', 'dhcp').filter((s) => s.interface == six)[0]?.['.name'];
+
+		if (on && !w) {
+			w = uci.add('dhcp', 'dhcp', six);
+			uci.set('dhcp', w, 'interface', six);
+			uci.set('dhcp', w, 'ignore', '1');
+		}
+		if (w) {
+			set.put('dhcp', w, 'master', on ? '1' : null);
+			[ 'ra', 'dhcpv6', 'ndp' ].forEach((k) => set.put('dhcp', w, k, on ? 'relay' : null));
+		}
+		if (lan) {
+			set.put('dhcp', lan['.name'], 'ra', on ? 'relay' : 'server');
+			set.put('dhcp', lan['.name'], 'dhcpv6', on ? 'relay' : 'server');
+			set.put('dhcp', lan['.name'], 'ndp', on ? 'relay' : null);
+		}
+	},
+
 	drop(sid) {
 		uci.remove('network', sid);
 		uci.sections('firewall', 'zone').forEach((z) => {

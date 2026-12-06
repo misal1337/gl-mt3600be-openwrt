@@ -337,7 +337,8 @@ return baseclass.extend({
 		f.input('dns2', _('Secondary Server'), r.dns2, { show: (v) => stat(v) || !v.dns4auto, placeholder: '8.8.8.8', validate: vIp4s(false) });
 
 		f.head(_('IPv6 Configuration'));
-		f.radios('v6mode', _('Connection'), r.v6mode, [ [ 'off', _('Disabled') ], [ 'slaac', 'SLAAC' ], [ 'dhcpv6', 'DHCPv6' ], [ 'static', _('Static') ] ], {
+		f.radios('v6mode', _('Connection'), r.v6mode, [ [ 'off', _('Disabled') ], [ 'slaac', 'SLAAC' ], [ 'dhcpv6', 'DHCPv6' ], [ 'static', _('Static') ], [ 'passthrough', _('Passthrough') ] ], {
+			help: _('Passthrough: LAN devices get IPv6 addresses straight from the ISP’s network (the router relays RA, DHCPv6 and neighbour discovery). Use it when the ISP gives no prefix delegation, or when devices need to be reachable as if connected to the modem.'),
 			validate: (v, all) => n && needs6(all) && comp && !comp.ours ? _('Another interface already uses this connection’s IPv6 companion name.') : null });
 		this.list(f, 'v6opts', _('DHCPv6 Client Options'), r.v6opts, { show: (v) => v6('dhcpv6')(v) && !ppp(v), code: CODES6, placeholder: _('Value'),
 			item: (v) => OPT6.test(v) ? null : _('Enter an option code and a value without spaces.') });
@@ -346,13 +347,13 @@ return baseclass.extend({
 		f.check('pdauto', _('Prefix Delegation Size'), r.pdauto, _('Auto'), { show: v6('dhcpv6') });
 		f.input('pdsize', '', r.pdsize, { show: (v) => v6('dhcpv6')(v) && !v.pdauto, placeholder: '56', validate: (v) => rng(48, 64)(v) || (v ? null : _('Enter a number from %d to %d.').format(48, 64)) })
 			.ctl.setAttribute('aria-label', _('Prefix Delegation Size'));
-		f.check('dns6auto', '', r.dns6auto, _('Auto DNS Server'), { show: v6('slaac', 'dhcpv6') });
+		f.check('dns6auto', '', r.dns6auto, _('Auto DNS Server'), { show: v6('slaac', 'dhcpv6', 'passthrough') });
 		f.input('ip6addr', _('IPv6 Address'), r.ip6addr, { show: v6('static'), placeholder: '2001:db8::2/64',
 			validate: (v) => words(v).length && words(v).every(ip6net) ? null : _('Enter an IPv6 address with prefix length, such as 2001:db8::2/64.') });
 		f.input('ip6gw', _('Gateway'), r.ip6gw, { show: v6('static'), placeholder: '2001:db8::1', validate: (v) => !v || ip6(v) ? null : _('Enter a valid IPv6 address.') });
 		f.input('ip6prefix', _('Routed Prefix'), r.ip6prefix, { show: v6('static'), placeholder: '2001:db8:1::/48',
 			validate: (v) => words(v).every(ip6net) ? null : _('Enter an IPv6 prefix, such as 2001:db8:1::/48.') });
-		const dns6 = (v) => v6('static')(v) || v6('slaac', 'dhcpv6')(v) && !v.dns6auto;
+		const dns6 = (v) => v6('static')(v) || v6('slaac', 'dhcpv6', 'passthrough')(v) && !v.dns6auto;
 		const d6 = f.input('dns6a', _('Primary Server'), r.dns6a, { validate: (v, all) => vIp6s(!v6('static')(all))(v),
 			show: (v) => { d6.row.querySelector('.u-fhelp').hidden = !ppp(v); return dns6(v); }, placeholder: '2606:4700:4700::1111',
 			help: _('Over PPPoE these servers join the connection\'s DNS list, and the provider\'s DNS servers are then not used.') });

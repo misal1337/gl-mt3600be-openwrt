@@ -1,0 +1,38 @@
+#!/bin/sh
+# Wi-Fi Repeater (hotel / café Wi-Fi as Internet): the trm_wwan uplink
+# interface in the WAN zone and travelmate's base settings. Runs once.
+. /lib/functions.sh
+
+uci -q get network.trm_wwan >/dev/null || {
+	uci set network.trm_wwan=interface
+	uci set network.trm_wwan.proto=dhcp
+	# prefer the cable WAN when both are up
+	uci set network.trm_wwan.metric=20
+	uci set network.trm_wwan6=interface
+	uci set network.trm_wwan6.proto=dhcpv6
+	uci set network.trm_wwan6.device=@trm_wwan
+	uci commit network
+}
+
+zone=
+find_wan() { [ "$(uci -q get firewall.$1.name)" = wan ] && zone=$1; }
+config_load firewall
+config_foreach find_wan zone
+if [ -n "$zone" ]; then
+	nets=" $(uci -q get firewall.$zone.network) "
+	case "$nets" in *" trm_wwan "*) ;; *) uci add_list firewall.$zone.network=trm_wwan ;; esac
+	case "$nets" in *" trm_wwan6 "*) ;; *) uci add_list firewall.$zone.network=trm_wwan6 ;; esac
+	uci commit firewall
+fi
+
+[ "$(uci -q get travelmate.global.trm_iface)" = trm_wwan ] || {
+	uci set travelmate.global.trm_iface=trm_wwan
+	uci set travelmate.global.trm_laniface=lan
+	# captive portal detection: the hotel login page opens on the clients
+	uci set travelmate.global.trm_captive=1
+	# do not join random open networks by itself
+	uci set travelmate.global.trm_autoadd=0
+	uci set travelmate.global.trm_netcheck=1
+	uci commit travelmate
+}
+exit 0

@@ -1,0 +1,260 @@
+'use strict';
+'require baseclass';
+'require dom';
+'require rpc';
+'require ui';
+'require cortex.set as set';
+'require cortex.data as data';
+
+/*
+ * Settings > VPN > Tailscale. Talks to rpcd object cortex.tailscale
+ * (package cortex-tailscale): the official static arm64 build is
+ * downloaded from pkgs.tailscale.com into /usr/sbin, so "tailscale update"
+ * works in the shell too. Every action runs at once (no UCI staging).
+ * Licensed to the public under the Apache License 2.0.
+ */
+
+const callStatus = rpc.declare({ object: 'cortex.tailscale', method: 'status' });
+const callCheck = rpc.declare({ object: 'cortex.tailscale', method: 'check' });
+const callJob = rpc.declare({ object: 'cortex.tailscale', method: 'job', params: [ 'action' ] });
+const callLogin = rpc.declare({ object: 'cortex.tailscale', method: 'login', params: [ 'authkey', 'hostname' ] });
+const callLogout = rpc.declare({ object: 'cortex.tailscale', method: 'logout' });
+const callConnect = rpc.declare({ object: 'cortex.tailscale', method: 'connect', params: [ 'up' ] });
+const callSet = rpc.declare({ object: 'cortex.tailscale', method: 'set',
+	params: [ 'exit_node', 'exit_node_allow_lan', 'advertise_exit_node', 'advertise_routes', 'accept_routes',
+		'accept_dns', 'hostname', 'shields_up', 'ssh', 'auto_update' ] });
+const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', params: [ 'key' ] });
+const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', params: [ 'ipv4' ] });
+const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
+
+const v4 = (ips) => (ips || []).filter((a) => a.indexOf(':') < 0)[0] || '';
+const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
+const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
+
+return baseclass.extend({
+	/* host: the page (draw() re-renders it); returns the tab's nodes */
+	render(host) {
+		this.host = host;
+		this.root = this.root || E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
+		this.refresh();
+		return [ this.root ];
+	},
+
+	stop() {
+		clearTimeout(this.timer);
+		this.timer = null;
+	},
+
+	refresh() {
+		this.stop();
+		return L.resolveDefault(callStatus(), {}).then((s) => {
+			this.s = s || {};
+			if (this.root.isConnected || !this.drawn)
+				this.draw();
+			/* poll while something moves: an install, a login, starting up */
+			const busy = s?.job?.state == 'running' || (s?.running && s?.backend?.state != 'Running');
+			if (this.root.isConnected || !this.drawn)
+				this.timer = setTimeout(() => this.refresh(), busy ? 2000 : 10000);
+		});
+	},
+
+	/* run an action, show its error, then refresh */
+	act(p, ok) {
+		return p.then((r) => {
+			if (r && r.ok === false)
+				ui.addNotification(null, E('p', {}, [ r.error || _('Failed.') ]), 'danger');
+			else if (ok)
+				ui.addNotification(null, E('p', {}, [ ok ]), 'info');
+			return this.refresh();
+		}).catch((e) => ui.addNotification(null, E('p', {}, [ e.message || String(e) ]), 'danger'));
+	},
+
+	draw() {
+		this.drawn = true;
+		const s = this.s;
+		const nodes = [];
+
+		if (s.job?.state == 'running')
+			nodes.push(this.jobBox());
+		else if (!s.installed)
+			nodes.push(this.installBox());
+		else {
+			nodes.push(this.statusBox());
+			const st = s.backend?.state;
+			if (s.running && (st == 'NeedsLogin' || st == 'NoState' || st == 'NeedsMachineAuth'))
+				nodes.push(this.bindBox());
+			if (s.running && s.prefs && (st == 'Running' || st == 'Stopped')) {
+				nodes.push(this.settingsBox());
+				nodes.push(this.ipBox());
+				nodes.push(this.devicesBox());
+			}
+		}
+		if (s.job?.state == 'failed')
+			nodes.unshift(set.info(_('The last Tailscale job failed: %s').format(s.job.message || '?')));
+
+		dom.content(this.root, nodes);
+	},
+
+	jobBox() {
+		const j = this.s.job;
+		return set.box(_('Tailscale'), 'download', [
+			E('p', {}, [ E('span', { 'class': 'spinning' }, [ _('Working on Tailscale…') ]) ]),
+			E('p', { 'class': 'u-muted' }, [ j.message || '' ])
+		]);
+	},
+
+	installBox() {
+		return set.box(_('Tailscale'), 'waypoints', [
+			E('p', {}, [ _('Tailscale connects this router to your tailnet: reach your LAN from anywhere, use another device as an exit node, or offer this router as one.') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Installs the latest official arm64 build from pkgs.tailscale.com (about 35 MB on flash). It is kept over firmware upgrades and can be updated here or with "tailscale update" in the shell.') ]),
+			E('div', { 'class': 'u-slinks' }, [ btn(_('Install Tailscale'), () => this.act(callJob('install')), 'cbi-button-positive important') ])
+		]);
+	},
+
+	statusBox() {
+		const s = this.s, b = s.backend || {}, self = b.self || {};
+		const up = s.running && b.state == 'Running';
+		const rows = [
+			[ _('Status'), set.status(up, !s.running ? (s.enabled ? _('Not running') : _('Turned off')) :
+				{ Running: _('Connected'), Stopped: _('Disconnected'), NeedsLogin: _('Not bound to an account'),
+					NeedsMachineAuth: _('Waiting for approval in the admin console'), Starting: _('Starting') }[b.state] || b.state || '-') ],
+			[ _('Version'), E('span', {}, [ s.version || '-', s.latest && s.version && s.latest != s.version.split('-')[0] ?
+				E('span', {}, [ ' · ', set.chip(_('%s available').format(s.latest), 'warn'), ' ',
+					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callJob('install'), _('Updating Tailscale…')) }, [ _('Update') ]) ]) : '' ]) ],
+			self.ips?.length ? [ _('Tailscale IP'), self.ips.join(', ') ] : null,
+			self.dns ? [ _('Name'), self.dns ] : null,
+			b.tailnet ? [ _('Tailnet'), b.tailnet ] : null
+		].filter(Boolean);
+		const health = (b.health || []).map((h) => set.info(h));
+
+		const links = [
+			s.running && b.state == 'Running' ? [ _('Disconnect'), () => this.act(callConnect(false)) ] : null,
+			s.running && b.state == 'Stopped' ? [ _('Connect'), () => this.act(callConnect(true)) ] : null,
+			s.running && (b.state == 'Running' || b.state == 'Stopped') ? [ _('Unbind'), () => this.confirm(_('Unbind'),
+				_('Log this router out of the tailnet? It disappears from your devices until it is bound again.'), () => this.act(callLogout())) ] : null,
+			[ s.enabled ? _('Turn Off') : _('Turn On'), () => this.act(callService(!s.enabled)) ],
+			[ _('Check for Update'), () => this.act(callCheck()) ],
+			[ _('Remove'), () => this.confirm(_('Remove Tailscale'),
+				_('Remove the Tailscale programs? The login state in /etc/tailscale is kept, so installing again binds the router back to the same tailnet.'),
+				() => this.act(callJob('remove'))) ]
+		];
+
+		return set.box(_('Tailscale'), 'waypoints', [
+			E('table', { 'class': 'u-kv' }, rows.map(([ k, v ]) => E('tr', {}, [ E('th', {}, [ k ]), E('td', {}, [ v ]) ]))),
+			...health
+		], links);
+	},
+
+	bindBox() {
+		const b = this.s.backend || {};
+		const f = new set.Form();
+
+		f.input('hostname', _('Device Name'), this.s.prefs?.hostname || 'beryl7', { placeholder: 'beryl7',
+			help: _('How the router appears in your tailnet.') });
+		f.input('authkey', _('Auth Key'), '', { password: true, placeholder: 'tskey-auth-…',
+			help: _('Optional. Without a key, a login link appears here: open it and sign in to approve this router.') });
+
+		const url = b.auth_url;
+
+		return set.box(_('Bind to Tailscale Account'), 'key-round', [
+			f.node,
+			url ? E('div', { 'class': 'u-sinfo' }, [ data.icon('external-link'), E('span', {}, [ _('Open this link and sign in: '),
+				E('a', { 'href': url, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ url ]) ]) ]) : '',
+			E('div', { 'class': 'u-slinks' }, [ btn(url ? _('Get a New Link') : _('Bind'), () => {
+				if (!f.validate()) return;
+				const v = f.values();
+				return this.act(callLogin(v.authkey, v.hostname));
+			}, 'cbi-button-positive important') ])
+		]);
+	},
+
+	settingsBox() {
+		const p = this.s.prefs, b = this.s.backend || {};
+		const exits = (b.peers || []).filter((x) => x.exit_node_option);
+		const cur = exits.filter((x) => x.id == p.exit_node_id || v4(x.ips) == p.exit_node_ip)[0];
+		const f = new set.Form();
+
+		f.select('exit_node', _('Use Exit Node'), cur ? v4(cur.ips) : '', [ [ '', _('None') ] ].concat(exits.map((x) =>
+			[ v4(x.ips), `${x.name}${x.online ? '' : ` (${_('offline')})`}` ])), {
+			help: exits.length ? _('Send all Internet traffic of this router and its clients through this device.') :
+				_('No device in your tailnet offers itself as an exit node.') });
+		f.check('exit_node_allow_lan', '', p.exit_node_allow_lan, _('Keep LAN access while using an exit node'), { show: (v) => !!v.exit_node });
+		f.check('advertise_exit_node', _('Offer as Exit Node'), p.advertise_exit_node, _('Let tailnet devices use this router as their exit node'),
+			{ help: _('Approve it once in the Tailscale admin console.') });
+		f.input('advertise_routes', _('Share Subnets'), (p.advertise_routes || []).join(', '), { placeholder: '192.168.8.0/24',
+			help: _('LAN subnets tailnet devices may reach through this router (subnet router). Approve them in the admin console.'),
+			validate: (v) => !v || v.split(/[\s,]+/).filter(Boolean).every((x) => /^[0-9a-fA-F.:]+\/\d{1,3}$/.test(x)) ? null : _('Enter subnets like 192.168.8.0/24.') });
+		f.check('accept_routes', _('Use Shared Subnets'), p.accept_routes, _('Reach subnets other routers share'));
+		f.check('accept_dns', _('Tailscale DNS'), p.accept_dns, _('Use MagicDNS on the router'),
+			{ help: _('Off by default on routers: the router keeps its own DNS for the LAN.') });
+		f.input('hostname', _('Device Name'), p.hostname, { validate: (v) => !v || /^[A-Za-z0-9-]{1,63}$/.test(v) ? null : _('Use letters, digits and hyphens.') });
+		f.check('ssh', _('Tailscale SSH'), p.ssh, _('Allow SSH to this router over Tailscale'));
+		f.check('shields_up', _('Shields Up'), p.shields_up, _('Block incoming connections from the tailnet'));
+		f.check('auto_update', _('Auto-Update'), p.auto_update, _('Let Tailscale update itself'));
+
+		const apply = () => {
+			if (!f.validate()) return;
+			const v = f.values();
+			return this.act(callSet(v.exit_node, v.exit_node_allow_lan, v.advertise_exit_node,
+				v.advertise_routes.split(/[\s,]+/).filter(Boolean), v.accept_routes, v.accept_dns, v.hostname,
+				v.shields_up, v.ssh, v.auto_update), _('Tailscale settings applied.'));
+		};
+
+		return set.box(_('Settings'), 'settings', [ f.node,
+			E('div', { 'class': 'u-slinks' }, [ btn(_('Apply Changes'), apply, 'cbi-button-positive important') ]) ], null, 'ts-settings');
+	},
+
+	ipBox() {
+		const self = this.s.backend?.self || {};
+		const f = new set.Form();
+
+		f.input('ip', _('Tailscale IPv4'), v4(self.ips), { placeholder: '100.64.0.1',
+			help: _('Give this router another address in your tailnet (100.64.0.0 – 100.127.255.255). Uses the Tailscale API.'),
+			validate: (v) => {
+				const n = set.ip2n(v);
+				return n != null && (n >>> 22) == (set.ip2n('100.64.0.0') >>> 22) ? null : _('Enter an address from 100.64.0.0 to 100.127.255.255.');
+			} });
+		f.input('key', _('API Access Token'), '', { password: true,
+			placeholder: this.s.api_key ? _('Saved (enter a new one to replace it)') : 'tskey-api-…',
+			help: _('Create one under Settings > Keys in the Tailscale admin console. Stored on the router only and sent only to api.tailscale.com.') });
+
+		return set.box(_('Change IP Address'), 'pencil', [ f.node,
+			E('div', { 'class': 'u-slinks' }, [
+				btn(_('Change IP'), async () => {
+					if (!f.validate()) return;
+					const v = f.values();
+					if (v.key) {
+						const r = await callApiKey(v.key);
+						if (r?.ok === false) return ui.addNotification(null, E('p', {}, [ r.error ]), 'danger');
+					}
+					return this.act(callSetIp(v.ip), _('Address changed. Devices may need a minute to see it.'));
+				}, 'cbi-button-positive important'),
+				this.s.api_key ? btn(_('Forget Token'), () => this.act(callApiKey(''))) : ''
+			]) ], null, 'ts-ip');
+	},
+
+	devicesBox() {
+		const peers = this.s.backend?.peers || [];
+
+		return set.box(_('Tailnet Devices'), 'users', [
+			set.table([
+				[ _('Name'), (x) => set.status(x.online, x.name) ],
+				[ _('Tailscale IP'), (x) => v4(x.ips) ],
+				[ _('OS'), (x) => x.os || '-' ],
+				[ _('Connection'), (x) => !x.online ? '-' : x.direct ? _('Direct') : x.relay ? _('Relay (%s)').format(x.relay) : '-' ],
+				[ _('Traffic'), (x) => `↓ ${bytes(x.rx)} ↑ ${bytes(x.tx)}` ],
+				[ _('Exit Node'), (x) => x.exit_node ? set.chip(_('In use'), 'ok') : x.exit_node_option ? _('Available') : '-' ]
+			], peers, null, _('No other devices in the tailnet.'))
+		], null, 'ts-devices');
+	},
+
+	confirm(title, text, fn) {
+		ui.showModal(title, [
+			E('p', {}, [ text ]),
+			E('div', { 'class': 'right' }, [
+				btn(_('Cancel'), ui.hideModal), ' ',
+				btn(title, () => { ui.hideModal(); fn(); }, 'cbi-button-negative important')
+			])
+		]);
+	}
+});
