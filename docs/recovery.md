@@ -43,15 +43,11 @@ The setup wizard asks for a root password first.
 Later updates: Settings > Updates in the web UI (settings kept), or upload a new
 `beryl7-cortex-sysupgrade.bin` there by hand.
 
-## Going back to GL.iNet firmware (4.11.0 Beta 2)
+## Going back to GL.iNet firmware
 
-1. Download the GL.iNet firmware. For **4.11.0 Beta 2**:
-   - page: https://dl.gl-inet.com/router/mt3600be/beta
-   - file: `mt3600be-4.11.0_beta2-1204-1113-1794568402.bin` (95.6 MB)
-   - direct link: https://fw.gl-inet.com/firmware/mt3600be/testing/mt3600be-4.11.0_beta2-1204-1113-1794568402.bin
-   - SHA-256: `f7fe329a7d0fb786caa320c7714fdf3fb3215ac83501dbfa55283ea91aa02890`
-   - Check it on Windows: `certutil -hashfile mt3600be-4.11.0_beta2-1204-1113-1794568402.bin SHA256`
-   - Any newer GL.iNet release from https://dl.gl-inet.com/router/mt3600be/ works the same way.
+1. Download the latest **stable** GL.iNet firmware for the Beryl 7 (GL-MT3600BE) from
+   GL.iNet's download center (dl.gl-inet.com, model MT3600BE). Check its SHA-256
+   against the one shown there (Windows: `certutil -hashfile <file> SHA256`).
 2. Flash it with the **U-Boot recovery page** above (steps 1-8). Do not use
    OpenWrt's own upgrade page for GL.iNet firmware.
 3. After about 3 minutes, set the PC back to DHCP and open **http://192.168.8.1**.
