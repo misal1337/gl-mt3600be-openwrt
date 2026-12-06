@@ -8,6 +8,7 @@
 #   - logread must not show ucode/rpcd errors;
 #   - LuCI pages must render without "Unable to compile" / "Error loading
 #     theme", in the Cortex look and in the classic (LuCI button) look.
+# (cortex-chanai and cortex-speedtest need a Beryl kernel module: not tested here)
 # Usage: ci/smoke.sh <dir with our .apk files>
 set -uo pipefail
 
@@ -41,7 +42,7 @@ uci set dhcp.lan.ignore=1
 uci commit
 EOF
 sudo mkdir -p "$W/root/root/pkgs"
-for p in luci-theme-cortex luci-app-cortex cortex-update cortex-repeater cortex-tailscale cortex-latency cortex-clientid cortex-chanai; do
+for p in luci-theme-cortex luci-app-cortex cortex-update cortex-repeater cortex-tailscale cortex-latency cortex-clientid; do
 	sudo cp "$PKGS"/$p-[0-9]*.apk "$W/root/root/pkgs/" || bad "no package $p"
 done
 sudo umount "$W/root"; sudo losetup -d "$LOOP"
