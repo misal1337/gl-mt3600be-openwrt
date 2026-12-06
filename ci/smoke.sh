@@ -63,6 +63,29 @@ S true || { tail -n 60 "$W/console.log"; echo "FAIL: OpenWrt did not come up"; e
 log "install"
 S 'apk update >/dev/null && apk add luci luci-theme-bootstrap >/dev/null && apk add --allow-untrusted /root/pkgs/*.apk' 2>&1 | tail -n 25 ||
 	bad "package install"
+# OVERLAY=1: put the repository's current ucode, templates and web files
+# over the installed ones, to check source changes without a firmware build
+if [ -n "${OVERLAY:-}" ]; then
+	log "overlay current source"
+	T=$(cd "$(dirname "$0")/.." && pwd); O=$W/overlay; rm -rf "$O"; mkdir -p "$O/usr/share/ucode" "$O/usr/share/rpcd/ucode" "$O/www"
+	for d in "$T"/packages/*/files/lib; do [ -d "$d" ] && cp -r "$d"/. "$O/usr/share/ucode/"; done
+	for f in "$T"/packages/*/files/rpcd-*.uc; do [ -f "$f" ] && cp "$f" "$O/usr/share/rpcd/ucode/$(basename "${f#*/rpcd-}")"; done
+	for d in "$T"/packages/*/root; do [ -d "$d" ] && cp -r "$d"/. "$O/"; done
+	for d in "$T"/packages/*/htdocs; do [ -d "$d" ] && cp -r "$d"/. "$O/www/"; done
+	for d in "$T"/packages/*/ucode; do [ -d "$d" ] && cp -r "$d"/. "$O/usr/share/ucode/luci/"; done
+	find "$O" -type f -exec sed -i 's/\r$//' {} +
+	tar -C "$O" -cf - . | S 'tar -C / -xf -' && echo "overlaid $(find "$O" -type f | wc -l) files"
+fi
+
+log "ucode modules (each one imported as the router does)"
+S 'cd /usr/share/ucode && for f in $(find cortex -name "*.uc"); do
+	m=$(echo "${f%.uc}" | tr / .)
+	printf "import * as m from \"%s\";\n" "$m" > /tmp/imp.uc
+	out=$(ucode /tmp/imp.uc 2>&1) && echo "ok   $m" || { echo "BAD  $m"; echo "$out" | head -n 25; }
+done
+for f in /usr/share/rpcd/ucode/*.uc; do out=$(ucode -c -o /dev/null "$f" 2>&1) && echo "ok   $f" || { echo "BAD  $f"; echo "$out" | head -n 25; }; done' | tee "$W/modules.txt"
+grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
+
 S '/etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 1'
 
 log "rpcd objects"
@@ -97,6 +120,7 @@ for page in admin admin/settings/updates admin/settings/vpn admin/settings/repea
 			bad "$page ($look): $(grep -o -E '(Unable to compile|Syntax error|Runtime error)[^<]{0,160}' "$W/page.html" | head -n 2)"
 		elif [ "$code" != 200 ] && [ "$code" != 404 ]; then
 			bad "$page ($look): HTTP $code"
+			[ -n "${shown500:-}" ] || { shown500=1; sed -e 's/<[^>]*>//g' "$W/page.html" | grep -v '^\s*$' | head -n 30; }
 		else
 			echo "ok   $page ($look) $code"
 		fi
