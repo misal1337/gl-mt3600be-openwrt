@@ -17,7 +17,7 @@ OUT=$TOP/out
 JOBS=$(nproc)
 
 # our packages, in the order they are compiled
-OURS=(mt76 wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
+OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update)
 
@@ -75,8 +75,8 @@ cd "$SDK"
 # feeds: fetched once per cache (the release feeds of 25.12)
 [ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
 rm -rf package/beryl7 && ln -s "$TOP/packages" package/beryl7
-# our mt76 (newer) and wireless-regdb (India DFS) replace the SDK's own copies
-find package -maxdepth 3 \( -name mt76 -o -name wireless-regdb \) ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
+# our wireless-regdb (India DFS) replaces the SDK's own copy
+find package -maxdepth 3 -name wireless-regdb ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
 # only what we compile: the SDK defaults to every package and every kernel
 # module (ALL_KMODS repackages ~500 modules, about 8 minutes each time a
 # kmod target pulls in the kernel package); the image takes the release
@@ -105,7 +105,7 @@ fi
 log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
-	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'mt76*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \) \
+	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \) \
 	-exec cp {} "$OUT/packages/" \;
 ls -l "$OUT/packages"
 
@@ -135,9 +135,6 @@ log "done: $(basename "$IMG")"
 ls -l "$OUT"
 du -sh "$WORK"/*/ 2>/dev/null || true
 
-# the image must carry our mt76, not the release one
-grep -q "^kmod-mt7996e - .*$(grep -m1 '^PKG_SOURCE_DATE:=' "$TOP/packages/mt76/Makefile" | cut -d= -f2 | tr - .)" "$OUT"/*.manifest || {
-	echo "the image does not have the newer mt76:"; grep '^kmod-mt7996e' "$OUT"/*.manifest; exit 1; }
-# and our regulatory database (India: DFS-ETSI, so DFS channels work)
+# our regulatory database (India: DFS-ETSI, so DFS channels work)
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
