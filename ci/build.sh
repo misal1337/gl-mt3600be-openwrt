@@ -67,6 +67,8 @@ cd "$SDK"
 ./scripts/feeds update -a >/dev/null
 ./scripts/feeds install -a >/dev/null
 rm -rf package/beryl7 && ln -s "$TOP/packages" package/beryl7
+# our newer mt76 (packages/mt76) replaces the SDK's own copy of the release one
+find package -maxdepth 3 -type d -name mt76 ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
 make defconfig >/dev/null
 for p in "${OURS[@]}"; do
 	log "compile $p"
@@ -104,3 +106,7 @@ echo "$RELEASE" > "$OUT/RELEASE"
 cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true
 log "done: $(basename "$IMG")"
 ls -l "$OUT"
+
+# the image must carry our mt76, not the release one
+grep -q "^kmod-mt7996e - .*$(grep -m1 '^PKG_SOURCE_DATE:=' "$TOP/packages/mt76/Makefile" | cut -d= -f2 | tr - .)" "$OUT"/*.manifest || {
+	echo "the image does not have the newer mt76:"; grep '^kmod-mt7996e' "$OUT"/*.manifest; exit 1; }
