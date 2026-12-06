@@ -16,7 +16,7 @@ jobs:
             gettext git libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev \
             file wget zstd libelf-dev
       - name: Build firmware
-        run: ci/build.sh
+        run: bash ci/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: beryl7-cortex-${{ github.run_number }}
