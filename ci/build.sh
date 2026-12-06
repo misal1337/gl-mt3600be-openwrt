@@ -53,8 +53,13 @@ log() { printf '\n=== %s\n' "$*"; }
 fetch() { # url -> extracted dir name on stdout
 	local url=$1 f
 	f=$(basename "$url")
-	[ -f "$WORK/$f" ] || curl -fsSL --retry 3 -o "$WORK/$f" "$url"
-	tar --zstd -xf "$WORK/$f" -C "$WORK"
+	# kept between CI runs (actions/cache of work/): unpack only once, so
+	# what was compiled before stays and only changed packages rebuild
+	if [ ! -d "$WORK/${f%.tar.zst}" ]; then
+		curl -fsSL --retry 3 -o "$WORK/$f" "$url" >&2
+		tar --zstd -xf "$WORK/$f" -C "$WORK"
+		rm -f "$WORK/$f"
+	fi
 	echo "$WORK/${f%.tar.zst}"
 }
 
@@ -67,17 +72,19 @@ bash "$TOP/ci/lint.sh"
 log "SDK $VER"
 SDK=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\.tar\.zst' | head -n1)")
 cd "$SDK"
-./scripts/feeds update -a >/dev/null
-./scripts/feeds install -a >/dev/null
+# feeds: fetched once per cache (the release feeds of 25.12)
+[ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
 rm -rf package/beryl7 && ln -s "$TOP/packages" package/beryl7
 # our newer mt76 (packages/mt76) replaces the SDK's own copy of the release one
 find package -maxdepth 3 -type d -name mt76 ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
 make defconfig >/dev/null
-for p in "${OURS[@]}"; do
-	log "compile $p"
-	make -j"$JOBS" "package/$p/compile" V=s >"$WORK/build-$p.log" 2>&1 || {
-		tail -n 120 "$WORK/build-$p.log"; echo "FAILED: $p"; exit 1; }
-done
+# all of ours in one parallel make: shared dependencies build once, and
+# with the cache only what changed is compiled again
+log "compile ${OURS[*]}"
+targets=(); for p in "${OURS[@]}"; do targets+=("package/$p/compile"); done
+make -j"$JOBS" "${targets[@]}" >"$WORK/build.log" 2>&1 || {
+	make -j1 "${targets[@]}" V=s >"$WORK/build.log" 2>&1 ||
+		{ grep -n -B2 -A30 "ERROR:|error:" "$WORK/build.log" | tail -n 150; echo "FAILED"; exit 1; } }
 
 log "collect packages"
 mkdir -p "$OUT/packages"
@@ -96,6 +103,7 @@ printf 'RELEASE=%s\nFLAVOUR=release\nOPENWRT=%s\n' "$RELEASE" "$VER" > "$FILES/e
 
 log "Image Builder $VER"
 IB=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-imagebuilder-[^ ]*\.tar\.zst' | head -n1)")
+rm -f "$IB"/packages/*.apk
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
 make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
@@ -109,6 +117,7 @@ echo "$RELEASE" > "$OUT/RELEASE"
 cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true
 log "done: $(basename "$IMG")"
 ls -l "$OUT"
+du -sh "$WORK"/*/ 2>/dev/null || true
 
 # the image must carry our mt76, not the release one
 grep -q "^kmod-mt7996e - .*$(grep -m1 '^PKG_SOURCE_DATE:=' "$TOP/packages/mt76/Makefile" | cut -d= -f2 | tr - .)" "$OUT"/*.manifest || {
