@@ -14,6 +14,7 @@ set -uo pipefail
 
 VER=25.12.6
 PKGS=$(cd "$1" && pwd)
+TOP=$(cd "$(dirname "$0")/.." && pwd)
 W=${SMOKE_WORK:-$(pwd)/smoke}
 IMG=$W/openwrt.img
 SSHP=2222 HTTPP=8080
@@ -67,7 +68,7 @@ S 'apk update >/dev/null && apk add luci luci-theme-bootstrap >/dev/null && apk 
 # over the installed ones, to check source changes without a firmware build
 if [ -n "${OVERLAY:-}" ]; then
 	log "overlay current source"
-	T=$(cd "$(dirname "$0")/.." && pwd); O=$W/overlay; rm -rf "$O"; mkdir -p "$O/usr/share/ucode" "$O/usr/share/rpcd/ucode" "$O/www"
+	T=$TOP; O=$W/overlay; rm -rf "$O"; mkdir -p "$O/usr/share/ucode" "$O/usr/share/rpcd/ucode" "$O/www"
 	for d in "$T"/packages/*/files/lib; do [ -d "$d" ] && cp -r "$d"/. "$O/usr/share/ucode/"; done
 	for f in "$T"/packages/*/files/rpcd-*.uc; do [ -f "$f" ] && cp "$f" "$O/usr/share/rpcd/ucode/$(basename "${f#*/rpcd-}")"; done
 	for d in "$T"/packages/*/root; do [ -d "$d" ] && cp -r "$d"/. "$O/"; done
