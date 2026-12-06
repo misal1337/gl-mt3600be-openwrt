@@ -77,7 +77,14 @@ cd "$SDK"
 rm -rf package/beryl7 && ln -s "$TOP/packages" package/beryl7
 # our mt76 (newer) and wireless-regdb (India DFS) replace the SDK's own copies
 find package -maxdepth 3 \( -name mt76 -o -name wireless-regdb \) ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
+# only what we compile: the SDK defaults to every package and every kernel
+# module (ALL_KMODS repackages ~500 modules, about 8 minutes each time a
+# kmod target pulls in the kernel package); the image takes the release
+# packages from the feeds anyway
+sed -i -e '/^CONFIG_ALL_KMODS=/d' -e '/^CONFIG_ALL_NONSHARED=/d' -e '/^CONFIG_ALL=/d' .config 2>/dev/null || true
+printf '# CONFIG_ALL_KMODS is not set\n# CONFIG_ALL_NONSHARED is not set\n# CONFIG_ALL is not set\n' >> .config
 make defconfig >/dev/null
+grep -E '^CONFIG_ALL(_KMODS|_NONSHARED)?=y' .config && { echo "the SDK still builds every package"; exit 1; }
 # all of ours in one parallel make: shared dependencies build once, and
 # with the cache only what changed is compiled again
 log "compile ${OURS[*]}"
