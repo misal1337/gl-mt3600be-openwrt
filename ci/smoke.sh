@@ -82,12 +82,12 @@ log "ucode modules (each one imported as the router does)"
 S 'cd /usr/share/ucode && for f in $(find cortex -name "*.uc"); do
 	m=$(echo "${f%.uc}" | tr / .)
 	printf "import * as m from \"%s\";\n" "$m" > /tmp/imp.uc
-	out=$(ucode /tmp/imp.uc 2>&1) && echo "ok   $m" || { echo "BAD  $m"; echo "$out" | head -n 25; }
+	out=$(ucode /tmp/imp.uc 2>&1) && echo "ok   $m" || { echo "$out" | grep -q -E "Unable to resolve path for module .(nl80211|rtnl|socket|uloop|zlib|struct|digest|resolv|io|log)." && echo "skip $m (native module not installed here)" && continue; echo "BAD  $m"; echo "$out" | head -n 25; }
 done
 for f in /usr/share/rpcd/ucode/*.uc; do out=$(ucode -c -o /dev/null "$f" 2>&1) && echo "ok   $f" || { echo "BAD  $f"; echo "$out" | head -n 25; }; done' | tee "$W/modules.txt"
 grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 
-S '/etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 1'
+S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
 
 log "rpcd objects"
 S 'for f in /usr/share/rpcd/ucode/*.uc; do
@@ -105,7 +105,7 @@ done
 S 'ubus call cortex.update status' | grep -q '"installed"' || bad "cortex.update status has no 'installed'"
 
 log "log"
-S 'logread' > "$W/logread.txt"
+S 'logread' | sed -n '/smoke: MARK/,$p' > "$W/logread.txt"
 grep -i -E "ucode|rpcd|syntax|exception|reference error|type error" "$W/logread.txt" | grep -v -i "rpcd: .*started\|Starting" | tail -n 30 | tee "$W/logerr.txt"
 grep -q -i -E "syntax error|exception|reference error|type error|unable to" "$W/logerr.txt" && bad "errors in the log"
 
@@ -121,7 +121,7 @@ for page in admin admin/settings/updates admin/settings/vpn admin/settings/repea
 			bad "$page ($look): $(grep -o -E '(Unable to compile|Syntax error|Runtime error)[^<]{0,160}' "$W/page.html" | head -n 2)"
 		elif [ "$code" != 200 ] && [ "$code" != 404 ]; then
 			bad "$page ($look): HTTP $code"
-			[ -n "${shown500:-}" ] || { shown500=1; sed -e 's/<[^>]*>//g' "$W/page.html" | grep -v '^\s*$' | head -n 30; }
+			[ -n "${shown500:-}" ] || { shown500=1; echo "--- page:"; head -c 4000 "$W/page.html"; echo; echo "--- uhttpd/luci log:"; S "logread | tail -n 20"; }
 		else
 			echo "ok   $page ($look) $code"
 		fi
