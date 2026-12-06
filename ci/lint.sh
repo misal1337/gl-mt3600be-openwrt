@@ -22,11 +22,20 @@ if [ ! -x "$UC" ]; then
 fi
 
 ucheck() { # file, extra flags
-	local out
-	out=$("$UC" $2 -c -o /dev/null "$1" 2>&1) && return 0
-	echo "$out" | grep -q -i "unable to resolve\|unable to find\|no such file\|not found" &&
-		! echo "$out" | grep -q -i "syntax error" && return 0
-	echo "== $1"; echo "$out" | head -n 12; return 1
+	local out stub="$WORK/lint.stub"
+	# 1. as it is (finds a misplaced import); a module that is only on the
+	#    router stops the compiler there, which is fine for this pass
+	if ! out=$("$UC" $2 -c -o /dev/null "$1" 2>&1); then
+		if ! echo "$out" | grep -q "Unable to resolve path for module"; then
+			echo "== $1"; echo "$out" | head -n 12; return 1
+		fi
+	fi
+	# 2. imports replaced by declarations: checks the rest of the file
+	node "$TOP/ci/ucstub.js" "$1" "$stub"
+	if ! out=$("$UC" $2 -c -o /dev/null "$stub" 2>&1); then
+		echo "== $1 (imports stubbed)"; echo "$out" | head -n 12; return 1
+	fi
+	return 0
 }
 
 # the checker itself must work: a good template compiles, a broken one does not
