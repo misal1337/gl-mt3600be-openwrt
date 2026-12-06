@@ -37,6 +37,12 @@ jobs:
         with:
           path: work
           key: work-25.12.6-${{ github.run_id }}
+      - name: Upload the build log (failed builds)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: out/build.log
       - uses: actions/upload-artifact@v4
         with:
           name: beryl7-cortex-${{ github.run_number }}

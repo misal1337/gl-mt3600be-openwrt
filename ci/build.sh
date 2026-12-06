@@ -82,9 +82,18 @@ make defconfig >/dev/null
 # with the cache only what changed is compiled again
 log "compile ${OURS[*]}"
 targets=(); for p in "${OURS[@]}"; do targets+=("package/$p/compile"); done
-make -j"$JOBS" "${targets[@]}" >"$WORK/build.log" 2>&1 || {
-	make -j1 "${targets[@]}" V=s >"$WORK/build.log" 2>&1 ||
-		{ grep -n -B2 -A30 "ERROR:|error:" "$WORK/build.log" | tail -n 150; echo "FAILED"; exit 1; } }
+# (no slow -j1 rerun on failure: V=s already logs every command; the log
+# is uploaded by the workflow; "-k" lets the other packages finish, so
+# they are cached even when one fails)
+mkdir -p "$OUT"
+if ! make -k -j"$JOBS" "${targets[@]}" V=s >"$WORK/build.log" 2>&1; then
+	cp "$WORK/build.log" "$OUT/build.log"
+	echo "packages that failed:"
+	grep -E "ERROR: package/.* failed to build" "$WORK/build.log" | sort -u || true
+	echo "first errors:"
+	grep -n -E -B3 -A12 "(^|[^a-z_])(error|Error [0-9]+|ERROR):" "$WORK/build.log" | grep -v "recursive dependency" | head -n 120 || true
+	echo "FAILED"; exit 1
+fi
 
 log "collect packages"
 mkdir -p "$OUT/packages"
