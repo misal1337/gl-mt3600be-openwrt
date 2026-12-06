@@ -1,2 +1,2 @@
 # after 10-wifi-detect wrote the radios: give them the Beryl default names
-[ "$ACTION" = add ] && /bin/sh /lib/beryl7/default-ssids.sh
+[ "$ACTION" = add ] && /bin/sh /lib/beryl7/default-ssids.sh reload
