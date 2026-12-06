@@ -10,7 +10,7 @@
 {% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
 {% include('themes/bootstrap/header', { media: replace(media, /[^/]+$/, 'bootstrap'), theme: 'bootstrap' }) %}
 <div style="position:fixed;right:16px;bottom:16px;z-index:2000">
-	<a class="btn cbi-button-action important" href="{{ url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to Cortex') }}</a>
+	<a class="btn cbi-button-action important" href="{{ dispatcher.build_url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to Cortex') }}</a>
 </div>
 {% else %}
 
