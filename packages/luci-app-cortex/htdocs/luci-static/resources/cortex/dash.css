@@ -195,7 +195,10 @@
 .u-dqos-i { display: flex; align-items: center; justify-content: center; height: 40px; border-radius: 6px; background: var(--u-n02); color: var(--u-blue); }
 .u-dqos-i .cx-icon { width: 20px; height: 20px; }
 .u-dqos-i.off { color: var(--u-t4); }
-.u-ip6 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; display: inline-block; vertical-align: bottom; }
+/* IPv6 Address: right-aligned, as wide as the row allows (up to the label's
+   12 px gap), the end cut with an ellipsis like UniFi; the full address is
+   in the tooltip */
+.u-ip6 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 
 /* ISP panel (dashboard ispPanel): SLA target status dot, a gap between targets */
 .u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }

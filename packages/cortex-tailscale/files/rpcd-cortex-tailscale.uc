@@ -78,11 +78,15 @@ function backend() {
 	const peers = [];
 	for (let k, p in j.Peer ?? {}) push(peers, peer(p));
 
+	/* the login link: tailscaled's, else the one `tailscale login` printed */
+	const log = trim(readfile(LOGIN_LOG) ?? '') || null;
+	const m = log ? match(log, /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9]+/) : null;
+
 	return {
-		state: j.BackendState, auth_url: j.AuthURL || null, self: peer(j.Self),
+		state: j.BackendState, auth_url: j.AuthURL || (j.BackendState != 'Running' && m ? m[0] : null), self: peer(j.Self),
 		tailnet: j.CurrentTailnet?.Name ?? null, magic_dns: j.CurrentTailnet?.MagicDNSSuffix ?? null,
 		health: j.Health ?? [], peers: sort(peers, (a, b) => a.name > b.name ? 1 : -1),
-		login_log: trim(readfile(LOGIN_LOG) ?? '') || null
+		login_log: log
 	};
 }
 

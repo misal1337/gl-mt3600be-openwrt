@@ -1,0 +1,54 @@
+#!/bin/sh
+# beryl7-ip6mode: IPv6 Passthrough, as the WAN editor's "Passthrough" writes
+# it (cortex/wan.js relay6): the WAN's DHCPv6 companion is marked
+# cortex_v6pass and odhcpd relays its RA, DHCPv6 and neighbour discovery to
+# the LAN, so devices get addresses from the upstream's own /64 (works where
+# no prefix is delegated: hotels, phones, many ISPs).
+#
+#   default   first boot: WAN IPv6 Passthrough, once (dhcp.lan.cortex_v6default)
+#   sync      while the LAN relays: also relay from the USB (usb6) and
+#             repeater (trm_wwan6) uplinks, which appear later
+
+master() {
+	local m=$1
+	[ "$(uci -q get "network.$m.proto")" = dhcpv6 ] || return 0
+	uci -q get "dhcp.$m" >/dev/null || {
+		uci set "dhcp.$m=dhcp"
+		uci set "dhcp.$m.interface=$m"
+		uci set "dhcp.$m.ignore=1"
+	}
+	uci set "dhcp.$m.master=1"
+	uci set "dhcp.$m.ra=relay"
+	uci set "dhcp.$m.dhcpv6=relay"
+	uci set "dhcp.$m.ndp=relay"
+}
+
+case "$1" in
+default)
+	[ -n "$(uci -q get dhcp.lan.cortex_v6default)" ] && exit 0
+	uci set dhcp.lan.cortex_v6default=1
+	if [ "$(uci -q get network.wan6.proto)" = dhcpv6 ]; then
+		uci set network.wan6.cortex_v6pass=1
+		uci commit network
+		master wan6
+		uci set dhcp.lan.ra=relay
+		uci set dhcp.lan.dhcpv6=relay
+		uci set dhcp.lan.ndp=relay
+	fi
+	;;
+sync)
+	[ "$(uci -q get dhcp.lan.ra)" = relay ] || exit 0
+	;;
+*)
+	echo "usage: $0 default|sync" >&2
+	exit 1
+	;;
+esac
+
+if [ "$(uci -q get dhcp.lan.ra)" = relay ]; then
+	master usb6
+	master trm_wwan6
+fi
+uci commit dhcp
+/etc/init.d/odhcpd enabled 2>/dev/null && /etc/init.d/odhcpd reload >/dev/null 2>&1
+exit 0

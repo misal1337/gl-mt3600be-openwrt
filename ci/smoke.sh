@@ -96,6 +96,11 @@ grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 
 S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
 
+log "IPv6 Passthrough by default (beryl7-ip6mode), the WAN editor's own settings"
+S 'cat > /usr/sbin/beryl7-ip6mode; chmod +x /usr/sbin/beryl7-ip6mode' < "$TOP/files/usr/sbin/beryl7-ip6mode"
+S '/usr/sbin/beryl7-ip6mode default; echo "pass=$(uci -q get network.wan6.cortex_v6pass) master=$(uci -q get dhcp.wan6.master) wra=$(uci -q get dhcp.wan6.ra) lra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) ndp=$(uci -q get dhcp.lan.ndp)"' | tee "$W/ip6.txt"
+grep -q "pass=1 master=1 wra=relay lra=relay l6=relay ndp=relay" "$W/ip6.txt" || bad "IPv6 Passthrough default not written"
+
 log "USB Internet: plug an emulated USB network adapter (RNDIS / CDC-ECM, like a tethered phone) into the VM"
 S 'apk add kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis >/dev/null 2>&1 || apk add kmod-usb-xhci-hcd kmod-usb-net-cdc-ether kmod-usb-net-rndis >/dev/null; mkdir -p /etc/hotplug.d/net' 2>&1 | tail -n 5
 S 'cat > /etc/hotplug.d/net/30-beryl7-usbwan' < "$TOP/files/etc/hotplug.d/net/30-beryl7-usbwan"

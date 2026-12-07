@@ -48,8 +48,13 @@ return baseclass.extend({
 	refresh() {
 		this.stop();
 		return L.resolveDefault(callStatus(), {}).then((s) => {
+			const prev = this.s?.backend?.state;
 			this.s = s || {};
-			if (this.root.isConnected || !this.drawn)
+			/* a redraw replaces every field: skip it while one is being edited
+			 * (focused, or typed into), unless the state itself moved on */
+			const editing = this.drawn && prev == s?.backend?.state && [ ...this.root.querySelectorAll('input, select, textarea') ].some((e) =>
+				e === document.activeElement || (e.type == 'checkbox' ? e.checked != e.defaultChecked : e.tagName == 'SELECT' ? false : e.value != e.defaultValue));
+			if ((this.root.isConnected || !this.drawn) && !editing)
 				this.draw();
 			/* poll while something moves: an install, a login, starting up */
 			const busy = s?.job?.state == 'running' || (s?.running && s?.backend?.state != 'Running');
@@ -145,26 +150,58 @@ return baseclass.extend({
 		], links);
 	},
 
+	/*
+	 * Bind, two ways: a login link (made by itself as soon as this box
+	 * shows: "Log in with Tailscale" opens it, and approving it on
+	 * tailscale.com binds the router), or an auth key.
+	 */
 	bindBox() {
 		const b = this.s.backend || {};
-		const f = new set.Form();
-
-		f.input('hostname', _('Device Name'), this.s.prefs?.hostname || 'beryl7', { placeholder: 'beryl7',
-			help: _('How the router appears in your tailnet.') });
-		f.input('authkey', _('Auth Key'), '', { password: true, placeholder: 'tskey-auth-…',
-			help: _('Optional. Without a key, a login link appears here: open it and sign in to approve this router.') });
-
 		const url = b.auth_url;
+		const name = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': this.s.prefs?.hostname || 'beryl7', 'placeholder': 'beryl7', 'aria-label': _('Device Name') });
+		const key = E('input', { 'type': 'password', 'class': 'cbi-input-password', 'placeholder': 'tskey-auth-…', 'autocomplete': 'off', 'aria-label': _('Auth Key') });
+		const host = () => /^[A-Za-z0-9-]{1,63}$/.test(name.value.trim()) ? name.value.trim() : '';
+
+		/* the link is asked for once per page view; "New Link" asks again */
+		if (!url && !this.linkAsked) {
+			this.linkAsked = true;
+			callLogin('', host()).then(() => setTimeout(() => this.refresh(), 1500));
+		}
+
+		const open = () => {
+			if (url) { window.open(url, '_blank', 'noopener'); return; }
+			/* no link yet: open the tab now (a popup must come from the click)
+			 * and point it at the link once tailscaled has one */
+			const w = window.open('about:blank', '_blank');
+			const wait = (n) => L.resolveDefault(callStatus(), {}).then((s) => {
+				const u = s?.backend?.auth_url;
+				if (u && w) { w.location.href = u; this.refresh(); }
+				else if (n > 0) setTimeout(() => wait(n - 1), 1500);
+				else if (w) w.close();
+			});
+			callLogin('', host()).then(() => wait(20));
+		};
 
 		return set.box(_('Bind to Tailscale Account'), 'key-round', [
-			f.node,
-			url ? E('div', { 'class': 'u-sinfo' }, [ data.icon('external-link'), E('span', {}, [ _('Open this link and sign in: '),
-				E('a', { 'href': url, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ url ]) ]) ]) : '',
-			E('div', { 'class': 'u-slinks' }, [ btn(url ? _('Get a New Link') : _('Bind'), () => {
-				if (!f.validate()) return;
-				const v = f.values();
-				return this.act(callLogin(v.authkey, v.hostname));
-			}, 'cbi-button-positive important') ])
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Device Name') ]), E('div', {}, [ name,
+				E('div', { 'class': 'u-fhelp' }, [ _('How the router appears in your tailnet.') ]) ]) ]),
+			E('h4', { 'class': 'u-ts-opt' }, [ _('Log in with Tailscale') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Opens the Tailscale login page: sign in and approve the router. This page notices it by itself.') ]),
+			E('div', { 'class': 'u-slinks' }, [
+				btn(_('Log in with Tailscale'), open, 'cbi-button-positive important'),
+				url ? E('a', { 'href': url, 'target': '_blank', 'rel': 'noopener noreferrer', 'class': 'u-ts-url' }, [ url ]) :
+					E('span', { 'class': 'u-muted spinning' }, [ _('Getting a login link…') ]),
+				url ? btn(_('New Link'), () => { this.linkAsked = true; return this.act(callLogin('', host())); }) : ''
+			]),
+			E('h4', { 'class': 'u-ts-opt' }, [ _('Or use an auth key') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Make one under Settings › Keys in the Tailscale admin console. The router binds without a login page.') ]),
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Auth Key') ]), E('div', {}, [ key ]) ]),
+			E('div', { 'class': 'u-slinks' }, [ btn(_('Bind with Key'), () => {
+				const k = key.value.trim();
+				if (!/^tskey-[A-Za-z0-9-]+$/.test(k))
+					return ui.addNotification(null, E('p', {}, [ _('An auth key starts with tskey-auth-.') ]), 'danger');
+				return this.act(callLogin(k, host()), _('Binding… the router joins the tailnet in a few seconds.'));
+			}) ])
 		]);
 	},
 
@@ -227,9 +264,14 @@ return baseclass.extend({
 						const r = await callApiKey(v.key);
 						if (r?.ok === false) return ui.addNotification(null, E('p', {}, [ r.error ]), 'danger');
 					}
+					if (!v.key && !this.s.api_key)
+						return ui.addNotification(null, E('p', {}, [ _('Enter an API access token first, or use Change in Admin Console.') ]), 'danger');
+					if (v.ip == v4(self.ips))
+						return ui.addNotification(null, E('p', {}, [ _('That is already the address of this router.') ]), 'info');
 					return this.act(callSetIp(v.ip), _('Address changed. Devices may need a minute to see it.'));
 				}, 'cbi-button-positive important'),
-				this.s.api_key ? btn(_('Forget Token'), () => this.act(callApiKey(''))) : ''
+				this.s.api_key ? btn(_('Forget Token'), () => this.act(callApiKey(''))) : '',
+				E('a', { 'class': 'btn', 'href': `https://login.tailscale.com/admin/machines/${v4(self.ips) || ''}`, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Change in Admin Console') ])
 			]) ], null, 'ts-ip');
 	},
 

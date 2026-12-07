@@ -74,5 +74,6 @@ uci set network.usb6.reqprefix=auto
 in_wan_zone usb; in_wan_zone usb6
 uci commit network; uci commit firewall
 touch /etc/beryl7-usb-done
+/usr/sbin/beryl7-ip6mode sync   # usb6 relays IPv6 to the LAN in passthrough mode
 logger -t usbwan "USB tethering ($drv) on $I: interfaces usb, usb6"
 (/etc/init.d/firewall reload; ifup usb; ifup usb6) >/dev/null 2>&1 &
