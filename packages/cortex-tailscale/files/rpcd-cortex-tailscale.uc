@@ -15,6 +15,9 @@
 //   set_ip   { ipv4 }                           Tailscale API (needs the key)
 //   api_key  { key }                            stored in UCI, never returned
 //   service  { enabled }
+//   keep     { on }                             keep the login through factory
+//                                               resets and flashes (a copy in
+//                                               the "log" flash partition)
 'use strict';
 
 import { readfile, writefile, popen, access, unlink } from 'fs';
@@ -107,6 +110,18 @@ function prefs() {
 
 const B = (v) => v ? 'true' : 'false';
 
+const KEEP = '/usr/libexec/cortex-tailscale-keep';
+
+/* "saved <time>" | "none" | "unsupported" -> { saved, time } | null */
+function keep_state() {
+	const p = popen(`${KEEP} status 2>/dev/null`);
+	const o = trim(p?.read('all') ?? '');
+	p?.close();
+	if (o == 'unsupported' || !length(o)) return null;
+	const m = match(o, /^saved ?([0-9]*)/);
+	return { saved: !!m, time: m && length(m[1]) ? +m[1] : null };
+}
+
 const methods = {
 	status: {
 		call: function() {
@@ -120,6 +135,7 @@ const methods = {
 				installed: inst, version: inst ? version() : null, latest: lt?.version ?? null,
 				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
+				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
 				backend: run ? backend() : null, prefs: run ? prefs() : null
 			};
 		}
@@ -265,6 +281,21 @@ const methods = {
 
 			/* the new address reaches this router with its next netmap */
 			return { ok: true };
+		}
+	},
+
+	keep: {
+		args: { on: false },
+		call: function(req) {
+			const on = !!req.args?.on;
+			const c = cursor();
+			c.load('cortex-tailscale');
+			c.set('cortex-tailscale', 'main', 'keep', on ? '1' : '0');
+			c.commit('cortex-tailscale');
+			const rc = system(`${KEEP} ${on ? 'save' : 'erase'} >/dev/null 2>&1`);
+			if (rc != 0)
+				return { ok: false, error: on ? 'Saving the login failed (see the system log).' : 'Erasing the saved login failed.' };
+			return { ok: true, keep_state: keep_state() };
 		}
 	},
 

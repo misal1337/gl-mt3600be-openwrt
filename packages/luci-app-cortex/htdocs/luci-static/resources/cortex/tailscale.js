@@ -25,6 +25,7 @@ const callSet = rpc.declare({ object: 'cortex.tailscale', method: 'set',
 		'accept_dns', 'hostname', 'shields_up', 'ssh', 'auto_update' ] });
 const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', params: [ 'key' ] });
 const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', params: [ 'ipv4' ] });
+const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
 
 const v4 = (ips) => (ips || []).filter((a) => a.indexOf(':') < 0)[0] || '';
@@ -91,6 +92,7 @@ return baseclass.extend({
 			if (s.running && s.prefs && (st == 'Running' || st == 'Stopped')) {
 				nodes.push(this.settingsBox());
 				nodes.push(this.ipBox());
+				if (this.s.keep_state) nodes.push(this.keepBox());
 				nodes.push(this.devicesBox());
 			}
 		}
@@ -294,6 +296,35 @@ return baseclass.extend({
 				this.s.api_key ? btn(_('Forget Token'), () => this.act(callApiKey(''))) : '',
 				E('a', { 'class': 'btn', 'href': `https://login.tailscale.com/admin/machines/${v4(self.ips) || ''}`, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Change in Admin Console') ])
 			]), msg ], null, 'ts-ip');
+	},
+
+	/* keep the login through factory resets and flashes without settings */
+	keepBox() {
+		const k = this.s.keep_state || {};
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' }, [
+			this.s.keep && k.saved ? (k.time ? _('Saved %s.').format(new Date(k.time * 1000).toLocaleString()) : _('Saved.')) :
+			this.s.keep ? _('Not saved yet: it is saved within a few minutes.') : _('Off.')
+		]);
+		const f = new set.Form();
+
+		f.check('keep', _('Keep Login'), !!this.s.keep, _('Keep the Tailscale login through factory resets and firmware flashes'), {
+			help: _('A copy of this router\'s Tailscale login is kept in a small flash area that a factory reset or a flash does not erase. Afterwards the router reinstalls Tailscale once online and returns as the same device, with the same name and Tailscale IP. While this is on, a factory reset does not remove the router from your tailnet: before you sell or give it away, turn this off, or remove the router in the Tailscale admin console. The GL.iNet recovery page (U-Boot) may erase it.') });
+
+		return set.box(_('Factory Reset'), 'refresh', [ f.node,
+			E('div', { 'class': 'u-slinks' }, [
+				btn(_('Save'), async (ev) => {
+					const on = !!f.values().keep;
+					ev.target.disabled = true;
+					dom.content(msg, [ on ? _('Saving…') : _('Erasing…') ]);
+					try {
+						const r = await callKeep(on);
+						if (r?.ok === false) { msg.style.color = 'var(--u-red)'; return dom.content(msg, [ r.error ]); }
+						this.refresh();
+					} catch (e) {
+						msg.style.color = 'var(--u-red)';
+						dom.content(msg, [ e.message || String(e) ]);
+					} finally { ev.target.disabled = false; }
+				}, 'cbi-button-positive important') ]), msg ], null, 'ts-keep');
 	},
 
 	devicesBox() {

@@ -38,6 +38,12 @@ start_service() {
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
+
+	# a new login is saved for factory resets (keep on): soon after the
+	# start, then hourly by cron (a write only when the state changed)
+	[ "$(uci -q get cortex-tailscale.main.keep)" = 1 ] &&
+		( sleep 120; /usr/libexec/cortex-tailscale-keep save ) >/dev/null 2>&1 &
+	return 0
 }
 
 stop_service() {

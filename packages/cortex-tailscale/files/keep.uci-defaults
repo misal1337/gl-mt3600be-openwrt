@@ -1,0 +1,9 @@
+#!/bin/sh
+# Tailscale login kept through a factory reset or a flash without settings:
+# put the saved copy back before the service starts (see
+# /usr/libexec/cortex-tailscale-keep), and check hourly for a changed login
+# to save (nothing is written while the setting is off or nothing changed).
+/usr/libexec/cortex-tailscale-keep restore
+grep -q cortex-tailscale-keep /etc/crontabs/root 2>/dev/null ||
+	echo '17 * * * * /usr/libexec/cortex-tailscale-keep save' >> /etc/crontabs/root
+exit 0

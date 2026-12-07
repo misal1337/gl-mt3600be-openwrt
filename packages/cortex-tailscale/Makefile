@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-tailscale
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=Apache-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -17,7 +17,7 @@ define Package/cortex-tailscale
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=Tailscale (official build) for the NeoPhoenix UI
-  DEPENDS:=+kmod-tun +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci \
+  DEPENDS:=+kmod-tun +kmod-mtd-rw +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci \
 	+kmod-nft-nat +kmod-nft-core
   CONFLICTS:=tailscale
   PKGARCH:=all
@@ -38,6 +38,8 @@ define Package/cortex-tailscale/install
 	$(INSTALL_CONF) ./files/cortex-tailscale.config $(1)/etc/config/cortex-tailscale
 	$(INSTALL_BIN) ./files/uci-defaults $(1)/etc/uci-defaults/60-cortex-tailscale
 	$(INSTALL_BIN) ./files/installer.sh $(1)/usr/libexec/cortex-tailscale
+	$(INSTALL_BIN) ./files/keep.sh $(1)/usr/libexec/cortex-tailscale-keep
+	$(INSTALL_BIN) ./files/keep.uci-defaults $(1)/etc/uci-defaults/59-cortex-tailscale-keep
 	$(INSTALL_DATA) ./files/rpcd-cortex-tailscale.uc $(1)/usr/share/rpcd/ucode/cortex-tailscale.uc
 	$(INSTALL_DATA) ./files/acl-cortex-tailscale.json $(1)/usr/share/rpcd/acl.d/cortex-tailscale.json
 	echo /etc/tailscale/ > $(1)/lib/upgrade/keep.d/cortex-tailscale

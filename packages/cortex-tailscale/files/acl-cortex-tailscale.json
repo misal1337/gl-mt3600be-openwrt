@@ -5,7 +5,7 @@
 			"ubus": { "cortex.tailscale": [ "status", "check" ] }
 		},
 		"write": {
-			"ubus": { "cortex.tailscale": [ "job", "login", "logout", "connect", "set", "set_ip", "api_key", "service" ] }
+			"ubus": { "cortex.tailscale": [ "job", "login", "logout", "connect", "set", "set_ip", "api_key", "service", "keep" ] }
 		}
 	}
 }
