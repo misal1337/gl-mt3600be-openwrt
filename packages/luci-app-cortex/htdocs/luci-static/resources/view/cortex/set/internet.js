@@ -213,12 +213,69 @@ return view.extend({
 					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
 						_('The speed test is not installed.') ]) ]) ])
 			]),
+			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
 			adv
 		]);
+	},
+
+	/*
+	 * WAN Access: the web interface (HTTPS, port 443) reachable from the
+	 * Internet, separately over IPv4 and IPv6: firewall rules np_wan_web4 /
+	 * np_wan_web6 (src wan, tcp 443, ACCEPT, family ipv4 / ipv6). Plain
+	 * HTTP and the web terminal stay LAN-only.
+	 */
+	wanAccess() {
+		const rid = { 4: 'np_wan_web4', 6: 'np_wan_web6' };
+		const on = (v) => { const r = uci.get('firewall', rid[v]); return !!r && r.enabled != '0'; };
+		const nopw = !!document.querySelector('#maincontent .u-banner');
+		const f = new set.Form();
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+
+		f.check('v4', _('IPv4'), on(4), _('Allow the web interface from the Internet over IPv4'), {
+			help: _('Reachable at https://<WAN IPv4 address>. Works only with a public IPv4 address (not behind CGNAT or another router without a port forward).') });
+		f.check('v6', _('IPv6'), on(6), _('Allow the web interface from the Internet over IPv6'), {
+			help: _('Reachable at https://[<router IPv6 address>] or a Dynamic DNS name with an AAAA record.') });
+
+		btn.addEventListener('click', () => {
+			const v = f.values();
+			msg.className = 'u-ebar-msg';
+			if (v.v4 == on(4) && v.v6 == on(6)) { dom.content(msg, _('Nothing changed.')); return; }
+
+			[ 4, 6 ].forEach((n) => {
+				const want = v[`v${n}`], sid = rid[n];
+				if (!want) { if (uci.get('firewall', sid)) uci.remove('firewall', sid); return; }
+				if (!uci.get('firewall', sid)) uci.add('firewall', 'rule', sid);
+				set.put('firewall', sid, 'name', `Allow-NeoPhoenix-Web-WAN-IPv${n}`);
+				set.put('firewall', sid, 'src', 'wan');
+				set.put('firewall', sid, 'proto', 'tcp');
+				set.put('firewall', sid, 'dest_port', '443');
+				set.put('firewall', sid, 'family', `ipv${n}`);
+				set.put('firewall', sid, 'target', 'ACCEPT');
+				set.put('firewall', sid, 'enabled', null);
+			});
+
+			btn.disabled = true;
+			uci.save().then(() => ui.changes.init()).then(() => {
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+			}, (e) => {
+				dom.content(msg, e.message);
+				msg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		});
+		f.refresh();
+
+		return [
+			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. Set one (Settings › Management) before allowing WAN access.') ]) ]) : '',
+			set.info(_('Only the HTTPS web page (port 443) is opened. Use a strong password; for regular remote use, Tailscale is safer.')),
+			f.node,
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
+		];
 	},
 
 	/*
