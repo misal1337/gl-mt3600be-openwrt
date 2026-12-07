@@ -116,6 +116,16 @@ fi
 # packages from the feeds anyway
 sed -i -e '/^CONFIG_ALL_KMODS=/d' -e '/^CONFIG_ALL_NONSHARED=/d' -e '/^CONFIG_ALL=/d' .config 2>/dev/null || true
 printf '# CONFIG_ALL_KMODS is not set\n# CONFIG_ALL_NONSHARED is not set\n# CONFIG_ALL is not set\n' >> .config
+# select every package we make: with ALL off nothing in package/ is
+# selected by itself (a fresh SDK, e.g. a new snapshot, compiles nothing)
+ourpkgs() { # the binary packages of packages/*
+	local mk
+	for mk in "$TOP"/packages/*/Makefile; do
+		sed -n -e 's/^define Package\/\([A-Za-z0-9._+-]*\)$/\1/p' -e 's/^define KernelPackage\/\([A-Za-z0-9._+-]*\)$/kmod-\1/p' "$mk"
+		if grep -q 'luci\.mk' "$mk"; then basename "$(dirname "$mk")"; fi
+	done | sort -u
+}
+ourpkgs | sed 's/.*/CONFIG_PACKAGE_&=m/' >> .config
 # the Beryl's Wi-Fi driver and firmware, when we build it
 [ -z "$SNAP" ] || printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config
 make defconfig >/dev/null
@@ -144,6 +154,8 @@ find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -nam
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' \) \
 	-exec cp {} "$OUT/packages/" \;
 ls -l "$OUT/packages"
+missing=$(for p in $(ourpkgs); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || echo "$p"; done)
+[ -z "$missing" ] || { echo "not compiled:" $missing; exit 1; }
 
 log "release stamp"
 RELEASE=${RELEASE:-${GITHUB_REF_NAME:-}}
