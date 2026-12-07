@@ -199,6 +199,11 @@
    12 px gap), the end cut with an ellipsis like UniFi; the full address is
    in the tooltip */
 .u-ip6 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+/* an address with an SSL certificate: the padlock after it (DDNS name as the tip) */
+.u-addr { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.u-addr .u-ip6 { min-width: 0; }
+.u-ssl { display: inline-flex; flex: none; color: var(--u-green); }
+.u-ssl svg { width: 14px; height: 14px; }
 
 /* ISP panel (dashboard ispPanel): SLA target status dot, a gap between targets */
 .u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }

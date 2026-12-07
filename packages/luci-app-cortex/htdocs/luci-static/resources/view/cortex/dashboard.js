@@ -38,6 +38,7 @@ const callUpdate = rpc.declare({ object: 'cortex.update', method: 'status', expe
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
 
@@ -89,12 +90,32 @@ return view.extend({
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
 			L.resolveDefault(uci.load('sqm'), null),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
+			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
 
-	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {
+	/* DDNS names with an issued SSL certificate (Settings › Internet ›
+	   Dynamic DNS), per address family: v4 = A records, v6 = AAAA */
+	sslNames(fam) {
+		const have = new Set(this.certs.filter((c) => c.exists && c.enabled).map((c) => c.domain));
+		return uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (fam == 6) == (d.use_ipv6 == '1'))
+			.map((d) => d.lookup_host).filter((h) => h && have.has(h))
+			.filter((h, i, a) => a.indexOf(h) == i);
+	},
+
+	/* an address with the padlock after it when a certificate covers it */
+	addr(text, fam, long) {
+		const names = text ? this.sslNames(fam) : [];
+		const t = long ? E('span', { 'class': 'u-ip6', 'data-tip': text }, [ text ]) : E('span', {}, [ text || '-' ]);
+		if (!names.length) return text ? (long ? t : text) : '-';
+		return E('span', { 'class': 'u-addr' }, [ t,
+			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]) ]);
+	},
+
+	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons, certs ]) {
 		this.snap = snap;
 		this.isp = isp;
+		this.certs = certs || [];
 		this.devIcons = devIcons;
 		this.haveSqm = sqm != null;
 		this.snapAt = Date.now();
@@ -751,8 +772,8 @@ return view.extend({
 						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : ui.interface.toUpperCase()} · AS${+isp.asn}` : null },
 						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : ui.interface.toUpperCase()) : _('Internet') ]),
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('IPv4 Address'), ip4 || '-' ],
-					[ _('IPv6 Address'), ip6 ? E('span', { 'class': 'u-ip6', 'data-tip': ip6 }, [ ip6 ]) : '-' ],
+					[ _('IPv4 Address'), this.addr(ip4, 4) ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
@@ -847,8 +868,8 @@ return view.extend({
 					[ _('Interface'), ui.interface.toUpperCase() ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
-					[ _('IPv4 Address'), (ui['ipv4-address'] || [])[0]?.address || '-' ],
-					[ _('IPv6 Address'), ip6 ? E('span', { 'class': 'u-ip6', 'data-tip': ip6 }, [ ip6 ]) : '-' ]
+					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4) ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, true) ]
 				])),
 				cui.section(_('Connection'), cui.kv([
 					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],

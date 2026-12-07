@@ -51,6 +51,17 @@ function rewrite(obj, method, args, res) {
 		return res;
 	}
 
+	/* a DDNS name with an SSL certificate, so the padlocks show */
+	if (obj == 'uci' && method == 'get' && args?.config == 'ddns') {
+		const svc = (n, v6) => ({ '.name': n, '.type': 'service', '.anonymous': false, enabled: '1', service_name: 'cloudflare.com-v4',
+			lookup_host: 'beryl.example.com', use_ipv6: v6 ? '1' : '0', interface: 'wan' });
+		return { values: { np_v4: svc('np_v4', false), np_v6: svc('np_v6', true) } };
+	}
+
+	if (obj == 'cortex.extra' && method == 'certs')
+		return { certs: [ { section: 'np_beryl', domain: 'beryl.example.com', server: 'letsencrypt', enabled: true, exists: true,
+			expires: 'Mar  7 00:00:00 2027 GMT', issuer: "Let's Encrypt", web: true } ], log: [] };
+
 	if (obj == 'cortex.isp' && method == 'status')
 		return { enabled: true, asn: 7018, name: 'AT&T', country: 'US', time: now - 600, error: null, pending: false };
 

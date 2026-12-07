@@ -77,7 +77,7 @@ jobs:
           changes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
           sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat out/OPENWRT)|" docs/release-notes.md > notes.md
           awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
-          gh release create "$GITHUB_REF_NAME" --draft --title "Beryl 7 (GL-MT3600BE) firmware $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --draft --title "NeoPhoenix $GITHUB_REF_NAME for the Beryl 7 (GL-MT3600BE)" \
             --notes-file notes2.md out/beryl7-neophoenix-sysupgrade.bin out/SHA256SUMS
 
   # our web UI and backends on a real OpenWrt of the same base (x86-64 in
