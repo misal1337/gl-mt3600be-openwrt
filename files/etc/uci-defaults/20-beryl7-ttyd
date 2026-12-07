@@ -1,5 +1,8 @@
 #!/bin/sh
-# Web terminal (ttyd): root login (/bin/login) on the LAN only, over HTTPS.
+# Web terminal (ttyd): root login (/bin/login) over HTTPS, port 7681, on
+# every address, so it opens wherever the web interface does: the LAN,
+# Tailscale, and the Dynamic DNS name when WAN Access is on (that rule
+# opens 443 and 7681; the firewall closes it otherwise).
 # ttyd needs a PEM certificate; uhttpd's own (/etc/uhttpd.crt) is DER
 # ("no start line"), so ttyd gets one of its own, made here once with px5g.
 [ -s /etc/ttyd.crt ] && [ -s /etc/ttyd.key ] ||
@@ -7,11 +10,19 @@
 		-subj "/CN=$(uci -q get system.@system[0].hostname || echo Beryl7)" >/dev/null 2>&1
 chmod 600 /etc/ttyd.key 2>/dev/null
 uci -q get ttyd.@ttyd[0] >/dev/null || uci add ttyd ttyd >/dev/null
-uci set ttyd.@ttyd[0].interface=@lan
+uci -q delete ttyd.@ttyd[0].interface
+uci set ttyd.@ttyd[0].ipv6=1
 uci set ttyd.@ttyd[0].command=/bin/login
 uci set ttyd.@ttyd[0].port=7681
 uci set ttyd.@ttyd[0].ssl=1
-uci set ttyd.@ttyd[0].ssl_cert=/etc/ttyd.crt
-uci set ttyd.@ttyd[0].ssl_key=/etc/ttyd.key
+uci -q get ttyd.@ttyd[0].ssl_cert >/dev/null || {
+	uci set ttyd.@ttyd[0].ssl_cert=/etc/ttyd.crt
+	uci set ttyd.@ttyd[0].ssl_key=/etc/ttyd.key
+}
 uci commit ttyd
+# WAN Access rules made before the terminal was reachable there
+for r in np_wan_web4 np_wan_web6; do
+	[ "$(uci -q get firewall.$r.dest_port)" = 443 ] && uci set firewall.$r.dest_port='443 7681'
+done
+uci commit firewall
 exit 0

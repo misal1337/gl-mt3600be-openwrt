@@ -298,9 +298,9 @@ return view.extend({
 		const msg = E('span', { 'class': 'u-ebar-msg' });
 		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
 
-		f.check('v4', _('IPv4'), on(4), _('Allow the web interface from the Internet over IPv4'), {
+		f.check('v4', _('IPv4'), on(4), _('Allow the web interface and terminal from the Internet over IPv4'), {
 			help: _('Reachable at https://<WAN IPv4 address>. Works only with a public IPv4 address (not behind CGNAT or another router without a port forward).') });
-		f.check('v6', _('IPv6'), on(6), _('Allow the web interface from the Internet over IPv6'), {
+		f.check('v6', _('IPv6'), on(6), _('Allow the web interface and terminal from the Internet over IPv6'), {
 			help: _('Reachable at https://[<router IPv6 address>] or a Dynamic DNS name with an AAAA record.') });
 
 		btn.addEventListener('click', () => {
@@ -315,7 +315,8 @@ return view.extend({
 				set.put('firewall', sid, 'name', `Allow-NeoPhoenix-Web-WAN-IPv${n}`);
 				set.put('firewall', sid, 'src', 'wan');
 				set.put('firewall', sid, 'proto', 'tcp');
-				set.put('firewall', sid, 'dest_port', '443');
+				/* the web interface and the web terminal (ttyd) */
+				set.put('firewall', sid, 'dest_port', '443 7681');
 				set.put('firewall', sid, 'family', `ipv${n}`);
 				set.put('firewall', sid, 'target', 'ACCEPT');
 				set.put('firewall', sid, 'enabled', null);
