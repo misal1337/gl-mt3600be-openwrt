@@ -148,6 +148,10 @@ backport)
 	cp -r "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
 	mkdir -p package/beryl7-backport/mt76/patches
 	cp "$TOP"/packages-snapshot/mt76-backport-patches/*.patch package/beryl7-backport/mt76/patches/
+	# only the Beryl's chip: the SDK packages every kmod the Makefile
+	# defines, compiled or not ("module mt7615e.ko is missing")
+	sed -i -E '/^\$\(eval \$\(call KernelPackage,/{/,(mt76-core|mt76-connac|mt7996e|mt7990-firmware|mt7996-firmware-common)\)\)$/!d}' package/beryl7-backport/mt76/Makefile
+	grep '^$(eval $(call KernelPackage,' package/beryl7-backport/mt76/Makefile
 	find package -maxdepth 3 \( -name mt76 -o -name mac80211 \) ! -path "package/beryl7-backport/*" -exec rm -rf {} + 2>/dev/null || true ;;
 *)
 	# stock: the release's own (a backport build may have removed them)
