@@ -65,8 +65,8 @@ function rewrite(obj, method, args, res) {
 	if (obj == 'cortex.isp' && method == 'status')
 		return { enabled: true, asn: 7018, name: 'AT&T', country: 'US', time: now - 600, error: null, pending: false };
 
-	if (obj == 'cortex.update' && method == 'status' && res.installed)
-		return Object.assign(res, { compare: 'current', latest: { tag: res.installed.release } });
+	if (obj == 'cortex.update' && method == 'status')
+		return Object.assign(res, { installed: Object.assign(res.installed || {}, { release: 'v0.1' }), compare: 'current', latest: { tag: 'v0.1' } });
 
 	return res;
 }
@@ -90,8 +90,9 @@ function rewrite(obj, method, args, res) {
 		calls.forEach((c, n) => {
 			const r = outs[n];
 			const p = c?.params || [];
-			if (c?.method == 'call' && Array.isArray(r?.result) && r.result[0] == 0)
-				r.result[1] = rewrite(p[1], p[2], p[3], r.result[1] ?? {});
+			/* the VM has no ddns config: answer for it even when uci says "not found" */
+			if (c?.method == 'call' && Array.isArray(r?.result) && (r.result[0] == 0 || (p[1] == 'uci' && p[3]?.config == 'ddns')))
+				r.result = [ 0, rewrite(p[1], p[2], p[3], r.result[1] ?? {}) ];
 		});
 
 		return route.fulfill({ response: resp, json: Array.isArray(json) ? outs : outs[0] });
@@ -104,7 +105,10 @@ function rewrite(obj, method, args, res) {
 	await page.goto(`${base}/admin/dashboard`);
 	await page.waitForSelector('.u-console', { timeout: 30000 });
 	await page.waitForTimeout(12000);	/* charts, latency, ISP logo */
-	await page.screenshot({ path: out });
+	/* the header and the device card: the charts have no history in a fresh VM */
+	const box = await page.locator('.u-console').first().boundingBox();
+	await page.screenshot({ path: out, clip: { x: 0, y: 0, width: Math.ceil(box.x + box.width + 16), height: Math.ceil(box.y + box.height + 16) } });
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	await browser.close();
 	console.log(`screenshot: ${out}`);
 })().catch((e) => { console.error(e); process.exit(1); });
