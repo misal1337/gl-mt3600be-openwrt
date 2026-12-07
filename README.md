@@ -31,4 +31,4 @@ Recovery and going back to GL.iNet firmware: [docs/recovery.md](docs/recovery.md
 
 ## Credits
 
-The web interface is based on Cortex from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) (GPL-2.0). Built on [OpenWrt](https://openwrt.org). Not affiliated with GL.iNet, Ubiquiti, Tailscale or any ISP.
+The web interface is based on Cortex from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) (GPL-2.0). Built on [OpenWrt](https://openwrt.org). Not affiliated with GL.iNet, Ubiquiti, Tailscale or any ISP. Logo: [Phoenix logo concept](https://www.magnific.com/free-vector/phoenix-logo-concept_7335796.htm), designed by Freepik.

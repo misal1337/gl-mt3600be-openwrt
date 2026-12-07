@@ -1,8 +1,12 @@
 luci-theme-cortex
 =================
 
-The Beryl 7 icon (htdocs/luci-static/cortex/logo.svg, favicon.ico) and the
-"Beryl 7" wordmark (brand-logo.svg) are drawn for this project. "Beryl" is a
+The NeoPhoenix logo (htdocs/luci-static/cortex/logo.svg, favicon.ico) is
+"Phoenix logo concept", a free vector designed by Freepik:
+https://www.magnific.com/free-vector/phoenix-logo-concept_7335796.htm
+used under the Freepik free licence, which asks for this credit. It is not
+covered by this package's Apache-2.0 licence. The "Beryl 7" wordmark
+(brand-logo.svg) is drawn for this project. "Beryl" is a
 GL.iNet product name, used only to identify the hardware this firmware runs
 on; this project is not affiliated with or endorsed by GL.iNet.
 
