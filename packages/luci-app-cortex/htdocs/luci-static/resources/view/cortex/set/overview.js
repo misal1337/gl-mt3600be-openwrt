@@ -73,8 +73,10 @@ return view.extend({
 				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],
 				[ _('VLAN ID'), (s) => vlans?.vidOfNet(s['.name']) ],
 				[ _('Router'), () => host ],
-				[ _('Subnet'), (s) => set.subnet(s) ],
-				[ _('IPv6 Subnet'), (s) => { const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : null; } ],
+				/* a Tailscale network: the tailnet's ranges (tailscaled sets the
+				   addresses, so netifd has none) */
+				[ _('Subnet'), (s) => set.subnet(s) || (/^tailscale/.test(s.device || '') ? '100.64.0.0/10' : null) ],
+				[ _('IPv6 Subnet'), (s) => { const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : /^tailscale/.test(s.device || '') ? 'fd7a:115c:a1e0::/48' : null; } ],
 				[ _('DHCP'), (s) => dhcp(s['.name']) && dhcp(s['.name']).ignore != '1' ? _('Server') : _('None') ],
 				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
 				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
