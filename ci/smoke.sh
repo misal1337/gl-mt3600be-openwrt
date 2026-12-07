@@ -128,7 +128,7 @@ S 'apk add kmod-mac80211-hwsim wpad-basic-mbedtls iw iwinfo rpcd-mod-iwinfo >/de
 	uci -q set wireless.default_radio0.ssid=SmokeHotel; uci -q set wireless.default_radio0.encryption=psk2; uci -q set wireless.default_radio0.key=smoketest123
 	uci -q set wireless.default_radio1.ssid="Beryl 2.4G"; uci -q set wireless.default_radio1.encryption=none
 	uci commit wireless; /etc/init.d/rpcd restart; wifi up
-	for i in $(seq 30); do ubus call network.wireless status 2>/dev/null | grep -q "\"ifname\"" && break; sleep 1; done; sleep 4
+	for i in $(seq 45); do [ "$(ubus call network.wireless status 2>/dev/null | grep -c "\"up\": true")" -ge 2 ] && break; sleep 1; done; sleep 5
 	ubus call network.wireless status | grep -E "\"(up|ifname)\"" | head -n 6
 	ubus -t 40 call cortex.repeater scan "{\"radio\":\"radio1\"}"; echo "rc=$?"' > "$W/scan.txt" 2>&1
 head -c 1500 "$W/scan.txt"; echo
