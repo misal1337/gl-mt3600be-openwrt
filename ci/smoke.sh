@@ -136,7 +136,7 @@ if grep -q '"ssid": "SmokeHotel"' "$W/scan.txt"; then
 	grep -A6 '"ssid": "SmokeHotel"' "$W/scan.txt" | grep -q '"encryption": "psk2"' && echo "ok   repeater scan finds the hotel AP (WPA2)" || bad "repeater scan: SmokeHotel found, but not as WPA2"
 else
 	bad "repeater scan did not find the hotel AP"
-	S 'iwinfo; logread | tail -n 30'
+	S 'apk list -I 2>/dev/null | grep -E "wpad|hostapd|hwsim|wifi-scripts|iw-|iwinfo"; ls -l /usr/sbin/hostapd /usr/sbin/wpad 2>&1; iw dev; uci show wireless; ubus call network.wireless status; iwinfo; logread | grep -i -E "hostapd|wpa|radio|wifi|phy" | tail -n 40'
 fi
 
 log "rpcd objects"
