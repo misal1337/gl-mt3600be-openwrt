@@ -12,7 +12,7 @@
 # Usage: ci/smoke.sh <dir with our .apk files>
 set -uo pipefail
 
-VER=25.12.6
+VER=${OPENWRT:-25.12.6}
 PKGS=$(cd "$1" && pwd)
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 W=${SMOKE_WORK:-$(pwd)/smoke}
@@ -25,8 +25,9 @@ log() { printf '\n=== %s\n' "$*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
 log "image"
-f=openwrt-$VER-x86-64-generic-ext4-combined.img.gz
-curl -fsSL --retry 3 -o "$f" "https://downloads.openwrt.org/releases/$VER/targets/x86/64/$f" || exit 1
+if [ "$VER" = snapshot ]; then f=openwrt-x86-64-generic-ext4-combined.img.gz; D=snapshots
+else f=openwrt-$VER-x86-64-generic-ext4-combined.img.gz; D=releases/$VER; fi
+curl -fsSL --retry 3 -o "$f" "https://downloads.openwrt.org/$D/targets/x86/64/$f" || exit 1
 gunzip -c "$f" > "$IMG" 2>/dev/null; [ -s "$IMG" ] || exit 1
 
 log "prepare rootfs (ssh key, DHCP on the QEMU network, our packages)"
@@ -53,7 +54,9 @@ KVM=; [ -w /dev/kvm ] && KVM="-enable-kvm -cpu host"
 qemu-system-x86_64 $KVM -m 1024 -smp 2 -nographic -no-reboot \
 	-drive file="$IMG",format=raw,if=virtio \
 	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:$SSHP-:22,hostfwd=tcp:127.0.0.1:$HTTPP-:80 \
-	-device virtio-net-pci,netdev=n0 >"$W/console.log" 2>&1 &
+	-device virtio-net-pci,netdev=n0 \
+	-device qemu-xhci,id=xhci -netdev user,id=n1,net=10.0.3.0/24 -monitor unix:"$W/mon",server,nowait \
+	>"$W/console.log" 2>&1 &
 QPID=$!
 trap 'kill $QPID 2>/dev/null' EXIT
 
@@ -88,6 +91,23 @@ for f in /usr/share/rpcd/ucode/*.uc; do out=$(ucode -c -o /dev/null "$f" 2>&1) &
 grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 
 S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
+
+log "USB Internet: plug an emulated USB network adapter (RNDIS / CDC-ECM, like a tethered phone) into the VM"
+S 'apk add kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis >/dev/null 2>&1 || apk add kmod-usb-xhci-hcd kmod-usb-net-cdc-ether kmod-usb-net-rndis >/dev/null; mkdir -p /etc/hotplug.d/net' 2>&1 | tail -n 5
+S 'cat > /etc/hotplug.d/net/30-beryl7-usbwan' < "$TOP/files/etc/hotplug.d/net/30-beryl7-usbwan"
+python3 - "$W/mon" <<'EOF'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(0.5); s.recv(4096)
+s.sendall(b"device_add usb-net,netdev=n1,id=u1,bus=xhci.0\n"); time.sleep(1); print(s.recv(4096).decode(errors="replace").strip())
+EOF
+ok=
+for i in $(seq 1 20); do
+	sleep 3
+	st=$(S 'ifstatus usb 2>/dev/null' 2>/dev/null)
+	echo "$st" | grep -q '"address": "10\.0\.3\.' && { ok=1; break; }
+done
+S 'logread -e usbwan; uci -q show network.usb; uci -q show firewall | grep -E "network=.*usb"; ip -4 route | grep -E "10\.0\.3|default"'
+[ -n "$ok" ] && echo "ok   usb tethering: interface usb has an address over the USB adapter" || bad "USB tethering: no 'usb' interface with an address"
 
 log "rpcd objects"
 S 'for f in /usr/share/rpcd/ucode/*.uc; do

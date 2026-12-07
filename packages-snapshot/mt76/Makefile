@@ -1,10 +1,7 @@
-# Newest mt76 (MediaTek Wi-Fi driver + MT7990 firmware) for the Beryl 7,
-# replacing the March 2026 snapshot in OpenWrt 25.12.6. From OpenWrt main
-# package/kernel/mt76, source bumped to mt76 master.
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mt76
-PKG_RELEASE:=1
+PKG_RELEASE:=100
 
 PKG_LICENSE:=BSD-3-Clause-Clear
 PKG_LICENSE_FILES:=

@@ -8,6 +8,9 @@ on:
       overlay:
         description: put the current source over the packages (1) or not (empty)
         default: "1"
+      openwrt:
+        description: "OpenWrt base of that build: 25.12.6 or snapshot"
+        default: "25.12.6"
 jobs:
   smoke:
     runs-on: ubuntu-24.04
@@ -31,4 +34,5 @@ jobs:
       - name: Smoke test
         env:
           OVERLAY: ${{ inputs.overlay }}
+          OPENWRT: ${{ inputs.openwrt }}
         run: bash ci/smoke.sh art/packages

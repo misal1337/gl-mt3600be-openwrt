@@ -4,8 +4,14 @@ on:
     branches: [ main ]
     tags: [ "v*" ]
   workflow_dispatch:
+    inputs:
+      openwrt:
+        description: "OpenWrt base: 25.12.6 (release) or snapshot (newest kernel and Wi-Fi driver)"
+        default: "25.12.6"
 permissions:
   contents: write
+env:
+  OPENWRT: ${{ inputs.openwrt || '25.12.6' }}
 jobs:
   firmware:
     runs-on: ubuntu-24.04
@@ -27,8 +33,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: work
-          key: work-25.12.6-${{ github.run_id }}
-          restore-keys: work-25.12.6-
+          key: work-${{ env.OPENWRT }}-${{ github.run_id }}
+          restore-keys: work-${{ env.OPENWRT }}-
       - name: Build firmware
         run: bash ci/build.sh
       - name: Save build cache
@@ -36,7 +42,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: work
-          key: work-25.12.6-${{ github.run_id }}
+          key: work-${{ env.OPENWRT }}-${{ github.run_id }}
       - name: Upload the build log (failed builds)
         if: failure()
         uses: actions/upload-artifact@v4
@@ -50,6 +56,7 @@ jobs:
             out/*.bin
             out/SHA256SUMS
             out/RELEASE
+            out/OPENWRT
             out/*.manifest
             out/packages/
           if-no-files-found: error
@@ -60,13 +67,14 @@ jobs:
         run: |
           sha=$(cut -d' ' -f1 out/SHA256SUMS)
           changes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
-          sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(grep -m1 '^VER=' ci/build.sh | cut -d= -f2)|" docs/release-notes.md > notes.md
+          sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat out/OPENWRT)|" docs/release-notes.md > notes.md
           awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
           gh release create "$GITHUB_REF_NAME" --draft --title "Beryl 7 (GL-MT3600BE) firmware $GITHUB_REF_NAME" \
             --notes-file notes2.md out/beryl7-cortex-sysupgrade.bin out/SHA256SUMS
 
-  # our web UI and backends on a real OpenWrt 25.12.6 (x86-64 in QEMU): the
-  # rpcd objects must load and the pages must render, before anyone flashes
+  # our web UI and backends on a real OpenWrt of the same base (x86-64 in
+  # QEMU): the rpcd objects must load, the pages must render and a USB
+  # network adapter must become an Internet connection, before anyone flashes
   smoke:
     needs: firmware
     runs-on: ubuntu-24.04

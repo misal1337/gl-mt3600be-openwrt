@@ -1,0 +1,78 @@
+#!/bin/sh
+# USB Internet, set up when it is plugged in:
+#  - phone tethering (Android: RNDIS / NCM / ECM; iPhone: ipheth with usbmuxd,
+#    tap "Trust" on the phone) and hotspot-type 4G/5G dongles that act as a
+#    small router on USB (RNDIS / ECM / NCM): interface "usb" (DHCP) and
+#    "usb6" (DHCPv6), metric 10;
+#  - 4G/5G modems with a control port (QMI, MBIM, Huawei NCM): interface
+#    "mobile" run by ModemManager (APN from the network; set it in the
+#    interface if the carrier needs one), metric 15.
+# Both go in the "wan" firewall zone. Route order: wired WAN (0), USB (10),
+# mobile (15), Wi-Fi repeater (20): the first one that is up carries traffic.
+# An interface the owner has edited or removed is not recreated.
+[ "$ACTION" = add ] || exit 0
+I=$INTERFACE
+[ -n "$I" ] && [ -e "/sys/class/net/$I/device" ] || exit 0
+case "$(readlink -f "/sys/class/net/$I/device")" in */usb*) ;; *) exit 0 ;; esac
+drv=$(basename "$(readlink -f "/sys/class/net/$I/device/driver")")
+. /lib/functions.sh
+
+in_wan_zone() { # interface
+	local z
+	for z in $(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p"); do
+		uci -q get "firewall.$z.network" | grep -qw "$1" || uci add_list "firewall.$z.network=$1"
+	done
+}
+
+modem=
+[ -d "/sys/class/net/$I/device/usbmisc" ] && modem=1
+case "$drv" in qmi_wwan|cdc_mbim|huawei_cdc_ncm) modem=1 ;; esac
+
+if [ -n "$modem" ]; then
+	command -v ModemManager >/dev/null || exit 0
+	[ -f /etc/beryl7-mobile-done ] && exit 0
+	usbdev=$(dirname "$(readlink -f "/sys/class/net/$I/device")")
+	uci -q get network.mobile >/dev/null || {
+		uci set network.mobile=interface
+		uci set network.mobile.proto=modemmanager
+		uci set network.mobile.device="$usbdev"
+		uci set network.mobile.iptype=ipv4v6
+		uci set network.mobile.metric=15
+		uci set network.mobile.peerdns=1
+	}
+	in_wan_zone mobile
+	uci commit network; uci commit firewall
+	touch /etc/beryl7-mobile-done
+	logger -t usbwan "4G/5G modem ($drv) at $usbdev: interface mobile"
+	(sleep 10; /etc/init.d/firewall reload; ifup mobile) >/dev/null 2>&1 &
+	exit 0
+fi
+
+case "$drv" in rndis_host|cdc_ether|cdc_ncm|cdc_eem|ipheth) ;; *) exit 0 ;; esac
+if uci -q get network.usb >/dev/null; then
+	# replugged (the name can change, usb0 / usb1 / eth1): follow it, unless
+	# the owner pointed it somewhere else than a USB port
+	cur=$(uci -q get network.usb.device)
+	[ "$cur" = "$I" ] && exit 0
+	case "$(readlink -f "/sys/class/net/$cur/device" 2>/dev/null)" in */usb*) exit 0 ;; esac
+	uci set network.usb.device="$I"
+	uci -q get network.usb6 >/dev/null && uci set network.usb6.device="@usb"
+	uci commit network
+	logger -t usbwan "USB tethering ($drv) now on $I"
+	ifup usb; exit 0
+fi
+[ -f /etc/beryl7-usb-done ] && exit 0
+uci set network.usb=interface
+uci set network.usb.proto=dhcp
+uci set network.usb.device="$I"
+uci set network.usb.metric=10
+uci set network.usb6=interface
+uci set network.usb6.proto=dhcpv6
+uci set network.usb6.device=@usb
+uci set network.usb6.reqaddress=try
+uci set network.usb6.reqprefix=auto
+in_wan_zone usb; in_wan_zone usb6
+uci commit network; uci commit firewall
+touch /etc/beryl7-usb-done
+logger -t usbwan "USB tethering ($drv) on $I: interfaces usb, usb6"
+(/etc/init.d/firewall reload; ifup usb; ifup usb6) >/dev/null 2>&1 &

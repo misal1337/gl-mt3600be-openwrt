@@ -1,5 +1,7 @@
 #!/bin/bash
 # Build the Beryl 7 firmware on Linux x86_64 (GitHub Actions):
+# OPENWRT=25.12.6 (default, the release) or OPENWRT=snapshot (OpenWrt main as
+# built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
 #      Tailscale, AmneziaWG module + tools) against the release kernel;
 #   2. the Image Builder 25.12.6 makes the sysupgrade image from the release
@@ -7,10 +9,11 @@
 # Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
 set -euo pipefail
 
-VER=25.12.6
+VER=${OPENWRT:-25.12.6}
 TARGET=mediatek/filogic
 PROFILE=glinet_gl-mt3600be
-BASE=https://downloads.openwrt.org/releases/$VER/targets/$TARGET
+if [ "$VER" = snapshot ]; then BASE=https://downloads.openwrt.org/snapshots/targets/$TARGET
+else BASE=https://downloads.openwrt.org/releases/$VER/targets/$TARGET; fi
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$TOP/work}
 OUT=$TOP/out
@@ -36,6 +39,16 @@ IMAGE_PACKAGES=(
 	# hotel / café Wi-Fi as uplink, captive portal login on the clients
 	cortex-repeater travelmate luci-app-travelmate
 	cortex-amneziawg amneziawg-tools kmod-amneziawg
+	# USB Internet (files/etc/hotplug.d/net/30-beryl7-usbwan sets it up):
+	# Android tethering (RNDIS, NCM, ECM), iPhone (ipheth + usbmuxd pairing),
+	# hotspot-type 4G/5G dongles (RNDIS / ECM / NCM), and 4G/5G modems
+	# (QMI, MBIM, NCM, serial/PPP) through ModemManager; USB Ethernet adapters
+	kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-cdc-eem
+	kmod-usb-net-ipheth usbmuxd
+	kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-net-huawei-cdc-ncm kmod-usb-wdm
+	kmod-usb-serial-option kmod-usb-serial-qualcomm kmod-usb-net-sierrawireless kmod-usb-acm
+	usb-modeswitch modemmanager luci-proto-modemmanager
+	kmod-usb-net-rtl8152 kmod-usb-net-asix-ax88179
 	wireguard-tools kmod-wireguard luci-proto-wireguard
 	# features the Cortex pages use
 	nlbwmon luci-app-nlbwmon sqm-scripts luci-app-sqm kmod-sched-cake
@@ -66,6 +79,21 @@ fetch() { # url -> extracted dir name on stdout
 mkdir -p "$WORK" "$OUT"
 rm -rf "$OUT"/*
 
+SNAP=
+if [ "$VER" = snapshot ]; then
+	# snapshot SDK and Image Builder file names carry no version: a new
+	# snapshot (new kernel build) must not reuse the old ones from the cache
+	SNAP=$(curl -fsSL "$BASE/version.buildinfo")
+	[ -n "$SNAP" ] || { echo "no snapshot version"; exit 1; }
+	if [ "$(cat "$WORK/.snapshot" 2>/dev/null)" != "$SNAP" ]; then
+		echo "snapshot $SNAP (cache had $(cat "$WORK/.snapshot" 2>/dev/null || echo none)): fresh SDK and Image Builder"
+		rm -rf "$WORK"/openwrt-sdk-* "$WORK"/openwrt-imagebuilder-*
+	fi
+	echo "$SNAP" > "$WORK/.snapshot"
+	# the newest Wi-Fi driver (see packages-snapshot/README)
+	OURS+=(mt76)
+fi
+
 log "lint"
 bash "$TOP/ci/lint.sh"
 
@@ -74,15 +102,22 @@ SDK=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\
 cd "$SDK"
 # feeds: fetched once per cache (the release feeds of 25.12)
 [ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
-rm -rf package/beryl7 && ln -s "$TOP/packages" package/beryl7
+rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
 # our wireless-regdb (India DFS) replaces the SDK's own copy
 find package -maxdepth 3 -name wireless-regdb ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
+if [ -n "$SNAP" ]; then
+	ln -s "$TOP/packages-snapshot" package/beryl7-snapshot
+	# (the feed's copy is a symlink in package/feeds/base: not -type d)
+	find package -maxdepth 3 -name mt76 ! -path "package/beryl7-snapshot/*" -exec rm -rf {} + 2>/dev/null || true
+fi
 # only what we compile: the SDK defaults to every package and every kernel
 # module (ALL_KMODS repackages ~500 modules, about 8 minutes each time a
 # kmod target pulls in the kernel package); the image takes the release
 # packages from the feeds anyway
 sed -i -e '/^CONFIG_ALL_KMODS=/d' -e '/^CONFIG_ALL_NONSHARED=/d' -e '/^CONFIG_ALL=/d' .config 2>/dev/null || true
 printf '# CONFIG_ALL_KMODS is not set\n# CONFIG_ALL_NONSHARED is not set\n# CONFIG_ALL is not set\n' >> .config
+# the Beryl's Wi-Fi driver and firmware, when we build it
+[ -z "$SNAP" ] || printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config
 make defconfig >/dev/null
 grep -E '^CONFIG_ALL(_KMODS|_NONSHARED)?=y' .config && { echo "the SDK still builds every package"; exit 1; }
 # all of ours in one parallel make: shared dependencies build once, and
@@ -105,7 +140,8 @@ fi
 log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
-	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \) \
+	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \
+	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' \) \
 	-exec cp {} "$OUT/packages/" \;
 ls -l "$OUT/packages"
 
@@ -115,7 +151,9 @@ case "$RELEASE" in v[0-9]*) ;; *) RELEASE=v$(date -u +%Y.%-m.%-d) ;; esac
 FILES=$WORK/files
 rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
 mkdir -p "$FILES/etc"
-printf 'RELEASE=%s\nFLAVOUR=release\nOPENWRT=%s\n' "$RELEASE" "$VER" > "$FILES/etc/cortex-release"
+OWRT=$VER FLAV=release
+[ -z "$SNAP" ] || { OWRT="SNAPSHOT $SNAP"; FLAV=dev; }
+printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FILES/etc/cortex-release"
 
 log "Image Builder $VER"
 IB=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-imagebuilder-[^ ]*\.tar\.zst' | head -n1)")
@@ -130,6 +168,7 @@ IMG=$(ls "$OUT"/image/*"$PROFILE"*squashfs-sysupgrade.bin)
 cp "$IMG" "$OUT/beryl7-cortex-sysupgrade.bin"
 (cd "$OUT" && sha256sum beryl7-cortex-sysupgrade.bin > SHA256SUMS)
 echo "$RELEASE" > "$OUT/RELEASE"
+echo "${OWRT}" > "$OUT/OPENWRT"
 cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true
 log "done: $(basename "$IMG")"
 ls -l "$OUT"
@@ -138,3 +177,8 @@ du -sh "$WORK"/*/ 2>/dev/null || true
 # our regulatory database (India: DFS-ETSI, so DFS channels work)
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
+# the newest Wi-Fi driver, on the snapshot
+if [ -n "$SNAP" ]; then
+	grep -q "^kmod-mt7996e - .*2026.11.27~10be1829-r100" "$OUT"/*.manifest || {
+		echo "the image does not have our mt76:"; grep '^kmod-mt7996e' "$OUT"/*.manifest; exit 1; }
+fi

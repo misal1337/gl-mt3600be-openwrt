@@ -1,1 +1,0 @@
-# Newer mt76 (2026-11-27) parked 2026-12-07: every mt76 after OpenWrt 25.12.6's own (2026-03-19) needs a newer mac80211 than 25.12 has. Not built.

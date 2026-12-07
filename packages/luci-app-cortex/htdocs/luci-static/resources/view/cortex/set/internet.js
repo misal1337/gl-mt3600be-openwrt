@@ -28,7 +28,8 @@
  * public under the Apache License 2.0.
  */
 
-const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6' };
+const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6', modemmanager: _('Mobile (4G/5G modem)'),
+	qmi: _('Mobile (QMI)'), mbim: _('Mobile (MBIM)'), ncm: _('Mobile (NCM)'), '3g': _('Mobile (3G)') };
 const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
