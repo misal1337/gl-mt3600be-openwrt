@@ -123,10 +123,10 @@ log "Repeater scan: two virtual radios (mac80211_hwsim), one the hotel AP, the o
 S 'apk add kmod-mac80211-hwsim wpad-basic-mbedtls iw iwinfo rpcd-mod-iwinfo >/dev/null 2>&1 || echo "hwsim packages: install failed"
 	/etc/init.d/network restart; sleep 4   # netifd learns the mac80211 handler of the new packages
 	rm -f /etc/config/wireless; wifi config >/dev/null 2>&1
-	for r in 0 1; do uci -q set wireless.radio$r.disabled=0; uci -q set wireless.radio$r.band=2g; uci -q set wireless.radio$r.htmode=HT20; done
+	for r in 0 1; do uci -q set wireless.radio$r.disabled=0; uci -q set wireless.default_radio$r.disabled=0; uci -q set wireless.radio$r.band=2g; uci -q set wireless.radio$r.htmode=HT20; done
 	uci -q set wireless.radio0.channel=1; uci -q set wireless.radio1.channel=6
 	uci -q set wireless.default_radio0.ssid=SmokeHotel; uci -q set wireless.default_radio0.encryption=psk2; uci -q set wireless.default_radio0.key=smoketest123
-	uci -q set wireless.default_radio1.ssid="Beryl 2.4G"
+	uci -q set wireless.default_radio1.ssid="Beryl 2.4G"; uci -q set wireless.default_radio1.encryption=none
 	uci commit wireless; /etc/init.d/rpcd restart; wifi up
 	for i in $(seq 30); do ubus call network.wireless status 2>/dev/null | grep -q "\"ifname\"" && break; sleep 1; done; sleep 4
 	ubus call network.wireless status | grep -E "\"(up|ifname)\"" | head -n 6
