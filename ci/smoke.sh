@@ -169,6 +169,11 @@ for f in /etc/config/ddns /etc/config/acme /etc/ssl/acme/np.example.com.fullchai
 done
 S 'rm -f /etc/ssl/acme/np.example.com.* /etc/acme/ca/account.key /etc/beryl7-mobile-done'
 
+log "upstream IPv6 fix refuses a bad address and leaves no password file; Tailscale keep reports no keep area in the VM"
+S 'ubus call cortex.extra upstream6 "{\"action\":\"status\",\"host\":\"1.2.3.4;reboot\",\"user\":\"root\",\"password\":\"x\"}"' > "$W/u6.txt" 2>&1; cat "$W/u6.txt"
+grep -q '"ok": false' "$W/u6.txt" || bad "upstream6 accepted a bad address"
+S 'ls /var/run/cortex-upstream6.pw 2>/dev/null' | grep -q . && bad "upstream6 left the password file"
+S '/usr/libexec/cortex-tailscale-keep status' | grep -qx unsupported || bad "tailscale keep should be unsupported off the Beryl"
 log "certificate export refuses unknown names; firmware from file refuses a missing or wrong image"
 S 'ubus call cortex.extra cert_export "{\"domain\":\"../../etc/shadow\"}"' > "$W/cx.txt" 2>&1; cat "$W/cx.txt"
 grep -q '"ok": false' "$W/cx.txt" || bad "cert_export answered for a name that is not configured"

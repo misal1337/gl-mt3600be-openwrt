@@ -1,0 +1,64 @@
+#!/bin/sh
+# cortex-upstream6: let Internet IPv6 through the router in front of this
+# one (an OpenWrt 4G/5G modem or router) to this router only.
+#
+#   cortex-upstream6 status|install|remove <host> <user>
+#
+# The password comes in /var/run/cortex-upstream6.pw (0600, written by the
+# rpcd plugin) and is deleted at once: it is never stored and never on a
+# command line (dbclient reads DROPBEAR_PASSWORD). Prints "key=value"
+# lines: kind (openwrt | openwrt-fw3 | other), installed, allowed, iaid,
+# zone, fingerprint (of the upstream's SSH host key), error.
+ACT=$1 HOST=$2 USER=$3
+PW=/var/run/cortex-upstream6.pw
+DIR=/usr/share/cortex/upstream6
+TMP=/var/run/cortex-upstream6
+
+fail() { rm -f "$PW"; echo "error=$*"; exit 0; }
+
+case "$ACT" in status|install|remove) ;; *) fail "unknown action" ;; esac
+echo "$HOST" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f:]+$|^[A-Za-z0-9.-]{1,253}$' || fail "invalid address"
+echo "$USER" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$' || fail "invalid user name"
+[ -f "$PW" ] || fail "no password given"
+DROPBEAR_PASSWORD=$(cat "$PW"); rm -f "$PW"
+export DROPBEAR_PASSWORD
+
+# this router's WAN port: its MAC address and public IPv6 addresses
+DEV=$(ifstatus wan 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+[ -n "$DEV" ] || DEV=$(uci -q get network.wan.device)
+MAC=$(cat "/sys/class/net/$DEV/address" 2>/dev/null | tr A-F a-f)
+echo "$MAC" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || fail "the WAN port has no MAC address"
+SET=np_$(echo "$MAC" | tr -d : | cut -c7-12)
+ADDRS=$(ip -6 addr show dev "$DEV" scope global 2>/dev/null | awk '$1 == "inet6" { split($2, a, "/"); print a[1] }' | tr '\n' ' ')
+
+# a fresh known_hosts each time: the key is shown (fingerprint), not pinned
+# (a reset modem gets a new key)
+rm -rf "$TMP"; mkdir -p "$TMP/.ssh"; chmod 700 "$TMP"
+# no timeout(1) here: a watchdog ends a hanging dbclient (an address that
+# swallows packets) before the web page gives up
+( sleep 40; for p in $(ps w | awk '/dbclient -y -T/ && !/awk/ { print $1 }'); do kill "$p"; done ) >/dev/null 2>&1 &
+WD=$!
+ssh_up() { HOME=$TMP dbclient -y -T -o PasswordAuthentication=yes -l "$USER" "$HOST" "$@" 2>>"$TMP/err"; }
+
+out=$(ssh_up "true" </dev/null; echo "rc=$?")
+fp=$(grep -o 'SHA256:[A-Za-z0-9+/=]*' "$TMP/err" | head -n1)
+[ -n "$fp" ] && echo "fingerprint=$fp"
+case "$out" in
+	*rc=0*) ;;
+	*)
+		e=$(cat "$TMP/err")
+		rm -rf "$TMP"; kill $WD 2>/dev/null
+		case "$out" in *rc=124*) fail "$HOST did not answer" ;; esac
+		case "$e" in
+			*"auth methods"*|*"ermission denied"*|*"assword"*) fail "the user name or password was refused" ;;
+			*"onnection refused"*) fail "SSH is not running on $HOST (connection refused)" ;;
+			*"imed out"*|*"o route"*|*"nreachable"*|*"rc=124"*|"") fail "$HOST did not answer" ;;
+			*) fail "could not sign in: $(echo "$e" | tail -n1 | tr -d '\r' | cut -c1-120)" ;;
+		esac ;;
+esac
+
+[ "$ACT" = install ] && { ssh_up "cat > /tmp/np-v6allow" < "$DIR/np-v6allow" || fail "copying the helper failed"; }
+ssh_up "sh -s -- $ACT $SET $MAC $ADDRS" < "$DIR/openwrt.sh" | grep -E '^[a-z]+=' | tr -d '\r'
+rm -rf "$TMP"
+kill $WD 2>/dev/null
+exit 0

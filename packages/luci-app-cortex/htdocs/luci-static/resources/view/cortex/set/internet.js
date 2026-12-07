@@ -32,6 +32,7 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 	qmi: _('Mobile (QMI)'), mbim: _('Mobile (MBIM)'), ncm: _('Mobile (NCM)'), '3g': _('Mobile (3G)') };
 const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callUpstream6 = rpc.declare({ object: 'cortex.extra', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
 return view.extend({
 	load() {
@@ -214,6 +215,7 @@ return view.extend({
 						_('The speed test is not installed.') ]) ]) ])
 			]),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
+			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
@@ -228,6 +230,66 @@ return view.extend({
 	 * np_wan_web6 (src wan, tcp 443, ACCEPT, family ipv4 / ipv6). Plain
 	 * HTTP and the web terminal stay LAN-only.
 	 */
+	/*
+	 * A 4G/5G modem or router in front with its own firewall drops Internet
+	 * IPv6 to this router, so the Dynamic DNS name does not answer even with
+	 * WAN Access on. For an OpenWrt one, this signs in over SSH once and
+	 * adds a rule there that lets IPv6 through to this router only (found
+	 * by its MAC address, so it follows a new address). The password is
+	 * used for that one call and never stored.
+	 */
+	upstream6() {
+		const f = new set.Form();
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' });
+		const say = (nodes, bad) => { msg.style.color = bad ? 'var(--u-red)' : ''; dom.content(msg, nodes); };
+		const gw = (uci.get('network', 'wan', 'gateway')) || '';
+
+		f.input('host', _('Router Address'), gw, { placeholder: '192.168.1.1',
+			help: _('The LAN address of the modem or router this one is connected to (its web page address).') });
+		f.input('user', _('SSH User'), 'root', {});
+		f.input('pass', _('SSH Password'), '', { password: true,
+			help: _('Used once to sign in, never stored. Works with OpenWrt (22.03 or newer) on the router in front; other modems are not supported yet.') });
+
+		/* the gateway from the live WAN status when the WAN uses DHCP */
+		set.ifaces().then((l) => {
+			const s = (l || []).find((x) => x.interface == 'wan');
+			const nh = (s?.route || []).find((r) => r.target == '0.0.0.0' && r.nexthop)?.nexthop;
+			const el = [ ...f.node.querySelectorAll('input') ].find((i) => i.getAttribute('aria-label') == _('Router Address'));
+			if (nh && el && !el.value) el.value = nh;
+		});
+
+		const show = (r) => {
+			if (!r?.ok) return say([ r?.error || _('No answer.') ], true);
+			if (r.kind == 'openwrt-fw3') return say([ _('This OpenWrt is older than 22.03 (firewall3): not supported yet.') ], true);
+			if (r.kind != 'openwrt') return say([ _('This router does not run OpenWrt: not supported yet. Allow incoming IPv6 to this router (or its port 443) in its own settings.') ], true);
+			const fp = r.fingerprint ? E('div', { 'class': 'u-muted' }, [ _('SSH key of the router in front: %s').format(r.fingerprint) ]) : '';
+			if (!r.installed) return say([ _('Not set up on the router in front.'), fp ]);
+			say([ _('Set up: Internet IPv6 reaches this router through the router in front (zone %s).').format(r.zone || '-'),
+				(r.allowed || []).length ? E('div', {}, [ _('Allowed now: %s').format(r.allowed.join(', ')) ]) : '', fp ]);
+		};
+		const run = (action) => async (ev) => {
+			const v = f.values();
+			if (!v.host || !v.pass) return say([ _('Enter the router address and the SSH password.') ], true);
+			if (action == 'remove' && !confirm(_('Remove the IPv6 rule from the router in front?'))) return;
+			ev.target.disabled = true;
+			say([ action == 'install' ? _('Signing in and setting up…') : action == 'remove' ? _('Removing…') : _('Checking…') ]);
+			try {
+				show(await callUpstream6(action, v.host.trim(), (v.user || 'root').trim(), v.pass));
+			} catch (e) {
+				say([ e.message || String(e) ], true);
+			} finally { ev.target.disabled = false; }
+		};
+		const b = (label, action, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': run(action) }, [ label ]);
+
+		return [
+			E('p', { 'class': 'u-muted', 'style': 'margin:0 0 12px' }, [
+				_('If this router is behind a 4G/5G modem or another router, that one\'s firewall usually blocks IPv6 from the Internet, so Dynamic DNS and WAN Access over IPv6 do not answer. For an OpenWrt modem this adds a rule there that lets IPv6 through to this router only. It keeps working when this router gets a new address, and survives firmware updates of the router in front, but not its factory reset.') ]),
+			f.node,
+			E('div', { 'class': 'u-slinks' }, [ b(_('Set Up'), 'install', 'cbi-button-positive important'), b(_('Check'), 'status'), b(_('Remove'), 'remove', 'cbi-button-negative') ]),
+			msg
+		];
+	},
+
 	wanAccess() {
 		const rid = { 4: 'np_wan_web4', 6: 'np_wan_web6' };
 		const on = (v) => { const r = uci.get('firewall', rid[v]); return !!r && r.enabled != '0'; };

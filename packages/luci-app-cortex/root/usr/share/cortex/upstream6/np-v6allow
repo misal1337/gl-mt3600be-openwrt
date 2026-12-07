@@ -1,0 +1,27 @@
+#!/bin/sh
+# NeoPhoenix IPv6 allow (installed by a NeoPhoenix router's Internet page):
+# keeps one fw4 set per NeoPhoenix router behind this one filled with that
+# router's public IPv6 addresses, so the rule "Allow-NeoPhoenix-IPv6-..."
+# lets Internet IPv6 reach that router only (its own firewall decides the
+# rest). Found by its WAN MAC (neighbour table) and its DHCPv6 IAID
+# (leases, stable across its resets while its address changes).
+# /etc/np-v6allow.conf: "<set> <mac> <iaid or ->" per line.
+# Runs every minute (cron) and after every firewall reload (include).
+CONF=/etc/np-v6allow.conf
+[ -f "$CONF" ] || exit 0
+while read -r SET MAC IAID; do
+	case "$SET" in np_*) ;; *) continue ;; esac
+	nft list set inet fw4 "$SET" >/dev/null 2>&1 || continue
+	addrs=$( {
+		ip -6 neigh show | awk -v m="$MAC" '$1 !~ /^fe80/ && $0 ~ ("lladdr " m " ") && $0 !~ /FAILED/ { print $1 }'
+		[ "$IAID" != - ] && cat /tmp/hosts/odhcpd* 2>/dev/null |
+			awk -v i="$IAID" '$1 == "#" && $4 == i { for (n = 9; n <= NF; n++) { split($n, a, "/"); if (a[1] ~ /^[23][0-9a-f]*:/) print a[1] } }'
+	} | sort -u)
+	new=$(echo $addrs)
+	old=$(nft -j list set inet fw4 "$SET" 2>/dev/null | tr ',{}[]"' '\n\n\n\n\n\n' | grep -E '^[0-9a-f]+:[0-9a-f:]+$' | sort -u)
+	[ "$new" = "$(echo $old)" ] && continue
+	nft flush set inet fw4 "$SET"
+	[ -n "$new" ] && nft add element inet fw4 "$SET" "{ $(echo $new | sed 's/ /, /g') }"
+	logger -t np-v6allow "$SET: ${new:-none}"
+done < "$CONF"
+exit 0

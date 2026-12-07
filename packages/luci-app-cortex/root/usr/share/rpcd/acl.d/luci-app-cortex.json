@@ -52,7 +52,7 @@
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
 				"cortex.isp": [ "set_settings" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
-				"cortex.extra": [ "mtu_probe", "acme_eab", "acme_renew", "cert_export", "leds_set" ],
+				"cortex.extra": [ "mtu_probe", "acme_eab", "acme_renew", "cert_export", "upstream6", "leds_set" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ]
 			},

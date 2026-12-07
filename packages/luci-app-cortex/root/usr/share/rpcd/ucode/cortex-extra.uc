@@ -12,6 +12,11 @@
 //       registers the ACME account for Google Trust Services, which needs
 //       an External Account Binding (Google Cloud: Public CA › EAB key)
 //   acme_renew           -> { ok }   issue/renew now (/etc/init.d/acme renew)
+//   upstream6 { action: status|install|remove, host, user, password }
+//       -> { ok, kind, installed, allowed: [..], fingerprint, iaid, zone } | { ok: false, error }
+//       lets Internet IPv6 through the router in front (an OpenWrt modem)
+//       to this router only, over SSH (/usr/libexec/cortex-upstream6); the
+//       password is used for this call and never stored
 //   cert_export { domain } -> { ok, cert, key } | { ok: false, error }
 //       an issued certificate (full chain) and its private key, to save
 //       on the PC; only for a domain of a cert section in /etc/config/acme
@@ -23,7 +28,7 @@
 //       removes them and restores the boot state (blue on).
 'use strict';
 
-import { readfile, popen, access, lsdir } from 'fs';
+import { readfile, writefile, popen, access, lsdir, chmod } from 'fs';
 import { cursor } from 'uci';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -142,6 +147,45 @@ const methods = {
 				return { ok: false, error: 'The certificate has not been issued yet.' };
 
 			return { ok: true, cert, key };
+		}
+	},
+
+	upstream6: {
+		args: { action: '', host: '', user: '', password: '' },
+		call: function(req) {
+			const a = req.args ?? {};
+			const act = a.action ?? 'status';
+			const host = trim(a.host ?? ''), user = trim(a.user ?? '') || 'root';
+
+			if (!(act in [ 'status', 'install', 'remove' ]))
+				return { ok: false, error: 'Unknown action.' };
+			if (!match(host, /^[A-Za-z0-9.:-]{1,253}$/) || !match(user, /^[a-z_][a-z0-9_-]{0,31}$/))
+				return { ok: false, error: 'Enter the address and user name of the router in front.' };
+
+			/* the password: a 0600 file the helper reads and deletes at once */
+			const pw = '/var/run/cortex-upstream6.pw';
+			writefile(pw, '');
+			chmod(pw, 0o600);
+			writefile(pw, a.password ?? '');
+
+			const p = popen(`/usr/libexec/cortex-upstream6 ${act} '${host}' '${user}' 2>/dev/null`);
+			const out = p?.read('all') ?? '';
+			p?.close();
+			system(`rm -f ${pw}`);
+
+			const r = {};
+			for (let l in split(out, '\n')) {
+				const m = match(l, /^([a-z]+)=(.*)$/);
+				if (m) r[m[1]] = m[2];
+			}
+			if (r.error) return { ok: false, error: r.error, fingerprint: r.fingerprint };
+			if (!r.kind) return { ok: false, error: 'No answer from the router.', fingerprint: r.fingerprint };
+
+			return {
+				ok: true, kind: r.kind, model: r.model || null, fingerprint: r.fingerprint || null,
+				installed: r.installed == '1', iaid: r.iaid || null, zone: r.zone || null,
+				allowed: filter(split(trim(r.allowed ?? ''), ' '), (x) => length(x) > 0)
+			};
 		}
 	},
 
