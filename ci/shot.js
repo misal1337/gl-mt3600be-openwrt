@@ -66,7 +66,7 @@ function rewrite(obj, method, args, res) {
 		return { enabled: true, asn: 7018, name: 'AT&T', country: 'US', time: now - 600, error: null, pending: false };
 
 	if (obj == 'cortex.update' && method == 'status')
-		return Object.assign(res, { installed: Object.assign(res.installed || {}, { release: 'v0.1' }), compare: 'current', latest: { tag: 'v0.1' } });
+		return Object.assign(res, { installed: Object.assign(res.installed || {}, { release: 'v0.2' }), compare: 'current', latest: { tag: 'v0.2' } });
 
 	return res;
 }
