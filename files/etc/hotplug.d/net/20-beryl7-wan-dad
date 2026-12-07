@@ -1,0 +1,16 @@
+#!/bin/sh
+# No IPv6 duplicate address detection on the uplinks: the WAN port (eth0),
+# the repeater's station interface and USB network devices. An upstream
+# that relays neighbour discovery (odhcpd ndp relay, as on OpenWrt-based
+# 4G/5G modems such as the RM551E) answers our own DAD probe for every
+# address it hands out, so the kernel marks each one "duplicate" and drops
+# it: the WAN keeps no global IPv6 address, while DDNS still publishes it.
+# The addresses come from the upstream's DHCPv6 server or SLAAC, so a
+# real clash there is not ours to detect.
+[ "$ACTION" = add ] || exit 0
+case "$INTERFACE" in
+	eth0|*-sta*|wwan*|usb*) ;;
+	*) case "$(readlink -f "/sys/class/net/$INTERFACE/device" 2>/dev/null)" in */usb*) ;; *) exit 0 ;; esac ;;
+esac
+[ -w "/proc/sys/net/ipv6/conf/$INTERFACE/accept_dad" ] && echo 0 > "/proc/sys/net/ipv6/conf/$INTERFACE/accept_dad"
+exit 0
