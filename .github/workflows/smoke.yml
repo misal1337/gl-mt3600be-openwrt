@@ -8,6 +8,9 @@ on:
       overlay:
         description: put the current source over the packages (1) or not (empty)
         default: "1"
+      shot:
+        description: take the README dashboard screenshot (1) or not (empty)
+        default: ""
       openwrt:
         description: "OpenWrt base of that build: 25.12.6 or snapshot"
         default: "25.12.6"
@@ -35,4 +38,11 @@ jobs:
         env:
           OVERLAY: ${{ inputs.overlay }}
           OPENWRT: ${{ inputs.openwrt }}
-        run: bash ci/smoke.sh art/packages
+          SHOT: ${{ inputs.shot }}
+        run: mkdir -p out && bash ci/smoke.sh art/packages
+      - name: Screenshot
+        if: always() && inputs.shot == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshot
+          path: out/dashboard.png

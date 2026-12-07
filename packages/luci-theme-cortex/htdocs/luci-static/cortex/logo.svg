@@ -1,11 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<!-- NeoPhoenix: a phoenix outline (currentColor: white on dark, black on
+     light) with a halo of fire around its wings (own drawing) -->
+<defs>
+<linearGradient id="np-fire" x1="0" y1="1" x2="0" y2="0">
+<stop offset="0" stop-color="#ff3d00"/>
+<stop offset="0.55" stop-color="#ff8f00"/>
+<stop offset="1" stop-color="#ffd54f"/>
+</linearGradient>
+</defs>
 <symbol id="glyph" viewBox="0 0 32 32">
-<!-- Beryl 7: a bold 7 (own drawing) -->
-<path d="M8.5 7h15v3.6L15.6 25h-4.3l7.6-14.4H8.5z" fill="currentColor"/>
+<!-- fire: a halo of flame tongues around the raised wings -->
+<path fill="url(#np-fire)" d="M6.77 13.55 L4.08 12.78 C2.66 11.96 2.60 11.51 1.42 9.13 Q5.09 9.90 5.54 9.55 C4.41 8.35 4.47 7.91 4.76 5.97 Q7.31 7.07 7.85 6.86 C7.10 5.39 7.29 4.98 7.60 2.35 Q10.25 4.99 10.83 4.93 C10.52 3.32 10.82 2.98 12.12 1.50 Q13.66 3.82 14.23 3.93 C14.40 2.29 14.78 2.05 16.46 0.01 Q17.26 3.66 17.77 3.93 C18.40 2.41 18.83 2.29 20.72 1.75 Q20.76 4.53 21.17 4.93 C22.21 3.65 22.66 3.66 25.18 2.85 Q23.87 6.36 24.15 6.86 C25.50 5.92 25.94 6.05 27.81 6.63 Q26.33 8.99 26.46 9.55 C28.03 9.03 28.40 9.28 30.96 9.98 Q27.95 12.21 27.92 12.78 L25.23 13.55 A9.6 9.6 0 0 0 6.77 13.55Z"/>
+<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+<!-- wings, raised -->
+<path d="M14.8 15C12.6 10.6 8.6 6.6 3.4 5C4.6 8.2 6 10.2 7.8 11.6C6.2 11.8 4.8 11.5 3.6 10.9C5.2 13.8 7.6 15.3 10.4 15.8C9.4 16.5 8.2 16.8 7 16.9C9.2 18.5 12 18.5 14.6 17.4"/>
+<path d="M17.2 15C19.4 10.6 23.4 6.6 28.6 5C27.4 8.2 26 10.2 24.2 11.6C25.8 11.8 27.2 11.5 28.4 10.9C26.8 13.8 24.4 15.3 21.6 15.8C22.6 16.5 23.8 16.8 25 16.9C22.8 18.5 20 18.5 17.4 17.4"/>
+<!-- tail feathers -->
+<path d="M16 21.4C14.6 25 11.6 26.6 8.4 26.2C10.6 27.6 11.4 29.2 11.2 31"/>
+<path d="M16 21.4C17.4 25 20.4 26.6 23.6 26.2C21.4 27.6 20.6 29.2 20.8 31"/>
+<path d="M16 22C15.4 25 15.6 28 16.6 30.6"/>
+</g>
+<!-- head, beak and body -->
+<circle cx="16" cy="11.7" r="1.6" fill="currentColor"/>
+<path d="M17.3 11.2L19.2 12L17.2 12.6Z" fill="currentColor"/>
+<path d="M16 13.5C14.3 15.7 14.5 19.1 16 21.6C17.5 19.1 17.7 15.7 16 13.5Z" fill="currentColor"/>
 </symbol>
 <symbol id="mark" viewBox="0 0 32 32">
-<rect width="32" height="32" rx="8" fill="#0fa3a0"/>
+<rect width="32" height="32" rx="8" fill="#1b1d21"/>
 <use href="#glyph" color="#fff"/>
 </symbol>
-<use href="#mark"/>
+<use href="#glyph" color="#fff"/>
 </svg>

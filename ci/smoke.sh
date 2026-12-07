@@ -183,4 +183,11 @@ for page in admin admin/settings/updates admin/settings/vpn admin/settings/repea
 	done
 done
 
+if [ "${SHOT:-}" = 1 ]; then
+	log "README screenshot of the dashboard (ci/shot.js)"
+	S "printf 'shotpass1\nshotpass1\n' | passwd root >/dev/null 2>&1"
+	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) &&
+		NODE_PATH="$W/node_modules" node "$TOP/ci/shot.js" "$U" shotpass1 "$TOP/out/dashboard.png" || bad "screenshot failed"
+fi
+
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }

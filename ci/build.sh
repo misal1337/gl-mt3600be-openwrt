@@ -160,7 +160,9 @@ missing=$(for p in $(ourpkgs); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>
 
 log "release stamp"
 RELEASE=${RELEASE:-${GITHUB_REF_NAME:-}}
-case "$RELEASE" in v[0-9]*) ;; *) RELEASE=v$(date -u +%Y.%-m.%-d) ;; esac
+# NeoPhoenix v0.1, v0.2, ... (VERSION, raised by 0.1 for every release); a
+# v-tag build takes the tag
+case "$RELEASE" in v[0-9]*) ;; *) RELEASE=v$(tr -dc '0-9.' < "$TOP/VERSION") ;; esac
 FILES=$WORK/files
 rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
 mkdir -p "$FILES/etc"

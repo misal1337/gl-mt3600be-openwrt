@@ -68,7 +68,9 @@ return baseclass.extend({
 
 		all.forEach((s) => { if (this.companion(s['.name'])?.ours) owned.add(`${s['.name']}6`); });
 
-		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@');
+		/* the repeater's uplink (travelmate trm_wwan) belongs to Settings ›
+		   Repeater, not to this list */
+		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@' && !/^trm_/.test(s['.name']));
 	},
 
 	bridge() {

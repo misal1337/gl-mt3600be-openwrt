@@ -9,6 +9,19 @@
     look (luci-theme-bootstrap) is shown for every page, with a link back. -#}
 {% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
 {% include('themes/bootstrap/header', { media: replace(media, /[^/]+$/, 'bootstrap'), theme: 'bootstrap' }) %}
+{#- NeoPhoenix's own pages are drawn for this theme and look broken in the
+    stock look: leave them out of its top menu (matched by link, so every
+    language works; Settings by its sub-pages) -#}
+<script>(function() {
+	var ours = /\/admin\/(dashboard|topology|devices|clients|ports|insights|settings)(\/|$)/;
+	var clean = function() {
+		document.querySelectorAll('#topmenu > li').forEach(function(li) {
+			var a = li.querySelector(':scope > a'), h = a ? (a.getAttribute('href') || '') : '';
+			if (ours.test(h) || li.querySelector('a[href*="/admin/settings/"]')) li.remove();
+		});
+	};
+	new MutationObserver(clean).observe(document.documentElement, { childList: true, subtree: true });
+})();</script>
 <div style="position:fixed;right:16px;bottom:16px;z-index:2000">
 	<a class="btn cbi-button-action important" href="{{ dispatcher.build_url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to NeoPhoenix') }}</a>
 </div>
@@ -44,11 +57,11 @@
 	const kernel_ver = trim(fs.readfile('/proc/sys/kernel/osrelease') ?? '') || null;
 
 	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
-	   then the theme's shipped wordmark, then the built-in glyph tile. The
+	   then only the router name next to the phoenix tile (no shipped wordmark). The
 	   URL carries the file's mtime so a new upload shows at once; the width
 	   follows the image's aspect ratio at the CSS height. */
 	const cxbrand = ((root) => {
-		for (let c in [ [ `${root}/cortex-custom/logo.svg`, 'svg' ], [ `${root}/cortex-custom/logo.png`, 'png' ], [ `${media}/brand-logo.svg`, 'svg' ] ]) {
+		for (let c in [ [ `${root}/cortex-custom/logo.svg`, 'svg' ], [ `${root}/cortex-custom/logo.png`, 'png' ] ]) {
 			const st = fs.stat(docroot + c[0]);
 
 			if (st?.type != 'file' || !st.size)

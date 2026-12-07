@@ -703,7 +703,7 @@ return view.extend({
 		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */
 		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
 		const fwState = fwNew ? _('Update Available') :
-			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || '-';
+			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || (u?.error ? _('Update check failed') : _('Not checked yet'));
 		const fwTip = u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) : null;
 		const rel = b.release || {};
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
@@ -725,7 +725,7 @@ return view.extend({
 		dom.content(this.console, [
 			E('section', { 'class': 'u-box u-console' }, [
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE/.test(b.model || '')
-					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.webp')}?v=${L.env.resource_version}`, 'alt': '', 'width': 46, 'height': 38 })
+					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.webp')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 46 })
 					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]) ]),
 				E('div', { 'class': 'u-chain' }, [
 					chainItem('router', 1, _('Gateway')),
