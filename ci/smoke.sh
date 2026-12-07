@@ -98,7 +98,8 @@ S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" r
 
 log "IPv6 Passthrough by default (beryl7-ip6mode), the WAN editor's own settings"
 S 'cat > /usr/sbin/beryl7-ip6mode; chmod +x /usr/sbin/beryl7-ip6mode' < "$TOP/files/usr/sbin/beryl7-ip6mode"
-S '/usr/sbin/beryl7-ip6mode default; echo "pass=$(uci -q get network.wan6.cortex_v6pass) master=$(uci -q get dhcp.wan6.master) wra=$(uci -q get dhcp.wan6.ra) lra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) ndp=$(uci -q get dhcp.lan.ndp)"' | tee "$W/ip6.txt"
+S 'uci -q get network.wan6 >/dev/null || { uci set network.wan6=interface; uci set network.wan6.proto=dhcpv6; uci set network.wan6.device=@wan; uci commit network; }  # the x86 VM has no WAN of its own
+	uci -q delete dhcp.lan.cortex_v6default; /usr/sbin/beryl7-ip6mode default; echo "pass=$(uci -q get network.wan6.cortex_v6pass) master=$(uci -q get dhcp.wan6.master) wra=$(uci -q get dhcp.wan6.ra) lra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) ndp=$(uci -q get dhcp.lan.ndp)"' | tee "$W/ip6.txt"
 grep -q "pass=1 master=1 wra=relay lra=relay l6=relay ndp=relay" "$W/ip6.txt" || bad "IPv6 Passthrough default not written"
 
 log "USB Internet: plug an emulated USB network adapter (RNDIS / CDC-ECM, like a tethered phone) into the VM"
@@ -120,12 +121,15 @@ S 'logread -e usbwan; uci -q show network.usb; uci -q show firewall | grep -E "n
 
 log "Repeater scan: two virtual radios (mac80211_hwsim), one the hotel AP, the other scans through cortex.repeater"
 S 'apk add kmod-mac80211-hwsim wpad-basic-mbedtls iw iwinfo rpcd-mod-iwinfo >/dev/null 2>&1 || echo "hwsim packages: install failed"
+	/etc/init.d/network restart; sleep 4   # netifd learns the mac80211 handler of the new packages
 	rm -f /etc/config/wireless; wifi config >/dev/null 2>&1
 	for r in 0 1; do uci -q set wireless.radio$r.disabled=0; uci -q set wireless.radio$r.band=2g; uci -q set wireless.radio$r.htmode=HT20; done
 	uci -q set wireless.radio0.channel=1; uci -q set wireless.radio1.channel=6
 	uci -q set wireless.default_radio0.ssid=SmokeHotel; uci -q set wireless.default_radio0.encryption=psk2; uci -q set wireless.default_radio0.key=smoketest123
 	uci -q set wireless.default_radio1.ssid="Beryl 2.4G"
-	uci commit wireless; /etc/init.d/rpcd restart; wifi up; sleep 12
+	uci commit wireless; /etc/init.d/rpcd restart; wifi up
+	for i in $(seq 30); do ubus call network.wireless status 2>/dev/null | grep -q "\"ifname\"" && break; sleep 1; done; sleep 4
+	ubus call network.wireless status | grep -E "\"(up|ifname)\"" | head -n 6
 	ubus -t 40 call cortex.repeater scan "{\"radio\":\"radio1\"}"; echo "rc=$?"' > "$W/scan.txt" 2>&1
 head -c 1500 "$W/scan.txt"; echo
 if grep -q '"ssid": "SmokeHotel"' "$W/scan.txt"; then
