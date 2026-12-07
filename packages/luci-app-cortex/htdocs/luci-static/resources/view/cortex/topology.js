@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require dom';
+'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
 
@@ -19,9 +20,13 @@ function sprite(name) {
 	return `${L.env.resource.replace(/\/resources\/?$/, '/cortex')}/icons.svg?v=${L.env.resource_version}#${name}`;
 }
 
+/* the ISP of the uplink (name and AS number), for the top of the map */
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), L.resolveDefault(callIsp(), null) ])
+			.then((r) => { this.isp = r[2]; return r[1]; });
 	},
 
 	render(snap) {
@@ -200,7 +205,14 @@ return view.extend({
 		/* Device Status › Offline keeps only what is offline */
 		const keep = (c) => !o.offline || !c.online;
 
-		const ports = s.ports.filter((p) => (o.idle || infra || p.up) && (!o.offline || !p.up || p.clients.some((c) => !c.online))).map((p) => ({
+		/* the WAN port is the uplink, drawn as the line above the router: it
+		   is a node under it only when it is repurposed as a LAN port (a
+		   member of the LAN bridge) */
+		const brPorts = Object.values(s.netcfg || {}).filter((d) => d['.type'] == 'device' && d.name == 'br-lan').flatMap((d) => L.toArray(d.ports));
+		const isUplink = (p) => (p.role == 'wan' || p.device == s.uplink?.port) && brPorts.indexOf(p.device) < 0;
+		const wanPort = s.ports.filter(isUplink)[0];
+
+		const ports = s.ports.filter((p) => !isUplink(p)).filter((p) => (o.idle || infra || p.up) && (!o.offline || !p.up || p.clients.some((c) => !c.online))).map((p) => ({
 			id: `port:${p.device}`, glyph: 'i-ethernet-port', label: p.label, sub: o.speed ? sp(p) : '', small: true,
 			href: L.url('admin/ports') + `#port=${p.device}`, off: !p.up,
 			children: showClients ? p.clients.filter((c) => !c.gateway && keep(c)).map(client) : []
@@ -215,8 +227,10 @@ return view.extend({
 		/* Wired clients the bridge has not placed on a port. */
 		const loose = showClients && !o.offline ? s.clients.filter((c) => !c.gateway && !c.wireless && !c.port && c.online).map(client) : [];
 
+		/* this router: its own picture on the Beryl 7 */
 		const self = {
 			id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
+			img: /MT3600BE/.test(b.model || '') ? `${L.env.media}/router.webp` : null,
 			href: L.url('admin/devices') + '#device=self',
 			children: ports.concat(radios, loose)
 		};
@@ -233,8 +247,15 @@ return view.extend({
 		if (!up && u && u.kind != 'lan')
 			self.link = [ u.kind == 'fibre' ? _('Fibre (GPON)') : _('WAN'), u.proto == 'pppoe' ? 'PPPoE' : '',
 				u.vlan ? `VLAN ${u.vlan}` : '' ].filter(Boolean).join(' · ');
+		/* the speed the WAN port linked at, beside the router */
+		if (o.speed && wanPort?.up && wanPort.speed && (!u || u.kind == 'wan' || up))
+			self.speed = sp(wanPort);
 
-		return { id: 'net', glyph: 'd-cloud', label: _('Internet'),
+		/* the ISP (cortex.isp): its logo from ui.com by AS number, and its
+		   name, in place of the cloud and "Internet" */
+		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+
+		return { id: 'net', glyph: 'd-cloud', label: isp ? isp.name : _('Internet'), img: isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null,
 			sub: u?.kind == 'fibre' ? _('via fibre (GPON)') : u?.kind == 'wan' || (!u && s.wans.length) ? '' : _('via LAN gateway'),
 			children: [ up || self ] };
 	},
@@ -315,6 +336,12 @@ return view.extend({
 			}
 			if (n.off)
 				a.appendChild(el('circle', { 'class': 'u-tnode-unavailable', 'cx': n.x + gs / 2, 'cy': y + (G - gs) / 2 + 3, 'r': 4 }));
+			/* beside the icon: the router's WAN link speed */
+			if (n.speed) {
+				const sp = el('text', { 'x': n.x + gs / 2 + 10, 'y': y + G / 2 + 4, 'class': 'u-tnode-s', 'style': 'text-anchor:start' });
+				sp.textContent = n.speed;
+				a.appendChild(sp);
+			}
 
 			const t = el('text', { 'x': n.x, 'y': y + G + 16, 'class': 'u-tnode-l' });
 			t.textContent = String(n.label).length > 20 ? `${String(n.label).slice(0, 19)}…` : n.label;
