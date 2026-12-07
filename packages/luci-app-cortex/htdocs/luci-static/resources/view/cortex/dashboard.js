@@ -103,13 +103,14 @@ return view.extend({
 			.filter((h, i, a) => a.indexOf(h) == i);
 	},
 
-	/* an address with the padlock after it when a certificate covers it */
+	/* an address with the padlock before it when a certificate covers it */
 	addr(text, fam, long) {
 		const names = text ? this.sslNames(fam) : [];
 		const t = long ? E('span', { 'class': 'u-ip6', 'data-tip': text }, [ text ]) : E('span', {}, [ text || '-' ]);
 		if (!names.length) return text ? (long ? t : text) : '-';
-		return E('span', { 'class': 'u-addr' }, [ t,
-			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]) ]);
+		/* the padlock before the address, as a browser shows it before the URL */
+		return E('span', { 'class': 'u-addr' }, [
+			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);
 	},
 
 	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons, certs ]) {
