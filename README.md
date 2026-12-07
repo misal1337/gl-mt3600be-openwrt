@@ -4,7 +4,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 
 ![NeoPhoenix dashboard](docs/dashboard.png)
 
-<sub>Dashboard with example data: the addresses are documentation addresses, and the ISP is shown as an example.</sub>
+<sub>Dashboard with example data: the WAN IP addresses are for representational purposes only (documentation addresses), and the ISP is shown as an example.</sub>
 
 ## Features
 
