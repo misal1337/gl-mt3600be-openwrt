@@ -43,7 +43,7 @@ IMAGE_PACKAGES=(
 	# Wi-Fi with WPA3 and 802.11r (replaces wpad-basic)
 	-wpad-basic-mbedtls wpad-mbedtls
 	# VPNs
-	cortex-tailscale kmod-tun
+	cortex-tailscale kmod-tun kmod-mtd-rw
 	# hotel / café Wi-Fi as uplink, captive portal login on the clients
 	cortex-repeater travelmate luci-app-travelmate
 	cortex-amneziawg amneziawg-tools kmod-amneziawg

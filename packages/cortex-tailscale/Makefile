@@ -17,7 +17,7 @@ define Package/cortex-tailscale
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=Tailscale (official build) for the NeoPhoenix UI
-  DEPENDS:=+kmod-tun +kmod-mtd-rw +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci \
+  DEPENDS:=+kmod-tun +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci \
 	+kmod-nft-nat +kmod-nft-core
   CONFLICTS:=tailscale
   PKGARCH:=all
