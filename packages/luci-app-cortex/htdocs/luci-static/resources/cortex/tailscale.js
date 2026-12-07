@@ -255,24 +255,45 @@ return baseclass.extend({
 			placeholder: this.s.api_key ? _('Saved (enter a new one to replace it)') : 'tskey-api-…',
 			help: _('Create one under Settings > Keys in the Tailscale admin console. Stored on the router only and sent only to api.tailscale.com.') });
 
+		/* the result next to the button: a notification would open at the top
+		 * of the page, out of sight of this box */
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' });
+		const say = (text, bad) => {
+			msg.style.color = bad ? 'var(--u-red)' : '';
+			dom.content(msg, [ text ]);
+		};
+		const go = btn(_('Change IP'), async () => {
+			if (!f.validate()) return;
+			const v = f.values();
+
+			if (!v.key && !this.s.api_key)
+				return say(_('Enter an API access token first (it starts with tskey-api-), or use Change in Admin Console.'), true);
+			if (v.ip == v4(self.ips))
+				return say(_('That is already the address of this router.'));
+			go.disabled = true;
+			say(_('Changing…'));
+			try {
+				if (v.key) {
+					const k = await callApiKey(v.key.trim());
+					if (k?.ok === false) return say(k.error, true);
+				}
+				const r = await callSetIp(v.ip);
+				if (r?.ok === false) return say(r.error, true);
+				say(_('Address changed to %s. Devices may need a minute to see it; reconnect to the new address if this page was opened over Tailscale.').format(v.ip));
+				window.setTimeout(() => this.refresh(), 4000);
+			} catch (e) {
+				say(e.message || String(e), true);
+			} finally {
+				go.disabled = false;
+			}
+		}, 'cbi-button-positive important');
+
 		return set.box(_('Change IP Address'), 'pencil', [ f.node,
 			E('div', { 'class': 'u-slinks' }, [
-				btn(_('Change IP'), async () => {
-					if (!f.validate()) return;
-					const v = f.values();
-					if (v.key) {
-						const r = await callApiKey(v.key);
-						if (r?.ok === false) return ui.addNotification(null, E('p', {}, [ r.error ]), 'danger');
-					}
-					if (!v.key && !this.s.api_key)
-						return ui.addNotification(null, E('p', {}, [ _('Enter an API access token first, or use Change in Admin Console.') ]), 'danger');
-					if (v.ip == v4(self.ips))
-						return ui.addNotification(null, E('p', {}, [ _('That is already the address of this router.') ]), 'info');
-					return this.act(callSetIp(v.ip), _('Address changed. Devices may need a minute to see it.'));
-				}, 'cbi-button-positive important'),
+				go,
 				this.s.api_key ? btn(_('Forget Token'), () => this.act(callApiKey(''))) : '',
 				E('a', { 'class': 'btn', 'href': `https://login.tailscale.com/admin/machines/${v4(self.ips) || ''}`, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ _('Change in Admin Console') ])
-			]) ], null, 'ts-ip');
+			]), msg ], null, 'ts-ip');
 	},
 
 	devicesBox() {
