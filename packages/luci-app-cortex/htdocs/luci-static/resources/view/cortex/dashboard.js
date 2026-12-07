@@ -97,7 +97,7 @@ return view.extend({
 	/* DDNS names with an issued SSL certificate (Settings › Internet ›
 	   Dynamic DNS), per address family: v4 = A records, v6 = AAAA */
 	sslNames(fam) {
-		const have = new Set(this.certs.filter((c) => c.exists && c.enabled).map((c) => c.domain));
+		const have = new Set(this.certs.filter((c) => c.exists && (c.enabled || c.manual)).map((c) => c.domain));
 		return uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (fam == 6) == (d.use_ipv6 == '1'))
 			.map((d) => d.lookup_host).filter((h) => h && have.has(h))
 			.filter((h, i, a) => a.indexOf(h) == i);

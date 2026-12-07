@@ -34,6 +34,7 @@ const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expe
 const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
 const callMtu = rpc.declare({ object: 'cortex.extra', method: 'mtu_probe', params: [ 'iface' ] });
 const callCertExport = rpc.declare({ object: 'cortex.extra', method: 'cert_export', params: [ 'domain' ] });
+const callCertImport = rpc.declare({ object: 'cortex.extra', method: 'cert_import', params: [ 'domain', 'cert', 'key', 'web' ] });
 
 /* save text as a file in the browser's download folder */
 function saveFile(name, text) {
@@ -197,7 +198,7 @@ return baseclass.extend({
 			const it = { sid: d['.name'], iface: d.interface || n, service: d.service_name || '', host, zone,
 				token: cf ? (d.password || '') : '', user: cf ? '' : (d.username || ''), pass: cf ? '' : (d.password || ''),
 				enabled: d.enabled == '1', url: d.update_url, ipv: d.use_ipv6 == '1' ? '6' : '4',
-				ssl: !!c, ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, kid: '', hmac: '' };
+				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, kid: '', hmac: '' };
 
 			it.was = Object.assign({}, it);
 			return it;
@@ -213,7 +214,7 @@ return baseclass.extend({
 					[ _('Service'), (i) => i.service ? label(i.service) : (i.url ? _('Custom') : '-') ],
 					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host' }, [ i.host || '-' ]) ],
 					[ _('Address'), (i) => `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ],
-					[ _('SSL'), (i) => i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
+					[ _('SSL'), (i) => i.manual ? _('Uploaded') : i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
 				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ pub.v4 || pub.v6 ? _('No Dynamic DNS service uses this connection.') :
 					pub.addr ? _('Dynamic DNS and SSL certificates need a public IP address. This connection has %s, a private address (behind another router or the provider\'s CGNAT), so they are not offered.').format(pub.addr) :
 					_('Dynamic DNS and SSL certificates are offered once this connection is up with a public IP address.') ]),
@@ -258,7 +259,34 @@ return baseclass.extend({
 			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
 				help: _('Once issued, https://<hostname> shows no certificate warning. Until then the page keeps its own certificate.') });
-			if (it?.ssl && it.host) {
+			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
+			   name, when no automatic certificate is requested */
+			if (it?.host) {
+				const pick = (accept) => E('input', { 'type': 'file', 'accept': accept, 'style': 'max-width:100%' });
+				const fc = pick('.crt,.pem,.cer'), fk = pick('.key,.pem');
+				const webU = E('input', { 'type': 'checkbox', 'checked': it.manual ? (it.web ? '' : null) : '' });
+				const um = E('div', { 'class': 'u-fhelp', 'role': 'status' });
+				const read = (i) => i.files?.[0] ? i.files[0].text() : Promise.resolve('');
+				const up = E('button', { 'type': 'button', 'class': 'btn', 'click': async () => {
+					const [ cert, key ] = await Promise.all([ read(fc), read(fk) ]);
+					if (!cert || !key) { um.style.color = 'var(--u-red)'; return dom.content(um, [ _('Choose both files.') ]); }
+					up.disabled = true;
+					um.style.color = '';
+					dom.content(um, [ _('Checking…') ]);
+					const r = await L.resolveDefault(callCertImport(it.host, cert, key, webU.checked), { ok: false, error: _('The router did not answer.') });
+					up.disabled = false;
+					um.style.color = r?.ok ? '' : 'var(--u-red)';
+					dom.content(um, [ r?.ok ? _('Installed. The padlock shows on the Dashboard; automatic renewal is off for this name, so upload the next one before it expires.') : (r?.error || _('Upload failed.')) ]);
+				} }, [ _('Upload') ]);
+
+				m.text(_('Own Certificate'), E('div', { 'style': 'display:grid;gap:6px' }, [
+					E('label', {}, [ _('Certificate (fullchain.pem)'), E('br'), fc ]),
+					E('label', {}, [ _('Private key (privkey.pem)'), E('br'), fk ]),
+					E('label', {}, [ webU, ' ', _('Use it for this router\'s web page') ]),
+					E('div', {}, [ up ]), um ]), { show: (v) => !ssl(v),
+					help: _('Upload a certificate for %s that you got elsewhere, for example Let\'s Encrypt with certbot. It replaces an automatic one for this name and is not renewed by the router.').format(it.host) });
+			}
+			if ((it?.ssl || it?.manual) && it.host) {
 				const n = it.host.replace(/^\*\./, 'wildcard.');
 				const dl = E('button', { 'type': 'button', 'class': 'u-link', 'click': () => {
 					dl.disabled = true;
@@ -270,7 +298,7 @@ return baseclass.extend({
 					}).finally(() => { dl.disabled = false; });
 				} }, [ _('Download Certificate and Key') ]);
 
-				m.text('', dl, { show: ssl,
+				m.text('', dl, { show: (v) => ssl(v) || !!it.manual,
 					help: _('Saves %s.crt (the full chain) and %s.key to your browser\'s download folder, to use on another server. Keep the key private.').format(n, n) });
 			}
 			m.refresh();

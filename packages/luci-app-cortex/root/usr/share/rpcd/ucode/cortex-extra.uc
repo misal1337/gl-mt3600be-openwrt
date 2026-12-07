@@ -117,10 +117,75 @@ const methods = {
 					issuer = o ? o[1] : null;
 				}
 				push(out, { section: s['.name'], domain: d, server: s.acme_server ?? 'letsencrypt', enabled: s.enabled != '0',
-					exists: !!access(f), expires, issuer, web: s.cortex_web == '1' });
+					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1' });
 			});
 			const log = filter(split(sh('logread -e acme 2>/dev/null | tail -n 6').out, '\n'), length);
 			return { certs: out, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };
+		}
+	},
+
+	/*
+	 * A certificate obtained elsewhere (e.g. Let's Encrypt with certbot on
+	 * a PC) for a Dynamic DNS name of this router: stored like an issued one
+	 * (/etc/ssl/acme/<name>.fullchain.crt and .key) with an acme cert
+	 * section that is off (np_m_*, cortex_manual), so acme.sh never replaces
+	 * it and the padlock, Download and "use it for the web page" work alike.
+	 */
+	cert_import: {
+		args: { domain: '', cert: '', key: '', web: false },
+		call: function(req) {
+			const a = req.args ?? {};
+			const d = a.domain ?? '', crt = a.cert ?? '', key = a.key ?? '';
+			const c = cursor();
+			let known = false;
+
+			c.load('ddns');
+			c.foreach('ddns', 'service', (s) => {
+				if (s.lookup_host == d || s.domain == d) known = true;
+			});
+			if (!known || !match(d, /^[A-Za-z0-9*_.-]{1,253}$/) || index(d, '..') >= 0)
+				return { ok: false, error: 'This name is not a Dynamic DNS name of this router.' };
+			if (length(crt) > 65536 || length(key) > 16384 || !match(crt, /-----BEGIN CERTIFICATE-----/) || !match(key, /-----BEGIN [A-Z ]*PRIVATE KEY-----/))
+				return { ok: false, error: 'Choose the certificate (fullchain, PEM) and its private key (PEM).' };
+
+			/* checks with openssl: the name, the dates and the key pair */
+			const tc = '/var/run/cortex-certimp.crt', tk = '/var/run/cortex-certimp.key';
+			writefile(tk, ''); chmod(tk, 0o600);
+			writefile(tc, crt); writefile(tk, key);
+			const fail = (e) => { system(`rm -f ${tc} ${tk}`); return { ok: false, error: e }; };
+			if (access('/usr/bin/openssl')) {
+				const host = replace(d, /^\*\./, 'x.');
+				if (!match(sh(`openssl x509 -noout -checkhost ${q(host)} -in ${tc}`).out, /does match/))
+					return fail(`The certificate is not for ${d}.`);
+				if (sh(`openssl x509 -noout -checkend 0 -in ${tc} >/dev/null && echo ok`).out != 'ok\n')
+					return fail('The certificate has expired.');
+				const p1 = sh(`openssl x509 -noout -pubkey -in ${tc}`).out;
+				const p2 = sh(`openssl pkey -pubout -in ${tk}`).out;
+				if (!length(p1) || p1 != p2)
+					return fail('The private key does not belong to this certificate.');
+			}
+
+			system('mkdir -p /etc/ssl/acme');
+			const f = `/etc/ssl/acme/${d}`;
+			system(`mv ${tc} ${q(f + '.fullchain.crt')} && chmod 644 ${q(f + '.fullchain.crt')} && mv ${tk} ${q(f + '.key')} && chmod 600 ${q(f + '.key')}`);
+
+			const sid = 'np_m_' + substr(replace(d, /[^A-Za-z0-9]/g, '_'), 0, 40);
+			c.load('acme');
+			/* an automatic (acme.sh) section for the same name gives way */
+			c.foreach('acme', 'cert', (s) => {
+				const x = type(s.domains) == 'array' ? s.domains[0] : s.domains;
+				if (x == d && s['.name'] != sid) c.delete('acme', s['.name']);
+			});
+			c.set('acme', sid, 'cert');
+			c.set('acme', sid, 'enabled', '0');
+			c.set('acme', sid, 'domains', [ d ]);
+			c.set('acme', sid, 'cortex_manual', '1');
+			c.set('acme', sid, 'cortex_web', a.web ? '1' : '0');
+			c.commit('acme');
+
+			if (a.web) system('ACTION=issued /bin/sh /etc/hotplug.d/acme/50-neophoenix-web >/dev/null 2>&1');
+
+			return { ok: true };
 		}
 	},
 

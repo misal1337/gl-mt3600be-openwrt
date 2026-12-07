@@ -174,6 +174,18 @@ S 'ubus call cortex.extra upstream6 "{\"action\":\"status\",\"host\":\"1.2.3.4;r
 grep -q '"ok": false' "$W/u6.txt" || bad "upstream6 accepted a bad address"
 S 'ls /var/run/cortex-upstream6.pw 2>/dev/null' | grep -q . && bad "upstream6 left the password file"
 S '/usr/libexec/cortex-tailscale-keep status' | grep -qx unsupported || bad "tailscale keep should be unsupported off the Beryl"
+log "own certificate upload: a matching certificate and key for a Dynamic DNS name are installed, kept off acme.sh and exportable"
+S 'apk add openssl-util >/dev/null 2>&1; uci -q set ddns.np_t=service; uci set ddns.np_t.lookup_host=np.example.com; uci commit ddns
+	cd /tmp && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=np.example.com -addext subjectAltName=DNS:np.example.com -keyout t.key -out t.crt 2>/dev/null
+	ucode -e "import {readfile} from \"fs\"; print(sprintf(\"%J\", { domain: \"np.example.com\", cert: readfile(\"/tmp/t.crt\"), key: readfile(\"/tmp/t.key\"), web: false }))" > /tmp/ci.json
+	ubus call cortex.extra cert_import "$(cat /tmp/ci.json)"; ls -l /etc/ssl/acme/np.example.com.*; uci show acme | grep np_m_
+	ubus call cortex.extra cert_export "{\"domain\":\"np.example.com\"}" | grep -c BEGIN' > "$W/ci.txt" 2>&1; cat "$W/ci.txt"
+grep -q '"ok": true' "$W/ci.txt" || bad "cert_import refused a matching certificate"
+grep -q "acme.np_m_np_example_com.cortex_manual='1'" "$W/ci.txt" || bad "cert_import made no manual acme section"
+grep -q "acme.np_m_np_example_com.enabled='0'" "$W/ci.txt" || bad "the uploaded certificate is not kept away from acme.sh"
+grep -q '^-rw-------.*np.example.com.key' "$W/ci.txt" || bad "the uploaded key is not private (0600)"
+S 'uci -q delete acme.np_m_np_example_com; uci commit acme; uci -q delete ddns.np_t; uci commit ddns; rm -f /etc/ssl/acme/np.example.com.* /tmp/t.crt /tmp/t.key /tmp/ci.json'
+
 log "certificate export refuses unknown names; firmware from file refuses a missing or wrong image"
 S 'ubus call cortex.extra cert_export "{\"domain\":\"../../etc/shadow\"}"' > "$W/cx.txt" 2>&1; cat "$W/cx.txt"
 grep -q '"ok": false' "$W/cx.txt" || bad "cert_export answered for a name that is not configured"
