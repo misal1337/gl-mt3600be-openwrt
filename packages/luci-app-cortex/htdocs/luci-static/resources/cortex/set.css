@@ -381,6 +381,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-card:hover { border-color: var(--u-n06); }
 .u-card:has(> input:checked) { border-color: var(--u-blue); background: var(--u-blue-tint); }
 .u-card:has(> input:focus-visible) { outline: 2px solid var(--u-blue); outline-offset: 2px; }
+/* the drawer sections (app.css .u-card.u-psec) share the class name: not option cards */
+.u-card.u-psec { display: block; padding: 16px; border: 0; background: var(--u-card); cursor: auto; transition: none; }
 .u-card.u-fdis { color: var(--u-t3); cursor: not-allowed; opacity: .6; }
 .u-card-ic { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--u-n02); color: var(--u-t2); }
 .u-card-ic .cx-icon { width: 18px; height: 18px; }

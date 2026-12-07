@@ -20,7 +20,10 @@ const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', ex
 const callRadios = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 const callFreqs = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { 'results': [] } });
 const callPowers = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params: [ 'device' ], expect: { 'results': [] } });
-const callPorts = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
+const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
+/* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10) */
+const callPorts = () => callPortsRaw().then((l) => (Array.isArray(l) ? l : []).slice().sort((a, b) =>
+	String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true })));
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
 
 const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
