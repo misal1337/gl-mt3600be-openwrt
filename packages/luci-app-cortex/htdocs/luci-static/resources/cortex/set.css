@@ -41,6 +41,9 @@
 .u-chip { display: inline-block; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--u-blue-tint); color: var(--u-blue); font-size: 11px; line-height: 20px; }
 .u-chip.off { background: var(--u-n02); color: var(--u-t3); }
 .u-chip.bad { background: none; color: var(--u-red); border: 1px solid currentColor; line-height: 18px; }
+.u-rgn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.u-rgn-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; font-size: 12px; }
+.u-rgn-x { padding: 0 2px; border: 0; background: none; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
 .u-chips-ro { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .u-stat { white-space: nowrap; }
 .u-sinfo { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 8px 12px; border-radius: 4px; background: var(--u-n02); color: var(--u-t1); font-size: 13px; line-height: 20px; }
@@ -441,6 +444,11 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mem-cache { background: var(--u-n04); }
 .u-mem-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--u-t2); font-size: 12px; }
 .u-mem-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--u-n02); vertical-align: -1px; }
+.u-mem-key i:not([class]) { display: none; }
+.u-mem-key i.u-mem-used { background: var(--u-green); }
+.u-mem-key i.u-mem-free { background: var(--u-n04); }
+.u-mem-h { margin: 14px 0 6px; color: var(--u-t2); font-size: 12px; font-weight: 600; }
+.u-mem-h:first-child { margin-top: 0; }
 
 /* Internet: ISP cell of the WAN table */
 .u-isp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

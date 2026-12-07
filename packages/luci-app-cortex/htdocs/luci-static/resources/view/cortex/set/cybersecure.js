@@ -14,6 +14,10 @@
  */
 
 const callStatus = rpc.declare({ object: 'luci.adblock-fast', method: 'getInitStatus', params: [ 'name' ], expect: { 'adblock-fast': {} } });
+/* Region Blocking (banIP); rc init starts and stops the service */
+const callRegion = rpc.declare({ object: 'cortex.extra', method: 'region' });
+const callRegionSet = rpc.declare({ object: 'cortex.extra', method: 'region_set', params: [ 'on', 'countries', 'both' ] });
+const callInit = rpc.declare({ object: 'rc', method: 'init', params: [ 'name', 'action' ] });
 /* procd's view of the DoH proxy: one instance per resolver */
 const callDoh = rpc.declare({ object: 'service', method: 'list', params: [ 'name' ], expect: { 'https-dns-proxy': {} } });
 
@@ -44,11 +48,12 @@ const STATUS = {
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}), set.quiet(uci.load('firewall'), null),
-			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null) ]);
+			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null) ]);
 	},
 
-	render([ , , st, , , doh ]) {
+	render([ , , st, , , doh, , region ]) {
 		this.st = st || {};
+		this.region = region || {};
 		this.doh = doh;
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
@@ -187,13 +192,74 @@ return view.extend({
 			.then(([ , , , doh ]) => { this.doh = doh; this.draw(); });
 	},
 
+	/*
+	 * Region Blocking: banIP's country feed. The address ranges of the
+	 * chosen countries (ipdeny.com, refreshed when banIP restarts) sit in
+	 * nftables sets; only the first packet of a connection is checked, so
+	 * the CPU cost is small. Inbound blocks connections from those
+	 * countries to this router and its forwarded ports; both directions
+	 * also stops devices here from reaching them. Saved at once.
+	 */
 	threats() {
-		const f = new set.Form();
+		const r = this.region;
 
-		f.text(_('Region Blocking'), this.na(_('Not installed'), _('Needs banIP with GeoIP country sets (packages banip, gawk, libreadline8; about 0.4 MB more in the image, plus the country lists in RAM).')));
-		f.text(_('Intrusion Prevention'), this.na(_('Unavailable'), _('This router has no intrusion detection engine. Snort 3 alone needs about 8 MB of flash and far more memory than this router has.')));
+		if (!r.installed)
+			return E('div', { 'class': 'u-form' }, [ E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Region Blocking') ]),
+				E('div', { 'class': 'u-fctl' }, [ this.na(_('Not installed'), _('banIP is not installed in this firmware.')) ]) ]) ]);
 
-		return f.node;
+		const names = {};
+		(r.list || []).forEach(([ c, n ]) => names[c] = n);
+		let picked = (r.countries || []).filter((c) => names[c]);
+		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, ctl) ]);
+		const on = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': r.on ? '' : null });
+		const chips = E('div', { 'class': 'u-rgn-chips' });
+		const add = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Add a country') });
+		const dir = (v, t) => E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'radio', 'name': 'u-rgn-dir', 'value': v, 'checked': (v == 'both') == !!r.both ? '' : null }), E('span', {}, [ t ]) ]);
+		const dirs = E('div', { 'class': 'u-fradios' }, [ dir('in', _('Incoming only')), dir('both', _('Both directions')) ]);
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status', 'style': 'margin-top:8px' });
+		const say = (t, bad) => { msg.style.color = bad ? 'var(--u-red)' : ''; dom.content(msg, [ t ]); };
+		const fill = () => {
+			dom.content(chips, picked.length ? picked.map((c) => E('span', { 'class': 'u-chip u-rgn-chip' }, [ `${names[c]} (${c.toUpperCase()})`,
+				E('button', { 'type': 'button', 'class': 'u-rgn-x', 'aria-label': _('Remove %s').format(names[c]),
+					'click': () => { picked = picked.filter((x) => x != c); fill(); } }, [ '×' ]) ])) :
+				[ E('span', { 'class': 'u-muted' }, [ _('No countries yet.') ]) ]);
+			dom.content(add, [ E('option', { 'value': '' }, [ _('Add a country…') ]) ].concat((r.list || []).filter(([ c ]) => picked.indexOf(c) < 0)
+				.sort((x, y) => x[1].localeCompare(y[1])).map(([ c, n ]) => E('option', { 'value': c }, [ `${n} (${c.toUpperCase()})` ]))));
+		};
+		add.addEventListener('change', () => { if (add.value) { picked.push(add.value); fill(); } });
+		fill();
+
+		const state = () => r.on ? (r.active ? set.chip(_('Active'), 'on') : set.chip(_('Starting'), 'off')) : set.chip(_('Off'), 'off');
+		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => {
+			const v = { on: on.checked, countries: picked, both: dirs.querySelector('input:checked')?.value == 'both' };
+			if (v.on && !v.countries.length) return say(_('Pick at least one country.'), true);
+			save.disabled = true;
+			say(v.on ? _('Saving and loading the country lists…') : _('Saving…'));
+			callRegionSet(v.on, v.countries, v.both).then((res) => {
+				if (!res?.ok) throw new Error(res?.error || _('No answer.'));
+				return (res.run ? callInit('banip', 'enable').then(() => callInit('banip', 'restart')) :
+					callInit('banip', 'stop').then(() => callInit('banip', 'disable'))).then(() => res);
+			}).then(() => {
+				/* banIP loads the lists after the call returns: ask until the sets are there */
+				let n = 0;
+				const poll = () => callRegion().then((x) => {
+					this.region = x || {};
+					if (v.on && !x?.active && ++n < 30) return new Promise((ok) => setTimeout(ok, 2000)).then(poll);
+					save.disabled = false;
+					this.draw();
+				});
+				return poll();
+			}).catch((e) => { save.disabled = false; say(e.message || String(e), true); });
+		} }, [ _('Save') ]);
+
+		return E('div', { 'class': 'u-form' }, [
+			row(_('Region Blocking'), [ E('label', { 'class': 'u-fcheck u-ftoggle' }, [ E('span', {}, [ _('Block traffic from the countries below') ]), on ]),
+				E('div', { 'class': 'u-fhelp' }, [ _('Uses the address ranges of each country (ipdeny.com), updated when the service restarts. Only the first packet of a connection is checked, so it costs little CPU. The lists take a few MB of memory for large countries.') ]) ]),
+			row(_('Status'), [ state() ]),
+			row(_('Countries'), [ chips, E('div', { 'style': 'margin-top:8px;max-width:360px' }, [ add ]) ]),
+			row(_('Direction'), [ dirs, E('div', { 'class': 'u-fhelp' }, [ _('Incoming only: nobody in these countries can reach this router or its forwarded ports. Both directions: devices here cannot reach them either.') ]) ]),
+			row('', [ save, msg ])
+		]);
 	},
 
 	content() {
@@ -236,7 +302,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			set.box(_('Threat Management'), 'shield', [
-				E('p', { 'class': 'u-muted' }, [ _('Threat detection, Region Blocking and Intrusion Prevention.') ]),
+				E('p', { 'class': 'u-muted' }, [ _('Block traffic from chosen countries.') ]),
 				this.threats()
 			]),
 			set.box(_('DNS'), 'lock', [

@@ -359,6 +359,16 @@
 			</span>
 			{% endif %}
 			<div id="indicators"></div>
+			{#- no root password: a link in the top bar instead of a banner over
+			    every page (the setup wizard asks for the password itself) -#}
+			{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'):
+				let pwurl = dispatcher.lookup("admin/settings/system") ? url("admin/settings/system") + '#password' :
+					dispatcher.lookup("admin/system/admin") ? url("admin/system/admin") : null;
+				if (pwurl): %}
+			<a class="u-iconbtn u-setpw" href="{{ pwurl }}"
+				title="{{ _('There is no password set on this router. Set a root password to protect the web interface.') }}"
+				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set password') }}</a>
+			{% endif %}{% endif %}
 			{#- like GL.iNet's "Advanced Settings": the full LuCI interface -#}
 			<a class="u-iconbtn u-luci" href="{{ url('admin/status/overview') }}" title="{{ _('Open LuCI (advanced settings)') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none"
@@ -420,18 +430,6 @@
 
 		<main id="u-main">
 			<div id="maincontent" class="container">
-				{#- the setup wizard asks for the password itself, as its first step -#}
-				{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'): %}
-				<div class="alert-message warning u-banner">
-					<h4>{{ _('No password set!') }}</h4>
-					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
-					{% if (dispatcher.lookup("admin/settings/system")): %}
-					<a href="{{ url("admin/settings/system") }}#password">{{ _('Set password') }} ›</a>
-					{% elif (dispatcher.lookup("admin/system/admin")): %}
-					<a href="{{ url("admin/system/admin") }}">{{ _('Set password') }} ›</a>
-					{% endif %}
-				</div>
-				{% endif %}
 
 				{% if (boardinfo.rootfs_type == "initramfs"): %}
 				<div class="alert-message warning u-banner">

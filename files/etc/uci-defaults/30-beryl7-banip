@@ -1,0 +1,13 @@
+#!/bin/sh
+# Region Blocking uses banIP for its country sets only. banIP's log monitor
+# bans an address after one failed SSH or LuCI login, which would lock out
+# a mistyped password over the Dynamic DNS name: it stays off (an empty log
+# term list), and banIP stays off until Region Blocking is turned on.
+[ -f /etc/config/banip ] || exit 0
+[ -f /etc/beryl7-banip-done ] && exit 0
+uci -q delete banip.global.ban_logterm
+uci -q set banip.global.ban_enabled='0'
+uci commit banip
+/etc/init.d/banip disable 2>/dev/null
+touch /etc/beryl7-banip-done
+exit 0

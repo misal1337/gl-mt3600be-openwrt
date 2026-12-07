@@ -65,6 +65,8 @@ IMAGE_PACKAGES=(
 	miniupnpd-nftables luci-app-upnp ddns-scripts ddns-scripts-services ddns-scripts-cloudflare luci-app-ddns
 	acme-acmesh acme-acmesh-dnsapi iputils-ping
 	https-dns-proxy luci-app-https-dns-proxy adblock-fast luci-app-adblock-fast
+	# Region Blocking (CyberSecure): banIP country sets in nftables
+	banip
 	# web terminal (root login) and tools
 	ttyd luci-app-ttyd curl ca-bundle jsonfilter ip-full ethtool resolveip
 	luci-app-firewall luci-app-package-manager

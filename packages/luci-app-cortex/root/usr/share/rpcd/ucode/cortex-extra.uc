@@ -8,6 +8,14 @@
 //                             expires, issuer, web } ], log: [ lines ] }
 //       the ACME certificates (/etc/config/acme, /etc/ssl/acme) and the last
 //       lines acme.sh logged
+//   region               -> { installed, on, both, countries: [cc], list: [ [cc, name] ],
+//                             active }
+//       Region Blocking: banIP's country feed (ipdeny.com zones in nftables
+//       sets, checked on the first packet of a connection)
+//   region_set { on, countries, both } -> { ok, run } | { ok: false, error }
+//       saves it; the page then starts or stops banIP with rc init (banIP
+//       has no config reload trigger); inbound only, or both directions (devices cannot
+//       reach those countries either)
 //   acme_eab { email, kid, hmac } -> { ok, error }
 //       registers the ACME account for Google Trust Services, which needs
 //       an External Account Binding (Google Cloud: Public CA › EAB key)
@@ -28,7 +36,7 @@
 //       removes them and restores the boot state (blue on).
 'use strict';
 
-import { readfile, writefile, popen, access, lsdir, chmod } from 'fs';
+import { readfile, writefile, popen, open, access, lsdir, chmod } from 'fs';
 import { cursor } from 'uci';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -323,6 +331,66 @@ const methods = {
 			}
 			if (mode != 'default') system('/etc/init.d/led restart >/dev/null 2>&1');
 			return { ok: true };
+		}
+	},
+
+	region: {
+		call: function() {
+			if (!access('/etc/init.d/banip')) return { installed: false };
+			const c = cursor();
+			c.load('banip');
+			const g = c.get_all('banip', 'global') ?? {};
+			const arr = (v) => type(v) == 'array' ? v : (v ? split(v, /\s+/) : []);
+			const list = [];
+			const f = open('/etc/banip/banip.countries', 'r');
+			if (f) {
+				for (let l = f.read('line'); length(l); l = f.read('line')) {
+					const m = match(trim(l), /^([a-z][a-z])	[^	]*	(.+)$/);
+					if (m) push(list, [ m[1], m[2] ]);
+				}
+				f.close();
+			}
+			/* the country sets as nftables has them (banIP's own status
+			   script hangs for 30 s when rpcd runs it) */
+			const st = popen('nft list sets inet banIP 2>/dev/null', 'r');
+			const out = st ? st.read('all') : '';
+			if (st) st.close();
+			return {
+				installed: true,
+				on: g.ban_enabled == '1' && index(arr(g.ban_feed), 'country') >= 0,
+				both: index(arr(g.ban_feedinout), 'country') >= 0,
+				countries: arr(g.ban_country),
+				list,
+				active: index(out, 'set country.v4') >= 0 || index(out, 'set country.v6') >= 0,
+			};
+		}
+	},
+
+	region_set: {
+		args: { on: false, countries: [], both: false },
+		call: function(req) {
+			if (!access('/etc/init.d/banip')) return { ok: false, error: 'banIP is not installed.' };
+			const a = req.args;
+			const cc = filter(type(a.countries) == 'array' ? a.countries : [], (x) => match(x, /^[a-z][a-z]$/));
+			if (a.on && !length(cc)) return { ok: false, error: 'Pick at least one country.' };
+			const c = cursor();
+			c.load('banip');
+			const arr = (v) => type(v) == 'array' ? v : (v ? split(v, /\s+/) : []);
+			const feeds = filter(arr(c.get('banip', 'global', 'ban_feed')), (x) => x != 'country');
+			if (a.on) push(feeds, 'country');
+			if (length(feeds)) c.set('banip', 'global', 'ban_feed', feeds); else c.delete('banip', 'global', 'ban_feed');
+			if (length(cc)) c.set('banip', 'global', 'ban_country', cc); else c.delete('banip', 'global', 'ban_country');
+			const io = filter(arr(c.get('banip', 'global', 'ban_feedinout')), (x) => x != 'country');
+			if (a.both) push(io, 'country');
+			if (length(io)) c.set('banip', 'global', 'ban_feedinout', io); else c.delete('banip', 'global', 'ban_feedinout');
+			/* banIP runs only for Region Blocking here: on with it, off without
+			   it, unless other feeds were set up in LuCI */
+			const run = a.on || length(feeds) > 0;
+			c.set('banip', 'global', 'ban_enabled', run ? '1' : '0');
+			c.commit('banip');
+			/* the page starts or stops banIP through rpcd's "rc init": run
+			   from here, its init script holds rpcd for 30 s */
+			return { ok: true, run };
 		}
 	}
 };

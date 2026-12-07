@@ -86,28 +86,45 @@ return view.extend({
 		node?.scrollIntoView({ block: 'start' });
 	},
 
-	/* 11.1's Memory Usage card: one bar, used / cache / free */
+	/*
+	 * 11.1's Memory Usage card, with RAM and storage each as Used / Free /
+	 * Total. RAM: used is what programs hold (total less MemAvailable);
+	 * free is MemAvailable, which includes the file cache the kernel gives
+	 * back on demand (shown in grey on the bar and named in the key).
+	 * Storage: the writable flash (/overlay: settings and added packages),
+	 * from statvfs in KiB; free is what is available to new files.
+	 */
 	memory() {
-		const m = this.info.memory;
+		const m = this.info.memory, r = this.info.root;
 
 		if (!m?.total)
 			return '';
 
-		const cache = (m.buffered || 0) + (m.cached || 0);
-		const used = Math.max(0, m.total - (m.available ?? (m.free + cache)));
-		const pct = (n) => `${Math.max(0, Math.min(100, n * 100 / m.total)).toFixed(1)}%`;
+		const cache = Math.min((m.buffered || 0) + (m.cached || 0), m.available ?? Infinity);
+		const avail = m.available ?? Math.min(m.total, (m.free || 0) + cache);
+		const used = Math.max(0, m.total - avail);
+		const bar = (total, parts) => E('div', { 'class': 'u-mem' }, parts.map(([ cls, n ]) =>
+			E('span', { 'class': cls, 'style': `width:${Math.max(0, Math.min(100, n * 100 / total)).toFixed(1)}%` })));
+		const key = (items) => E('div', { 'class': 'u-mem-key' }, items.map(([ cls, t ]) =>
+			E('span', {}, [ E('i', cls ? { 'class': cls } : {}), t ])));
+		const head = (t) => E('div', { 'class': 'u-mem-h' }, [ t ]);
+		const out = [
+			head(_('RAM')),
+			bar(m.total, [ [ 'u-mem-used', used ], [ 'u-mem-cache', cache ] ]),
+			key([ [ 'u-mem-used', _('Used %s').format(mb(used)) ],
+				[ 'u-mem-free', cache ? _('Free %s (%s of it cache)').format(mb(avail), mb(cache)) : _('Free %s').format(mb(avail)) ],
+				[ '', _('Total %s').format(mb(m.total)) ] ])
+		];
 
-		return set.box(E('span', {}, [ _('Memory Usage'), ' ', E('span', { 'class': 'u-muted' }, [ `${this.board.model || ''} ${mb(m.total)}`.trim() ]) ]), null, [
-			E('div', { 'class': 'u-mem' }, [
-				E('span', { 'class': 'u-mem-used', 'style': `width:${pct(used)}` }),
-				E('span', { 'class': 'u-mem-cache', 'style': `width:${pct(Math.min(cache, m.total - used))}` })
-			]),
-			E('div', { 'class': 'u-mem-key' }, [
-				E('span', {}, [ E('i', { 'class': 'u-mem-used' }), _('Used %s').format(mb(used)) ]),
-				E('span', {}, [ E('i', { 'class': 'u-mem-cache' }), _('Cache %s').format(mb(cache)) ]),
-				E('span', {}, [ E('i'), _('Free %s').format(mb(m.free || 0)) ])
-			])
-		], null, 'mgmt-mem');
+		if (r?.total) {
+			const total = r.total * 1024, free = (r.avail ?? r.free) * 1024, rused = Math.max(0, total - free);
+
+			out.push(head(_('Storage')),
+				bar(total, [ [ 'u-mem-used', rused ] ]),
+				key([ [ 'u-mem-used', _('Used %s').format(mb(rused)) ], [ 'u-mem-free', _('Free %s').format(mb(free)) ], [ '', _('Total %s').format(mb(total)) ] ]));
+		}
+
+		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
 	},
 
 	draw() {
