@@ -1,0 +1,273 @@
+diff --git a/mt76.h b/mt76.h
+index 21a04b84..c20d7150 100644
+--- a/mt76.h
++++ b/mt76.h
+@@ -1293,9 +1293,6 @@ int mt76_wed_net_setup_tc(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+ 			  void *type_data);
+ #ifdef CONFIG_NET_MEDIATEK_SOC_WED
+ u32 mt76_wed_init_rx_buf(struct mtk_wed_device *wed, int size);
+-int mt76_wed_flow_prio(struct mtk_wed_device *wed, u16 idx,
+-		       const struct cfg80211_flow_info *info, int dscp,
+-		       u8 *prio);
+ int mt76_wed_offload_enable(struct mtk_wed_device *wed);
+ int mt76_wed_dma_setup(struct mt76_dev *dev, struct mt76_queue *q, bool reset);
+ #else
+diff --git a/mt7915/mac.c b/mt7915/mac.c
+index ed480ad9..b8d28284 100644
+--- a/mt7915/mac.c
++++ b/mt7915/mac.c
+@@ -256,8 +256,7 @@ mt7915_wed_check_ppe(struct mt7915_dev *dev, struct mt76_queue *q,
+ 
+ 	mtk_wed_device_ppe_check(&dev->mt76.mmio.wed, skb,
+ 				 FIELD_GET(MT_DMA_PPE_CPU_REASON, info),
+-				 FIELD_GET(MT_DMA_PPE_ENTRY, info),
+-				 msta->wcid.idx);
++				 FIELD_GET(MT_DMA_PPE_ENTRY, info));
+ }
+ 
+ static int
+diff --git a/mt7996/mac.c b/mt7996/mac.c
+index 6aa07671..cdef9d1a 100644
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -397,18 +397,12 @@ mt7996_wed_check_ppe(struct mt7996_dev *dev, struct mt76_queue *q,
+ 		     struct mt7996_sta *msta, struct sk_buff *skb,
+ 		     u32 info)
+ {
+-	struct mt7996_sta_link *msta_link;
+ 	struct ieee80211_vif *vif;
+ 	struct wireless_dev *wdev;
+ 
+ 	if (!msta || !msta->vif)
+ 		return;
+ 
+-	/* the flow offload ops use the default link */
+-	msta_link = mt7996_sta_link(msta, msta->deflink_id);
+-	if (!msta_link)
+-		return;
+-
+ 	if (!mt76_queue_is_wed_rx(q))
+ 		return;
+ 
+@@ -422,8 +416,7 @@ mt7996_wed_check_ppe(struct mt7996_dev *dev, struct mt76_queue *q,
+ 
+ 	mtk_wed_device_ppe_check(&dev->mt76.mmio.wed, skb,
+ 				 FIELD_GET(MT_DMA_PPE_CPU_REASON, info),
+-				 FIELD_GET(MT_DMA_PPE_ENTRY, info),
+-				 msta_link->wcid.idx);
++				 FIELD_GET(MT_DMA_PPE_ENTRY, info));
+ }
+ 
+ static int
+diff --git a/mt7996/main.c b/mt7996/main.c
+index 0b8ab342..fea53406 100644
+--- a/mt7996/main.c
++++ b/mt7996/main.c
+@@ -3216,134 +3216,6 @@ out:
+ 	return ret;
+ }
+ 
+-static struct mtk_wed_device *
+-mt7996_sta_wed(struct mt7996_dev *dev, struct mt7996_sta_link *msta_link)
+-{
+-	if (dev->hif2 &&
+-	    ((is_mt7996(&dev->mt76) && msta_link->wcid.phy_idx == MT_BAND2) ||
+-	     (is_mt7992(&dev->mt76) && msta_link->wcid.phy_idx == MT_BAND1)))
+-		return &dev->mt76.mmio.wed_hif2;
+-
+-	return &dev->mt76.mmio.wed;
+-}
+-
+-/* The forward path fills the entries with the index of the default link */
+-static struct mtk_wed_device *
+-mt7996_sta_flow_wed(struct mt7996_dev *dev, struct ieee80211_sta *sta,
+-		    u16 *wcid_idx)
+-{
+-	struct mt7996_sta *msta = (struct mt7996_sta *)sta->drv_priv;
+-	struct mt7996_sta_link *msta_link;
+-	struct mtk_wed_device *wed;
+-
+-	msta_link = mt7996_sta_link_protected(dev, msta, msta->deflink_id);
+-	if (!msta_link)
+-		return NULL;
+-
+-	wed = mt7996_sta_wed(dev, msta_link);
+-	if (!mtk_wed_device_active(wed))
+-		return NULL;
+-
+-	*wcid_idx = msta_link->wcid.idx;
+-
+-	return wed;
+-}
+-
+-struct mt7996_flow_match {
+-	const struct cfg80211_flow_key *key;
+-	u32 fields;
+-};
+-
+-/*
+- * The key describes the frames to the station, so an entry that carries the
+- * frames of the station is compared in the mirrored direction. A routed entry
+- * of that direction holds the MAC addresses of the next hop and reports none,
+- * so the comparison skips the fields that the entry does not carry.
+- */
+-static bool
+-mt7996_flow_match(const struct cfg80211_flow_info *info, bool rx, void *arg)
+-{
+-	struct mt7996_flow_match *m = arg;
+-	struct cfg80211_flow_info ref = {
+-		.key = *m->key,
+-		.present = m->fields,
+-	};
+-	enum cfg80211_flow_dir dir = CFG80211_FLOW_AS_IS;
+-	struct cfg80211_flow_key key, want;
+-	u32 fields = m->fields;
+-
+-	if (rx) {
+-		dir = CFG80211_FLOW_MIRRORED;
+-		fields &= info->present;
+-	}
+-
+-	if (!cfg80211_flow_key_build(info, fields, dir, &key))
+-		return false;
+-
+-	cfg80211_flow_key_build(&ref, fields, CFG80211_FLOW_AS_IS, &want);
+-
+-	return !memcmp(&key, &want, sizeof(key));
+-}
+-
+-static void
+-mt7996_flow_offload_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+-			  struct ieee80211_sta *sta,
+-			  const struct cfg80211_flow_key *key, u32 fields)
+-{
+-	struct mt7996_flow_match m = {
+-		.key = key,
+-		.fields = fields,
+-	};
+-	struct mt7996_dev *dev = mt7996_hw_dev(hw);
+-	struct mtk_wed_device *rx_wed = &dev->mt76.mmio.wed;
+-	struct mtk_wed_device *wed;
+-	u16 wcid_idx;
+-
+-	wed = mt7996_sta_flow_wed(dev, sta, &wcid_idx);
+-	if (!wed)
+-		return;
+-
+-	mtk_wed_device_flow_flush(wed, wcid_idx, key ? mt7996_flow_match : NULL,
+-				  &m);
+-
+-	/* uplink entries belong to the RX WED */
+-	if (wed != rx_wed && mtk_wed_device_active(rx_wed))
+-		mtk_wed_device_flow_flush(rx_wed, wcid_idx,
+-					  key ? mt7996_flow_match : NULL, &m);
+-}
+-
+-static int
+-mt7996_flow_offload_idle(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+-			 struct ieee80211_sta *sta,
+-			 const struct cfg80211_flow_key *key, u32 fields)
+-{
+-	struct mt7996_flow_match m = {
+-		.key = key,
+-		.fields = fields,
+-	};
+-	struct mt7996_dev *dev = mt7996_hw_dev(hw);
+-	struct mtk_wed_device *rx_wed = &dev->mt76.mmio.wed;
+-	struct mtk_wed_device *wed;
+-	int idle, rx_idle;
+-	u16 wcid_idx;
+-
+-	wed = mt7996_sta_flow_wed(dev, sta, &wcid_idx);
+-	if (!wed)
+-		return -ENOENT;
+-
+-	idle = mtk_wed_device_flow_idle(wed, wcid_idx, mt7996_flow_match, &m);
+-	if (wed == rx_wed || !mtk_wed_device_active(rx_wed))
+-		return idle;
+-
+-	/* uplink entries belong to the RX WED */
+-	rx_idle = mtk_wed_device_flow_idle(rx_wed, wcid_idx, mt7996_flow_match,
+-					   &m);
+-	if (idle < 0 || (rx_idle >= 0 && rx_idle < idle))
+-		return rx_idle;
+-
+-	return idle;
+-}
+-
+ static int
+ mt7996_net_fill_forward_path(struct ieee80211_hw *hw,
+ 			     struct ieee80211_vif *vif,
+@@ -3353,9 +3225,9 @@ mt7996_net_fill_forward_path(struct ieee80211_hw *hw,
+ {
+ 	struct mt7996_sta *msta = (struct mt7996_sta *)sta->drv_priv;
+ 	struct mt7996_dev *dev = mt7996_hw_dev(hw);
++	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
+ 	struct mt7996_sta_link *msta_link;
+ 	struct mt7996_vif_link *link;
+-	struct mtk_wed_device *wed;
+ 
+ 	link = mt7996_vif_link(dev, vif, msta->deflink_id);
+ 	if (!link)
+@@ -3369,7 +3241,10 @@ mt7996_net_fill_forward_path(struct ieee80211_hw *hw,
+ 	    msta_link->wcid.idx >= mt7996_wtbl_sta_limit(dev))
+ 		return -EIO;
+ 
+-	wed = mt7996_sta_wed(dev, msta_link);
++	if (dev->hif2 &&
++	    ((is_mt7996(&dev->mt76) && msta_link->wcid.phy_idx == MT_BAND2) ||
++	     (is_mt7992(&dev->mt76) && msta_link->wcid.phy_idx == MT_BAND1)))
++		wed = &dev->mt76.mmio.wed_hif2;
+ 
+ 	if (!mtk_wed_device_active(wed) &&
+ 	    !mt76_npu_device_active(&dev->mt76))
+@@ -3580,8 +3455,6 @@ const struct ieee80211_ops mt7996_ops = {
+ #endif
+ 	.set_radar_background = mt7996_set_radar_background,
+ 	.net_fill_forward_path = mt7996_net_fill_forward_path,
+-	.flow_offload_flush = mt7996_flow_offload_flush,
+-	.flow_offload_idle = mt7996_flow_offload_idle,
+ #if defined(CONFIG_NET_MEDIATEK_SOC_WED) || defined(CONFIG_MT7996_NPU)
+ 	.net_setup_tc = mt7996_net_setup_tc,
+ #endif
+diff --git a/mt7996/mmio.c b/mt7996/mmio.c
+index a2e1b3ff..8b4815e5 100644
+--- a/mt7996/mmio.c
++++ b/mt7996/mmio.c
+@@ -613,7 +613,6 @@ int mt7996_mmio_wed_init(struct mt7996_dev *dev, void *pdev_ptr,
+ 	wed->wlan.release_rx_buf = mt76_wed_release_rx_buf;
+ 	wed->wlan.offload_enable = mt76_wed_offload_enable;
+ 	wed->wlan.offload_disable = mt76_wed_offload_disable;
+-	wed->wlan.flow_prio = mt76_wed_flow_prio;
+ 	if (!hif2) {
+ 		wed->wlan.reset = mt7996_mmio_wed_reset;
+ 		wed->wlan.reset_complete = mt76_wed_reset_complete;
+diff --git a/wed.c b/wed.c
+index ae2c0f74..f210a0c5 100644
+--- a/wed.c
++++ b/wed.c
+@@ -83,24 +83,6 @@ unmap:
+ }
+ EXPORT_SYMBOL_GPL(mt76_wed_init_rx_buf);
+ 
+-/* Called from the PPE receive path under RCU, must not sleep */
+-int mt76_wed_flow_prio(struct mtk_wed_device *wed, u16 idx,
+-		       const struct cfg80211_flow_info *info, int dscp,
+-		       u8 *prio)
+-{
+-	struct mt76_dev *dev = mt76_wed_to_dev(wed);
+-	struct ieee80211_sta *sta;
+-	struct mt76_wcid *wcid;
+-
+-	wcid = __mt76_wcid_ptr(dev, idx);
+-	sta = wcid_to_sta(wcid);
+-	if (!sta)
+-		return 0;
+-
+-	return ieee80211_sta_flow_prio(sta, info, dscp, prio);
+-}
+-EXPORT_SYMBOL_GPL(mt76_wed_flow_prio);
+-
+ int mt76_wed_offload_enable(struct mtk_wed_device *wed)
+ {
+ 	struct mt76_dev *dev = mt76_wed_to_dev(wed);

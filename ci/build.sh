@@ -141,7 +141,11 @@ snapshot)
 backport)
 	mkdir -p package/beryl7-backport
 	ln -s "$MAIN/package/kernel/mac80211" package/beryl7-backport/mac80211
-	ln -s "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
+	# a copy, plus the reverts of the mt76 changes that need a newer
+	# kernel's WED API than 6.12 has (packages-snapshot/mt76-backport-patches)
+	cp -r "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
+	mkdir -p package/beryl7-backport/mt76/patches
+	cp "$TOP"/packages-snapshot/mt76-backport-patches/*.patch package/beryl7-backport/mt76/patches/
 	find package -maxdepth 3 \( -name mt76 -o -name mac80211 \) ! -path "package/beryl7-backport/*" -exec rm -rf {} + 2>/dev/null || true ;;
 *)
 	# stock: the release's own (a backport build may have removed them)
@@ -193,7 +197,7 @@ if [ "$WIFI" = backport ]; then
 		echo "$OWRT_MAIN"
 		basename "$SDK"
 		sed -n '/^elif \[ "$WIFI" = backport \]/,/^fi$/p' "$TOP/ci/build.sh"
-		(cd "$TOP/packages-snapshot/mt76" && find . -type f | LC_ALL=C sort | xargs sha256sum)
+		(cd "$TOP/packages-snapshot" && find mt76 mt76-backport-patches -type f | LC_ALL=C sort | xargs sha256sum)
 	} | sha256sum | cut -c1-16)
 	WIFI_STORE=$WORK/wifi-store/$key
 	find "$WORK/wifi-store" -mindepth 1 -maxdepth 1 ! -name "$key" -exec rm -rf {} + 2>/dev/null || true
