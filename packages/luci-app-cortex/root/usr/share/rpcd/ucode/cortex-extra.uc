@@ -8,6 +8,8 @@
 //                             expires, issuer, web } ], log: [ lines ] }
 //       the ACME certificates (/etc/config/acme, /etc/ssl/acme) and the last
 //       lines acme.sh logged
+//   health               -> { wans: { iface: [ [ hour, ms | null ] ] }, now }
+//       the hourly Cloudflare latency per WAN (/usr/libexec/cortex-health)
 //   region               -> { installed, on, both, countries: [cc], list: [ [cc, name] ],
 //                             active }
 //       Region Blocking: banIP's country feed (ipdeny.com zones in nftables
@@ -331,6 +333,20 @@ const methods = {
 			}
 			if (mode != 'default') system('/etc/init.d/led restart >/dev/null 2>&1');
 			return { ok: true };
+		}
+	},
+
+	/* the dashboard's health line: /etc/cortex/health.log (see
+	   /usr/libexec/cortex-health), per WAN [ [ hour, ms | null (down) ] ] */
+	health: {
+		call: function() {
+			const wans = {};
+			for (let l in split(trim(readfile('/etc/cortex/health.log') ?? ''), '\n')) {
+				const f = split(l, ' ');
+				if (length(f) < 3 || !match(f[1], /^[A-Za-z0-9_]+$/)) continue;
+				push(wans[f[1]] ??= [], [ +f[0], f[2] == 'down' ? null : +f[2] ]);
+			}
+			return { wans, now: time() };
 		}
 	},
 

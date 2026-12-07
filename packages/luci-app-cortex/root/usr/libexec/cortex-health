@@ -1,0 +1,78 @@
+#!/usr/bin/ucode -S
+// cortex-health: the hourly Internet health line under the dashboard chart.
+//
+// Once an hour (cron, and at boot once the WAN is up) each WAN in the
+// firewall's wan zone pings Cloudflare (1.1.1.1, 5 pings) through its own
+// device, and one line per WAN goes to /etc/cortex/health.log:
+//   <start of the hour, epoch> <interface> <average ms | down>
+// "down": the WAN is down or nothing answered. A WAN that is down is
+// written only once it has a line already (it was in use), so an unused
+// repeater uplink does not show as an outage. Hours without a line are the
+// hours the router was off. 31 days are kept (a few kB on flash, rewritten
+// once an hour); the file is kept over firmware updates.
+//   cortex-health [--force]   measure now (--force: even if this hour has a line)
+'use strict';
+
+import * as fs from 'fs';
+import { cursor } from 'uci';
+
+const LOG = '/etc/cortex/health.log';
+const KEEP = 31 * 86400;
+const now = time();
+const hour = now - now % 3600;
+const force = index(ARGV, '--force') >= 0;
+
+function sh(cmd) {
+	const p = fs.popen(cmd, 'r');
+	if (!p) return '';
+	const out = p.read('all');
+	p.close();
+	return out ?? '';
+}
+
+const lines = filter(split(trim(fs.readfile(LOG) ?? ''), '\n'), (l) => length(l));
+const seen = {};
+for (let l in lines) {
+	const f = split(l, ' ');
+	seen[f[1]] ??= {};
+	seen[f[1]][f[0]] = true;
+}
+
+const c = cursor();
+c.load('firewall');
+let wans = [];
+c.foreach('firewall', 'zone', (z) => {
+	if (z.name == 'wan')
+		for (let n in (type(z.network) == 'array' ? z.network : split(z.network ?? '', /\s+/)))
+			if (length(n) && !match(n, /6$/)) push(wans, n);
+});
+
+const dump = json(sh('ubus call network.interface dump 2>/dev/null') || '{}')?.interface ?? [];
+const state = {};
+for (let i in dump) state[i.interface] = i;
+
+const add = [];
+for (let n in wans) {
+	if (seen[n]?.[sprintf('%d', hour)] && !force) continue;
+	const i = state[n];
+	const dev = i?.up ? (i.l3_device ?? i.device) : null;
+	let ms = null;
+
+	if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
+		const out = sh(sprintf('ping -q -c 5 -W 2 -I %s 1.1.1.1 2>/dev/null', dev));
+		const m = match(out, /= *[0-9.]+\/([0-9.]+)\//);
+		if (m) ms = +m[1];
+	}
+	if (ms == null && !seen[n]) continue;
+	push(add, sprintf('%d %s %s', hour, n, ms == null ? 'down' : sprintf('%.1f', ms)));
+}
+
+if (!length(add)) exit(0);
+
+const keep = filter(lines, (l) => {
+	const f = split(l, ' ');
+	return +f[0] > now - KEEP && !(force && +f[0] == hour && index(map(add, (a) => split(a, ' ')[1]), f[1]) >= 0);
+});
+fs.mkdir('/etc/cortex');
+fs.writefile(`${LOG}.tmp`, join('\n', [ ...keep, ...add ]) + '\n');
+fs.rename(`${LOG}.tmp`, LOG);

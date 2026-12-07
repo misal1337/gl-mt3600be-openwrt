@@ -28,7 +28,9 @@
  * Apache License 2.0.
  *
  *   const c = chart.create({ series: [{ label, cls, arrow, axis }], fmt, height, pad,
- *                            hidden: [index...], onToggle(hidden), vgrid, y2fmt });
+ *                            hidden: [index...], onToggle(hidden), vgrid, grid, y2fmt });
+ *   (grid: { cols, rows }: an even grid of that many columns and rows over
+ *   the plot, instead of lines at the scale's ticks and the time labels)
  *   (axis: 'y2' puts a series on a second scale, labelled on the left with
  *   y2fmt and drawn as a line only; the main scale's labels then move right)
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
@@ -245,11 +247,24 @@ const Chart = baseclass.extend({
 		this.y = y;
 		this.y2 = y2;
 
-		for (let g = 0; g <= 4; g++)
-			frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
+		const grid = this.o.grid;
+
+		if (grid) {
+			const yt = y(top), yb = H - pad;
+
+			/* rows on the scale (a multiple of its 4 labelled steps), so every
+			   label sits on a line */
+			for (let r = 0; r <= grid.rows; r++)
+				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * r / grid.rows), 'y2': y(top * r / grid.rows) }));
+			for (let c = 0; c <= grid.cols; c++)
+				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': W * c / grid.cols, 'x2': W * c / grid.cols, 'y1': yt, 'y2': yb }));
+		}
+		else
+			for (let g = 0; g <= 4; g++)
+				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
 
 		/* vgrid: a vertical line at each time label */
-		if (this.o.vgrid)
+		if (this.o.vgrid && !grid)
 			this.d.labels.forEach(([ i ]) => frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': x(i), 'x2': x(i), 'y1': 0, 'y2': H - pad })));
 
 		S.forEach((s, k) => {

@@ -1,0 +1,7 @@
+# Dashboard health line: measure this hour once a WAN comes up (after a
+# boot or an outage), so the hour the router was switched on is not blank.
+# The script skips an hour that already has a line.
+[ "$ACTION" = ifup ] || exit 0
+case "$INTERFACE" in lan|loopback|tailscale*|*6) exit 0 ;; esac
+[ -x /usr/libexec/cortex-health ] || exit 0
+( sleep 20; /usr/libexec/cortex-health ) >/dev/null 2>&1 &

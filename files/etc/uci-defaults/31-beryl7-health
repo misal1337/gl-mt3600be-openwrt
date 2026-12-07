@@ -1,0 +1,6 @@
+#!/bin/sh
+# Dashboard health line: Cloudflare latency per WAN, once an hour.
+grep -q cortex-health /etc/crontabs/root 2>/dev/null ||
+	echo '3 * * * * /usr/libexec/cortex-health' >> /etc/crontabs/root
+/etc/init.d/cron enable 2>/dev/null
+exit 0

@@ -82,12 +82,16 @@
 .u-cx-dual .u-chart-y2 { left: 0; right: auto; width: 40px; }
 .u-cx-dual .u-chart-y2 > span { left: auto; right: 0; }
 .u-cx-dual .u-chart-x { left: 44px; right: 64px; }
-.u-dhealth { display: flex; height: 6px; margin: 10px 64px 0 44px; overflow: hidden; border-radius: 1px; }
-.u-dhealth[hidden] { display: none; }
-.u-dhealth > i { flex: 1; background: rgba(var(--u-green-rgb), .75); }
-.u-dhealth > i.warn { background: var(--u-orange); }
+/* health line: a row per WAN under the chart, a cell per hour */
+.u-dhealth-box { margin: 10px 64px 0 0; }
+.u-dhealth-box[hidden] { display: none; }
+.u-dhrow { display: flex; align-items: center; height: 14px; margin-top: 4px; }
+.u-dhlbl { flex: none; width: 44px; padding-right: 8px; overflow: hidden; color: var(--u-t3); font-size: 10px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.u-dhealth { display: flex; flex: 1; gap: 1px; height: 6px; overflow: hidden; border-radius: 1px; }
+.u-dhealth > i { flex: 1; min-width: 0; background: var(--u-green); }
+.u-dhealth > i.warn { background: #e5b400; }
 .u-dhealth > i.bad { background: var(--u-red); }
-.u-dhealth > i.none { background: var(--u-n02); }
+.u-dhealth > i.none { background: transparent; }
 
 /* Top APs | Top Clients | Top Apps */
 .u-dtop { display: flex; flex-wrap: wrap; gap: 12px 32px; min-width: 0; padding: 12px; grid-column: 1 / -1; }
@@ -187,7 +191,8 @@
 	.u-cx-dual .u-chart-x { left: 36px; right: 56px; }
 	.u-cx-dual .u-chart-y { width: 56px; }
 	.u-cx-dual .u-chart-y2 { width: 32px; }
-	.u-dhealth { margin: 10px 56px 0 36px; }
+	.u-dhealth-box { margin: 10px 56px 0 0; }
+	.u-dhlbl { width: 36px; }
 }
 
 /* Traffic Prioritization card: one tile per kind of traffic cake serves first */

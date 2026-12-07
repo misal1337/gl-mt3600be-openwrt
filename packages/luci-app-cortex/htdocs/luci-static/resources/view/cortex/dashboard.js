@@ -35,6 +35,8 @@
 
 const callChanai = rpc.declare({ object: 'cortex.chanai', method: 'status', expect: { '': {} } });
 const callUpdate = rpc.declare({ object: 'cortex.update', method: 'status', expect: { '': {} } });
+/* the hourly Cloudflare latency per WAN (/usr/libexec/cortex-health) */
+const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
@@ -149,7 +151,7 @@ return view.extend({
 		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; } });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
-		this.healthEl = E('div', { 'class': 'u-dhealth', 'hidden': '' });
+		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
 			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
 			this.tail = [];
@@ -171,7 +173,9 @@ return view.extend({
 		this.chart = chart.create({
 			title: _('Throughput'),
 			height: 430,
-			vgrid: true,
+			/* an even grid, close to UniFi's Internet chart (its is about
+			   23 x 10) without copying it */
+			grid: { cols: 20, rows: 8 },
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' },
 				{ label: _('Latency'), cls: 'lat', axis: 'y2' } ],
 			fmt: (v) => data.fmtRate(v),
@@ -653,7 +657,10 @@ return view.extend({
 			const values = metric == 'peak' ? peak : avg;
 			const latv = this.alignLat(times, lat);
 
-			this.drawHealth(latv);
+			L.resolveDefault(callHealth(), null).then((h) => {
+				if (request === this.historyRequest)
+					this.drawHealth(times, h);
+			});
 
 			if (values[0].filter((v) => v != null).length < 5) {
 				this.hist = null;
@@ -701,12 +708,45 @@ return view.extend({
 			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ null ]) } });
 	},
 
-	/* green while the latency probes were answered, orange with loss, red when none were */
-	drawHealth(latv) {
-		const known = latv.some(Boolean);
+	/*
+	 * The health line under the chart: one row per WAN, one cell per hour
+	 * of the chart's span, from the hourly Cloudflare check (1.1.1.1, five
+	 * pings through that WAN): green up to 35 ms, yellow above, red when
+	 * the WAN was down or nothing answered, blank for the hours the router
+	 * was off (no check ran). Kept on flash for 31 days.
+	 */
+	drawHealth(times, h) {
+		const wans = Object.entries(h?.wans || {}).filter(([ , l ]) => l.length);
 
-		this.healthEl.hidden = !known;
-		dom.content(this.healthEl, known ? latv.map((l) => E('i', { 'class': !l ? 'none' : l[3] >= 100 ? 'bad' : l[3] > 0 ? 'warn' : '' })) : []);
+		if (!times.length || !wans.length) {
+			this.healthEl.hidden = true;
+			return;
+		}
+
+		const t0 = Math.floor(times[0] / 3600000) * 3600, t1 = Math.floor(times[times.length - 1] / 3600000) * 3600;
+		const hours = [];
+		for (let t = t0; t <= t1; t += 3600) hours.push(t);
+		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
+		const isp = this.isp?.enabled && this.isp.name ? this.isp.name : null;
+
+		this.healthEl.hidden = false;
+		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => x.localeCompare(y)).map(([ wan, list ]) => {
+			const by = {};
+			list.forEach(([ t, ms ]) => by[t] = ms);
+			const name = wan == cur && isp ? `${isp} (${wan.toUpperCase()})` : wan.toUpperCase();
+
+			return E('div', { 'class': 'u-dhrow' }, [
+				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ wan.toUpperCase() ]),
+				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
+					const has = t in by, ms = by[t];
+					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';
+					const what = !has ? _('No check (router off)') : ms == null ? _('Down or no Internet') : _('%d ms to Cloudflare').format(Math.round(ms));
+
+					return E('i', { 'class': cls, 'data-tip': `${name} · ${fmt.format(new Date(t * 1000))} · ${what}` });
+				}))
+			]);
+		}));
 	},
 
 	/* the 11.1 console: identity, gateway, uptime, firmware, uplink, usage, throughput */
