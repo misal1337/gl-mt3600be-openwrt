@@ -26,6 +26,8 @@ const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', par
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 const callInfo = rpc.declare({ object: 'system', method: 'info', expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callLeds = rpc.declare({ object: 'cortex.extra', method: 'leds' });
+const callLedsSet = rpc.declare({ object: 'cortex.extra', method: 'leds_set', params: [ 'mode', 'low' ] });
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 
@@ -237,7 +239,6 @@ return view.extend({
 		const nopw = !!document.querySelector('#maincontent .u-banner');
 		const pf = new set.Form();
 		const pmsg = E('div', { 'class': 'u-acts-msg', 'role': 'status' });
-		const leds = uci.sections('system', 'led').length;
 
 		pf.input('pw', _('New Password'), '', { password: true, validate: (v) => v.length >= 8 ? null : _('Use at least 8 characters.') });
 		pf.input('pw2', _('Confirm Password'), '', { password: true, validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
@@ -283,12 +284,50 @@ return view.extend({
 			], nopw ? 'warn' : null),
 			this.pw,
 			af.node,
-			this.row(_('LED / Screen'), this.link(null, leds ? _('LEDs: %d configured').format(leds) : _('LED Configuration'), { href: L.url('admin/system/leds') })),
+			this.row(_('LED'), this.ledControl()),
 			this.row(_('More'), E('div', { 'class': 'u-bk-col' }, [
 				this.link(null, _('Scheduled Tasks'), { href: L.url('admin/system/crontab') }),
 				this.link(null, _('All system settings (LuCI)'), { href: L.url('admin/system/system') })
 			]))
 		];
+	},
+
+	/*
+	 * The status LED (cortex.extra leds / leds_set, applied at once): the
+	 * Beryl 7 has a blue and a white LED, each only on or off, so the
+	 * colour is blue, white or both, and "Low" dims by blinking faster than
+	 * the eye sees. Default is the firmware's own (blue on).
+	 */
+	ledControl() {
+		const box = E('div', { 'class': 'u-led' }, [ E('span', { 'class': 'u-muted spinning' }, [ _('Loading…') ]) ]);
+
+		L.resolveDefault(callLeds(), null).then((st) => {
+			if (!st?.leds?.some((l) => l.present))
+				return dom.content(box, E('span', { 'class': 'u-muted' }, [ _('This router has no LED that can be set.') ]));
+
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
+			const f = new set.Form();
+			const apply = () => {
+				const v = f.values();
+				callLedsSet(v.mode, v.mode != 'off' && v.mode != 'default' && !!v.low).then((r) => {
+					dom.content(msg, r?.ok ? _('Applied.') : (r?.error || _('Failed.')));
+					msg.className = `u-ebar-msg ${r?.ok ? 'u-ok' : 'u-bad'}`;
+				});
+			};
+			f.radios('mode', _('Colour'), st.mode, [ [ 'default', _('Default') ], [ 'blue', _('Blue') ], [ 'white', _('White') ], [ 'both', _('Blue + White') ], [ 'off', _('Off') ] ]);
+			f.radios('low', _('Brightness'), st.low ? '1' : '', [ [ '', _('High') ], [ '1', _('Low') ] ], {
+				show: (v) => v.mode != 'off' && v.mode != 'default',
+				help: _('The LEDs can only be on or off; Low blinks them faster than the eye sees.') });
+			f.refresh();
+			f.node.addEventListener('change', apply);
+
+			dom.content(box, [ f.node, E('div', { 'class': 'u-slinks' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+					callLedsSet('default', false).then(() => { box.replaceWith(this.ledControl()); });
+				} }, [ _('Reset to Default') ]), msg ]) ]);
+		});
+
+		return box;
 	},
 
 	/* TR-069 (g2425g-cwmp through cortex.voice): settings, status, record */

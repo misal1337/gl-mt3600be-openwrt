@@ -1,0 +1,35 @@
+#!/bin/sh
+# A certificate from the Internet page (acme cert with option cortex_web '1')
+# becomes the web page's and the web terminal's once it exists: only after
+# acme.sh issued it, so a failed request never leaves uhttpd without one.
+[ "$ACTION" = issued ] || [ "$ACTION" = renewed ] || exit 0
+. /lib/functions.sh
+
+pick() {
+	local s=$1 web d
+	config_get web "$s" cortex_web 0
+	[ "$web" = 1 ] || return 0
+	config_get d "$s" domains
+	d=${d%% *}
+	[ -s "/etc/ssl/acme/$d.fullchain.crt" ] && [ -s "/etc/ssl/acme/$d.key" ] && dom=$d
+}
+dom=
+config_load acme
+config_foreach pick cert
+[ -n "$dom" ] || exit 0
+
+crt=/etc/ssl/acme/$dom.fullchain.crt key=/etc/ssl/acme/$dom.key
+if [ "$(uci -q get uhttpd.main.cert)" != "$crt" ]; then
+	uci set uhttpd.main.cert="$crt"
+	uci set uhttpd.main.key="$key"
+	uci commit uhttpd
+fi
+uci -q get ttyd.@ttyd[0] >/dev/null && [ "$(uci -q get ttyd.@ttyd[0].ssl_cert)" != "$crt" ] && {
+	uci set ttyd.@ttyd[0].ssl_cert="$crt"
+	uci set ttyd.@ttyd[0].ssl_key="$key"
+	uci commit ttyd
+	/etc/init.d/ttyd restart >/dev/null 2>&1
+}
+/etc/init.d/uhttpd restart >/dev/null 2>&1
+logger -t neophoenix "web page certificate: $dom ($ACTION)"
+exit 0

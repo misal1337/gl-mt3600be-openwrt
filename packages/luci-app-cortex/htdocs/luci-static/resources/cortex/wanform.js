@@ -7,6 +7,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.wan as wan';
+'require rpc';
 
 /*
  * Settings › Internet: the WAN connection editor. build(s) lays out the
@@ -24,6 +25,14 @@
 
 /* the fibre port's network device (GPON datapath plan) */
 const PON = 'pon0';
+
+/* Dynamic DNS: Cloudflare (ddns-scripts-cloudflare), and the providers whose
+   API token also proves a domain to acme.sh: [ dnsapi hook, its variable ] */
+const CF = 'cloudflare.com-v4';
+const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': [ 'dns_duckdns', 'DuckDNS_Token' ], 'dynv6.com': [ 'dns_dynv6', 'DYNV6_TOKEN' ] };
+const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
+const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
+const callMtu = rpc.declare({ object: 'cortex.extra', method: 'mtu_probe', params: [ 'iface' ] });
 
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 const HEX = /^[0-9a-f]{2}([:-]?[0-9a-f]{2})*$/i;
@@ -71,8 +80,9 @@ return baseclass.extend({
 		const names = (l) => (l || []).map((e) => e.name).filter((x) => /\.json$/.test(x)).map((x) => x.slice(0, -5));
 
 		return Promise.all([ opt('sqm'), opt('upnpd'), opt('ddns'),
-			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []) ])
-			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); });
+			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []),
+			opt('acme'), opt('uhttpd'), opt('ttyd'), L.resolveDefault(callDump(), []) ])
+			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; });
 	},
 
 	PON: PON,
@@ -149,46 +159,113 @@ return baseclass.extend({
 		return fld;
 	},
 
-	/* Dynamic DNS services bound to connection n (or its IPv6 companion) */
+	/*
+	 * Dynamic DNS services bound to connection n (or its IPv6 companion),
+	 * UniFi style: Cloudflare takes a hostname, its zone and an API token
+	 * (ddns-scripts cloudflare.com-v4: domain "host@zone", username
+	 * "Bearer"); each entry updates the IPv4 (A) or IPv6 (AAAA) record, and
+	 * "IPv4 + IPv6" makes one of each. Offered only while the connection
+	 * has a public address (not RFC 1918, CGNAT 100.64/10, link-local or
+	 * ULA): behind another router or CGNAT, DNS would point at the wrong
+	 * place. An entry can also ask for an SSL certificate for its hostname
+	 * (acme.sh, DNS validation through the same provider: Cloudflare,
+	 * DuckDNS, dynv6) from Let's Encrypt, ZeroSSL or Google Trust Services,
+	 * used for the router's web page once issued (hotplug.d/acme).
+	 */
 	ddns(f, n, show) {
-		const keys = [ 'service', 'host', 'user', 'pass', 'enabled' ];
-		const items = (n ? uci.sections('ddns', 'service').filter((d) => [ n, `${n}6` ].some((i) => d.interface == i || d.ip_network == i)) : []).map((d) => {
-			const it = { sid: d['.name'], iface: d.interface || n, service: d.service_name || '', host: d.domain || d.lookup_host || '',
-				user: d.username || '', pass: d.password || '', enabled: d.enabled == '1', url: d.update_url };
+		const keys = [ 'service', 'host', 'zone', 'token', 'user', 'pass', 'enabled', 'ipv', 'ssl', 'ca', 'email', 'web', 'kid', 'hmac' ];
+		const pub = this.publicOf(n);
+		const certOf = (h) => h ? uci.sections('acme', 'cert').filter((c) => L.toArray(c.domains)[0] == h)[0] : null;
+		const email0 = uci.sections('acme', 'acme')[0]?.account_email || '';
+		const items = (n ? uci.sections('ddns', 'service').filter((d) => [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i)) : []).map((d) => {
+			const cf = d.service_name == CF;
+			const dom = String(d.domain || '');
+			const at = dom.indexOf('@');
+			const zone = cf && at >= 0 ? dom.slice(at + 1) : '';
+			const host = cf ? (d.lookup_host || (at > 0 ? `${dom.slice(0, at)}.${zone}` : zone)) : (d.domain || d.lookup_host || '');
+			const c = certOf(host);
+			const it = { sid: d['.name'], iface: d.interface || n, service: d.service_name || '', host, zone,
+				token: cf ? (d.password || '') : '', user: cf ? '' : (d.username || ''), pass: cf ? '' : (d.password || ''),
+				enabled: d.enabled == '1', url: d.update_url, ipv: d.use_ipv6 == '1' ? '6' : '4',
+				ssl: !!c, ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, kid: '', hmac: '' };
 
 			it.was = Object.assign({}, it);
 			return it;
 		});
 		const wrap = E('div', { 'class': 'u-wddns' });
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
+		const label = (s) => s == CF ? 'Cloudflare' : s;
 		const draw = () => {
 			const shown = items.filter((i) => !i.del);
 
 			dom.content(wrap, [
 				shown.length ? set.table([
-					[ _('Service'), (i) => i.service || (i.url ? _('Custom') : '-') ],
+					[ _('Service'), (i) => i.service ? label(i.service) : (i.url ? _('Custom') : '-') ],
 					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host' }, [ i.host || '-' ]) ],
-					[ _('Interface'), (i) => `${String(i.iface).toUpperCase()}${i.enabled ? '' : ` · ${_('Off')}`}` ]
-				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ _('No Dynamic DNS service uses this connection.') ]),
-				set.links([ [ _('Create New'), () => edit(null) ] ])
+					[ _('Address'), (i) => `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ],
+					[ _('SSL'), (i) => i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
+				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ pub.v4 || pub.v6 ? _('No Dynamic DNS service uses this connection.') :
+					pub.addr ? _('Dynamic DNS and SSL certificates need a public IP address. This connection has %s, a private address (behind another router or the provider\'s CGNAT), so they are not offered.').format(pub.addr) :
+					_('Dynamic DNS and SSL certificates are offered once this connection is up with a public IP address.') ]),
+				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ] ]) : ''
 			]);
 		};
 		const edit = (it) => {
 			const m = new set.Form();
-			const provs = this.providers.concat(it?.service && this.providers.indexOf(it.service) < 0 ? [ it.service ] : []);
+			const provs = [ CF ].concat(this.providers.filter((p) => p != CF)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF ? [ it.service ] : []);
+			const cf = (v) => v.service == CF;
+			const dnsOk = (v) => !!SSL_DNS[v.service];
+			const ssl = (v) => dnsOk(v) && v.ssl;
+			const ipvs = [ pub.v4 || it?.ipv == '4' ? [ '4', 'IPv4' ] : null, pub.v6 || it?.ipv == '6' ? [ '6', 'IPv6' ] : null,
+				!it && pub.v4 && pub.v6 ? [ 'both', _('IPv4 + IPv6') ] : null ].filter(Boolean);
 
-			if (this.providers.length)
-				m.select('service', _('Provider'), it?.service || '', [ [ '', _('Select a provider') ], ...provs.map((p) => [ p, p ]) ],
-					{ validate: (v) => v || it?.url ? null : _('Select a provider.') });
-			else
-				m.input('service', _('Provider'), it?.service || '', { placeholder: 'dyndns.org', validate: (v) => v || it?.url ? null : _('Enter the provider.'),
-					help: _('The service name used by ddns-scripts, such as cloudflare.com-v4.') });
-			m.input('host', _('Hostname'), it?.host || '', { placeholder: 'myhome.example.com',
-				validate: (v) => /^@?[A-Za-z0-9*_-]+([.@][A-Za-z0-9_-]+)*$/.test(v) ? null : _('Enter a host name, such as myhome.example.com.') });
-			m.input('user', _('Username'), it?.user || '');
-			m.input('pass', _('Password'), it?.pass || '', { password: true, trim: false });
+			m.select('service', _('Service'), it?.service || CF, provs.map((p) => [ p, label(p) ]),
+				{ validate: (v) => v || it?.url ? null : _('Select a provider.') });
+			m.input('host', _('Hostname'), it?.host || '', { placeholder: 'home.example.com', helpPopover: true,
+				help: _('The full name to keep pointed at this connection.'),
+				validate: (v) => /^@?[A-Za-z0-9*_-]+([.@][A-Za-z0-9_-]+)*$/.test(v) ? null : _('Enter a host name, such as home.example.com.') });
+			m.input('zone', _('Zone Name'), it?.zone || '', { show: cf, placeholder: 'example.com', helpPopover: true,
+				help: _('The domain as it is named in Cloudflare (the zone the hostname is in).'),
+				validate: (v, all) => !cf(all) || (/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(v) && (all.host == v || all.host.endsWith(`.${v}`))) ? null : _('Enter the zone the hostname belongs to, such as example.com.') });
+			m.input('token', _('API Token'), it?.token || '', { show: cf, password: true, trim: true, helpPopover: true,
+				help: _('A Cloudflare API token with Zone › DNS › Edit for this zone (My Profile › API Tokens). It also proves the domain for an SSL certificate.'),
+				validate: (v, all) => !cf(all) || v ? null : _('Enter the API token.') });
+			m.input('user', _('Username'), it?.user || '', { show: (v) => !cf(v) });
+			m.input('pass', _('Password'), it?.pass || '', { show: (v) => !cf(v), password: true, trim: false });
+			m.radios('ipv', _('Address'), it?.ipv || (pub.v4 ? '4' : '6'), ipvs, { show: () => ipvs.length > 1,
+				help: _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).') });
 			m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
+
+			m.head(_('SSL Certificate'), { show: dnsOk });
+			m.check('ssl', '', it ? it.ssl : false, _('Get an SSL certificate for this hostname'), { show: dnsOk,
+				help: _('Proven through the DNS provider above, so no port is opened. Renewed by itself.') });
+			m.select('ca', _('Certificate Authority'), it?.ca || 'letsencrypt', [ [ 'letsencrypt', "Let's Encrypt" ], [ 'zerossl', 'ZeroSSL' ], [ 'google', 'Google Trust Services' ] ], { show: ssl });
+			m.input('email', _('E-mail'), it?.email || email0, { show: ssl, placeholder: 'you@example.com',
+				help: _('For the certificate authority\'s account and expiry notices.'),
+				validate: (v, all) => !ssl(all) || /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(v) ? null : _('Enter an e-mail address.') });
+			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google',
+				help: _('Google needs an External Account Binding: Google Cloud console › Certificate Manager › Public CA › create an EAB key. Needed once.') });
+			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true });
+			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
+				help: _('Once issued, https://<hostname> shows no certificate warning. Until then the page keeps its own certificate.') });
 			m.refresh();
+
+			const ok = async () => {
+				if (!m.validate()) return;
+				const v = m.values();
+
+				if (ssl(v) && v.ca == 'google' && (v.kid || v.hmac || !(it?.ssl && it.ca == 'google'))) {
+					const r = await L.resolveDefault(callEab(v.email, v.kid, v.hmac), { ok: false, error: _('The router did not answer.') });
+					if (!r?.ok) return ui.addNotification(null, E('p', {}, [ r?.error || _('Registration with Google failed.') ]), 'danger');
+				}
+				if (it) Object.assign(it, v);
+				else if (v.ipv == 'both') {
+					items.push(Object.assign({ sid: null, iface: n }, v, { ipv: '4' }));
+					items.push(Object.assign({ sid: null, iface: n }, v, { ipv: '6' }));
+				}
+				else items.push(Object.assign({ sid: null, iface: n }, v));
+				done();
+			};
 
 			ui.showModal(it ? _('Dynamic DNS') : _('Create Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node ]), E('div', { 'class': 'right' }, [
 				it ? E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': () => {
@@ -196,11 +273,7 @@ return baseclass.extend({
 					done();
 				} }, [ _('Remove') ]) : '', ' ',
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
-				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => {
-					if (!m.validate()) return;
-					if (it) Object.assign(it, m.values()); else items.push(Object.assign({ sid: null, iface: n }, m.values()));
-					done();
-				} }, [ it ? _('Done') : _('Create') ])
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': ok }, [ it ? _('Done') : _('Create') ])
 			]) ]);
 		};
 
@@ -209,6 +282,38 @@ return baseclass.extend({
 		return f.add({ key: 'ddns', ctl: wrap, show,
 			get: () => items.filter((i) => !i.sid || i.del || keys.some((k) => i[k] !== i.was[k])).map((i) => Object.assign({ sid: i.sid, del: !!i.del, was: i.was || null },
 				Object.fromEntries(keys.map((k) => [ k, i[k] ])))) }, _('Dynamic DNS'));
+	},
+
+	/* the public addresses connection n has now: { v4, v6, addr } (addr: its
+	   private IPv4, to say why nothing is offered) */
+	publicOf(n) {
+		const ifs = (this.ifs || []).filter((i) => n && [ n, `${n}6`, `${n}_6` ].indexOf(i.interface) >= 0 && i.up);
+		const a4 = ifs.flatMap((i) => i['ipv4-address'] || []).map((a) => a.address);
+		const a6 = ifs.flatMap((i) => (i['ipv6-address'] || []).concat(i['ipv6-prefix-assignment'] || [])).map((a) => a.address);
+		const priv4 = (a) => /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.)/.test(a);
+		const glob6 = (a) => /^[23][0-9a-f]{3}:/i.test(a || '');
+		return { v4: a4.find((a) => !priv4(a)) || null, v6: a6.find(glob6) || null, addr: a4[0] || null };
+	},
+
+	/* the certificate of hostname h goes (acme), and the web page returns to
+	   its own certificate if it used that one */
+	dropCert(h) {
+		uci.sections('acme', 'cert').filter((c) => L.toArray(c.domains)[0] == h && /^np_/.test(c['.name']))
+			.forEach((c) => uci.remove('acme', c['.name']));
+		this.webCertOff(h);
+	},
+
+	webCertOff(h) {
+		const crt = `/etc/ssl/acme/${h}.fullchain.crt`;
+		if (this.have.uhttpd && uci.get('uhttpd', 'main', 'cert') == crt) {
+			set.put('uhttpd', 'main', 'cert', '/etc/uhttpd.crt');
+			set.put('uhttpd', 'main', 'key', '/etc/uhttpd.key');
+		}
+		const t = this.have.ttyd ? uci.sections('ttyd', 'ttyd')[0] : null;
+		if (t && t.ssl_cert == crt) {
+			set.put('ttyd', t['.name'], 'ssl_cert', '/etc/ttyd.crt');
+			set.put('ttyd', t['.name'], 'ssl_key', '/etc/ttyd.key');
+		}
 	},
 
 	/*
@@ -295,6 +400,22 @@ return baseclass.extend({
 		const mtu = f.input('mtu', _('MTU'), r.mtu, { show: (v) => { mtu.ctl.placeholder = ppp(v) ? '1492' : '1500'; return man(v); },
 			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
 
+		/* Auto MTU: the largest packet that crosses the path unfragmented
+		   (cortex.extra mtu_probe), measured on the running connection */
+		const mres = E('span', { 'class': 'u-muted' });
+		const mbtn = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+			mbtn.disabled = true;
+			dom.content(mres, E('span', { 'class': 'spinning' }, [ _('Measuring… up to 20 seconds') ]));
+			L.resolveDefault(callMtu(n), null).then((r) => {
+				if (!r?.ok) return dom.content(mres, E('span', { 'class': 'u-bad' }, [ r?.error || _('The router did not answer.') ]));
+				mtu.set(String(r.mtu));
+				f.changed();
+				dom.content(mres, _('%d bytes reach %s unfragmented through %s (its MTU is %d). Set; Apply Changes to keep it.').format(r.mtu, r.target, r.device, r.device_mtu));
+			}).finally(() => { mbtn.disabled = false; });
+		} }, [ _('Detect MTU') ]);
+		f.add({ key: 'mtudet', ctl: E('div', { 'class': 'u-mtudet' }, [ mbtn, ' ', mres ]), show: (v) => man(v) && !!n, get: () => undefined,
+			help: _('Measures the path from this connection to the Internet. The connection must be up.') }, '');
+
 		f.head(_('PPPoE'), { show: pman });
 		f.input('service', _('Service Name'), r.service, { show: pman, help: _('Only if your provider gave you one.') });
 		f.input('ac', _('Access Concentrator'), r.ac, { show: pman, help: _('Connect only to this concentrator. Empty: any.') });
@@ -374,7 +495,7 @@ return baseclass.extend({
 
 		const w = Object.assign({}, v, { macaddr: v.macclone ? v.macaddr : '' });
 
-		[ 'advmode', 'macclone', 'override', 'ponok', 'sqm', 'sqmdown', 'sqmup', 'upnp', 'ddns' ].forEach((k) => delete w[k]);
+		[ 'advmode', 'macclone', 'override', 'ponok', 'sqm', 'sqmdown', 'sqmup', 'upnp', 'ddns', 'mtudet' ].forEach((k) => delete w[k]);
 		wan.save(n, w, ports);
 		this.saveExtras(name, v, before || this.extras(null, null));
 	},
@@ -425,27 +546,67 @@ return baseclass.extend({
 		(this.have.ddns && v.ddns || []).forEach((d) => {
 			let sid = d.sid;
 			const was = d.was || {};
+			const cf = d.service == CF;
+			const six = uci.get('network', `${name}6`) ? `${name}6` : `${name}_6`;
+			const net = d.ipv == '6' ? six : name;
 
-			if (d.del)
-				return uci.remove('ddns', sid);
+			if (d.del) {
+				uci.remove('ddns', sid);
+				if (was.ssl) this.dropCert(was.host);
+				return;
+			}
 
 			if (!sid) {
-				const base = `${name}_ddns`;
+				const base = `${name}_ddns${d.ipv == '6' ? '6' : ''}`;
 
 				sid = base;
 				for (let i = 2; uci.get('ddns', sid); i++) sid = `${base}${i}`;
 				uci.add('ddns', 'service', sid);
-				[ [ 'interface', name ], [ 'ip_source', 'network' ], [ 'ip_network', name ] ].forEach(([ k, x ]) => set.put('ddns', sid, k, x));
+				[ [ 'ip_source', 'network' ] ].forEach(([ k, x ]) => set.put('ddns', sid, k, x));
 			}
 
+			set.put('ddns', sid, 'interface', net);
+			set.put('ddns', sid, 'ip_network', net);
+			set.put('ddns', sid, 'use_ipv6', d.ipv == '6' ? '1' : null);
 			if (d.service !== was.service) set.put('ddns', sid, 'service_name', d.service);
-			if (d.host !== was.host) {
-				set.put('ddns', sid, 'domain', d.host);
-				set.put('ddns', sid, 'lookup_host', d.host.replace(/^@/, '').replace('@', '.'));
+			if (cf) {
+				const pre = d.host == d.zone ? '' : d.host.slice(0, -(d.zone.length + 1));
+				set.put('ddns', sid, 'domain', `${pre}@${d.zone}`);
+				set.put('ddns', sid, 'lookup_host', d.host);
+				set.put('ddns', sid, 'username', 'Bearer');
+				set.put('ddns', sid, 'password', d.token);
 			}
-			if (d.user !== was.user) set.put('ddns', sid, 'username', d.user);
-			if (d.pass !== was.pass) set.put('ddns', sid, 'password', d.pass);
+			else {
+				if (d.host !== was.host || was.service == CF) {
+					set.put('ddns', sid, 'domain', d.host);
+					set.put('ddns', sid, 'lookup_host', d.host.replace(/^@/, '').replace('@', '.'));
+				}
+				if (d.user !== was.user || was.service == CF) set.put('ddns', sid, 'username', d.user);
+				if (d.pass !== was.pass || was.service == CF) set.put('ddns', sid, 'password', d.pass);
+			}
 			if (d.enabled !== was.enabled) set.put('ddns', sid, 'enabled', d.enabled ? '1' : '0');
+
+			/* the SSL certificate of the hostname (acme), DNS-validated */
+			const dns = SSL_DNS[d.service];
+			if (was.ssl && (!d.ssl || !dns || was.host != d.host)) this.dropCert(was.host);
+			if (d.ssl && dns && this.have.acme) {
+				let g = uci.sections('acme', 'acme')[0]?.['.name'];
+				if (!g) g = uci.add('acme', 'acme');
+				set.put('acme', g, 'account_email', d.email);
+
+				const cid = `np_${d.host.replace(/[^A-Za-z0-9]/g, '_')}`;
+				if (!uci.get('acme', cid)) uci.add('acme', 'cert', cid);
+				set.put('acme', cid, 'enabled', '1');
+				set.put('acme', cid, 'staging', '0');
+				set.put('acme', cid, 'domains', [ d.host ]);
+				set.put('acme', cid, 'validation_method', 'dns');
+				set.put('acme', cid, 'dns', dns[0]);
+				set.put('acme', cid, 'credentials', [ `${dns[1]}="${cf ? d.token : d.pass}"` ]);
+				set.put('acme', cid, 'acme_server', d.ca);
+				set.put('acme', cid, 'key_type', 'ec256');
+				set.put('acme', cid, 'cortex_web', d.web ? '1' : null);
+				if (!d.web) this.webCertOff(d.host);
+			}
 		});
 	},
 

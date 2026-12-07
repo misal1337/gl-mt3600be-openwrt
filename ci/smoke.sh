@@ -150,6 +150,10 @@ for o in cortex.update cortex.repeater cortex.tailscale; do
 done
 S 'ubus call cortex.update status' | grep -q '"installed"' || bad "cortex.update status has no 'installed'"
 
+log "cortex.extra: LEDs, certificates, MTU detection (answers, never hangs)"
+S 'apk add iputils-ping >/dev/null 2>&1; ubus call cortex.extra leds; ubus call cortex.extra certs; ubus -t 40 call cortex.extra mtu_probe "{\"iface\":\"wan\"}"' 2>&1 | tee "$W/extra.txt" | head -c 1500; echo
+[ "$(grep -c '^{' "$W/extra.txt")" -ge 3 ] || bad "cortex.extra did not answer all three calls"
+
 log "log"
 S 'logread' | sed -n '/smoke: MARK/,$p' > "$W/logread.txt"
 grep -i -E "ucode|rpcd|syntax|exception|reference error|type error" "$W/logread.txt" | grep -v -i "rpcd: .*started\|Starting" | tail -n 30 | tee "$W/logerr.txt"
