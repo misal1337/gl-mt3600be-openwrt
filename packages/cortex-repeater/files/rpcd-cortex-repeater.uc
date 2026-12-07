@@ -69,8 +69,8 @@ function radios() {
  * iwinfo's ubus object lives in rpcd, the process this plugin runs in, so
  * a ubus call to it waits for itself until the browser gives up ("Scan
  * failed."). iwinfo scans from a temporary client interface when the
- * radio is an access point; "iw ... scan ap-force" (scan from the access
- * point itself) is the fallback. The Beryl's MT7990 serves both bands from
+ * radio is an access point; "iw ... scan ap-force" scans from the access
+ * point itself and goes first (see scan). The MT7990 serves both bands from
  * one phy, so a scan returns both: keep the radio's own band.
  */
 function band_of(mhz) {
@@ -118,8 +118,8 @@ function scan_iwinfo(dev) {
 	return out;
 }
 
-/* "iw dev <dev> scan ap-force": BSS blocks */
-function scan_iw(dev) {
+/* "iw dev <dev> scan ap-force" (or "scan dump", the last results): BSS blocks */
+function scan_iw(dev, dump) {
 	const out = [];
 	let cur = null, rsn = null, wpa = false;
 	const close = () => {
@@ -134,7 +134,7 @@ function scan_iw(dev) {
 		delete cur.privacy;
 	};
 
-	for (let l in split(sh(`iw dev ${q(dev)} scan ap-force`), '\n')) {
+	for (let l in split(sh(`iw dev ${q(dev)} scan ${dump ? 'dump' : 'ap-force'} 2>/dev/null`), '\n')) {
 		let m = match(l, /^BSS ([0-9A-Fa-f:]{17})/);
 		if (m) {
 			close();
@@ -280,9 +280,20 @@ const methods = {
 			for (let r in radios())
 				if (r.name == radio) band = r.band;
 
-			let res = scan_iwinfo(dev);
-			if (!length(res))
+			/* iw first: on the MT7990 (both bands on one phy) the iwinfo
+			 * program's scan fails ("No event received") and leaves the radio
+			 * busy for seconds, so a scan after it got "Resource busy" and an
+			 * empty list. A busy radio (a scan already running) gets a retry,
+			 * then the last results ("scan dump"); iwinfo is the last resort. */
+			let res = [];
+			for (let i = 0; i < 4 && !length(res); i++) {
+				if (i) system('sleep 2');
 				res = scan_iw(dev);
+			}
+			if (!length(res))
+				res = scan_iw(dev, true);
+			if (!length(res))
+				res = scan_iwinfo(dev);
 
 			const out = [];
 			for (let x in res) {
