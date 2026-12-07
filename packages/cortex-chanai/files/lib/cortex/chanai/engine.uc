@@ -87,7 +87,11 @@ export function create(env, saved) {
 	function phy_of(r, info, force) {
 		const now = env.now();
 
-		if (force || !r.phy || now - r.phy_t > 900) {
+		/* also at once when the radio's country changed (the regulatory
+		 * rules, so DFS and 160 MHz, change with it) */
+		const cc = info?.country ? uc(info.country) : null;
+
+		if (force || !r.phy || now - r.phy_t > 900 || (cc && r.phy.country != cc && now - r.phy_t > 10)) {
 			const p = env.phy(info);
 
 			if (p) {

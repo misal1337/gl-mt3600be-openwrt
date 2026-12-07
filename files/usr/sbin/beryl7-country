@@ -1,0 +1,43 @@
+#!/bin/sh
+# beryl7-country: the Wi-Fi country, once, from the Internet location.
+# After a factory reset or a flash without settings the radios have no
+# country, so they run on the world rules ("00"): no DFS channels (52-144)
+# and no 160 MHz. When the Internet first comes up and no radio has a
+# country, ask Cloudflare's trace page for the country of this public
+# address ("loc=IN") and set it on every radio. Runs once: the marker keeps
+# a country you change or clear yourself (Settings > WiFi) as you set it.
+MARK=/etc/beryl7-country-done
+LOCK=/var/run/beryl7-country.lock
+
+[ -f "$MARK" ] && exit 0
+mkdir "$LOCK" 2>/dev/null || exit 0
+trap 'rmdir "$LOCK"' EXIT
+. /lib/functions.sh
+
+radios=
+set_any=0
+each() {
+	radios="$radios $1"
+	[ -n "$(uci -q get "wireless.$1.country")" ] && set_any=1
+}
+config_load wireless
+config_foreach each wifi-device
+[ -n "$radios" ] || exit 0
+# a country is already set (the setup wizard, or kept settings): done
+[ $set_any = 1 ] && { echo "kept" > "$MARK"; exit 0; }
+
+cc=
+for i in 1 2 3; do
+	cc=$(curl -fsS -m 10 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^loc=\([A-Z][A-Z]\)$/\1/p')
+	[ -n "$cc" ] && break
+	sleep 10
+done
+# XX: unknown, T1: Tor
+case "$cc" in ''|XX|T1) logger -t beryl7-country "no country from the Internet location; WiFi stays on world rules"; exit 0 ;; esac
+
+for r in $radios; do uci set "wireless.$r.country=$cc"; done
+uci commit wireless
+echo "$cc auto" > "$MARK"
+logger -t beryl7-country "WiFi country set to $cc from the Internet location"
+wifi reload
+exit 0

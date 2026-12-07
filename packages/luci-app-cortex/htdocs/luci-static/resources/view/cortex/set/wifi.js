@@ -24,13 +24,16 @@ const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
 
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 
-/* the regulatory countries the radios know: any radio will do, but one may list nothing */
+/* the regulatory countries the radios know: any radio will do, but one may
+   list nothing. Called once /etc/config/wireless is loaded: started next to
+   that load, it found no radios and asked nothing, so the radio editor fell
+   back to a text field for the country code. */
 function countries() {
 	const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
 	const next = (i) => i >= radios.length ? Promise.resolve([]) :
 		set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
 
-	return set.quiet(uci.load('wireless'), null).then(() => next(0));
+	return next(0);
 }
 
 /* A country's flag: its two regional indicator letters. The theme's
@@ -97,8 +100,9 @@ function blocksOf(fl, band, w) {
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load(),
-			chanai.status(), chanai.available(), countries(), chanai.settings() ]).then((r) =>
-			Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))).then((f) => r.concat([ f ])));
+			chanai.status(), chanai.available(), null, chanai.settings() ]).then((r) =>
+			Promise.all([ countries(), Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))) ])
+				.then(([ cl, f ]) => { r[6] = cl; return r.concat([ f ]); }));
 	},
 
 	render([ , , radios, snap, aiStatus, aiPage, cl, aiSet, freqs ]) {

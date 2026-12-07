@@ -238,6 +238,7 @@ export function create(opts) {
 					name: name, up: up, band: d.config?.band ?? dev.band, ifnames: ifnames, phy: phy,
 					uci_channel: c.get('wireless', name, 'channel') ?? d.config?.channel,
 					htmode: c.get('wireless', name, 'htmode') ?? d.config?.htmode,
+					country: c.get('wireless', name, 'country') ?? d.config?.country,
 					plan: ai.plan_from_uci(dev)
 				});
 			}
