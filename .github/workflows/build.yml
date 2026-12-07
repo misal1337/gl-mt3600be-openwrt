@@ -8,10 +8,14 @@ on:
       openwrt:
         description: "OpenWrt base: 25.12.6 (release) or snapshot (newest kernel and Wi-Fi driver)"
         default: "25.12.6"
+      wifi:
+        description: "Wi-Fi on a release base: backport (OpenWrt main mac80211 + newest mt76) or stock"
+        default: "backport"
 permissions:
   contents: write
 env:
   OPENWRT: ${{ inputs.openwrt || '25.12.6' }}
+  WIFI: ${{ inputs.wifi || 'backport' }}
 jobs:
   firmware:
     runs-on: ubuntu-24.04

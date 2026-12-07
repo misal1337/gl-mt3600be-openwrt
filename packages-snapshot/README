@@ -1,7 +1,10 @@
-Packages built only for the OpenWrt snapshot base (OPENWRT=snapshot):
+Packages for the newest Wi-Fi: built on the OpenWrt snapshot base
+(OPENWRT=snapshot) and, with OpenWrt main's mac80211, on 25.12 (WIFI=backport):
 
 mt76  - the newest MediaTek Wi-Fi driver (upstream 2026-11-27, 10be1829),
         with OpenWrt main's package Makefile. It needs the snapshot's
-        mac80211 and kernel 6.18 (cfg80211 flow info, pending-6.18/797-00);
-        OpenWrt 25.12 is too old for any mt76 after 2026-03-19.
+        mac80211 (cfg80211 flow info, SCS/MSCS).
+        On a 25.12 base it is built together with OpenWrt main's mac80211
+        (ci/build.sh, WIFI=backport, the default since v0.2), since mt76
+        after 2026-03-19 needs main's cfg80211 flow types (SCS/MSCS).
         OpenWrt main's patches 100/101 are upstream since 2026-11-20.

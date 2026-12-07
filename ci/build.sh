@@ -6,10 +6,18 @@
 #      Tailscale, AmneziaWG module + tools) against the release kernel;
 #   2. the Image Builder 25.12.6 makes the sysupgrade image from the release
 #      packages plus ours, with files/ on top.
+# WIFI=backport (default on a release base): the Wi-Fi stack and driver of
+# OpenWrt main (mac80211 7.2 + mt76, pinned at OWRT_MAIN) compiled in the
+# release SDK against the release kernel, so a stable OpenWrt gets the
+# newest MediaTek driver and firmware (packages-backport/README).
+# WIFI=stock keeps the release's own mac80211 and mt76.
 # Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
 set -euo pipefail
 
 VER=${OPENWRT:-25.12.6}
+WIFI=${WIFI:-backport}
+# OpenWrt main as of the 2026-12-06 snapshot (r38812): its mac80211 and mt76
+OWRT_MAIN=9a7dadf52f6f056e2b44f8eec4d930204bcfb424
 TARGET=mediatek/filogic
 PROFILE=glinet_gl-mt3600be
 if [ "$VER" = snapshot ]; then BASE=https://downloads.openwrt.org/snapshots/targets/$TARGET
@@ -93,6 +101,17 @@ if [ "$VER" = snapshot ]; then
 	echo "$SNAP" > "$WORK/.snapshot"
 	# the newest Wi-Fi driver (see packages-snapshot/README)
 	OURS+=(mt76)
+	WIFI=snapshot
+elif [ "$WIFI" = backport ]; then
+	# OpenWrt main's mac80211 package (sparse, pinned), once per cache
+	MAIN=$WORK/openwrt-main
+	if [ "$(git -C "$MAIN" rev-parse HEAD 2>/dev/null)" != "$OWRT_MAIN" ]; then
+		rm -rf "$MAIN"
+		git clone -q --filter=blob:none --no-checkout --sparse https://github.com/openwrt/openwrt "$MAIN"
+		git -C "$MAIN" sparse-checkout set package/kernel/mac80211
+		git -C "$MAIN" checkout -q "$OWRT_MAIN"
+	fi
+	OURS+=(mac80211 mt76)
 fi
 
 log "lint"
@@ -106,11 +125,22 @@ cd "$SDK"
 rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
 # our wireless-regdb (India DFS) replaces the SDK's own copy
 find package -maxdepth 3 -name wireless-regdb ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
-if [ -n "$SNAP" ]; then
+rm -rf package/beryl7-backport
+# (the feed's copies are symlinks in package/feeds/base: not -type d)
+case $WIFI in
+snapshot)
 	ln -s "$TOP/packages-snapshot" package/beryl7-snapshot
-	# (the feed's copy is a symlink in package/feeds/base: not -type d)
-	find package -maxdepth 3 -name mt76 ! -path "package/beryl7-snapshot/*" -exec rm -rf {} + 2>/dev/null || true
-fi
+	find package -maxdepth 3 -name mt76 ! -path "package/beryl7-snapshot/*" -exec rm -rf {} + 2>/dev/null || true ;;
+backport)
+	mkdir -p package/beryl7-backport
+	ln -s "$MAIN/package/kernel/mac80211" package/beryl7-backport/mac80211
+	ln -s "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
+	find package -maxdepth 3 \( -name mt76 -o -name mac80211 \) ! -path "package/beryl7-backport/*" -exec rm -rf {} + 2>/dev/null || true ;;
+*)
+	# stock: the release's own (a backport build may have removed them)
+	[ -e package/feeds/base/mac80211 ] && [ -e package/feeds/base/mt76 ] ||
+		./scripts/feeds install mac80211 mt76 >/dev/null ;;
+esac
 # only what we compile: the SDK defaults to every package and every kernel
 # module (ALL_KMODS repackages ~500 modules, about 8 minutes each time a
 # kmod target pulls in the kernel package); the image takes the release
@@ -128,7 +158,10 @@ ourpkgs() { # the binary packages of packages/*
 }
 ourpkgs | sed 's/.*/CONFIG_PACKAGE_&=m/' >> .config
 # the Beryl's Wi-Fi driver and firmware, when we build it
-[ -z "$SNAP" ] || printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config
+case $WIFI in snapshot|backport)
+	printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config ;;
+esac
+[ "$WIFI" != backport ] || printf 'CONFIG_PACKAGE_kmod-%s=m\n' cfg80211 mac80211 >> .config
 make defconfig >/dev/null
 grep -E '^CONFIG_ALL(_KMODS|_NONSHARED)?=y' .config && { echo "the SDK still builds every package"; exit 1; }
 # all of ours in one parallel make: shared dependencies build once, and
@@ -152,10 +185,13 @@ log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \
-	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' \) \
+	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 ls -l "$OUT/packages"
 missing=$(for p in $(ourpkgs); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || echo "$p"; done)
+if [ "$WIFI" = backport ]; then
+	for p in kmod-cfg80211 kmod-mac80211 kmod-mt7996e; do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || missing="$missing $p"; done
+fi
 [ -z "$missing" ] || { echo "not compiled:" $missing; exit 1; }
 
 log "release stamp"
@@ -192,8 +228,12 @@ du -sh "$WORK"/*/ 2>/dev/null || true
 # our regulatory database (India: DFS-ETSI, so DFS channels work)
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
-# the newest Wi-Fi driver, on the snapshot
-if [ -n "$SNAP" ]; then
+# the newest Wi-Fi driver, on the snapshot and in a backport build
+if [ "$WIFI" = backport ]; then
+	grep -q "^kmod-mac80211 - .*.7.2-" "$OUT"/*.manifest || {
+		echo "the image does not have OpenWrt main's mac80211:"; grep '^kmod-mac80211' "$OUT"/*.manifest; exit 1; }
+fi
+if [ "$WIFI" = snapshot ] || [ "$WIFI" = backport ]; then
 	grep -q "^kmod-mt7996e - .*2026.11.27~10be1829-r100" "$OUT"/*.manifest || {
 		echo "the image does not have our mt76:"; grep '^kmod-mt7996e' "$OUT"/*.manifest; exit 1; }
 fi
