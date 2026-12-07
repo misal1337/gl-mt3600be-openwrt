@@ -367,9 +367,9 @@ return view.extend({
 	 * (per band: width, channel, transmit power, minimum RSSI), IP
 	 * Settings, Advanced, Manage. Name, the LAN address and the MTU are
 	 * staged through the shared form and LuCI's apply with rollback; the
-	 * LAN address keeps the browser-reachability warning. UniFi-only
-	 * controls (Network Override, Flow Control, Locate, Set Replacement
-	 * Device) show their unavailable state.
+	 * LAN address keeps the browser-reachability warning. UniFi controls
+	 * this router cannot offer (Network Override, Flow Control, Locate,
+	 * Set Replacement Device) are left out.
 	 */
 	settings() {
 		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
@@ -402,17 +402,11 @@ return view.extend({
 			rad.devs.forEach((d) => radSaves.push(radio.rows(f, d, { rinfo: rad.rinfo, ai: rad.ai, lists: rad.lists[d['.name']] })));
 		}
 		f.head(_('IP Settings'));
-		f.check('override', '', false, _('Network Override'), { help: _('Not available: this router is the gateway of its own network.'), helpPopover: true });
 		f.text(_('IP Configuration'), E('span', {}, [ lan.proto == 'dhcp' ? _('DHCP') : `${_('Static')} · ${set.cidr(lan) || '-'}`, ' ',
 			E('a', { 'href': L.url('admin/settings/networks') }, [ _('Edit in Networks') ]) ]));
 		f.head(_('Advanced'));
 		f.input('mtu', _('Jumbo Frames (MTU)'), devsec?.mtu || '', { placeholder: '1500', type: 'number', show: () => !!devsec,
 			validate: (v) => !v || (+v >= 576 && +v <= 9000) ? null : _('Enter 576-9000, or leave empty for 1500.') });
-		f.check('flow', '', false, _('Flow Control'), { help: _('Not configurable on this switch.'), helpPopover: true });
-		f.rows.filter((r) => r.key == 'override' || r.key == 'flow').forEach((r) => {
-			r.row.querySelector('input').disabled = true;
-			r.row.querySelector('.u-fcheck')?.classList.add('u-fdis');
-		});
 
 		const ed = set.editor({
 			flat: true,
@@ -437,10 +431,8 @@ return view.extend({
 			cui.section(_('Manage'), [
 				E('label', { 'class': 'u-check', 'data-tip': _('LED behaviour is set under System › LED Configuration.') }, [
 					E('input', { 'type': 'checkbox', 'checked': '', 'disabled': '' }), E('span', {}, [ _('LED') ]) ]),
-				manage(_('Set Replacement Device'), null, _('Not available: there is no controller to move settings between devices.')),
 				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
 				manage(_('Manual Firmware Update'), L.url('admin/settings/updates'), _('Install firmware from Settings › Updates; the firmware slots are under Management.')),
-				manage(_('Locate'), null, _('Not available on this router.')),
 				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management › Controls, with a confirmation.'))
 			], { id: 'device.manage' })
 		];
