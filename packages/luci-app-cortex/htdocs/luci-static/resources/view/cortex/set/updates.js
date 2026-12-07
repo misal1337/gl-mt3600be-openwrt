@@ -100,7 +100,7 @@ return view.extend({
 			st.available ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => upd.show(st) }, [ st.compare == 'upgrade' ? _('Update Available') : _('Install %s').format(st.latest.tag) ]) :
 			st.error ? E('span', { 'class': 'u-bad', 'data-tip': st.error }, [ _('Check Failed') ]) :
 			st.compare == 'newer' ? E('span', {}, [ _('Newer than Release') ]) :
-			st.latest ? E('span', {}, [ _('Up to Date') ]) : E('span', { 'class': 'u-muted' }, [ _('Not Checked') ]);
+			st.latest || st.last_check ? E('span', {}, [ _('Up to Date') ]) : E('span', { 'class': 'u-muted' }, [ _('Not Checked') ]);
 		const version = st.installed?.release || st.installed?.revision || _('Unknown version');
 
 		dom.content(this.root, [

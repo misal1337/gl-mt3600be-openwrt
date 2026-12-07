@@ -34,6 +34,7 @@ return view.extend({
 			cmp == 'current' ? _('This router runs the latest release.') :
 			cmp == 'newer' ? _('This router runs a newer build than the latest release.') :
 			cmp == 'unknown' ? _('This router runs a development build; %s is the latest release.').format(st.latest.tag) :
+			st.last_check ? _('This router is up to date: no newer release is published.') :
 			_('Not checked yet.');
 		const row = (k, v) => E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '33%' }, [ k ]), E('td', { 'class': 'td left' }, [ v ]) ]);
 		const msg = E('span', { 'style': 'margin-left:.5em' });

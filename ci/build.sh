@@ -111,6 +111,13 @@ elif [ "$WIFI" = backport ]; then
 		git -C "$MAIN" sparse-checkout set package/kernel/mac80211
 		git -C "$MAIN" checkout -q "$OWRT_MAIN"
 	fi
+	# main's patches that need a newer kernel than 25.12's 6.12:
+	#  007: DEV_PATH_IEEE80211 / net_device_path_ctx.ieee80211 come with
+	#       main's kernel patch 706-02 (flowtable, 6.18); 6.12 still has the
+	#       flowtable fallback that patch restores, so it is not needed here
+	for p in subsys/007-netfilter-flowtable-restore-ieee80211-forward-path.patch; do
+		rm -f "$MAIN/package/kernel/mac80211/patches/$p"
+	done
 	OURS+=(mac80211 mt76)
 fi
 

@@ -261,7 +261,13 @@ function cmd_check(o) {
 		st.error = 'GitHub rate limit reached; the next check waits until it resets';
 	}
 	else if (h.status == 404) {
-		st.error = `no published release found for ${s.repo}`;
+		/* no release on GitHub (or the repo is not public): nothing newer
+		 * to install, so the check counts as done, not failed */
+		if (st.release) log(`no published release found for ${s.repo}`);
+		st.release = null;
+		st.etag = null;
+		st.last_check = now;
+		st.error = null;
 	}
 	else {
 		st.error = h.status ? `GitHub answered HTTP ${h.status}` :
