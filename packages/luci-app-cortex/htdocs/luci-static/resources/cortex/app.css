@@ -1031,3 +1031,5 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ts-url { align-self: center; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 /* WAN editor: Detect MTU */
 .u-mtudet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+/* client list: IPv6 column, long addresses cut at the end */
+.u-c-ip6 { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -501,6 +501,12 @@ return baseclass.extend({
 				fallback: cands.slice(1).map((x) => x.iface.interface) };
 		}
 
+		/* the IPv4 subnets of the WAN interfaces: [ network, prefix length ] */
+		const ip4n = (a) => String(a).split('.').reduce((n, o) => n * 256 + (+o), 0);
+		const inNet = (a, net, bits) => bits > 0 && Math.floor(ip4n(a) / 2 ** (32 - bits)) == Math.floor(net / 2 ** (32 - bits));
+		const wanNets = wans.flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip4n(x.address), +x.mask ]))
+			.filter(([ , bits ]) => bits >= 8 && bits < 32);
+
 		const touch = (mac) => {
 			mac = upper(mac);
 
@@ -646,7 +652,14 @@ return baseclass.extend({
 			if (c.llonly)
 				hidden.push(c);
 
-			return !c.llonly;
+			/* Clients are the LAN's: hosts seen only on a WAN (the upstream
+			 * gateway, other devices of the network the WAN is plugged into)
+			 * are not listed. A wired host counts as WAN-side when every
+			 * IPv4 address it has lies in a WAN interface's subnet. */
+			const wanSide = !c.wireless && !c.lease && c.ipaddrs.length > 0 &&
+				c.ipaddrs.every((a) => wanNets.some(([ net, bits ]) => inNet(a, net, bits)));
+
+			return !c.llonly && !wanSide;
 		}).sort((a, b) => (b.gateway - a.gateway) || (b.online - a.online) ||
 			String(a.display).localeCompare(String(b.display), undefined, { numeric: true }));
 

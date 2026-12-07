@@ -121,6 +121,7 @@ S 'logread -e usbwan; uci -q show network.usb; uci -q show firewall | grep -E "n
 
 log "Repeater scan: two virtual radios (mac80211_hwsim), one the hotel AP, the other scans through cortex.repeater"
 S 'apk add kmod-mac80211-hwsim wpad-basic-mbedtls iw iwinfo rpcd-mod-iwinfo >/dev/null 2>&1 || echo "hwsim packages: install failed"
+	/etc/init.d/wpad enable; /etc/init.d/wpad start; sleep 2   # apk add does not start the hostapd service
 	/etc/init.d/network restart; sleep 4   # netifd learns the mac80211 handler of the new packages
 	rm -f /etc/config/wireless; wifi config >/dev/null 2>&1
 	for r in 0 1; do uci -q set wireless.radio$r.disabled=0; uci -q set wireless.default_radio$r.disabled=0; uci -q set wireless.radio$r.band=2g; uci -q set wireless.radio$r.htmode=HT20; done
