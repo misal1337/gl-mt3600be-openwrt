@@ -30,6 +30,7 @@ uci -q get ttyd.@ttyd[0] >/dev/null && [ "$(uci -q get ttyd.@ttyd[0].ssl_cert)" 
 	uci commit ttyd
 	/etc/init.d/ttyd restart >/dev/null 2>&1
 }
+/usr/libexec/neophoenix-webname "$dom"
 /etc/init.d/uhttpd restart >/dev/null 2>&1
 logger -t neophoenix "web page certificate: $dom ($ACTION)"
 exit 0

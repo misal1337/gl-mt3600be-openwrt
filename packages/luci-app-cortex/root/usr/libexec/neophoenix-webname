@@ -1,0 +1,26 @@
+#!/bin/sh
+# neophoenix-webname <name>: the LAN's DNS (dnsmasq) answers the web page's
+# certificate name with this router's own LAN addresses (dnsmasq
+# interface-name, so it follows a changed LAN address). From the LAN the
+# web page and the terminal then open by that name with a valid
+# certificate (an IP address does not match it, and a browser shows no
+# way to accept that inside the terminal's frame). Kept in
+# dhcp.@dnsmasq[0].extraconftext next to anything else there; the name it
+# set is in cortex_webname, so a new name replaces the old one.
+# --no-reload: change the config only (first boot, before dnsmasq runs).
+dom=$1
+case "$dom" in ''|*[!A-Za-z0-9.-]*) exit 1 ;; esac
+
+old=$(uci -q get dhcp.@dnsmasq[0].cortex_webname)
+txt=$(uci -q get dhcp.@dnsmasq[0].extraconftext)
+want="interface-name=$dom,br-lan"
+[ "$old" = "$dom" ] && printf '%s' "$txt" | sed 's/\n/\n/g' | grep -qxF "$want" && exit 0
+
+new=$( { printf '%s' "$txt" | sed 's/\n/\n/g' | { [ -n "$old" ] && grep -vxF "interface-name=$old,br-lan" || cat; }; echo "$want"; } |
+	grep -v '^$' | awk '{ printf "%s%s", (NR > 1 ? "\n" : ""), $0 }')
+uci set dhcp.@dnsmasq[0].extraconftext="$new"
+uci set dhcp.@dnsmasq[0].cortex_webname="$dom"
+uci commit dhcp
+[ "$2" = --no-reload ] || /etc/init.d/dnsmasq restart >/dev/null 2>&1
+logger -t neophoenix "LAN DNS: $dom answers with this router's LAN address"
+exit 0

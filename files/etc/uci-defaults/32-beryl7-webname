@@ -1,0 +1,17 @@
+#!/bin/sh
+# After an update: the web page's certificate name answers on the LAN with
+# this router's address (see /usr/libexec/neophoenix-webname), so the
+# terminal opens with a valid certificate. dnsmasq is not running yet.
+. /lib/functions.sh
+pick() {
+	local web d
+	config_get web "$1" cortex_web 0
+	[ "$web" = 1 ] || return 0
+	config_get d "$1" domains
+	d=${d%% *}
+	[ -s "/etc/ssl/acme/$d.fullchain.crt" ] && dom=$d
+}
+dom=
+[ -f /etc/config/acme ] && { config_load acme; config_foreach pick cert; }
+[ -n "$dom" ] && /usr/libexec/neophoenix-webname "$dom" --no-reload
+exit 0
