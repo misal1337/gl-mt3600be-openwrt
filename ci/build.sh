@@ -64,6 +64,8 @@ IMAGE_PACKAGES=(
 	collectd-mod-memory collectd-mod-network collectd-mod-rrdtool luci-app-statistics
 	miniupnpd-nftables luci-app-upnp ddns-scripts ddns-scripts-services ddns-scripts-cloudflare luci-app-ddns
 	acme-acmesh acme-acmesh-dnsapi iputils-ping
+	# IPv4 over IPv6 (Internet › WAN editor): DS-Lite, MAP-E and MAP-T
+	ds-lite map kmod-nat46
 	https-dns-proxy luci-app-https-dns-proxy adblock-fast luci-app-adblock-fast
 	# Region Blocking (CyberSecure): banIP country sets in nftables
 	banip

@@ -30,7 +30,9 @@
 
 const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DHCPv6', modemmanager: _('Mobile (4G/5G modem)'),
 	qmi: _('Mobile (QMI)'), mbim: _('Mobile (MBIM)'), ncm: _('Mobile (NCM)'), '3g': _('Mobile (3G)') };
-const EDITABLE = [ 'dhcp', 'static', 'pppoe' ];
+const EDITABLE = [ 'dhcp', 'static', 'pppoe', 'dslite', 'map' ];
+/* IPv4 over IPv6 shows its method */
+const typeOf = (s) => s.proto == 'dslite' ? _('IPv4 over IPv6 (DS-Lite)') : s.proto == 'map' ? _('IPv4 over IPv6 (%s)').format(s.type == 'map-t' ? 'MAP-T' : 'MAP-E') : TYPE[s.proto] || s.proto;
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callUpstream6 = rpc.declare({ object: 'cortex.extra', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
@@ -151,7 +153,7 @@ return view.extend({
 				return E('span', { 'class': 'u-isp', 'data-tip': `AS${+isp.asn}` }, [ isp.asn ? img : '', isp.name ]);
 			} ],
 			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
-			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
+			[ _('Interface'), (s) => typeOf(s) ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
 				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
@@ -571,7 +573,7 @@ return view.extend({
 
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
 			cui.drawer(n.toUpperCase(), () => E('div', {}, [
-				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(n.toUpperCase(), TYPE[s.proto] || s.proto)),
+				set.info(_('The %s connection uses %s. Manage it in the full interface settings.').format(n.toUpperCase(), typeOf(s))),
 				set.links([ [ _('Interface settings'), L.url('admin/network/network') ] ])
 			]));
 			return;

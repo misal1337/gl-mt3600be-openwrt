@@ -24,15 +24,29 @@
  *                 same device or on "@<name>" (PPPoE static IPv6);
  *   "<name>_ip"   additional IPv4 addresses: static on "@<name>";
  *   device <dev>  "mtu 1508" for PPPoE at 1500 bytes (RFC 4638).
+ *
+ * IPv4 over IPv6 (editor proto "v4v6"): the interface itself is the tunnel,
+ * proto dslite (DS-Lite) or map (MAP-E / MAP-T), with tunlink "<name>6",
+ * the IPv6 companion that holds the port. The interface keeps "device"
+ * too (netifd ignores it for tunnel protocols), so the port, the companion
+ * and the lists treat it like any other connection. The companion's own
+ * automatic tunnels (iface_dslite / iface_map from DHCPv6) are off then,
+ * so there is only one.
  */
 
-const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/;
+const WAN_PROTO = /^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static|dslite|map)$/;
+const TUNNEL = /^(dslite|map)$/;
 const KEYS = {
 	static: [ 'ipaddr', 'netmask', 'gateway' ],
 	pppoe: [ 'username', 'password', 'ipv6', 'reqprefix', 'service', 'ac', 'host_uniq', 'keepalive', 'keepalive_adaptive', 'demand',
 		'padi_attempts', 'padi_timeout', 'pppd_options' ],
-	dhcp: [ 'hostname', 'vendorid', 'clientid', 'sendopts' ]
+	dhcp: [ 'hostname', 'vendorid', 'clientid', 'sendopts' ],
+	dslite: [ 'peeraddr', 'tunlink', 'encaplimit' ],
+	map: [ 'type', 'peeraddr', 'ipaddr', 'ip4prefixlen', 'ip6prefix', 'ip6prefixlen', 'ealen', 'psidlen', 'offset', 'tunlink', 'legacymap' ]
 };
+/* the editor's MAP fields and their options */
+const MAPKEYS = [ [ 'br', 'peeraddr' ], [ 'mapip4', 'ipaddr' ], [ 'mapip4len', 'ip4prefixlen' ], [ 'mapip6', 'ip6prefix' ],
+	[ 'mapip6len', 'ip6prefixlen' ], [ 'ealen', 'ealen' ], [ 'psidlen', 'psidlen' ], [ 'psidoffset', 'offset' ] ];
 const dnsServers = (value) => String(value || '').split(/[\s,]+/).filter(Boolean);
 const empty = (x) => x == null || x === '' || (Array.isArray(x) && !x.length);
 const same = (a, b) => L.toArray(a).join(' ') === L.toArray(b).join(' ');
@@ -53,6 +67,7 @@ function putEq(sid, opt, val, def) {
 
 return baseclass.extend({
 	WAN_PROTO: WAN_PROTO,
+	TUNNEL: TUNNEL,
 	dnsServers: dnsServers,
 
 	wanZone() {
@@ -124,6 +139,7 @@ return baseclass.extend({
 		const n = s?.['.name'];
 		const proto = s?.proto || 'dhcp';
 		const ppp = proto == 'pppoe';
+		const map = proto == 'map';
 		const [ port, vid ] = String(s?.device || '').split('.');
 		const comp = n ? this.companion(n) : null;
 		const c6 = comp?.ours ? comp.s : null;
@@ -144,8 +160,11 @@ return baseclass.extend({
 		if (c6?.cortex_v6pass == '1' && mode == 'dhcpv6')
 			mode = 'passthrough';
 
+		const mapv = Object.fromEntries(MAPKEYS.map(([ k, o ]) => [ k, map ? String(s[o] ?? '') : '' ]));
+
 		return {
-			port: port || '', tagged: !!vid, vlan: vid || '', proto,
+			port: port || '', tagged: !!vid, vlan: vid || '', proto: TUNNEL.test(proto) ? 'v4v6' : proto,
+			v4v6: map ? (s.type == 'map-t' ? 'map-t' : 'map-e') : 'dslite', aftr: proto == 'dslite' ? s.peeraddr || '' : '', ...mapv,
 			address: addr || '', netmask: bits ? set.bits2mask(+bits) : '', gateway: s?.gateway || '',
 			user: s?.username || '', pass: s?.password || '',
 			macaddr: s?.macaddr || '', mtu: s?.mtu || '', mtu1500: ppp && s.mtu == '1500',
@@ -202,8 +221,13 @@ return baseclass.extend({
 		const join = (x) => { if (z && L.toArray(z.network).indexOf(x) < 0) set.put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ])); };
 
 		v = this.compat(v, was);
+		const val0 = (k) => v[k] !== undefined ? v[k] : was[k];
 
-		const protoCh = !n || was.proto != v.proto;
+		/* the UCI protocol: IPv4 over IPv6 is dslite or map */
+		const tp = v.proto == 'v4v6' ? (val0('v4v6') == 'dslite' ? 'dslite' : 'map') : v.proto;
+		const realWas = n ? uci.get('network', n, 'proto') : null;
+		const tun = TUNNEL.test(tp);
+		const protoCh = !n || realWas != tp;
 		const ch = (...ks) => ks.some((k) => v[k] !== undefined && (protoCh || JSON.stringify(v[k]) !== JSON.stringify(was[k])));
 		const val = (k) => v[k] !== undefined ? v[k] : was[k];
 		const ppp = v.proto == 'pppoe';
@@ -215,12 +239,12 @@ return baseclass.extend({
 			join(name);
 		}
 
-		put(name, 'proto', v.proto);
+		put(name, 'proto', tp);
 		put(name, 'device', dev);
 
 		/* the old protocol's options go */
 		if (n && protoCh) {
-			(KEYS[was.proto] || []).forEach((k) => put(name, k, null));
+			(KEYS[realWas] || []).forEach((k) => put(name, k, null));
 			if (v.proto == 'static') put(name, 'peerdns', null);
 		}
 
@@ -238,6 +262,16 @@ return baseclass.extend({
 				[ 'paditimeout', 'padi_timeout' ], [ 'pppdopts', 'pppd_options' ] ].forEach(([ k, o ]) => { if (ch(k)) putEq(name, o, v[k]); });
 			if (ch('lcpfail', 'lcpint')) putEq(name, 'keepalive', `${val('lcpfail')} ${val('lcpint')}`, '5 1');
 			if (ch('lcpadaptive')) putEq(name, 'keepalive_adaptive', v.lcpadaptive ? '1' : '0', '1');
+		}
+		else if (tun) {
+			put(name, 'tunlink', `${name}6`);
+			if (tp == 'dslite') {
+				if (ch('aftr')) put(name, 'peeraddr', v.aftr);
+			}
+			else {
+				if (ch('v4v6')) put(name, 'type', val('v4v6') == 'map-t' ? 'map-t' : 'map-e');
+				MAPKEYS.forEach(([ k, o ]) => { if (ch(k)) putEq(name, o, v[k]); });
+			}
 		}
 		else if (v.proto == 'dhcp') {
 			[ 'hostname', 'vendorid', 'clientid', 'sendopts' ].forEach((k) => { if (ch(k)) putEq(name, k, v[k]); });
@@ -312,6 +346,9 @@ return baseclass.extend({
 			}
 
 			put(six, 'cortex_v6pass', pass ? '1' : null);
+			/* one tunnel: the connection's own, not another one from DHCPv6 */
+			putEq(six, 'iface_dslite', tun ? '0' : null);
+			putEq(six, 'iface_map', tun ? '0' : null);
 			if (!cs || v6ch || protoCh || devCh) {
 				put(six, 'proto', want);
 				put(six, 'device', ppp || csDev == `@${name}` ? `@${name}` : dev);

@@ -383,6 +383,9 @@ return baseclass.extend({
 		const ppp = (v) => v.proto == 'pppoe';
 		const dhcp = (v) => v.proto == 'dhcp';
 		const stat = (v) => v.proto == 'static';
+		const tun = (v) => v.proto == 'v4v6';
+		const dsl = (v) => tun(v) && v.v4v6 == 'dslite';
+		const mapr = (v) => tun(v) && v.v4v6 != 'dslite';
 		const man = (v) => v.advmode == 'manual';
 		const pman = (v) => man(v) && ppp(v);
 		const dman = (v) => man(v) && dhcp(v);
@@ -431,8 +434,8 @@ return baseclass.extend({
 		const adv = f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
 			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below, except Dynamic DNS.') });
 
-		f.check('macclone', _('MAC Address Clone'), !!r.macaddr, _('Use a different MAC address on this port'), { show: man });
-		f.input('macaddr', '', r.macaddr, { show: (v) => man(v) && v.macclone, placeholder: 'aa:bb:cc:dd:ee:ff',
+		f.check('macclone', _('MAC Address Clone'), !!r.macaddr, _('Use a different MAC address on this port'), { show: (v) => man(v) && !tun(v) });
+		f.input('macaddr', '', r.macaddr, { show: (v) => man(v) && !tun(v) && v.macclone, placeholder: 'aa:bb:cc:dd:ee:ff',
 			help: _('Often the address of the router your provider registered.'),
 			validate: (v) => MAC.test(v) && !(parseInt(v, 16) & 1) && !/^(00:){5}00$/.test(v) ? null : _('Enter a unicast MAC address, such as 02:11:22:33:44:55.') })
 			.ctl.setAttribute('aria-label', _('MAC Address'));
@@ -450,7 +453,7 @@ return baseclass.extend({
 		if (this.have.ddns)
 			this.ddns(f, n, man);
 
-		const mtu = f.input('mtu', _('MTU'), r.mtu, { show: (v) => { mtu.ctl.placeholder = ppp(v) ? '1492' : '1500'; return man(v); },
+		const mtu = f.input('mtu', _('MTU'), r.mtu, { show: (v) => { mtu.ctl.placeholder = ppp(v) ? '1492' : tun(v) ? '1280' : '1500'; return man(v); },
 			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
 
 		/* Auto MTU: the largest packet that crosses the path unfragmented
@@ -493,7 +496,24 @@ return baseclass.extend({
 			validate: (v) => !v || HEX.test(v) ? null : _('Enter hex digits.') });
 
 		f.head(_('IPv4 Configuration'));
-		f.radios('proto', _('Connection'), r.proto, [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static') ], [ 'pppoe', 'PPPoE' ] ]);
+		f.radios('proto', _('Connection'), r.proto, [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static') ], [ 'pppoe', 'PPPoE' ], [ 'v4v6', _('IPv4 over IPv6') ] ]);
+
+		/* IPv4 over IPv6: a DS-Lite or MAP tunnel over this connection's IPv6 */
+		f.radios('v4v6', _('Method'), r.v4v6, [ [ 'dslite', 'DS-Lite' ], [ 'map-e', 'MAP-E' ], [ 'map-t', 'MAP-T' ] ], { show: tun, helpPopover: true,
+			help: _('For providers that give IPv4 only through IPv6 (DS-Lite, MAP-E or MAP-T). If your provider sends the tunnel settings by DHCPv6, DHCP works too: the router then sets the tunnel up by itself.') });
+		f.input('aftr', _('AFTR Address'), r.aftr, { show: dsl, placeholder: 'aftr.example.net',
+			help: _('The tunnel endpoint from your provider: a name or an IPv6 address.'),
+			validate: (v) => ip6(v) || /^[A-Za-z0-9]([A-Za-z0-9-]*\.)+[A-Za-z0-9-]+$/.test(v) ? null : _('Enter the AFTR name or IPv6 address.') });
+		f.input('br', _('Border Relay'), r.br, { show: mapr, placeholder: '2001:db8::1', help: _('The IPv6 address of the provider\'s border relay.'),
+			validate: (v) => ip6(v) ? null : _('Enter a valid IPv6 address.') });
+		f.input('mapip4', _('IPv4 Prefix'), r.mapip4, { show: mapr, placeholder: '192.0.2.0', validate: (v) => set.IP4.test(v) ? null : _('Enter an IPv4 address.') });
+		f.input('mapip4len', _('IPv4 Prefix Length'), r.mapip4len, { show: mapr, placeholder: '24', validate: (v) => rng(0, 32)(v) || (v ? null : _('Enter a number from %d to %d.').format(0, 32)) });
+		f.input('mapip6', _('IPv6 Prefix'), r.mapip6, { show: mapr, placeholder: '2001:db8::', validate: (v) => ip6(v) ? null : _('Enter a valid IPv6 address.') });
+		f.input('mapip6len', _('IPv6 Prefix Length'), r.mapip6len, { show: mapr, placeholder: '32', validate: (v) => rng(0, 128)(v) || (v ? null : _('Enter a number from %d to %d.').format(0, 128)) });
+		f.input('ealen', _('EA-bits Length'), r.ealen, { show: mapr, placeholder: '16', validate: (v) => rng(0, 48)(v) || (v ? null : _('Enter a number from %d to %d.').format(0, 48)) });
+		f.input('psidlen', _('PSID Length'), r.psidlen, { show: mapr, placeholder: _('From the EA bits'), validate: rng(0, 16) });
+		f.input('psidoffset', _('PSID Offset'), r.psidoffset, { show: mapr, placeholder: '6', validate: rng(0, 15) });
+
 		f.input('address', _('IP Address'), r.address, { show: stat, validate: (v) => set.vIp(v, true) });
 		f.input('netmask', _('Subnet Mask'), r.netmask, { show: stat, placeholder: '255.255.255.0',
 			validate: (v) => set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
@@ -513,7 +533,8 @@ return baseclass.extend({
 		f.head(_('IPv6 Configuration'));
 		f.radios('v6mode', _('Connection'), r.v6mode, [ [ 'off', _('Disabled') ], [ 'slaac', 'SLAAC' ], [ 'dhcpv6', 'DHCPv6' ], [ 'static', _('Static') ], [ 'passthrough', _('Passthrough') ] ], {
 			help: _('Passthrough: LAN devices get IPv6 addresses straight from the ISP’s network (the router relays RA, DHCPv6 and neighbour discovery). Use it when the ISP gives no prefix delegation, or when devices need to be reachable as if connected to the modem.'),
-			validate: (v, all) => n && needs6(all) && comp && !comp.ours ? _('Another interface already uses this connection’s IPv6 companion name.') : null });
+			validate: (v, all) => tun(all) && v == 'off' ? _('IPv4 over IPv6 needs IPv6 on this connection.') :
+				n && needs6(all) && comp && !comp.ours ? _('Another interface already uses this connection’s IPv6 companion name.') : null });
 		this.list(f, 'v6opts', _('DHCPv6 Client Options'), r.v6opts, { show: (v) => v6('dhcpv6')(v) && !ppp(v), code: CODES6, placeholder: _('Value'),
 			item: (v) => OPT6.test(v) ? null : _('Enter an option code and a value without spaces.') });
 		f.text(_('DHCPv6 Client Options'), E('span', { 'class': 'u-muted' }, [ _('Not available over PPPoE: the PPP session starts its DHCPv6 client itself.') ]),
