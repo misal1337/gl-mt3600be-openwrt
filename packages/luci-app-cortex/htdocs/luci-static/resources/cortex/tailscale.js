@@ -332,7 +332,7 @@ return baseclass.extend({
 
 		return set.box(_('Tailnet Devices'), 'users', [
 			set.table([
-				[ _('Name'), (x) => set.status(x.online, x.name) ],
+				[ _('Name'), (x) => E('span', { 'data-tip': x.host && x.host != x.name ? _('Device name: %s').format(x.host) : null }, [ set.status(x.online, x.name) ]) ],
 				[ _('Tailscale IP'), (x) => v4(x.ips) ],
 				[ _('OS'), (x) => x.os || '-' ],
 				[ _('Connection'), (x) => !x.online ? '-' : x.direct ? _('Direct') : x.relay ? _('Relay (%s)').format(x.relay) : '-' ],

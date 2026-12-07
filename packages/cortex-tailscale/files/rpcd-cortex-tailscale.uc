@@ -65,9 +65,13 @@ function running() {
 	return !!length(trim(sh('pidof tailscaled').out));
 }
 
+/* name: the machine name the admin console shows (the first label of the
+   MagicDNS name); host: the OS hostname, which iOS always gives as
+   "localhost" */
 function peer(p) {
 	return p ? {
-		id: p.ID, name: p.HostName, dns: rtrim(p.DNSName ?? '', '.'), ips: p.TailscaleIPs ?? [],
+		id: p.ID, name: split(rtrim(p.DNSName ?? '', '.'), '.')[0] || p.HostName, host: p.HostName,
+		dns: rtrim(p.DNSName ?? '', '.'), ips: p.TailscaleIPs ?? [],
 		os: p.OS, online: !!p.Online, exit_node: !!p.ExitNode, exit_node_option: !!p.ExitNodeOption,
 		last_seen: p.LastSeen, rx: p.RxBytes, tx: p.TxBytes, relay: p.Relay, direct: p.CurAddr || null
 	} : null;
