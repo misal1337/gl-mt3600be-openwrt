@@ -788,9 +788,14 @@ return view.extend({
 				validate: (v, all) => {
 					if (v != '160' || !all.enabled) return null;
 					if (!caps?.w160.available) return caps?.w160.text || _('160 MHz is not available on this radio.');
-					if (all.channel == 'auto') return ok160.length ? null : _('No 160 MHz block is usable here.');
+					/* no block: usually the country (world rules allow no radar
+					   channels, and every 160 MHz block needs some) */
+					if (!ok160.length) return (all.country || d.country) ?
+						_('No 160 MHz block is usable with these radio rules. Turn on DFS channels in Channel AI, or pick 80 MHz.') :
+						_('No 160 MHz block is usable without a country: set the Country/Region first (160 MHz needs radar (DFS) channels).');
+					if (all.channel == 'auto') return null;
 					return ok160.some((b) => b.some((c) => String(c.channel) == all.channel)) ? null :
-						_('At 160 MHz pick a channel in %s.').format(ok160.map((b) => `${b[0].channel}-${b[b.length - 1].channel}`).join(', ') || '-');
+						_('At 160 MHz pick a channel in %s.').format(ok160.map((b) => `${b[0].channel}-${b[b.length - 1].channel}`).join(', '));
 				}
 			});
 			if (curW == '160' && !caps?.w160.available)
