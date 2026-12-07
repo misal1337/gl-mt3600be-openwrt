@@ -8,15 +8,18 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 
 ## Features
 
-- **Dashboard** with ISP name and logo, latency, throughput, device pictures, and the NeoPhoenix, OpenWrt and Linux kernel versions
+- **Dashboard** with ISP name and logo, latency, throughput, an hourly Internet health line per WAN, device pictures, and the NeoPhoenix, OpenWrt and Linux kernel versions
+- **Topology** map with your ISP, the router and its WAN link speed, ports, radios and clients
 - **Wi-Fi 7** with the newest MediaTek driver: DFS channels, 160 MHz, Channel AI; the country is set from your Internet location after a reset
+- **Wi-Fi settings** per network (fast roaming 802.11r/k/v, multicast to unicast, MAC filter and more), IoT mode and a one-click IoT network on 2.4 GHz
 - **Hotel Wi-Fi repeater**, including captive-portal login pages, shared with every device
 - **Internet over USB**: Android and iPhone tethering, 4G/5G modems
 - **IPv6 Passthrough** on by default; hardware NAT (PPPoE included); Detect MTU
 - **Tailscale** (official build, login link or auth key; can keep its login through factory resets) and **AmneziaWG**
 - **Dynamic DNS** (Cloudflare and more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own (upload and download)
 - **WAN access** to the web page, separately for IPv4 and IPv6, and one-click IPv6 access through an OpenWrt 4G/5G modem in front
-- Firmware updates from this repository or from a file, LED colour, full LuCI and a root web terminal
+- **Region Blocking** by country (banIP)
+- Firmware updates from this repository or from a file, LED colour, full LuCI and a root web terminal (LAN, Tailscale and your DDNS name)
 
 ## Install
 
