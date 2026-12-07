@@ -13,6 +13,10 @@
 //   install { force_flavour }
 //                           -> { ok, started } | { ok: false, error, message }
 //   dismiss   { tag }       -> { ok }       "Later": no popup for this tag
+//   file_check              -> { ok, error, size, sha256, version, devices, installed }
+//                                for /tmp/firmware.bin (LuCI's upload path)
+//   file_install { sha256, keep }
+//                           -> { ok, started } | { ok: false, error }
 //   get_settings            -> { enabled, auto_install, time, minute, hour, flavour }
 //   set_settings { enabled, auto_install, time }
 //                           -> { ok, staged } | { ok: false, error, fields }
@@ -166,6 +170,25 @@ const methods = {
 			const f = req.args?.force_flavour === true || req.args?.force_flavour == 1;
 
 			return cli(`install${f ? ' --force-flavour' : ''}`);
+		}
+	},
+
+	file_check: {
+		call: function() {
+			return cli('file check');
+		}
+	},
+
+	file_install: {
+		args: { sha256: '', keep: true },
+		call: function(req) {
+			const sha = req.args?.sha256 ?? '';
+			const keep = !(req.args?.keep === false || req.args?.keep == 0);
+
+			if (!match(sha, /^[0-9a-f]{64}$/))
+				return { ok: false, error: 'check the image first' };
+
+			return cli(`file install --sha256 ${sha} --keep ${keep ? 1 : 0}`);
 		}
 	},
 

@@ -159,6 +159,16 @@ log "cortex.extra: LEDs, certificates, MTU detection (answers, never hangs)"
 S 'apk add iputils-ping >/dev/null 2>&1; ubus call cortex.extra leds; ubus call cortex.extra certs; ubus -t 40 call cortex.extra mtu_probe "{\"iface\":\"wan\"}"' 2>&1 | tee "$W/extra.txt" | head -c 1500; echo
 [ "$(grep -c '^{' "$W/extra.txt")" -ge 3 ] || bad "cortex.extra did not answer all three calls"
 
+log "certificate export refuses unknown names; firmware from file refuses a missing or wrong image"
+S 'ubus call cortex.extra cert_export "{\"domain\":\"../../etc/shadow\"}"' > "$W/cx.txt" 2>&1; cat "$W/cx.txt"
+grep -q '"ok": false' "$W/cx.txt" || bad "cert_export answered for a name that is not configured"
+S 'rm -f /tmp/firmware.bin; ubus call cortex.update file_check' > "$W/fc.txt" 2>&1; cat "$W/fc.txt"
+grep -q 'no uploaded image' "$W/fc.txt" || bad "file_check without an upload"
+S 'head -c 4096 /dev/urandom > /tmp/firmware.bin; ubus call cortex.update file_check; rm -f /tmp/firmware.bin' > "$W/fc2.txt" 2>&1; cat "$W/fc2.txt"
+grep -q '"ok": false' "$W/fc2.txt" && grep -q 'sha256' "$W/fc2.txt" || bad "file_check accepted a random file"
+S 'ubus call cortex.update file_install "{\"sha256\":\"x\"}"' > "$W/fi.txt" 2>&1; cat "$W/fi.txt"
+grep -q '"ok": false' "$W/fi.txt" || bad "file_install without a checked image"
+
 log "log"
 S 'logread' | sed -n '/smoke: MARK/,$p' > "$W/logread.txt"
 grep -i -E "ucode|rpcd|syntax|exception|reference error|type error" "$W/logread.txt" | grep -v -i "rpcd: .*started\|Starting" | tail -n 30 | tee "$W/logerr.txt"
@@ -167,7 +177,7 @@ grep -q -i -E "syntax error|exception|reference error|type error|unable to" "$W/
 log "LuCI pages"
 U=http://127.0.0.1:$HTTPP/cgi-bin/luci
 curl -s -c "$W/jar" -o /dev/null -d 'luci_username=root&luci_password=' "$U/"
-for page in admin admin/settings/updates admin/settings/vpn admin/settings/repeater admin/settings/internet \
+for page in admin admin/settings/updates admin/system/neophoenix-updates admin/settings/vpn admin/settings/repeater admin/settings/internet \
 	admin/settings/management admin/settings/terminal admin/services/tailscale admin/network/amneziawg admin/status/overview; do
 	for look in cortex classic; do
 		ck=; [ $look = classic ] && ck="-b cortex_classic=1"

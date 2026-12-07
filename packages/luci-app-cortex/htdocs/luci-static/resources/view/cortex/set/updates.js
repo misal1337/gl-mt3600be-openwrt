@@ -3,6 +3,7 @@
 'require dom';
 'require ui';
 'require rpc';
+'require fs';
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.update as upd';
@@ -13,10 +14,17 @@
  * (daily, at an hour). Backed by cortex-update (GitHub releases); the
  * popup, the progress dialog and the dev-build safeguards stay in
  * cortex/update.js. Settings are staged and applied with Apply Changes.
+ * Install from File: an image uploaded by hand goes through the same
+ * installer (cortex-update file check / install, LuCI's /tmp/firmware.bin),
+ * so LuCI's System pages and this one never disagree.
  * Licensed to the public under the Apache License 2.0.
  */
 
 const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
+const callStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
+const callFileCheck = rpc.declare({ object: 'cortex.update', method: 'file_check' });
+const callFileInstall = rpc.declare({ object: 'cortex.update', method: 'file_install', params: [ 'sha256', 'keep' ] });
+const IMG = '/tmp/firmware.bin';
 const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
 
 /* "03:00" -> "3 AM" */
@@ -113,8 +121,97 @@ return view.extend({
 			]),
 			E('p', { 'class': 'u-fhelp' }, [ dev ? _('Development builds are never updated automatically.') :
 				_('Auto-Update installs only newer releases, a few minutes after the chosen hour. Settings are kept, and a new firmware that does not come up healthy falls back by itself.') ]),
-			bar
+			bar,
+			set.box(_('Install from File'), 'upload', [
+				E('p', { 'class': 'u-muted' }, [ _('Install a firmware image you downloaded yourself, for example a NeoPhoenix release or a test build. The router checks that it is made for this model before anything is written.') ]),
+				E('div', { 'class': 'u-sacts' }, [
+					E('button', { 'type': 'button', 'class': 'btn', 'disabled': busy ? '' : null, 'click': (ev) => this.upload(ev.currentTarget) }, [ _('Upload Firmware…') ])
+				])
+			], null, 'updates-file')
 		]);
+	},
+
+	/* upload to LuCI's path, let cortex-update check it, then confirm */
+	upload(b) {
+		b.disabled = true;
+
+		return ui.uploadFile(IMG, b).then(() => {
+			ui.showModal(_('Checking the image'), [ E('p', { 'class': 'spinning' }, [ _('Checking the uploaded file…') ]) ]);
+
+			return callFileCheck();
+		}).then((r) => this.confirmFile(r))
+			.catch((e) => { if (e?.message) ui.addNotification(null, E('p', {}, [ e.message ])); ui.hideModal(); })
+			.finally(() => { b.disabled = false; });
+	},
+
+	confirmFile(r) {
+		const drop = () => L.resolveDefault(fs.remove(IMG), null).then(ui.hideModal);
+		const v = r?.version;
+		const ver = v ? [ v.dist, v.version, v.revision ].filter(Boolean).join(' ') : _('Unknown');
+		const kv = (k, val) => E('div', { 'class': 'u-kv' }, [ E('span', {}, [ k ]), E('span', { 'class': 'u-mono' }, [ val ]) ]);
+		const keep = E('input', { 'type': 'checkbox', 'checked': '' });
+
+		if (!r?.ok)
+			return ui.showModal(_('This image cannot be installed'), [
+				E('p', {}, [ _('Nothing was written. The router keeps running its current firmware.') ]),
+				E('pre', { 'class': 'u-slot-out' }, [ r?.error || _('(no details)') ]),
+				E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': drop }, [ _('Close') ]) ])
+			]);
+
+		ui.showModal(_('Install this firmware?'), [
+			kv(_('Firmware'), ver),
+			kv(_('Size'), '%1024.2mB'.format(r.size)),
+			kv(_('SHA-256'), r.sha256),
+			kv(_('Running now'), r.installed || _('Unknown')),
+			E('label', { 'class': 'u-fcheck', 'style': 'margin-top:12px' }, [ keep, E('span', {}, [ _('Keep settings') ]) ]),
+			E('p', { 'class': 'u-fhelp' }, [ _('Turn this off for a clean start, or when going back to GL.iNet firmware: the router then returns to its defaults (https://192.168.8.1).') ]),
+			E('div', { 'class': 'button-row' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': drop }, [ _('Cancel') ]),
+				' ',
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => this.installFile(r, keep.checked) }, [ _('Install') ])
+			])
+		]);
+	},
+
+	installFile(r, keep) {
+		const line = E('p', { 'class': 'spinning' }, [ _('Checking the image again…') ]);
+
+		ui.showModal(_('Installing firmware'), [ line ]);
+
+		const fail = (msg) => ui.showModal(_('Firmware not installed'), [
+			E('p', {}, [ _('Nothing was written. The router keeps running its current firmware.') ]),
+			E('pre', { 'class': 'u-slot-out' }, [ msg || _('(no details)') ]),
+			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
+		]);
+		const down = () => {
+			ui.showModal(_('Installing firmware'), [
+				E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
+				E('p', { 'class': 'u-muted' }, [ keep ? _('This page reloads when the router answers again.') :
+					_('The settings are reset: connect to the router again and open https://192.168.8.1.') ])
+			]);
+			ui.awaitReconnect(window.location.host, '192.168.8.1');
+		};
+
+		return callFileInstall(r.sha256, keep).then(async (x) => {
+			if (!x?.ok) return fail(x?.error);
+
+			const t0 = Date.now();
+
+			while (Date.now() - t0 < 120000) {
+				await sleep(1500);
+
+				let st;
+
+				try { st = await callStatus(); } catch (e) { return down(); }
+
+				const ph = st?.progress?.phase;
+
+				if (ph == 'failed') return fail(st.progress.error);
+				if (ph == 'installing') return down();
+			}
+
+			down();
+		}, (e) => fail(e?.message));
 	},
 
 	check(b) {

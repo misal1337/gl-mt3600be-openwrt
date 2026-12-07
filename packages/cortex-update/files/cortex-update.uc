@@ -15,6 +15,14 @@
 //       kept) detached; refused on a dev build without --force-flavour.
 //       The checks run in the background unless --wait; the phases
 //       (verifying, installing, failed) go to progress.json
+//   cortex-update file check
+//       an image uploaded by hand (/tmp/firmware.bin, where LuCI's own
+//       upload puts it, so every page installs the same file): size,
+//       SHA-256, firmware metadata, board check and sysupgrade -T
+//   cortex-update file install --sha256 H [--keep 0|1] [--wait]
+//       check that file again (the same SHA-256 as when it was checked)
+//       and start sysupgrade, settings kept unless --keep 0; progress as
+//       for install (tag "file")
 //   cortex-update auto         the daily cron run: check, and install
 //                              only when auto_install allows it
 //   cortex-update cron         write the crontab entry from uci (init script)
@@ -23,6 +31,7 @@
 // Test options: --state DIR --release-file F --rom-key F --api URL
 // --sysupgrade CMD --spawn CMD --fwtool CMD --cacert F --allow-http
 // --board NAME --meminfo F --self CMD (how to run this script again)
+// --file F (instead of /tmp/firmware.bin)
 // --settings JSON (instead of uci) --no-log
 //
 // The run dir decides which image is fetched and the hash it must have:
@@ -513,6 +522,103 @@ function cmd_install(o) {
 	return { ok: true, installing: true, tag: p.tag };
 }
 
+/* an image uploaded by hand */
+function file_path() {
+	return O.file ?? '/tmp/firmware.bin';
+}
+
+function file_meta(path) {
+	const r = run(`${O.fwtool ?? 'fwtool'} -q -i /dev/stdout ${shq(path)}`);
+	let m;
+
+	try { m = json(r.out); } catch (e) { m = null; }
+
+	return type(m) == 'object' ? m : null;
+}
+
+function cmd_file(o) {
+	const img = file_path();
+	const act = o._[1] ?? 'check';
+	const st = fs.stat(img);
+
+	if (!st || st.type != 'file' || !st.size)
+		return { ok: false, error: 'no uploaded image' };
+
+	if (act == 'check') {
+		const sha = sha256(img);
+		const m = file_meta(img);
+		const b = check_board(img);
+		const t = b ? null : run(`${O.sysupgrade ?? '/sbin/sysupgrade'} -T ${shq(img)}`);
+		const err = b ?? (t.rc != 0 ? `sysupgrade -T refused the image: ${substr(t.out, -300)}` : null);
+
+		return { ok: !err, error: err, size: st.size, sha256: sha, version: m?.version ?? null,
+			devices: m?.supported_devices ?? [], installed: inst().release };
+	}
+
+	if (act != 'install')
+		return { ok: false, error: 'usage: file check|install' };
+	if (!match(o.sha256 ?? '', /^[0-9a-f]{64}$/))
+		return { ok: false, error: 'the SHA-256 of the checked image is needed (--sha256)' };
+
+	const p = read_json(`${RUN}/progress.json`);
+
+	if (!o.wait && (p?.phase in [ 'verifying', 'installing' ]) && time() - (p.updated ?? 0) < 120)
+		return { ok: false, error: 'running' };
+	if (busy('download') || busy('install'))
+		return { ok: false, error: 'running' };
+
+	const keep = o.keep != '0';
+	const P = { phase: 'verifying', tag: 'file', source: 'file', sha256: o.sha256, keep, error: null };
+
+	if (!o.wait) {
+		progress(P);
+		spawn(`file install --wait --sha256 ${o.sha256} --keep ${keep ? 1 : 0}${O.file ? ` --file ${shq(O.file)}` : ''}${passthrough()}`);
+
+		return { ok: true, started: true };
+	}
+
+	if (!lock('install'))
+		return { ok: false, error: 'running' };
+
+	progress(P);
+
+	const bad = verify(img, o.sha256);
+
+	if (bad) {
+		P.phase = 'failed';
+		P.error = bad;
+		progress(P);
+		unlock('install');
+		log(`install from file refused: ${bad}`);
+
+		return { ok: false, error: bad };
+	}
+
+	const i = inst();
+
+	P.phase = 'installing';
+	P.from = i.release;
+	P.flavour = i.flavour;
+	P.install_started = time();
+	progress(P);
+	log(`installing an uploaded image (SHA-256 ${o.sha256}) over ${i.release ?? 'unknown'}; settings ${keep ? 'kept' : 'reset'}`);
+
+	const spawner = O.spawn ?? '/sbin/start-stop-daemon';
+	const r = run(`${spawner} -S -b -x ${O.sysupgrade ?? '/sbin/sysupgrade'} -- -v${keep ? '' : ' -n'} ${shq(img)}`);
+
+	unlock('install');
+
+	if (r.rc != 0) {
+		P.phase = 'failed';
+		P.error = `could not start sysupgrade: ${r.out}`;
+		progress(P);
+
+		return { ok: false, error: P.error };
+	}
+
+	return { ok: true, installing: true };
+}
+
 /* the daily run from cron */
 function cmd_auto() {
 	const s = settings();
@@ -558,13 +664,14 @@ const cmds = {
 	check: () => cmd_check(O),
 	download: () => cmd_download(O),
 	install: () => cmd_install(O),
+	file: () => cmd_file(O),
 	auto: () => cmd_auto(),
 	cron: () => cmd_cron(),
 	status: () => ({ installed: inst(), settings: settings(), state: read_json(`${RUN}/state.json`), progress: read_json(`${RUN}/progress.json`) })
 };
 
 if (!cmds[cmd]) {
-	warn('usage: cortex-update check|download|install|auto|cron|status [options]\n');
+	warn('usage: cortex-update check|download|install|file|auto|cron|status [options]\n');
 	exit(2);
 }
 

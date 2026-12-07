@@ -301,6 +301,19 @@
 			]
 		}
 	},
+	"admin/system/neophoenix-updates": {
+		"title": "Firmware Updates",
+		"order": 71,
+		"action": {
+			"type": "view",
+			"path": "cortex/luci-updates"
+		},
+		"depends": {
+			"acl": [
+				"cortex-update"
+			]
+		}
+	},
 	"admin/settings/updates": {
 		"title": "Updates",
 		"order": 20,

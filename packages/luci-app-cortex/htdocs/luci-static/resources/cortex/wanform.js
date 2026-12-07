@@ -33,6 +33,16 @@ const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': 
 const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
 const callMtu = rpc.declare({ object: 'cortex.extra', method: 'mtu_probe', params: [ 'iface' ] });
+const callCertExport = rpc.declare({ object: 'cortex.extra', method: 'cert_export', params: [ 'domain' ] });
+
+/* save text as a file in the browser's download folder */
+function saveFile(name, text) {
+	const a = E('a', { 'href': URL.createObjectURL(new Blob([ text ], { type: 'application/x-pem-file' })), 'download': name });
+
+	document.body.appendChild(a);
+	a.click();
+	window.setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
 
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 const HEX = /^[0-9a-f]{2}([:-]?[0-9a-f]{2})*$/i;
@@ -248,6 +258,21 @@ return baseclass.extend({
 			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
 				help: _('Once issued, https://<hostname> shows no certificate warning. Until then the page keeps its own certificate.') });
+			if (it?.ssl && it.host) {
+				const n = it.host.replace(/^\*\./, 'wildcard.');
+				const dl = E('button', { 'type': 'button', 'class': 'u-link', 'click': () => {
+					dl.disabled = true;
+					L.resolveDefault(callCertExport(it.host), { ok: false, error: _('The router did not answer.') }).then((r) => {
+						if (!r?.ok) return ui.addNotification(null, E('p', {}, [ r?.error || _('Download failed.') ]), 'danger');
+						saveFile(`${n}.crt`, r.cert);
+						/* a moment apart: some browsers drop a second download started at once */
+						window.setTimeout(() => saveFile(`${n}.key`, r.key), 600);
+					}).finally(() => { dl.disabled = false; });
+				} }, [ _('Download Certificate and Key') ]);
+
+				m.text('', dl, { show: ssl,
+					help: _('Saves %s.crt (the full chain) and %s.key to your browser\'s download folder, to use on another server. Keep the key private.').format(n, n) });
+			}
 			m.refresh();
 
 			const ok = async () => {

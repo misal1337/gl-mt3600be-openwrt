@@ -1,6 +1,6 @@
 {
 	"cortex-update": {
-		"description": "Grant access to firmware updates from GitHub releases (check, download, install, settings)",
+		"description": "Grant access to firmware updates from GitHub releases and from an uploaded image (check, download, install, settings)",
 		"read": {
 			"ubus": {
 				"cortex.update": [ "status", "get_settings" ]
@@ -9,7 +9,11 @@
 		},
 		"write": {
 			"ubus": {
-				"cortex.update": [ "check", "download", "install", "dismiss", "set_settings" ]
+				"cortex.update": [ "check", "download", "install", "file_check", "file_install", "dismiss", "set_settings" ]
+			},
+			"cgi-io": [ "upload" ],
+			"file": {
+				"/tmp/firmware.bin": [ "write" ]
 			},
 			"uci": [ "cortex-update" ]
 		}

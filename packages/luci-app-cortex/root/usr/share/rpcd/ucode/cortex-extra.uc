@@ -12,6 +12,9 @@
 //       registers the ACME account for Google Trust Services, which needs
 //       an External Account Binding (Google Cloud: Public CA › EAB key)
 //   acme_renew           -> { ok }   issue/renew now (/etc/init.d/acme renew)
+//   cert_export { domain } -> { ok, cert, key } | { ok: false, error }
+//       an issued certificate (full chain) and its private key, to save
+//       on the PC; only for a domain of a cert section in /etc/config/acme
 //   leds                 -> { leds: [ { name, color, on } ], mode, low, custom }
 //   leds_set { mode, low } -> { ok }
 //       mode: default | blue | white | both | off; low: a dimmer light by
@@ -113,6 +116,32 @@ const methods = {
 			});
 			const log = filter(split(sh('logread -e acme 2>/dev/null | tail -n 6').out, '\n'), length);
 			return { certs: out, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };
+		}
+	},
+
+	cert_export: {
+		args: { domain: '' },
+		call: function(req) {
+			const d = req.args?.domain ?? '';
+			const c = cursor();
+			let known = false;
+
+			c.load('acme');
+			c.foreach('acme', 'cert', (s) => {
+				const x = type(s.domains) == 'array' ? s.domains[0] : s.domains;
+				if (x == d) known = true;
+			});
+			/* a configured name only (no path from the caller) */
+			if (!known || !match(d, /^[A-Za-z0-9*_.-]{1,253}$/) || index(d, '..') >= 0)
+				return { ok: false, error: 'No certificate is set up for this name.' };
+
+			const cert = readfile(`/etc/ssl/acme/${d}.fullchain.crt`);
+			const key = readfile(`/etc/ssl/acme/${d}.key`);
+
+			if (!cert || !key)
+				return { ok: false, error: 'The certificate has not been issued yet.' };
+
+			return { ok: true, cert, key };
 		}
 	},
 
