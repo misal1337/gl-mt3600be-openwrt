@@ -231,7 +231,7 @@ return view.extend({
 				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
 				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url('admin/network/wireless'),
-			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/wireless') ] ]),
+			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
 			devs.length ? this.plan(devs) : '',
 			devs.length ? this.globals(devs) : '',
 			set.links([ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ])
@@ -538,15 +538,12 @@ return view.extend({
 	 * WF02: the page-wide AP settings under the plan. Channel widths are the
 	 * radios' real htmode; a band opens its radio editor (channel, width,
 	 * power, on/off). Meshing, speed limits and the vendor app features have
-	 * no installed equivalent and are shown unavailable.
+	 * no installed equivalent on this router and are left out.
 	 */
 	globals(devs) {
-		const na = (t) => _('%s is not available on this router.').format(t);
 		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
 			E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
 				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
-		const check = (on_, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on_ ? '' : null }), text ? E('span', {}, [ text ]) : '' ]);
 		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
 		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
 			const cur = (/(\d+)$/.exec(d.htmode || '') || [])[1];
@@ -567,13 +564,6 @@ return view.extend({
 					_('Each radio keeps its own width; set it per band below.')),
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
 				dfs.length ? this.dfsSwitch(dfs) : ''
-			])),
-			row(_('Wireless Meshing'), check(false, na(_('Wireless meshing')))),
-			row(_('Mesh Monitor'), radio('wf-mesh', [ [ 'gw', _('Gateway') ], [ 'ip', _('Custom IP') ] ], 'gw', na(_('Wireless meshing')))),
-			row(_('Auto-Link'), check(false, na(_('Automatic AP linking')))),
-			row(_('WiFi Speed Limit'), E('div', { 'class': 'u-wf-sl' }, [
-				set.table([ [ _('Name'), (r) => r[0] ], [ _('Download'), (r) => r[1] ], [ _('Upload'), (r) => r[2] ] ], [ [ _('Default'), _('Unlimited'), _('Unlimited') ] ]),
-				E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': na(_('Per-WiFi speed limiting')) }, [ _('Create New') ]) ])
 			]))
 		]);
 	},
@@ -588,7 +578,8 @@ return view.extend({
 		return v != null && this.vm.nets.length > 1 ? `${vui.label(n)} (VLAN ${v})` : vui.label(n);
 	},
 
-	edit(g) {
+	/* preset 'iot': a new network set up for IoT devices */
+	edit(g, preset) {
 		const devs = this.devices();
 		if (!devs.length && !g)
 			return this.list();
@@ -675,6 +666,49 @@ return view.extend({
 			adv: true, helpPopover: true, help: _('Controls how often WiFi tells sleeping devices about waiting broadcast traffic.'),
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 255 ? null : _('Enter 1-255.')
 		});
+		/* each of these was checked on the Beryl 7 (hostapd takes it and the
+		   network comes up): 802.11r/k/v, multicast to unicast, proxy ARP,
+		   UAPSD, group rekey, MAC filter */
+		const secured = (v) => v.encryption != 'none' && v.encryption != 'owe';
+		f.check('ft', _('Fast Roaming (802.11r)'), on(source?.ieee80211r), _('Quicker hand-over between access points'), {
+			adv: true, show: secured, helpPopover: true,
+			help: _('Devices move between access points of this network without signing in again. Some older devices cannot join a network with it on.') });
+		f.check('kv', _('Handoff Suggestions (802.11k/v)'), on(source?.bss_transition) || on(source?.ieee80211k), _('Tell devices about better access points and bands'), {
+			adv: true, helpPopover: true, help: _('Neighbour reports (802.11k) and BSS transition (802.11v): the router can suggest that a device move, for example to 5 GHz.') });
+		f.check('m2u', _('Multicast to Unicast'), on(source?.multicast_to_unicast), _('Send multicast to each device directly'), {
+			adv: true, helpPopover: true, help: _('Multicast (casting, streams) reaches each device at its own speed instead of the slowest rate.') });
+		f.check('parp', _('Proxy ARP'), on(source?.proxy_arp), _('The router answers ARP for connected devices'), {
+			adv: true, helpPopover: true, help: _('Fewer broadcasts over the air, so devices asleep stay asleep longer.') });
+		f.check('uapsd', _('UAPSD'), source?.uapsd != '0', _('Power saving for devices that support it'), {
+			adv: true, helpPopover: true, help: _('Unscheduled automatic power save delivery. Turn it off only if a device has trouble with it.') });
+		f.input('rekey', _('Group Rekey Interval'), source?.wpa_group_rekey || '', {
+			adv: true, show: secured, placeholder: _('Default'), helpPopover: true,
+			help: _('Seconds between new group keys. Empty: the default.'),
+			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 0 && +v <= 604800) ? null : _('Enter 0-604800 seconds, or leave empty.') });
+		f.select('macfilter', _('MAC Address Filter'), [ 'allow', 'deny' ].indexOf(source?.macfilter) >= 0 ? source.macfilter : '', [
+			[ '', _('Off') ], [ 'allow', _('Allow only the listed devices') ], [ 'deny', _('Block the listed devices') ] ], { adv: true });
+		f.input('maclist', _('MAC Addresses'), L.toArray(source?.maclist).join(' '), {
+			adv: true, show: (v) => !!v.macfilter, placeholder: 'AA:BB:CC:DD:EE:FF',
+			help: _('Separate addresses with spaces.'),
+			validate: (v, all) => {
+				const l = v.split(/[\s,]+/).filter(Boolean);
+				if (all.macfilter == 'allow' && !l.length) return _('List at least one device, or nobody can join.');
+				return l.every((m) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) ? null : _('Use addresses like AA:BB:CC:DD:EE:FF.');
+			} });
+
+		/* the IoT preset (list: Create IoT Network): 2.4 GHz only, WPA2 with
+		   PMF off and devices kept apart, which old IoT devices need */
+		if (!g && preset == 'iot') {
+			const two = devs.filter((d) => d.band == '2g').map((d) => d['.name']);
+			f.rows.forEach((r) => {
+				const el = r.ctl?.querySelector?.('select') || (r.ctl?.tagName == 'SELECT' ? r.ctl : null);
+				if (r.key == 'encryption' && el) el.value = 'psk2';
+				if (r.key == 'radios') r.ctl.querySelectorAll('input').forEach((c, i) => c.checked = two.indexOf(devs[i]['.name']) >= 0);
+				if (r.key == 'isolate') r.ctl.querySelector('input').checked = true;
+				if (r.key == 'pmf') r.ctl.querySelectorAll('input').forEach((c) => c.checked = c.value == '0');
+				if (r.key == 'ssid') r.ctl.querySelector?.('input') ? r.ctl.querySelector('input').value = 'IoT' : (r.ctl.value = 'IoT');
+			});
+		}
 
 		const initial = f.values();
 		/* B06/WF03: the editor is the 400 px drawer over the list, as on
@@ -731,6 +765,24 @@ return view.extend({
 				put('ieee80211w', v.encryption == 'none' || (ex?.ieee80211w == null && v.pmf == PMF[v.encryption]) ? null : v.pmf);
 			putChanged('dtim', 'dtim_period', v.dtim == '2' ? null : v.dtim);
 			putChanged('enabled', 'disabled', v.enabled ? null : '1');
+			/* 802.11r with keys made on this router (no key exchange setup) */
+			if (!ex || v.ft != initial.ft || securityChanged) {
+				const ft = v.ft && !open;
+				put('ieee80211r', ft ? '1' : null);
+				put('ft_psk_generate_local', ft && personal(v.encryption) ? '1' : null);
+			}
+			if (!ex || v.kv != initial.kv) {
+				put('ieee80211k', v.kv ? '1' : null);
+				put('bss_transition', v.kv ? '1' : null);
+			}
+			putChanged('m2u', 'multicast_to_unicast', v.m2u ? '1' : null);
+			putChanged('parp', 'proxy_arp', v.parp ? '1' : null);
+			putChanged('uapsd', 'uapsd', v.uapsd ? null : '0');
+			putChanged('rekey', 'wpa_group_rekey', open ? null : v.rekey || null);
+			if (!ex || v.macfilter != initial.macfilter || v.maclist != initial.maclist) {
+				put('macfilter', v.macfilter || null);
+				put('maclist', v.macfilter ? v.maclist.split(/[\s,]+/).filter(Boolean).map((m) => m.toUpperCase()) : null);
+			}
 		}
 	},
 
@@ -783,7 +835,12 @@ return view.extend({
 			if (d.band == '5g' && !dfsOk)
 				Array.from(chSel.ctl.options).forEach((o) => { if (isDfs(o.value) && o.value != String(d.channel)) o.disabled = true; });
 
+			/* IoT on 2.4 GHz: WiFi 4 only (802.11n, 20 MHz: htmode HT20), which
+			   many smart plugs and bulbs need to join reliably */
+			if (d.band == '2g') f.check('wifi4', _('IoT Mode'), d.htmode == 'HT20', _('Force WiFi 4 (802.11n, 20 MHz)'), {
+				help: _('For smart plugs, bulbs and other IoT devices that fail to join a WiFi 6/7 network. Every network on this radio uses it. For a fixed channel, pick 1, 6 or 11 above.') });
 			f.chips('width', _('Channel Width (MHz)'), curW || widths[0], widths.map((w) => [ w, w ]), {
+				show: (v) => !v.wifi4,
 				cls: 'u-wf-wch', helpPopover: true, help: _('Available widths depend on the radio, its driver and the radio rules. 160 MHz is offered only when this radio can use it.'),
 				validate: (v, all) => {
 					if (v != '160' || !all.enabled) return null;
@@ -805,6 +862,10 @@ return view.extend({
 				f.text(_('160 MHz'), caps.w160.text);
 			}
 			f.select('txpower', _('Transmit Power'), d.txpower || '', [ [ '', _('Auto') ] ].concat(powers.map((p) => [ String(p.dbm), `${p.dbm} dBm (${p.mw} mW)` ])));
+			/* OpenWrt's cell density: the lowest basic and supported rate */
+			f.select('density', _('Minimum Data Rate'), [ '2', '3' ].indexOf(String(d.cell_density)) >= 0 ? String(d.cell_density) : '', [
+				[ '', _('Auto (6 Mbps)') ], [ '2', _('12 Mbps') ], [ '3', _('24 Mbps') ] ], {
+				helpPopover: true, help: _('Devices far away or on old WiFi cannot connect below this rate, which keeps slow devices from holding up the radio. Higher values shrink the range.') });
 			if (this.countries.length)
 				f.select('country', _('Country/Region'), d.country || '', [ [ '', _('Not set (world rules)') ] ].concat(
 					this.countries.map((c) => [ c.iso3166, `${flagOf(c.iso3166)} ${c.country} (${c.iso3166})` ])), {
@@ -823,8 +884,9 @@ return view.extend({
 
 					put('disabled', v.enabled ? (d.disabled == '0' ? '0' : null) : '1');
 					put('channel', v.channel);
-					put('htmode', v.width == curW ? d.htmode : `${fam}${v.width}`);
+					put('htmode', v.wifi4 ? 'HT20' : v.width == curW && d.htmode != 'HT20' ? d.htmode : `${fam}${v.width}`);
 					put('txpower', v.txpower);
+					put('cell_density', v.density || null);
 					put('country', v.country);
 				}
 			}));
