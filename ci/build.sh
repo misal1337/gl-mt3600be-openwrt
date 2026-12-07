@@ -173,6 +173,30 @@ make defconfig >/dev/null
 grep -E '^CONFIG_ALL(_KMODS|_NONSHARED)?=y' .config && { echo "the SDK still builds every package"; exit 1; }
 # all of ours in one parallel make: shared dependencies build once, and
 # with the cache only what changed is compiled again
+# The backported Wi-Fi stack (mac80211 + mt76) is the slow part and changes
+# only with its inputs: keep its compiled packages in a store keyed by
+# them (pinned OpenWrt main commit, our mt76 package, the patches we drop,
+# the SDK) and skip compiling it while the key is the same. The store lives
+# in work/, which the workflow caches; other keys are dropped.
+WIFI_STORE=
+if [ "$WIFI" = backport ]; then
+	key=$( {
+		echo "$OWRT_MAIN"
+		basename "$SDK"
+		sed -n '/^elif \[ "$WIFI" = backport \]/,/^fi$/p' "$TOP/ci/build.sh"
+		(cd "$TOP/packages-snapshot/mt76" && find . -type f | LC_ALL=C sort | xargs sha256sum)
+	} | sha256sum | cut -c1-16)
+	WIFI_STORE=$WORK/wifi-store/$key
+	find "$WORK/wifi-store" -mindepth 1 -maxdepth 1 ! -name "$key" -exec rm -rf {} + 2>/dev/null || true
+	if [ -f "$WIFI_STORE/ok" ]; then
+		echo "Wi-Fi stack $key: from the store ($(ls "$WIFI_STORE"/*.apk | wc -l) packages), not compiled"
+		keep=(); for p in "${OURS[@]}"; do case $p in mac80211|mt76) ;; *) keep+=("$p") ;; esac; done
+		OURS=("${keep[@]}")
+	else
+		echo "Wi-Fi stack $key: not in the store, compiling it"
+	fi
+fi
+
 log "compile ${OURS[*]}"
 targets=(); for p in "${OURS[@]}"; do targets+=("package/$p/compile"); done
 # (no slow -j1 rerun on failure: V=s already logs every command; the log
@@ -194,6 +218,16 @@ find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -nam
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
+if [ -n "$WIFI_STORE" ]; then
+	if [ -f "$WIFI_STORE/ok" ]; then
+		cp "$WIFI_STORE"/*.apk "$OUT/packages/"
+	else
+		# just compiled: keep it for the next builds
+		mkdir -p "$WIFI_STORE"
+		cp "$OUT"/packages/kmod-mt7*.apk "$OUT"/packages/kmod-cfg80211*.apk "$OUT"/packages/kmod-mac80211*.apk "$WIFI_STORE/" &&
+			ls "$WIFI_STORE"/kmod-mac80211-*.apk "$WIFI_STORE"/kmod-mt7996e-*.apk >/dev/null 2>&1 && touch "$WIFI_STORE/ok"
+	fi
+fi
 ls -l "$OUT/packages"
 missing=$(for p in $(ourpkgs); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || echo "$p"; done)
 if [ "$WIFI" = backport ]; then
