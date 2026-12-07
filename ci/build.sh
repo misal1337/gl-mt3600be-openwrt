@@ -169,6 +169,15 @@ case $WIFI in snapshot|backport)
 	printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config ;;
 esac
 [ "$WIFI" != backport ] || printf 'CONFIG_PACKAGE_kmod-%s=m\n' cfg80211 mac80211 >> .config
+# only the Beryl's chip: the SDK's config selects every mt76 driver, and
+# some (mt7915e) need a newer kernel's WED interface than 25.12's 6.12
+case $WIFI in snapshot|backport)
+	for k in $(sed -n 's/^define KernelPackage\/\(mt7[0-9a-z-]*\)$/\1/p' "$TOP/packages-snapshot/mt76/Makefile"); do
+		case $k in mt76-core|mt76-connac|mt7996e|mt7990-firmware|mt7996-firmware-common) continue ;; esac
+		sed -i "/^CONFIG_PACKAGE_kmod-$k=/d" .config
+		echo "# CONFIG_PACKAGE_kmod-$k is not set" >> .config
+	done ;;
+esac
 make defconfig >/dev/null
 grep -E '^CONFIG_ALL(_KMODS|_NONSHARED)?=y' .config && { echo "the SDK still builds every package"; exit 1; }
 # all of ours in one parallel make: shared dependencies build once, and
