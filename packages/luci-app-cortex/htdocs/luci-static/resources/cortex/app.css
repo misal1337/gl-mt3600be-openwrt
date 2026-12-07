@@ -377,7 +377,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--u-blue); }
 
 /* dashboard */
-.u-dash { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; align-items: start; }
+.u-dash { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; align-items: start; }
 .u-dcol, .u-dmain { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .u-dcol { gap: 8px; }
 .u-console { padding: 12px; }
