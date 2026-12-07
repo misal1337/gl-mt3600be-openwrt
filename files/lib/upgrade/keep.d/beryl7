@@ -1,0 +1,11 @@
+# Kept over a firmware update with "Keep settings" (sysupgrade), besides
+# /etc/config and every package's own list (acme-common keeps /etc/acme and
+# /etc/ssl/acme, the certificates; ddns is in /etc/config):
+# the web terminal's own certificate (made once by uci-defaults; a new one
+# would bring a new certificate warning)
+/etc/ttyd.crt
+/etc/ttyd.key
+# "already done" markers: a modem connection you removed is not made again
+/etc/beryl7-mobile-done
+/etc/beryl7-usb-done
+/etc/beryl7-ssids-done

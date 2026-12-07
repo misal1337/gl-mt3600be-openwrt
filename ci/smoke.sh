@@ -159,6 +159,16 @@ log "cortex.extra: LEDs, certificates, MTU detection (answers, never hangs)"
 S 'apk add iputils-ping >/dev/null 2>&1; ubus call cortex.extra leds; ubus call cortex.extra certs; ubus -t 40 call cortex.extra mtu_probe "{\"iface\":\"wan\"}"' 2>&1 | tee "$W/extra.txt" | head -c 1500; echo
 [ "$(grep -c '^{' "$W/extra.txt")" -ge 3 ] || bad "cortex.extra did not answer all three calls"
 
+log "kept over a firmware update: certificates, DDNS, the terminal certificate, markers, Tailscale"
+# the image's own keep list and the packages that keep DDNS and certificates
+S 'mkdir -p /lib/upgrade/keep.d; cat > /lib/upgrade/keep.d/beryl7' < "$TOP/files/lib/upgrade/keep.d/beryl7"
+S 'apk add ddns-scripts acme-common >/dev/null 2>&1; true'
+S 'mkdir -p /etc/ssl/acme /etc/acme/ca /etc/tailscale; touch /etc/ssl/acme/np.example.com.fullchain.crt /etc/ssl/acme/np.example.com.key /etc/acme/ca/account.key /etc/tailscale/tailscaled.state /etc/beryl7-mobile-done; [ -f /etc/ttyd.crt ] || touch /etc/ttyd.crt /etc/ttyd.key; sysupgrade -l' > "$W/keep.txt" 2>&1
+for f in /etc/config/ddns /etc/config/acme /etc/ssl/acme/np.example.com.fullchain.crt /etc/ssl/acme/np.example.com.key /etc/acme/ca/account.key /etc/ttyd.crt /etc/ttyd.key /etc/tailscale/tailscaled.state /etc/beryl7-mobile-done /etc/config/cortex-update; do
+	grep -qx "$f" "$W/keep.txt" || bad "not kept over a firmware update: $f"
+done
+S 'rm -f /etc/ssl/acme/np.example.com.* /etc/acme/ca/account.key /etc/beryl7-mobile-done'
+
 log "certificate export refuses unknown names; firmware from file refuses a missing or wrong image"
 S 'ubus call cortex.extra cert_export "{\"domain\":\"../../etc/shadow\"}"' > "$W/cx.txt" 2>&1; cat "$W/cx.txt"
 grep -q '"ok": false' "$W/cx.txt" || bad "cert_export answered for a name that is not configured"
