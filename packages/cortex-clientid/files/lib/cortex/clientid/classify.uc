@@ -190,7 +190,12 @@ export function apple_model(id) {
 		return null;
 
 	const name = APPLE_MODELS[id];
-	const r = (cls, os, icon) => ({ class: cls, os: os, icon: icon, model: name ?? id });
+	/* an identifier newer than this table ("iPhone19,2") still names the
+	   product line, so the client gets that line's picture ("Apple iPhone")
+	   instead of none */
+	const line = { iPhone: 'iPhone', iPad: 'iPad', iPod: 'iPod touch', MacBook: 'MacBook', iMac: 'iMac', Macmini: 'Mac mini',
+		MacPro: 'Mac Pro', AppleTV: 'Apple TV', AudioAccessory: 'HomePod', Watch: 'Apple Watch' };
+	const r = (cls, os, icon, p) => ({ class: cls, os: os, icon: icon, model: name ?? line[p] ?? (p == 'Mac' ? 'Mac' : id) });
 	const P = [
 		[ 'iPhone', 'phone', 'iOS', 'iphone' ], [ 'iPad', 'tablet', 'iPadOS', 'ipad' ],
 		[ 'iPod', 'phone', 'iOS', 'iphone' ], [ 'MacBook', 'laptop', 'macOS', 'macbook' ],
@@ -202,13 +207,13 @@ export function apple_model(id) {
 
 	for (let p in P)
 		if (starts(id, p[0]))
-			return r(p[1], p[2], p[3]);
+			return r(p[1], p[2], p[3], p[0]);
 
 	if (starts(id, 'Mac') && ord(id, 3) >= 48 && ord(id, 3) <= 57) {
-		if (!name || index(name, 'MacBook') >= 0) return r('laptop', 'macOS', 'macbook');
-		if (index(name, 'mini') >= 0) return r('desktop', 'macOS', 'mac-mini');
+		if (!name || index(name, 'MacBook') >= 0) return r('laptop', 'macOS', 'macbook', 'Mac');
+		if (index(name, 'mini') >= 0) return r('desktop', 'macOS', 'mac-mini', 'Mac');
 
-		return r('desktop', 'macOS', 'imac');
+		return r('desktop', 'macOS', 'imac', 'Mac');
 	}
 
 	return null;

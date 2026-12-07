@@ -29,10 +29,6 @@ const RSSI_DEF = -80;
    unset (the driver's regulatory maximum). */
 const STEP = { high: 0, medium: 6, low: 12 };
 
-function famOf(modes) {
-	return [ 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
-}
-
 function level(powers, preset) {
 	const max = Math.max.apply(null, powers.map((p) => +p.dbm));
 	const want = max - STEP[preset];
@@ -80,7 +76,7 @@ return baseclass.extend({
 		const k = (x) => `${name}.${x}`;
 		const iw = ctx.rinfo?.[name]?.iwinfo || {};
 		const modes = iw.htmodes || [ 'HT20' ];
-		const fam = famOf(modes);
+		const fam = set.famOf(modes, d.band);
 		const ai = chanai.radio(ctx.ai, name);
 		const caps = chanai.caps(ai, iw, d.band, !!ctx.ai);
 		const dfsOk = chanai.dfsOk(ai);
@@ -90,7 +86,7 @@ return baseclass.extend({
 		const isDfs = (c) => d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz);
 
 		/* widths: the radio's own family, 160 only when the phy check allows it */
-		const widths = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
+		const widths = set.widthsOf(modes, fam, d.band)
 			.filter((w) => +w <= 80 || (w == '160' && caps?.w160.available) || w == curW);
 		if (curW && widths.indexOf(curW) < 0) widths.push(curW);
 		widths.sort((a, b) => a - b);

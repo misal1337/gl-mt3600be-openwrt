@@ -975,6 +975,12 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-cp-c.u-cp-off, .u-cp-legend i.u-cp-off { border-style: dashed; border-color: var(--u-t4); background: none; }
 .u-cp-notes { margin: 8px 0 0; padding: 0; list-style: none; color: var(--u-t3); font-size: 11px; line-height: 16px; }
 .u-cp-notes li + li { margin-top: 2px; }
+/* Country/Region under the plan (UniFi: flag, then the list) */
+.u-cp-cc { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.u-cp-cc-l { min-width: 110px; color: var(--u-t2); font-size: 13px; }
+.u-cp-cc-f { font-size: 20px; line-height: 1; width: 24px; text-align: center; }
+.u-cp-cc .u-cc-sel { width: auto; min-width: 220px; max-width: 320px; }
+.u-wf-dfs-why { margin: 4px 0 0 28px; font-size: 12px; line-height: 16px; }
 .u-cp-msg { font-size: 12px; }
 .u-slinks .u-link[disabled] { color: var(--u-t4); cursor: default; }
 /* WF03/B07: width chips in the radio drawer hug their number */

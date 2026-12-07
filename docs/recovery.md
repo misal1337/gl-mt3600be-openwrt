@@ -32,7 +32,7 @@ blue ×7 then white).
 
 From GL.iNet's firmware, either:
 - **U-Boot page (recommended, works always):** follow the steps above and upload
-  `beryl7-cortex-sysupgrade.bin`.
+  `beryl7-neophoenix-sysupgrade.bin`.
 - **Or** GL.iNet's web UI > System > Upgrade > Local Upgrade with the same file,
   **with "Keep Settings" turned off**. If that page refuses the file, use the U-Boot page.
 
@@ -41,7 +41,7 @@ After about 3 minutes, set the PC back to DHCP and open **https://192.168.8.1**
 The setup wizard asks for a root password first.
 
 Later updates: Settings > Updates in the web UI (settings kept), or upload a new
-`beryl7-cortex-sysupgrade.bin` there by hand.
+`beryl7-neophoenix-sysupgrade.bin` there by hand.
 
 ## Going back to GL.iNet firmware
 

@@ -1,6 +1,6 @@
 {
 	"cortex-tailscale": {
-		"description": "Tailscale (Cortex VPN page)",
+		"description": "Tailscale (NeoPhoenix VPN page)",
 		"read": {
 			"ubus": { "cortex.tailscale": [ "status", "check" ] }
 		},

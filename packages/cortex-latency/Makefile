@@ -1,5 +1,5 @@
 #
-# cortex-latency: internet latency for the Cortex LuCI UI (UniFi's
+# cortex-latency: internet latency for the NeoPhoenix LuCI UI (UniFi's
 # Google / Microsoft / Cloudflare latency strip).
 #
 # A ucode daemon (procd, nice 10) probes a few hosts every minute: ICMP
@@ -22,7 +22,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/cortex-latency
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Internet latency monitor (Google, Microsoft, Cloudflare) for Cortex
+  TITLE:=Internet latency monitor (Google, Microsoft, Cloudflare) for NeoPhoenix
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uci \
 	+curl +rpcd +rpcd-mod-ucode
   PKGARCH:=all

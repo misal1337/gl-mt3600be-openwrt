@@ -1,5 +1,5 @@
 #
-# cortex-speedtest: internet speed test for the Cortex LuCI UI.
+# cortex-speedtest: internet speed test for the NeoPhoenix LuCI UI.
 #
 # A ucode client for the speedtest.net (Ookla) TCP protocol with parallel
 # streams: no extra binaries. Only the server list comes over HTTPS (curl).
@@ -26,7 +26,7 @@ include $(INCLUDE_DIR)/package.mk
 
 define KernelPackage/cortex-speedtest
   SUBMENU:=Network Support
-  TITLE:=In-kernel data path for the Cortex speed test
+  TITLE:=In-kernel data path for the NeoPhoenix speed test
   FILES:=$(PKG_BUILD_DIR)/src/cortex_speedtest.ko
 endef
 
@@ -42,7 +42,7 @@ endef
 define Package/cortex-speedtest
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Internet speed test (speedtest.net servers) for Cortex
+  TITLE:=Internet speed test (speedtest.net servers) for NeoPhoenix
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uci \
 	+curl +rpcd +rpcd-mod-ucode
   PKGARCH:=all

@@ -55,7 +55,7 @@ r1 = r['radio1']
 assert r1['up'] and r1['channel'] == 36 and r1['width'] == 80, r1
 assert r1['dfs']['available'] is False and r1['dfs']['reason'] == 'no_radar_detection', r1['dfs']
 assert r1['width160']['available'] is False, r1['width160']
-assert r1['width160']['reasons'] == ['no_radar_detection', 'not_verified'], r1['width160']
+assert r1['width160']['reasons'] == ['no_radar_detection'], r1['width160']
 assert r1['scan'] == {'supported': True, 'reason': None, 'detail': None}, r1['scan']
 assert s['tz_offset'] is not None and s['busy_bytes'] == 1000000, s
 assert r1['last_request']['cmd'] == 'optimize' and r1['last_request']['id'] == q['id'], r1['last_request']

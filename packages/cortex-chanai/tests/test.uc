@@ -102,10 +102,10 @@ eq(ai.dfs_state({ ...DFSC, dfs_region: 0 }, 80, true).reason, 'dfs_region_unset'
 eq(ai.dfs_state(DFSC, 80, false).reason, 'off', 'capable but not opted in');
 eq(ai.dfs_state(DFSC, 80, true).available, true, 'capable, region set, opted in');
 eq(ai.width160_state(MT).available, false, 'no 160 on MT7663');
-eq(ai.width160_state(MT).reasons, [ 'no_radar_detection', 'not_verified' ], 'MT7663: both reasons, radar and no 160 MHz test');
+eq(ai.width160_state(MT).reasons, [ 'no_radar_detection' ], 'MT7663: no radar detection, so no 160 MHz block');
 eq(ai.width160_state(DFSC).reason, 'no_radar_detection', 'capable phy without 160 radar width: no 160');
-eq(ai.width160_state({ ...DFSC, radar_widths: [ 20, 40, 80, 160 ] }).reason, 'not_verified', '160 also needs the box-test flag');
-eq(ai.width160_state({ ...MT, freqs: map(MT.freqs, (f) => ({ ...f, no_160mhz: true })) }).reasons, [ 'regdb', 'not_verified' ], 'no regdb block: regdb first');
+eq(ai.width160_state({ ...DFSC, radar_widths: [ 20, 40, 80, 160 ] }).available, true, 'radar at 160 and a regdb block: 160 MHz (MT7990)');
+eq(ai.width160_state({ ...MT, freqs: map(MT.freqs, (f) => ({ ...f, no_160mhz: true })) }).reasons, [ 'regdb' ], 'no regdb block');
 eq(ai.width160_state(P2G).reasons, [ 'band' ], '2.4 GHz: band');
 
 /* never DFS without radar widths, at any width, opt-in or not */
@@ -772,7 +772,7 @@ F = fake({ up: false });
 F.run_until(T0 + 600);
 eq(F.surveys, 0, 'off: no survey');
 eq([ F.rs().state, F.rs().width, F.rs().dfs?.reason ], [ 'disabled', 80, 'no_radar_detection' ], 'off: DFS known from the phy');
-eq(F.rs().width160?.reasons, [ 'no_radar_detection', 'not_verified' ], 'off: 160 MHz reasons');
+eq(F.rs().width160?.reasons, [ 'no_radar_detection' ], 'off: 160 MHz reasons');
 eq(map(filter(F.rs().channels ?? [], (c) => c.usable), (c) => c.channel), [ 36, 40, 44, 48, 149, 153, 157, 161 ], 'off: channels at the configured width');
 
 printf('%d passed, %d failed\n', passed, failed);

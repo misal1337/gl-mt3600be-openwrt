@@ -1,6 +1,6 @@
 {
 	"luci-app-cortex": {
-		"description": "Grant access to the Cortex views (dashboard, devices, clients, ports, topology, insights, events), client actions, client naming and the settings pages (including the Policy Engine, Updates and Management, and the Internet page's SQM, UPnP and Dynamic DNS settings)",
+		"description": "Grant access to the NeoPhoenix views (dashboard, devices, clients, ports, topology, insights, events), client actions, client naming and the settings pages (including the Policy Engine, Updates and Management, and the Internet page's SQM, UPnP and Dynamic DNS settings)",
 		"read": {
 			"ubus": {
 				"system": [ "board", "info" ],
@@ -58,7 +58,7 @@
 		}
 	},
 	"luci-app-cortex-setup": {
-		"description": "Grant access to the Cortex setup wizard: first-run state, the WiFi country list, the hardware NAT switch for the next boot, and the settings it offers (SSH, ad blocking, UPnP, language)",
+		"description": "Grant access to the NeoPhoenix setup wizard: first-run state, the WiFi country list, the hardware NAT switch for the next boot, and the settings it offers (SSH, ad blocking, UPnP, language)",
 		"read": {
 			"ubus": {
 				"cortex.setup": [ "status" ],

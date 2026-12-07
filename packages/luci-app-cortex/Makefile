@@ -1,5 +1,5 @@
 #
-# Cortex views: dashboard, devices, client list, ports, topology, insights
+# NeoPhoenix views: dashboard, devices, client list, ports, topology, insights
 # (nlbwmon) and events (logread), built on LuCI's existing ubus/rpc calls.
 # Styled by luci-theme-cortex; basic fallback tokens under other themes.
 #
@@ -9,9 +9,9 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-cortex
 LUCI_NAME:=luci-app-cortex
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
-LUCI_TITLE:=Cortex network views
+LUCI_TITLE:=NeoPhoenix network views
 LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
 	topology, traffic insights and an event log.
 LUCI_DEPENDS:=+luci-base +luci-theme-cortex

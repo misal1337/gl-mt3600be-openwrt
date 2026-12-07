@@ -51,7 +51,7 @@ jobs:
           path: out/build.log
       - uses: actions/upload-artifact@v4
         with:
-          name: beryl7-cortex-${{ github.run_number }}
+          name: beryl7-neophoenix-${{ github.run_number }}
           path: |
             out/*.bin
             out/SHA256SUMS
@@ -70,7 +70,7 @@ jobs:
           sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat out/OPENWRT)|" docs/release-notes.md > notes.md
           awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
           gh release create "$GITHUB_REF_NAME" --draft --title "Beryl 7 (GL-MT3600BE) firmware $GITHUB_REF_NAME" \
-            --notes-file notes2.md out/beryl7-cortex-sysupgrade.bin out/SHA256SUMS
+            --notes-file notes2.md out/beryl7-neophoenix-sysupgrade.bin out/SHA256SUMS
 
   # our web UI and backends on a real OpenWrt of the same base (x86-64 in
   # QEMU): the rpcd objects must load, the pages must render and a USB
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: beryl7-cortex-${{ github.run_number }}
+          name: beryl7-neophoenix-${{ github.run_number }}
           path: art
       - name: KVM and QEMU
         run: |

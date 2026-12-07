@@ -6,6 +6,11 @@ The Beryl 7 icon (htdocs/luci-static/cortex/logo.svg, favicon.ico) and the
 GL.iNet product name, used only to identify the hardware this firmware runs
 on; this project is not affiliated with or endorsed by GL.iNet.
 
+The Beryl 7 product photo (htdocs/luci-static/cortex/router.webp, login
+page; luci-app-cortex's cortex/router-sm.webp, dashboard) is GL.iNet's
+product image, trimmed and resized, shown only to identify the hardware. It
+is not covered by this package's Apache-2.0 licence.
+
 OpenWrt logo (c) OpenWrt project, CC BY-SA 4.0, source:
 https://commons.wikimedia.org/wiki/File:OpenWrt_Logo.svg
 htdocs/luci-static/cortex/openwrt-logo.svg is that file with the Inkscape

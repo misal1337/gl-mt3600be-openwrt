@@ -327,6 +327,10 @@ export function search(db, q, category, limit) {
 
 	limit = min(48, max(1, limit ?? 24));
 
+	/* every match, then the newest first (Ubiquiti numbers devices as it
+	   adds them): "iphone" must show the iPhone 18 before the iPhone 3G */
+	let hit = [];
+
 	for (let i = 0; i < length(pool ?? db.devs); i++) {
 		const c = db.devs[pool ? pool[i] : i];
 
@@ -336,13 +340,14 @@ export function search(db, q, category, limit) {
 		if (length(filter(words, (w) => !length(filter(c.t, (t) => substr(t, 0, length(w)) == w)))))
 			continue;
 
-		if (length(out.devices) == limit) {
-			out.more = true;
-			break;
-		}
-
-		push(out.devices, catalog_device(db, c));
+		push(hit, c);
 	}
+
+	hit = sort(hit, (x, y) => y.id - x.id);
+	out.more = length(hit) > limit;
+
+	for (let c in slice(hit, 0, limit))
+		push(out.devices, catalog_device(db, c));
 
 	return out;
 };

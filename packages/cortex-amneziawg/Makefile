@@ -1,5 +1,5 @@
 #
-# cortex-amneziawg: AmneziaWG tunnels for the Cortex VPN page: the netifd
+# cortex-amneziawg: AmneziaWG tunnels for the NeoPhoenix VPN page: the netifd
 # protocol "amneziawg" (config kept verbatim as an awg setconf file) and
 # the rpcd object cortex.awg.
 #
@@ -16,7 +16,7 @@ define Package/cortex-amneziawg
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=VPN
-  TITLE:=AmneziaWG tunnels for the Cortex UI
+  TITLE:=AmneziaWG tunnels for the NeoPhoenix UI
   DEPENDS:=+amneziawg-tools +kmod-amneziawg +rpcd +rpcd-mod-ucode +ucode-mod-fs +resolveip
   PKGARCH:=all
 endef

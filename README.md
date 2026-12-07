@@ -1,10 +1,11 @@
-# OpenWrt for the GL.iNet Beryl 7 (GL-MT3600BE)
+# NeoPhoenix: OpenWrt for the GL.iNet Beryl 7 (GL-MT3600BE)
 
-Firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** only: OpenWrt 25.12 with
-- the Cortex web interface (from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt), GPL-2.0), UniFi-style;
+**NeoPhoenix** is firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** only: OpenWrt 25.12 (or the OpenWrt snapshot, with the newest Wi-Fi driver) with
+- a UniFi-style web interface (based on Cortex from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt), GPL-2.0);
 - Wi-Fi repeater for hotel / café Wi-Fi, including login (captive portal) pages, shared with every client;
 - Tailscale (official build, installed from the web page; `tailscale update` works in the shell);
 - AmneziaWG;
+- Internet over USB: Android and iPhone tethering, 4G/5G USB modems and dongles;
 - LuCI and a root web terminal.
 
 No GL.iNet software and no cloud services: the router contacts only what you turn on.
@@ -26,4 +27,4 @@ No opening the case and no serial cable: the Beryl 7's recovery page lives in it
 
 If http://192.168.1.1 does not open, check that the cable is in the LAN port (not WAN) and repeat from step 4.
 
-The same page installs this firmware: upload `beryl7-cortex-sysupgrade.bin` in step 5 instead, then open **https://192.168.8.1**. Full guide: [docs/recovery.md](docs/recovery.md).
+The same page installs this firmware: upload `beryl7-neophoenix-sysupgrade.bin` in step 5 instead, then open **https://192.168.8.1**. Full guide: [docs/recovery.md](docs/recovery.md).

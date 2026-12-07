@@ -1,5 +1,5 @@
 #
-# cortex-tailscale: Tailscale for the Cortex UI, using the official static
+# cortex-tailscale: Tailscale for the NeoPhoenix UI, using the official static
 # build from pkgs.tailscale.com (installed and updated from the web page or
 # with "tailscale update"; it is not part of the image).
 #
@@ -16,7 +16,7 @@ define Package/cortex-tailscale
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=VPN
-  TITLE:=Tailscale (official build) for the Cortex UI
+  TITLE:=Tailscale (official build) for the NeoPhoenix UI
   DEPENDS:=+kmod-tun +ca-bundle +curl +jsonfilter +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci \
 	+kmod-nft-nat +kmod-nft-core
   CONFLICTS:=tailscale

@@ -184,7 +184,7 @@ function wireless_radios() {
 }
 
 const NUMS = [ 'min_gain', 'stay_bonus', 'busy_bytes', 'call_bytes', 'max_stations', 'min_sta_ratio' ];
-const BOOLS = [ 'enabled', 'nightly', 'nightly_apply', 'remember_channel' ];
+const BOOLS = [ 'enabled', 'nightly', 'nightly_apply', 'remember_channel', 'dfs' ];
 /* written only when given or already set, like the thresholds */
 const OPT_BOOLS = [ 'overlap_2g' ];
 const BUSY = [ 'scanning', 'confirming', 'applying', 'checking', 'rollback' ];
@@ -275,7 +275,7 @@ const methods = {
 
 			return {
 				...s, radios: radios,
-				dfs: false, dfs_locked: true,
+				dfs_locked: false,
 				defer_on_call: true, defer_on_busy: true,
 				slot: st?.window?.slot ?? null,
 				window_minutes: w.len
@@ -286,7 +286,7 @@ const methods = {
 	set_settings: {
 		args: {
 			enabled: false, nightly: false, nightly_apply: false, window_start: '', window_end: '',
-			remember_channel: false, overlap_2g: false, radios: {},
+			remember_channel: false, dfs: false, overlap_2g: false, radios: {},
 			min_gain: '', stay_bonus: '', busy_bytes: 0, call_bytes: 0, max_stations: 0, min_sta_ratio: ''
 		},
 		call: function(req) {

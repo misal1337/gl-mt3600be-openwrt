@@ -11,7 +11,7 @@
 .u-dash .u-console { padding: 12px; }
 .u-dident { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .u-dident .u-glyph { width: 28px; height: 28px; stroke-width: 1; color: var(--u-t2); }
-/* the G-2425G's photo (body only) in place of the gateway glyph */
+/* the Beryl 7's photo in place of the gateway glyph */
 .u-dident .u-dphoto { flex: none; width: 46px; height: 38px; margin: -5px 0; object-fit: contain; }
 .u-dident strong { overflow: hidden; color: var(--u-t1); font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
 .u-dash .u-console .u-chain { justify-content: space-between; margin: 6px 0 4px; }

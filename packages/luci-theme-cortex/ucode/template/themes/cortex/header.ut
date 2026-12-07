@@ -10,7 +10,7 @@
 {% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
 {% include('themes/bootstrap/header', { media: replace(media, /[^/]+$/, 'bootstrap'), theme: 'bootstrap' }) %}
 <div style="position:fixed;right:16px;bottom:16px;z-index:2000">
-	<a class="btn cbi-button-action important" href="{{ dispatcher.build_url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to Cortex') }}</a>
+	<a class="btn cbi-button-action important" href="{{ dispatcher.build_url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to NeoPhoenix') }}</a>
 </div>
 {% else %}
 
@@ -35,6 +35,13 @@
 		}
 
 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+
+	/* the three versions under the settings menu: NeoPhoenix (this
+	   firmware, /etc/cortex-release), the OpenWrt it is built on, and the
+	   Linux kernel it runs */
+	const np_m = match(fs.readfile('/etc/cortex-release') ?? '', /RELEASE=['"]?([^'"\n]+)/);
+	const np_ver = np_m ? np_m[1] : null;
+	const kernel_ver = trim(fs.readfile('/proc/sys/kernel/osrelease') ?? '') || null;
 
 	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
 	   then the theme's shipped wordmark, then the built-in glyph tile. The
@@ -370,7 +377,7 @@
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
 					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-log-out"/></svg>{{ _('Log out') }}
 				</a>
-				<div class="u-um-ver">{{ version.distname }} {{ version.distversion }} &middot; {{ version.luciname }}</div>
+				<div class="u-um-ver">NeoPhoenix {{ np_ver ?? '-' }} &middot; {{ version.distname }} {{ version.distversion }}</div>
 			</div>
 		</header>
 
@@ -387,8 +394,9 @@
 			</label>
 			<ul class="u-snav-list" id="u-snav-list"></ul>
 			<div class="u-snav-foot">
+				<a href="{{ url('admin/settings/updates') }}">NeoPhoenix {{ np_ver ?? '-' }}</a>
 				<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">{{ version.distname }} {{ version.distversion }} ({{ version.distrevision }})</a>
-				<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{{ version.luciname }} ({{ version.luciversion }})</a>
+				<span title="{{ entityencode(`${version.luciname} (${version.luciversion})`, true) }}">{{ _('Linux kernel') }} {{ kernel_ver ?? '-' }}</span>
 				{% if (lua_active): %}<span>{{ _('Lua compatibility mode active') }}</span>{% endif %}
 			</div>
 		</aside>

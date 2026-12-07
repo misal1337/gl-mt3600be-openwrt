@@ -81,6 +81,10 @@ if [ -n "${OVERLAY:-}" ]; then
 	tar -C "$O" -cf - . | S 'tar -C / -xf -' && echo "overlaid $(find "$O" -type f | wc -l) files"
 fi
 
+log "programs and services of our packages are executable"
+S 'for f in /etc/init.d/cortex-* /usr/sbin/cortex-* /usr/libexec/cortex-*; do [ -e "$f" ] && { [ -x "$f" ] && echo "ok   $f" || echo "NOTEXEC $f"; }; done' | tee "$W/exec.txt"
+grep -q "^NOTEXEC" "$W/exec.txt" && bad "not executable (git mode 100644?): $(grep '^NOTEXEC' "$W/exec.txt" | cut -d' ' -f2 | tr '\n' ' ')"
+
 log "ucode modules (each one imported as the router does)"
 S 'cd /usr/share/ucode && for f in $(find cortex -name "*.uc"); do
 	m=$(echo "${f%.uc}" | tr / .)
@@ -108,6 +112,23 @@ for i in $(seq 1 20); do
 done
 S 'logread -e usbwan; uci -q show network.usb; uci -q show firewall | grep -E "network=.*usb"; ip -4 route | grep -E "10\.0\.3|default"'
 [ -n "$ok" ] && echo "ok   usb tethering: interface usb has an address over the USB adapter" || bad "USB tethering: no 'usb' interface with an address"
+
+log "Repeater scan: two virtual radios (mac80211_hwsim), one the hotel AP, the other scans through cortex.repeater"
+S 'apk add kmod-mac80211-hwsim wpad-basic-mbedtls iw iwinfo rpcd-mod-iwinfo >/dev/null 2>&1 || echo "hwsim packages: install failed"
+	rm -f /etc/config/wireless; wifi config >/dev/null 2>&1
+	for r in 0 1; do uci -q set wireless.radio$r.disabled=0; uci -q set wireless.radio$r.band=2g; uci -q set wireless.radio$r.htmode=HT20; done
+	uci -q set wireless.radio0.channel=1; uci -q set wireless.radio1.channel=6
+	uci -q set wireless.default_radio0.ssid=SmokeHotel; uci -q set wireless.default_radio0.encryption=psk2; uci -q set wireless.default_radio0.key=smoketest123
+	uci -q set wireless.default_radio1.ssid="Beryl 2.4G"
+	uci commit wireless; /etc/init.d/rpcd restart; wifi up; sleep 12
+	ubus -t 40 call cortex.repeater scan "{\"radio\":\"radio1\"}"; echo "rc=$?"' > "$W/scan.txt" 2>&1
+head -c 1500 "$W/scan.txt"; echo
+if grep -q '"ssid": "SmokeHotel"' "$W/scan.txt"; then
+	grep -A6 '"ssid": "SmokeHotel"' "$W/scan.txt" | grep -q '"encryption": "psk2"' && echo "ok   repeater scan finds the hotel AP (WPA2)" || bad "repeater scan: SmokeHotel found, but not as WPA2"
+else
+	bad "repeater scan did not find the hotel AP"
+	S 'iwinfo; logread | tail -n 30'
+fi
 
 log "rpcd objects"
 S 'for f in /usr/share/rpcd/ucode/*.uc; do

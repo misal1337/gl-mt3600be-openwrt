@@ -275,10 +275,13 @@ export function create(opts) {
 			if (type(reg) != 'object' || reg.reg_alpha2 == null)
 				reg = nl80211.request(NL.NL80211_CMD_GET_REG, 0, {});
 
+			/* one phy can serve several bands (the Beryl 7's MT7990 has 2.4
+			   and 5 GHz on one wiphy): this radio's channels are its band's */
+			const band = it?.wiphy_freq ? ai.band_of(it.wiphy_freq) : (r.band ?? ai.band_of(freqs[0]?.freq ?? 0));
+
 			return {
-				band: it?.wiphy_freq ? ai.band_of(it.wiphy_freq) : (r.band ?? ai.band_of(freqs[0]?.freq ?? 0)),
-				wiphy: w.wiphy, name: w.wiphy_name,
-				freqs: freqs, radar_widths: ai.radar_widths(w.interface_combinations),
+				band: band, wiphy: w.wiphy, name: w.wiphy_name,
+				freqs: filter(freqs, (f) => ai.band_of(f.freq) == band), radar_widths: ai.radar_widths(w.interface_combinations),
 				dfs_region: +(reg?.dfs_region ?? 0), country: reg?.reg_alpha2,
 				/* mac80211 refuses a scan on a beaconing AP without it */
 				ap_scan: w.feature_flags != null ? !!(+w.feature_flags & FEATURE_AP_SCAN) : null

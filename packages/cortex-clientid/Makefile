@@ -1,5 +1,5 @@
 #
-# cortex-clientid: client identification backend for the Cortex LuCI UI.
+# cortex-clientid: client identification backend for the NeoPhoenix LuCI UI.
 #
 # A ucode daemon names the LAN clients (passive DHCP and mDNS, active mDNS,
 # reverse DNS, NetBIOS), looks up their vendor in an offline OUI table and
@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-clientid
 PKG_VERSION:=1.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -25,7 +25,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/cortex-clientid
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Client identification (names, vendors, device types) for Cortex
+  TITLE:=Client identification (names, vendors, device types) for NeoPhoenix
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-ubus \
 	+ucode-mod-uci +ucode-mod-rtnl +ucode-mod-digest +rpcd +rpcd-mod-ucode +uclient-fetch
   PKGARCH:=all

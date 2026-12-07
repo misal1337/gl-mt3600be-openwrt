@@ -20,6 +20,16 @@ fonts/OFL.txt next to the font. "Google" and "Google Sans" are trademarks of
 Google LLC; this project is not affiliated with or endorsed by Google. The
 stylesheet names the font family "Cortex Sans".
 
+htdocs/luci-static/cortex/fonts/TwemojiCountryFlags.woff2
+---------------------------------------------------------
+"Twemoji Country Flags" from country-flag-emoji-polyfill 0.1.10
+(https://github.com/talkjs/country-flag-emoji-polyfill, code MIT, Copyright
+(c) 2022 TalkJS): a subset of Mozilla's Twemoji Mozilla font with only the
+country flags. The flag graphics are Twemoji, Copyright 2020 Twitter, Inc and
+other contributors, licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Used unchanged, so the WiFi
+country picker shows flags on Windows, which has no flag emoji.
+
 htdocs/luci-static/cortex/icons.svg
 -----------------------------------
 Icons from Lucide (https://lucide.dev), subset into a sprite. The Lucide

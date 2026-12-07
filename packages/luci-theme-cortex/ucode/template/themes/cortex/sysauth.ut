@@ -6,8 +6,8 @@
 
 {% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
-{# the product photo is of the G-2425G with external antennas; other boards get the name alone #}
-{% const photo = match(board.model ?? '', /G-2425G/) ? `${media}/router.webp?v=${cx.v}` : null; %}
+{# the product photo is of the Beryl 7 (GL-MT3600BE); other boards get the name alone #}
+{% const photo = match(board.model ?? '', /MT3600BE/) ? `${media}/router.webp?v=${cx.v}` : null; %}
 
 <link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
 <main class="u-login">
@@ -74,7 +74,7 @@
 </section>
 <aside class="u-login-hero" aria-hidden="true">
 	{% if (photo): %}
-	<img class="u-login-photo" src="{{ photo }}" width="348" height="446" alt="" decoding="async">
+	<img class="u-login-photo" src="{{ photo }}" width="561" height="457" alt="" decoding="async">
 	{% endif %}
 	<p class="u-login-name">{{ striptags(board.hostname ?? '') }}</p>
 </aside>

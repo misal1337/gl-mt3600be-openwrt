@@ -1,5 +1,5 @@
 #
-# cortex-chanai: Channel AI for the Cortex LuCI UI (UniFi-style channel
+# cortex-chanai: Channel AI for the NeoPhoenix LuCI UI (UniFi-style channel
 # optimisation for a single router).
 #
 # A ucode daemon (procd, nice 10) samples the current channel of each
@@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-chanai
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -24,7 +24,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/cortex-chanai
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Channel AI (automatic Wi-Fi channel optimisation) for Cortex
+  TITLE:=Channel AI (automatic Wi-Fi channel optimisation) for NeoPhoenix
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-nl80211 +ucode-mod-ubus +ucode-mod-uci \
 	+ucode-mod-uloop +rpcd +rpcd-mod-ucode +cortex-speedtest
   PKGARCH:=all

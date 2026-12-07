@@ -1,5 +1,5 @@
 #
-# Cortex: a LuCI theme with a dark icon rail, a section sub-navigation,
+# NeoPhoenix: a LuCI theme with a dark icon rail, a section sub-navigation,
 # card-based content and light/dark modes.
 #
 # The stylesheet, templates and menu script are original work for this theme;
@@ -14,9 +14,9 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-theme-cortex
 LUCI_NAME:=luci-theme-cortex
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
-LUCI_TITLE:=Cortex theme
+LUCI_TITLE:=NeoPhoenix theme
 LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
 	sub-navigation, light/dark/auto modes and a bundled Google Sans font.
 LUCI_DEPENDS:=+luci-base
@@ -39,6 +39,9 @@ define Package/luci-theme-cortex/postrm
 #!/bin/sh
 case "$$1" in *upgrade*) exit 0 ;; esac
 [ -n "$${IPKG_INSTROOT}" ] || {
+	uci -q delete luci.themes.NeoPhoenix
+	uci -q delete luci.themes.NeoPhoenixDark
+	uci -q delete luci.themes.NeoPhoenixLight
 	uci -q delete luci.themes.Cortex
 	uci -q delete luci.themes.CortexDark
 	uci -q delete luci.themes.CortexLight

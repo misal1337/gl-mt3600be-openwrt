@@ -1,17 +1,17 @@
-# OpenWrt firmware for the GL.iNet Beryl 7 (GL-MT3600BE)
+# NeoPhoenix firmware for the GL.iNet Beryl 7 (GL-MT3600BE)
 
 **For the GL.iNet Beryl 7 (GL-MT3600BE) only.** Do not flash it on any other router, not even other GL.iNet models.
 
-OpenWrt __OPENWRT__ with the Cortex web interface (UniFi-style), Wi-Fi repeater with hotel login pages, Tailscale and AmneziaWG.
+NeoPhoenix on OpenWrt __OPENWRT__: a UniFi-style web interface, Wi-Fi repeater with hotel login pages, Internet over USB (phone tethering, 4G/5G modems), Tailscale and AmneziaWG.
 
 ## Files
 
 | File | Use |
 |---|---|
-| `beryl7-cortex-sysupgrade.bin` | The firmware for the Beryl 7: flash it in the U-Boot recovery page, or as an update from this firmware |
+| `beryl7-neophoenix-sysupgrade.bin` | The firmware for the Beryl 7: flash it in the U-Boot recovery page, or as an update from this firmware |
 | `SHA256SUMS` | Checksum of the firmware file |
 
-SHA-256 (`beryl7-cortex-sysupgrade.bin`): `__SHA256__`
+SHA-256 (`beryl7-neophoenix-sysupgrade.bin`): `__SHA256__`
 
 ## Install, recovery and going back to GL.iNet firmware
 

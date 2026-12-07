@@ -27,7 +27,7 @@ const callStatus = rpc.declare({ object: 'cortex.chanai', method: 'status', para
 const callHistory = rpc.declare({ object: 'cortex.chanai', method: 'history', params: [ 'range', 'radio', 'limit' ], expect: { '': {} } });
 const callGetSettings = rpc.declare({ object: 'cortex.chanai', method: 'get_settings', expect: { '': {} } });
 const callSetSettings = rpc.declare({ object: 'cortex.chanai', method: 'set_settings', expect: { '': {} }, params: {
-	enabled: true, nightly: true, nightly_apply: true, window_start: true, window_end: true, remember_channel: true, overlap_2g: true, radios: true,
+	enabled: true, nightly: true, nightly_apply: true, window_start: true, window_end: true, remember_channel: true, dfs: true, overlap_2g: true, radios: true,
 	min_gain: true, stay_bonus: true, busy_bytes: true, call_bytes: true, max_stations: true, min_sta_ratio: true
 } });
 const callOptimize = rpc.declare({ object: 'cortex.chanai', method: 'optimize', params: [ 'radio', 'force' ], expect: { '': {} } });
@@ -305,7 +305,7 @@ return baseclass.extend({
 				no_radar_detection: _('%s: not available. This radio has no radar detection, so using them is not allowed.').format(label),
 				width_not_covered: _('%s: not available at %d MHz. This radio detects radar only at %s MHz.').format(label, r.width || 0, (r.radar_widths || []).join(', ')),
 				dfs_region_unset: _('%s: not available. The regulatory database has no radar rules for country %s.').format(label, country),
-				off: _('%s: not used. This radio could use them, but this firmware does not offer them yet.').format(label)
+				off: _('%s: off. Turn on Extended 5 GHz Spectrum (DFS) below to use them.').format(label)
 			}[d.reason] || _('%s: not available.').format(label) };
 
 		if (!listed && modes.length)

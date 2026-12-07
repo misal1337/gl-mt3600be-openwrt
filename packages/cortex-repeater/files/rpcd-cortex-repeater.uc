@@ -1,4 +1,4 @@
-// rpcd ucode plugin: object "cortex.repeater" for the Cortex Internet page,
+// rpcd ucode plugin: object "cortex.repeater" for the Repeater settings page,
 // "Wi-Fi Repeater" (hotel / café Wi-Fi as the Internet uplink).
 //
 // The work is done by OpenWrt's travelmate: every saved network is a
@@ -61,6 +61,107 @@ function radios() {
 	c.foreach('wireless', 'wifi-device', (s) => {
 		push(out, { name: s['.name'], band: s.band ?? null, disabled: s.disabled == '1' });
 	});
+	return out;
+}
+
+/*
+ * Wi-Fi scans run the iwinfo / iw programs, never "ubus call iwinfo":
+ * iwinfo's ubus object lives in rpcd, the process this plugin runs in, so
+ * a ubus call to it waits for itself until the browser gives up ("Scan
+ * failed."). iwinfo scans from a temporary client interface when the
+ * radio is an access point; "iw ... scan ap-force" (scan from the access
+ * point itself) is the fallback. The Beryl's MT7990 serves both bands from
+ * one phy, so a scan returns both: keep the radio's own band.
+ */
+function band_of(mhz) {
+	if (mhz >= 2400 && mhz < 2500) return '2g';
+	if (mhz >= 4900 && mhz < 5925) return '5g';
+	if (mhz >= 5925 && mhz < 7200) return '6g';
+	return null;
+}
+
+/* "WPA2 PSK (CCMP)", "mixed WPA2/WPA3 PSK/SAE (CCMP)", "OWE", "none" */
+function enc_of_text(t) {
+	t = t ?? '';
+	if (t == '' || match(t, /^none/)) return 'none';
+	if (index(t, '802.1X') >= 0 || index(t, 'EAP') >= 0) return 'enterprise';
+	if (index(t, 'SAE') >= 0) return index(t, 'PSK') >= 0 ? 'sae-mixed' : 'sae';
+	if (index(t, 'OWE') >= 0) return 'owe';
+	if (index(t, 'WPA/WPA2') >= 0) return 'psk-mixed';
+	if (index(t, 'WPA2') >= 0) return 'psk2';
+	if (index(t, 'WPA') >= 0) return 'psk';
+	if (index(t, 'WEP') >= 0) return 'wep';
+	return 'none';
+}
+
+/* "iwinfo <dev> scan": Cell blocks */
+function scan_iwinfo(dev) {
+	const out = [];
+	let cur = null;
+
+	for (let l in split(sh(`iwinfo ${q(dev)} scan`), '\n')) {
+		let m = match(l, /^Cell [0-9]+ - Address: ([0-9A-Fa-f:]{17})/);
+		if (m) {
+			cur = { ssid: '', bssid: uc(m[1]), channel: null, mhz: null, signal: null, quality: null, encryption: 'none' };
+			push(out, cur);
+			continue;
+		}
+		if (!cur) continue;
+		if ((m = match(l, /ESSID: "(.*)"\s*$/))) cur.ssid = m[1];
+		if ((m = match(l, /Frequency: ([0-9.]+) GHz/))) cur.mhz = int(+m[1] * 1000 + 0.5);
+		if ((m = match(l, /Channel: ([0-9]+)/))) cur.channel = +m[1];
+		if ((m = match(l, /Signal: (-?[0-9]+) dBm/))) cur.signal = +m[1];
+		if ((m = match(l, /Quality: ([0-9]+)\/([0-9]+)/)) && +m[2]) cur.quality = int(+m[1] * 100 / +m[2]);
+		if ((m = match(l, /Encryption: (.*)$/))) cur.encryption = enc_of_text(trim(m[1]));
+	}
+
+	return out;
+}
+
+/* "iw dev <dev> scan ap-force": BSS blocks */
+function scan_iw(dev) {
+	const out = [];
+	let cur = null, rsn = null, wpa = false;
+	const close = () => {
+		if (!cur) return;
+		const a = rsn ?? '';
+		if (index(a, '802.1X') >= 0 || index(a, 'IEEE 802.1X') >= 0) cur.encryption = 'enterprise';
+		else if (index(a, 'SAE') >= 0) cur.encryption = index(a, 'PSK') >= 0 ? 'sae-mixed' : 'sae';
+		else if (index(a, 'OWE') >= 0) cur.encryption = 'owe';
+		else if (rsn != null) cur.encryption = wpa ? 'psk-mixed' : 'psk2';
+		else if (wpa) cur.encryption = 'psk';
+		else if (cur.privacy) cur.encryption = 'wep';
+		delete cur.privacy;
+	};
+
+	for (let l in split(sh(`iw dev ${q(dev)} scan ap-force`), '\n')) {
+		let m = match(l, /^BSS ([0-9A-Fa-f:]{17})/);
+		if (m) {
+			close();
+			cur = { ssid: '', bssid: uc(m[1]), channel: null, mhz: null, signal: null, quality: null, encryption: 'none', privacy: false };
+			rsn = null; wpa = false;
+			push(out, cur);
+			continue;
+		}
+		if (!cur) continue;
+		if ((m = match(l, /^\tfreq: ([0-9.]+)/))) cur.mhz = int(+m[1] + 0.5);
+		else if ((m = match(l, /^\tsignal: (-?[0-9.]+) dBm/))) cur.signal = int(+m[1]);
+		else if ((m = match(l, /^\tSSID: (.*)$/))) cur.ssid = m[1];
+		else if ((m = match(l, /^\t\* primary channel: ([0-9]+)/)) || (m = match(l, /^\tDS Parameter set: channel ([0-9]+)/))) cur.channel = +m[1];
+		else if (match(l, /^\tcapability: .*Privacy/)) cur.privacy = true;
+		else if (match(l, /^\tRSN:/)) rsn = '';
+		else if (match(l, /^\tWPA:/)) wpa = true;
+		else if (rsn != null && (m = match(l, /Authentication suites: (.*)$/))) rsn += m[1];
+	}
+	close();
+
+	for (let x in out) {
+		if (x.channel == null && x.mhz)
+			x.channel = x.mhz == 2484 ? 14 : x.mhz < 2500 ? int((x.mhz - 2407) / 5) : int((x.mhz - 5000) / 5);
+		if (x.signal != null)
+			x.quality = max(0, min(100, 2 * (x.signal + 100)));
+	}
+
 	return out;
 }
 
@@ -134,9 +235,10 @@ const methods = {
 
 			let quality = null;
 			if (st.l3_device || st.device) {
-				const info = ubus('iwinfo', 'info', { device: st.l3_device ?? st.device });
-				if (info?.quality != null && info?.quality_max)
-					quality = int(info.quality * 100 / info.quality_max);
+				/* the iwinfo program, not ubus: see scan_iwinfo() */
+				const m = match(sh(`iwinfo ${q(st.l3_device ?? st.device)} info`), /Link Quality: ([0-9]+)\/([0-9]+)/);
+				if (m && +m[2])
+					quality = int(+m[1] * 100 / +m[2]);
 			}
 
 			return {
@@ -173,23 +275,21 @@ const methods = {
 			}
 			if (!dev) return { results: [], error: 'Turn on a Wi-Fi network on this band first: scanning needs a running radio.' };
 
-			const r = ubus('iwinfo', 'scan', { device: dev }) ?? {};
-			const out = [];
+			/* the radio's band: one phy can serve both, so its scan has both */
+			let band = null;
+			for (let r in radios())
+				if (r.name == radio) band = r.band;
 
-			for (let x in r.results ?? []) {
-				const e = x.encryption ?? {};
-				let enc = 'none';
-				if (e.enabled) {
-					const auth = e.authentication ?? [], wpa = e.wpa ?? [];
-					if (index(auth, '802.1x') >= 0) enc = 'enterprise';
-					else if (index(auth, 'sae') >= 0) enc = index(auth, 'psk') >= 0 ? 'sae-mixed' : 'sae';
-					else if (index(auth, 'owe') >= 0) enc = 'owe';
-					else if (index(wpa, 2) >= 0) enc = index(wpa, 1) >= 0 ? 'psk-mixed' : 'psk2';
-					else if (index(wpa, 1) >= 0) enc = 'psk';
-					else enc = 'wep';
-				}
-				push(out, { ssid: x.ssid ?? '', bssid: x.bssid, channel: x.channel, band: x.band ?? null,
-					quality: x.quality_max ? int(x.quality * 100 / x.quality_max) : null, signal: x.signal, encryption: enc });
+			let res = scan_iwinfo(dev);
+			if (!length(res))
+				res = scan_iw(dev);
+
+			const out = [];
+			for (let x in res) {
+				const b = band_of(x.mhz);
+				if (band && b && b != band) continue;
+				push(out, { ssid: x.ssid ?? '', bssid: x.bssid, channel: x.channel, band: b,
+					quality: x.quality, signal: x.signal, encryption: x.encryption });
 			}
 
 			return { results: sort(out, (a, b) => (b.signal ?? -100) - (a.signal ?? -100)) };

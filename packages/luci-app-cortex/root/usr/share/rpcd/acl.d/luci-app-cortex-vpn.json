@@ -1,6 +1,6 @@
 {
 	"luci-app-cortex-vpn": {
-		"description": "Grant access to the Cortex VPN and CyberSecure settings: WireGuard servers, clients and keys, the adblock-fast switch and status, Encrypted DNS (DNS over HTTPS servers and switch) and DNS redirection",
+		"description": "Grant access to the NeoPhoenix VPN and CyberSecure settings: WireGuard servers, clients and keys, the adblock-fast switch and status, Encrypted DNS (DNS over HTTPS servers and switch) and DNS redirection",
 		"read": {
 			"ubus": {
 				"network.interface": [ "dump" ],

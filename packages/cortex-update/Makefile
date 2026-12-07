@@ -1,5 +1,5 @@
 #
-# cortex-update: firmware updates for the Cortex LuCI UI, UniFi style.
+# cortex-update: firmware updates for the NeoPhoenix LuCI UI, UniFi style.
 #
 # A ucode CLI asks GitHub for the project's latest release once a day
 # (cron, cached, within the unauthenticated rate limit), downloads the
@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-update
 PKG_VERSION:=1.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -25,7 +25,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/cortex-update
   SECTION:=utils
   CATEGORY:=Utilities
-  TITLE:=Firmware updates from GitHub releases for Cortex
+  TITLE:=Firmware updates from GitHub releases for NeoPhoenix
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci \
 	+curl +ca-bundle +fwtool +rpcd +rpcd-mod-ucode
   PKGARCH:=all
@@ -33,7 +33,7 @@ endef
 
 define Package/cortex-update/description
  Checks the project's latest GitHub release daily, shows its changelog in
- the Cortex web UI, and downloads, verifies (SHA-256, fwtool metadata,
+ the NeoPhoenix web UI, and downloads, verifies (SHA-256, fwtool metadata,
  sysupgrade -T) and installs it with sysupgrade, keeping the settings.
  Automatic installation is opt-in and only for release builds.
 endef

@@ -48,6 +48,40 @@ function v6expand(a) {
 	return l.concat(Array(fill).fill('0'), r).join(':');
 }
 
+/* One phy can serve several bands (the Beryl 7's MT7990 has 2.4 and 5 GHz
+   on one wiphy), and iwinfo's frequency list and htmodes are the phy's:
+   a radio's channels are those of its own band. */
+const BAND_MHZ = { '2g': [ 2400, 2500 ], '5g': [ 4900, 5925 ], '6g': [ 5925, 7125 ] };
+
+function inBand(fl, band) {
+	const r = BAND_MHZ[band];
+
+	if (!r || !Array.isArray(fl))
+		return fl || [];
+
+	const out = fl.filter((c) => c.mhz == null || (c.mhz >= r[0] && c.mhz < r[1]));
+
+	return out.length ? out : fl;
+}
+
+/* The htmode family a radio's width is saved in: the newest its phy
+   lists, so a width change never turns a WiFi 7 radio into WiFi 5. No VHT
+   on 2.4 GHz (VHT is 5 GHz only). */
+function famOf(modes, band) {
+	const order = band == '2g' ? [ 'EHT', 'HE', 'HT' ] : [ 'EHT', 'HE', 'VHT', 'HT' ];
+
+	return order.filter((p) => (modes || []).some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
+}
+
+/* the widths (strings, as in htmode) a radio's band can use in that family:
+   up to 40 MHz on 2.4 GHz, 160 on 5 GHz (320 is 6 GHz only) */
+function widthsOf(modes, fam, band) {
+	const max = band == '2g' ? 40 : band == '6g' ? 320 : 160;
+
+	return [ ...new Set((modes || []).filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))) ]
+		.filter((w) => +w <= max).sort((a, b) => a - b);
+}
+
 function quiet(p, fb) {
 	return Promise.resolve(p).catch(() => fb);
 }
@@ -301,7 +335,10 @@ return baseclass.extend({
 	ifaces: () => quiet(callIfaces(), []),
 	leases: () => quiet(callLeases(), {}),
 	radios: () => quiet(callRadios(), {}),
-	freqs: (dev) => quiet(callFreqs(dev), []),
+	freqs: (dev) => quiet(callFreqs(dev), []).then((fl) => inBand(fl, uci.get('wireless', dev, 'band'))),
+	inBand: inBand,
+	famOf: famOf,
+	widthsOf: widthsOf,
 	powers: (dev) => quiet(callPowers(dev), []),
 	ports: () => quiet(callPorts(), []),
 

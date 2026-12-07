@@ -700,7 +700,7 @@ return view.extend({
 		const ip6 = this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
-		/* Cortex (this firmware's release) and the OpenWrt it is built on */
+		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */
 		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
 		const fwState = fwNew ? _('Update Available') :
 			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] || '-';
@@ -724,7 +724,7 @@ return view.extend({
 
 		dom.content(this.console, [
 			E('section', { 'class': 'u-box u-console' }, [
-				E('div', { 'class': 'u-dident' }, [ /G-2425G/.test(b.model || '')
+				E('div', { 'class': 'u-dident' }, [ /MT3600BE/.test(b.model || '')
 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.webp')}?v=${L.env.resource_version}`, 'alt': '', 'width': 46, 'height': 38 })
 					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]) ]),
 				E('div', { 'class': 'u-chain' }, [
@@ -739,9 +739,10 @@ return view.extend({
 				E('div', {}, cui.kv([
 					[ _('Gateway IP'), (s.lan?.['ipv4-address'] || [])[0]?.address || '-' ],
 					[ _('System Uptime'), this.uptimeEl ],
-					[ `Cortex ${u?.installed?.release || ''}`.trim(),
+					[ `NeoPhoenix ${u?.installed?.release || ''}`.trim(),
 						E('a', { 'class': `u-dfw${fwNew ? ' new' : ''}`, 'href': L.url('admin/settings/updates'), 'data-tip': fwTip }, [ fwState ]) ],
-					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ]
+					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
+					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
 				E('div', { 'class': 'u-dsep' }),
 				E('div', {}, cui.kv([

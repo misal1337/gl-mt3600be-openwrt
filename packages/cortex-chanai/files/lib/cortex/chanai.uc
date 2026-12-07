@@ -37,7 +37,7 @@ export const DEFAULTS = {
 	window_start: '03:00',
 	window_end: '05:00',
 	remember_channel: false,
-	dfs: false,
+	dfs: true,		/* Extended 5 GHz Spectrum: DFS channels when the radio and regdb allow */
 	overlap_2g: false,	/* 2.4 GHz: also the channels between 1, 6 and 11 */
 	min_gain: 0.20,		/* propose only if best < (1 - min_gain) * current */
 	stay_bonus: 0.15,	/* the current channel's cost counts 15% lower */
@@ -68,9 +68,13 @@ export const HISTORY_CAP = 500;
 export const HISTORY_AGE = 7 * 86400;
 export const PERSIST_CAP = 200;
 
-/* 160 MHz on a radio needs passed box tests recorded in the build; none
- * have passed on any radio this firmware supports */
-export const VERIFIED_160 = false;
+/* 160 MHz needs, besides a regdb block and radar detection at 160 MHz
+ * (both checked from the phy), a radio known to work at 160 MHz on this
+ * firmware. The Beryl 7's MT7990 (mt7996e) does: 2x2 at 160 MHz is its
+ * rated 2882 Mbps on 5 GHz, and mt7996 detects radar at 20-160 MHz. The
+ * check stays for phys whose driver lists 160 MHz but cannot use it
+ * (the MT7663 of the G-2425G port: no radar widths, so no block passes). */
+export const VERIFIED_160 = true;
 
 /* IN (G.S.R. 1048(E)): licence-exempt 5 GHz ends at 5875 MHz */
 const BAND_EDGE = { IN: 5875 };

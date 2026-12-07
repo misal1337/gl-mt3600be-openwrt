@@ -1,6 +1,6 @@
 {
 	"cortex-amneziawg": {
-		"description": "AmneziaWG tunnels (Cortex VPN page)",
+		"description": "AmneziaWG tunnels (NeoPhoenix VPN page)",
 		"read": {
 			"ubus": { "cortex.awg": [ "status", "parse", "get" ] },
 			"uci": [ "network", "firewall" ]

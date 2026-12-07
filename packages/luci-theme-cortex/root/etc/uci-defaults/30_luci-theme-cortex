@@ -12,18 +12,24 @@ set_opt() {
 	fi
 }
 
-set_opt themes.Cortex /luci-static/cortex
+# the theme is shown as NeoPhoenix (this firmware's name); the names it
+# had before go
+for old in Cortex CortexDark CortexLight; do
+	uci -q get "luci.themes.$old" >/dev/null && { uci delete "luci.themes.$old"; renamed=1; }
+done
 
-# First registration makes Cortex the active theme; an upgrade or a later
+set_opt themes.NeoPhoenix /luci-static/cortex
+
+# First registration makes NeoPhoenix the active theme; an upgrade or a later
 # run leaves the owner's choice alone.
 if [ "$PKG_UPGRADE" != 1 ] && [ $changed = 1 ]; then
 	uci set luci.main.mediaurlbase=/luci-static/cortex
 fi
 
-set_opt themes.CortexDark /luci-static/cortex-dark
-set_opt themes.CortexLight /luci-static/cortex-light
+set_opt themes.NeoPhoenixDark /luci-static/cortex-dark
+set_opt themes.NeoPhoenixLight /luci-static/cortex-light
 
-if [ $changed = 1 ]; then
+if [ $changed = 1 ] || [ "${renamed:-0}" = 1 ]; then
 	uci commit luci
 	rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* >/dev/null 2>&1
 fi

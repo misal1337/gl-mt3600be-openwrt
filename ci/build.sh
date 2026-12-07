@@ -173,12 +173,12 @@ rm -f "$IB"/packages/*.apk
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
 make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
-	EXTRA_IMAGE_NAME=cortex BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40
+	EXTRA_IMAGE_NAME=neophoenix BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40
 
 IMG=$(ls "$OUT"/image/*"$PROFILE"*squashfs-sysupgrade.bin)
 # a fixed name: the in-UI updater (cortex-update) looks for it in releases
-cp "$IMG" "$OUT/beryl7-cortex-sysupgrade.bin"
-(cd "$OUT" && sha256sum beryl7-cortex-sysupgrade.bin > SHA256SUMS)
+cp "$IMG" "$OUT/beryl7-neophoenix-sysupgrade.bin"
+(cd "$OUT" && sha256sum beryl7-neophoenix-sysupgrade.bin > SHA256SUMS)
 echo "$RELEASE" > "$OUT/RELEASE"
 echo "${OWRT}" > "$OUT/OPENWRT"
 cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true

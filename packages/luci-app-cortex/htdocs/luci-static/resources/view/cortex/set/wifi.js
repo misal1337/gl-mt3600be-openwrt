@@ -9,6 +9,7 @@
 'require cortex.chanai as chanai';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
+'require rpc';
 
 /*
  * Settings > WiFi: WiFi networks (one row per name, broadcast on one or
@@ -20,6 +21,26 @@
  */
 
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+
+const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
+
+/* the regulatory countries the radios know: any radio will do, but one may list nothing */
+function countries() {
+	const radios = uci.sections('wireless', 'wifi-device').map((d) => d['.name']);
+	const next = (i) => i >= radios.length ? Promise.resolve([]) :
+		set.quiet(callCountries(radios[i]), []).then((l) => l?.length ? l : next(i + 1));
+
+	return set.quiet(uci.load('wireless'), null).then(() => next(0));
+}
+
+/* A country's flag: its two regional indicator letters. The theme's
+   "Twemoji Country Flags" font draws them where the system has no flag
+   emoji (Windows). No country / world: a globe. */
+function flagOf(cc) {
+	cc = String(cc || '').toUpperCase();
+
+	return /^[A-Z]{2}$/.test(cc) && cc != '00' ? String.fromCodePoint(...[ ...cc ].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)) : '\u{1F310}';
+}
 const SEC = [
 	[ 'sae-mixed', _('WPA2/WPA3 Personal (Recommended)') ],
 	[ 'sae', _('WPA3 Personal') ],
@@ -76,13 +97,15 @@ function blocksOf(fl, band, w) {
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load(),
-			chanai.status(), chanai.available() ]).then((r) =>
+			chanai.status(), chanai.available(), countries(), chanai.settings() ]).then((r) =>
 			Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))).then((f) => r.concat([ f ])));
 	},
 
-	render([ , , radios, snap, aiStatus, aiPage, freqs ]) {
+	render([ , , radios, snap, aiStatus, aiPage, cl, aiSet, freqs ]) {
 		this.rinfo = radios || {};
 		this.ai = aiStatus;
+		this.aiSet = aiSet;
+		this.countries = (cl || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
 		this.aiPage = aiPage;
 		this.cpEdit = {};
 		this.freq = {};
@@ -120,8 +143,9 @@ return view.extend({
 	},
 
 	/*
-	 * The widths offered for a radio: HT on 2.4 GHz, VHT on 5 GHz, as iwinfo
-	 * reports them (neither radio has HE/EHT), up to 80 MHz. 160 MHz only
+	 * The widths offered for a radio, in the newest htmode family its phy
+	 * lists (EHT on the Beryl 7's MT7990; cortex/set.js famOf), up to 40 MHz
+	 * on 2.4 GHz and 80 MHz on 5 GHz. 160 MHz only
 	 * when the phy check says it can work (caps().w160.available: a 160 MHz
 	 * block the regdb allows, radar detection for 160 in the nl80211
 	 * interface combinations, since every 160 MHz block in 5 GHz includes DFS
@@ -146,8 +170,7 @@ return view.extend({
 		const fam = this.fam(d);
 		const cur = widthOf(d.htmode);
 		const w160 = !!this.caps(d)?.w160.available;
-		const out = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
-			.filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
+		const out = set.widthsOf(modes, fam, d.band).filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
 
 		if (cur && out.indexOf(cur) < 0) out.push(cur);
 
@@ -157,7 +180,7 @@ return view.extend({
 	fam(d) {
 		const modes = this.rinfo[d['.name']]?.iwinfo?.htmodes || [ 'HT20' ];
 
-		return [ 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
+		return set.famOf(modes, d.band);
 	},
 
 	/* wifi-iface sections grouped by name (access points) */
@@ -320,6 +343,7 @@ return view.extend({
 			E('div', { 'class': 'u-cp-legend' }, [ [ 'use', _('In Use') ], [ 'on', _('Enabled') ], [ 'dfs', _('DFS') ], [ 'na', _('Not available') ], [ 'off', _('Left out') ] ]
 				.map(([ k, t ]) => E('span', {}, [ E('i', { 'class': `u-cp-${k}` }), t ]))),
 			allNotes.length ? E('ul', { 'class': 'u-cp-notes' }, allNotes.map((t) => E('li', {}, [ t ]))) : '',
+			this.countryRow(devs),
 			E('div', { 'class': 'u-slinks' }, [
 				pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.savePlan() }, [ _('Save Channel Plan') ]) : '',
 				pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.cpEdit = {}; this.cpMsg = null; this.list(); } }, [ _('Discard') ]) : '',
@@ -338,6 +362,111 @@ return view.extend({
 		box.id = 'u-plan';
 
 		return box;
+	},
+
+	/*
+	 * Country/Region (UniFi's place: under the plan, above its links): the
+	 * regulatory country of every radio (wireless.<radio>.country), which
+	 * sets the channels, widths, power and DFS rules. Radios that disagree
+	 * show "Different on each radio" until a country is picked, which then
+	 * goes to all. Staged like the plan; the channel list follows after
+	 * Save & Apply and a reload.
+	 */
+	countryRow(devs) {
+		const ccs = [ ...new Set(devs.map((d) => String(d.country || '').toUpperCase())) ];
+		const cur = ccs.length == 1 ? ccs[0] : '*';
+		let ctl;
+
+		if (this.countries.length) {
+			const opts = this.countries.slice().sort((a, b) => String(a.country).localeCompare(String(b.country)));
+
+			ctl = E('select', { 'class': 'cbi-input-select u-cc-sel', 'aria-label': _('Country/Region'),
+				'change': (ev) => this.setCountry(ev.target.value, devs) }, [
+				cur == '*' ? E('option', { 'value': '*', 'selected': '' }, [ _('Different on each radio') ]) : '',
+				E('option', { 'value': '', 'selected': cur == '' ? '' : null }, [ `${flagOf('')} ${_('Not set (world rules)')}` ]),
+				...opts.map((c) => E('option', { 'value': c.iso3166, 'selected': c.iso3166 == cur ? '' : null }, [ `${flagOf(c.iso3166)} ${c.country}` ]))
+			].filter(Boolean));
+		}
+		else {
+			ctl = E('input', { 'type': 'text', 'class': 'cbi-input-text u-cc-sel', 'maxlength': 2, 'placeholder': 'IN', 'value': cur == '*' ? '' : cur,
+				'aria-label': _('Country/Region'), 'change': (ev) => {
+					const v = String(ev.target.value || '').trim().toUpperCase();
+
+					if (!v || /^[A-Z]{2}$/.test(v)) this.setCountry(v, devs);
+					else ui.addNotification(null, E('p', {}, [ _('Use a two-letter code, e.g. IN.') ]), 'warning');
+				} });
+		}
+
+		return E('div', { 'class': 'u-cp-cc' }, [
+			E('span', { 'class': 'u-cp-cc-l' }, [ _('Country/Region') ]),
+			E('span', { 'class': 'u-cp-cc-f', 'aria-hidden': 'true' }, [ flagOf(cur == '*' ? '' : cur) ]),
+			ctl
+		]);
+	},
+
+	setCountry(v, devs) {
+		if (v == '*')
+			return;
+
+		devs.forEach((d) => set.put('wireless', d['.name'], 'country', v || null));
+
+		return uci.save().then(() => ui.changes.init()).then(() => {
+			const c = this.countries.filter((x) => x.iso3166 == v)[0];
+
+			this.cpMsg = [ _('Country/Region: %s. Apply it with Save & Apply under Unsaved Changes; WiFi restarts for a few seconds. Reload this page afterwards for the channels of the new rules.')
+				.format(c ? c.country : (v || _('world rules'))), 'u-ok' ];
+			this.list();
+		}).catch((e) => {
+			this.cpMsg = [ e?.message || String(e), 'u-bad' ];
+			this.list();
+		});
+	},
+
+	/*
+	 * Extended 5 GHz Spectrum (DFS), UniFi's switch: Channel AI's "dfs"
+	 * setting (it may move a radio to channels 52-144) and hostapd's Auto
+	 * channel (acs_exclude_dfs when off). It can be switched only when a
+	 * 5 GHz radio can use DFS channels at all: radar detection (the phy) and
+	 * a country whose rules have a DFS region; otherwise it shows why.
+	 */
+	dfsSwitch(dfs) {
+		const capable = dfs.some((x) => {
+			const r = this.aiRadio(x[0]['.name'])?.dfs;
+
+			return !!(r?.available || r?.capable);
+		});
+		const on_ = capable && this.aiSet?.dfs !== false && dfs.every((x) => x[0].acs_exclude_dfs != '1');
+		const why = capable ? null : dfs.map((x) => x[1].dfs.text).filter(Boolean)[0];
+		const tip = dfs.map((x) => `${x[1].dfs.text} ${x[1].w160.text}`).join(' ');
+
+		return E('div', {}, [
+			E('label', { 'class': `u-fcheck${capable ? '' : ' u-fdis'}`, 'data-tip': tip }, [
+				E('input', { 'type': 'checkbox', 'disabled': capable ? null : '', 'checked': on_ ? '' : null,
+					'change': (ev) => this.setDfs(ev.target.checked, dfs.map((x) => x[0])) }),
+				E('span', {}, [ _('Extended 5 GHz Spectrum (DFS)') ])
+			]),
+			why ? E('div', { 'class': 'u-muted u-wf-dfs-why' }, [ why, ' ', _('Set the Country/Region in the Channel Plan above.') ]) : ''
+		]);
+	},
+
+	setDfs(on_, devs5) {
+		return chanai.setSettings({ dfs: on_ }).then(() => {
+			devs5.forEach((d) => set.put('wireless', d['.name'], 'acs_exclude_dfs', on_ ? null : '1'));
+
+			return uci.save();
+		}).then(() => ui.changes.init()).then(() => {
+			this.aiSet = Object.assign({}, this.aiSet, { dfs: on_ });
+			(this.ai?.radios || []).forEach((r) => {
+				if (r.dfs?.capable || r.dfs?.available)
+					r.dfs = Object.assign({}, r.dfs, { available: on_, capable: true, reason: on_ ? null : 'off' });
+			});
+			this.cpMsg = [ on_ ? _('Extended 5 GHz Spectrum on. Apply it with Save & Apply under Unsaved Changes.') :
+				_('Extended 5 GHz Spectrum off. Apply it with Save & Apply under Unsaved Changes.'), 'u-ok' ];
+			this.list();
+		}).catch((e) => {
+			ui.addNotification(null, E('p', {}, [ e?.message || String(e) ]), 'error');
+			this.list();
+		});
 	},
 
 	/*
@@ -424,19 +553,16 @@ return view.extend({
 					'class': `u-wf-w${w == cur ? ' on' : ''}`, 'data-tip': _('Change in the radio editor'), 'click': () => this.editRadio(d['.name']) }, [ w ])))
 			]);
 		}));
-		/* DFS: no opt-in on this firmware; each 5 GHz radio's real status, from
-		   its radar detection widths and the regdb (cortex/chanai.js caps()) */
-		const dfs = devs.filter((d) => d.band == '5g').map((d) => [ d, this.caps(d) ]).filter(([ , c ]) => c);
+		/* DFS: Extended 5 GHz Spectrum, a switch once a 5 GHz radio can use
+		   DFS channels (radar detection and a country with a DFS region) */
+		const dfs = devs.filter((d) => d.band == '5g').map((d) => [ d, this.caps(d) ]).filter((x) => x[1]);
 
 		return E('div', { 'class': 'u-form u-wf-glob' }, [
 			row(_('Default WiFi Speeds'), E('div', {}, [
 				radio('wf-speed', [ [ 'max', _('Maximum Speed') ], [ 'cons', _('Conservative') ], [ 'custom', _('Custom') ] ], 'custom',
 					_('Each radio keeps its own width; set it per band below.')),
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
-				...dfs.map(([ d, c ]) => E('div', {}, [
-					/* the DFS and 160 MHz explanation is in the Channel Plan notes above */
-					check(c.dfs.available, `${c.dfs.text} ${c.w160.text}`, dfs.length > 1 ? `${_('Extended 5 GHz Spectrum (DFS)')} · ${d['.name']}` : _('Extended 5 GHz Spectrum (DFS)'))
-				]))
+				dfs.length ? this.dfsSwitch(dfs) : ''
 			])),
 			row(_('Wireless Meshing'), check(false, na(_('Wireless meshing')))),
 			row(_('Mesh Monitor'), radio('wf-mesh', [ [ 'gw', _('Gateway') ], [ 'ip', _('Custom IP') ] ], 'gw', na(_('Wireless meshing')))),
@@ -671,8 +797,13 @@ return view.extend({
 				f.text(_('160 MHz'), caps.w160.text);
 			}
 			f.select('txpower', _('Transmit Power'), d.txpower || '', [ [ '', _('Auto') ] ].concat(powers.map((p) => [ String(p.dbm), `${p.dbm} dBm (${p.mw} mW)` ])));
-			f.input('country', _('Country Code'), d.country || '', { placeholder: info.country || '00',
-				validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });
+			if (this.countries.length)
+				f.select('country', _('Country/Region'), d.country || '', [ [ '', _('Not set (world rules)') ] ].concat(
+					this.countries.map((c) => [ c.iso3166, `${flagOf(c.iso3166)} ${c.country} (${c.iso3166})` ])), {
+					help: _('The country sets which channels, widths and power this radio may use. The Channel Plan sets it for every radio.') });
+			else
+				f.input('country', _('Country Code'), d.country || '', { placeholder: info.country || '00',
+					validate: (v) => !v || /^[A-Z]{2}$/.test(v) ? null : _('Use a two-letter code, e.g. DE.') });
 
 			/* B07: the radio editor opens in the drawer over the page too */
 			cui.drawer(`${_('Radio')} ${BAND[d.band] || name}`, (close) => set.editor({

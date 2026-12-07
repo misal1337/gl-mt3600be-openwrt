@@ -336,7 +336,7 @@ function cmd_download(o) {
 	/* state.json names the URLs: only the configured repo's release assets */
 	const repo = settings().repo;
 
-	if (!up.release_url_ok(rel.asset.url, repo, rel.tag, up.ASSET, !!O['allow-http']) ||
+	if (index(up.ASSETS, rel.asset.name) < 0 || !up.release_url_ok(rel.asset.url, repo, rel.tag, rel.asset.name, !!O['allow-http']) ||
 	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']))
 		return { ok: false, error: `the release download links are not ${repo}'s ${rel.tag} assets: check for updates again` };
 

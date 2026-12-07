@@ -1,6 +1,6 @@
 {
 	"cortex-repeater": {
-		"description": "Wi-Fi Repeater (Cortex Internet page)",
+		"description": "Wi-Fi Repeater (NeoPhoenix Internet page)",
 		"read": {
 			"ubus": { "cortex.repeater": [ "status", "scan" ], "luci-rpc": [ "getDHCPLeases" ] }
 		},

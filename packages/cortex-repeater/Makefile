@@ -1,12 +1,12 @@
 #
 # cortex-repeater: hotel / café Wi-Fi as the Internet uplink (with captive
-# portal login on the clients) for the Cortex UI, on top of travelmate.
+# portal login on the clients) for the NeoPhoenix UI, on top of travelmate.
 #
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-repeater
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=Apache-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -14,7 +14,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/cortex-repeater
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Wi-Fi Repeater (travelmate) for the Cortex UI
+  TITLE:=Wi-Fi Repeater (travelmate) for the NeoPhoenix UI
   DEPENDS:=+travelmate +iwinfo +rpcd +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci
   PKGARCH:=all
 endef

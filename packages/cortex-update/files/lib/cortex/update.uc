@@ -15,7 +15,9 @@
 import * as fs from 'fs';
 
 export const BOARD = 'glinet,gl-mt3600be';
-export const ASSET = 'beryl7-cortex-sysupgrade.bin';
+export const ASSET = 'beryl7-neophoenix-sysupgrade.bin';
+/* the image's name before the firmware was called NeoPhoenix: still taken */
+export const ASSETS = [ ASSET, 'beryl7-cortex-sysupgrade.bin' ];
 export const SUMS = 'SHA256SUMS';
 export const REPO = 'misal1337/gl-mt3600be-openwrt';
 export const TAG = '# cortex-update';
@@ -177,7 +179,7 @@ export function parse_release(text, allow_http) {
 	for (let a in (type(r.assets) == 'array' ? r.assets : [])) {
 		if (type(a) != 'object') continue;
 
-		if (a.name == ASSET && +a.size > 0)
+		if (index(ASSETS, a.name) >= 0 && +a.size > 0 && (!out.asset || a.name == ASSET))
 			out.asset = { name: a.name, url: https_or(a.browser_download_url, allow_http), size: +a.size };
 		else if (a.name == SUMS)
 			out.sums_url = https_or(a.browser_download_url, allow_http);
