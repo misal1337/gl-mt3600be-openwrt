@@ -354,7 +354,8 @@ return view.extend({
 					[ _('Network'), c.network ],
 					[ _('Period Activity'), usage ],
 					[ _('Device'), c.dev?.name ],
-					[ _('Manufacturer'), c.vendor ]
+					[ _('Manufacturer'), c.vendor ],
+					[ _('Model'), c.model ]
 				])
 			]),
 			cui.section(_('Details'), cui.kv([
@@ -598,6 +599,13 @@ return view.extend({
 		const nameIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': alias ? c.name : '',
 			'placeholder': c.display, 'aria-label': _('Name (Alias)') });
 		const noteIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 256, 'value': c.ident?.note || '', 'aria-label': _('Note') });
+		/* typed in when detection finds none; the detected value is the
+		   placeholder, and what is typed wins over it */
+		const detVendor = legacy?.vendor ? '' : (c.vendor || ''), detModel = legacy?.model ? '' : (c.model || c.dev?.name || '');
+		const vendorIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': legacy?.vendor || '',
+			'placeholder': detVendor || _('Not detected'), 'aria-label': _('Vendor') });
+		const modelIn = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'maxlength': 64, 'value': legacy?.model || '',
+			'placeholder': detModel || _('Not detected'), 'aria-label': _('Model') });
 		this.idMsg = null;
 
 		const done = (text) => () => {
@@ -611,11 +619,15 @@ return view.extend({
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 			nameIn,
 			...groups,
+			E('label', { 'class': 'u-flabel' }, [ _('Vendor') ]),
+			vendorIn,
+			E('label', { 'class': 'u-flabel' }, [ _('Model') ]),
+			modelIn,
 			E('label', { 'class': 'u-flabel' }, [ _('Note') ]),
 			noteIn,
 			E('div', { 'class': 'u-acts-row u-mt8' }, [
 				E('button', { 'class': 'btn cbi-button-positive', 'click': () =>
-					data.setAlias(c.mac, nameIn.value, legacy, noteIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
+					data.setAlias(c.mac, nameIn.value, legacy, noteIn.value.trim(), vendorIn.value.trim(), modelIn.value.trim()).then(done(_('Saved.')), fail) }, [ _('Save') ]),
 				alias ? E('button', { 'class': 'btn', 'click': () =>
 					data.setAlias(c.mac, '', legacy, noteIn.value.trim()).then(done(_('Detected name restored.')), fail) }, [ _('Use detected') ]) : ''
 			]),

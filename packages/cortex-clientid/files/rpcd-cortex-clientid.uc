@@ -5,7 +5,7 @@
 //             nlbwmon (bytes this period, bit/s), null while the
 //             collector is not sampling it
 //   refresh   { mac? }                 -> { ok }
-//   set_alias { mac, name?, icon?, class?, note? } -> { ok, alias }
+//   set_alias { mac, name?, icon?, class?, note?, vendor?, model? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
 //   schema                             -> { classes, icons }
 //   search_devices { q?, category?, limit? } -> { available, devices, more }
@@ -21,11 +21,14 @@
 //             bytes per slot (1 min / 5 min), oldest first, null = not recorded
 //
 // Invalid arguments fail with UBUS_STATUS_INVALID_ARGUMENT. set_alias
-// replaces name, icon and class as a whole (left out = cleared); a note is
-// kept unless given. An alias with nothing left is removed.
+// replaces name, icon and class as a whole (left out = cleared); a note,
+// vendor and model are kept unless given (vendor and model are typed in
+// when detection finds none, and win over it). An alias with nothing left
+// is removed.
 //
 // The collector daemon writes /tmp/cortex-clientid/clients.json; aliases
-// from uci "cortex" (config client: mac, name, icon, class, note) are laid
+// from uci "cortex" (config client: mac, name, icon, class, note, vendor,
+// model) are laid
 // over it on every call, so they apply at once and always win.
 //
 // Entries may carry dev_id, dev_name, dev_vendor_id, dev_vendor and
@@ -87,7 +90,9 @@ function load_aliases(c) {
 				name: clean(s.name, 64),
 				icon: valid_icon(s.icon) ? s.icon : null,
 				class: valid_class(s.class) ? s.class : null,
-				note: clean(s.note, 256)
+				note: clean(s.note, 256),
+				vendor: clean(s.vendor, 64),
+				model: clean(s.model, 64)
 			};
 	});
 
@@ -111,8 +116,16 @@ function blank(mac) {
 function apply_alias(e, a) {
 	const out = { ...e };
 
-	out.alias = { name: a.name, icon: a.icon, class: a.class, note: a.note };
+	out.alias = { name: a.name, icon: a.icon, class: a.class, note: a.note, vendor: a.vendor, model: a.model };
 	out.note = a.note;
+
+	if (a.vendor) {
+		out.vendor = a.vendor;
+		out.vendor_source = 'alias';
+	}
+
+	if (a.model)
+		out.model = a.model;
 
 	if (a.name) {
 		out.name = a.name;
@@ -207,7 +220,7 @@ const methods = {
 	},
 
 	set_alias: {
-		args: { mac: '', name: '', icon: '', class: '', note: '' },
+		args: { mac: '', name: '', icon: '', class: '', note: '', vendor: '', model: '' },
 		call: function(req) {
 			const a = req.args ?? {};
 			const mac = normmac(a.mac);
@@ -231,10 +244,12 @@ const methods = {
 			const c = cursor();
 			const cur = load_aliases(c)[mac];
 			const keep_note = (a.note == null) ? cur?.note : note;
+			const keep_vendor = (a.vendor == null) ? cur?.vendor : clean(a.vendor, 64);
+			const keep_model = (a.model == null) ? cur?.model : clean(a.model, 64);
 
 			// name, icon and class describe the alias as a whole; a note
 			// survives updates that do not mention it.
-			if (!name && !icon && !cls && !keep_note) {
+			if (!name && !icon && !cls && !keep_note && !keep_vendor && !keep_model) {
 				if (cur)
 					c.delete('cortex', cur.section);
 
@@ -247,7 +262,7 @@ const methods = {
 
 			c.set('cortex', sid, 'mac', mac);
 
-			for (let kv in [ [ 'name', name ], [ 'icon', icon ], [ 'class', cls ], [ 'note', keep_note ] ]) {
+			for (let kv in [ [ 'name', name ], [ 'icon', icon ], [ 'class', cls ], [ 'note', keep_note ], [ 'vendor', keep_vendor ], [ 'model', keep_model ] ]) {
 				if (kv[1])
 					c.set('cortex', sid, kv[0], kv[1]);
 				else
@@ -256,7 +271,7 @@ const methods = {
 
 			c.commit('cortex');
 
-			return { ok: true, alias: { mac: mac, name: name, icon: icon, class: cls, note: keep_note } };
+			return { ok: true, alias: { mac: mac, name: name, icon: icon, class: cls, note: keep_note, vendor: keep_vendor, model: keep_model } };
 		}
 	},
 

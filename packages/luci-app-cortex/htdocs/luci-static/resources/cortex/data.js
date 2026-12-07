@@ -46,7 +46,7 @@ const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'comman
 
 /* Client identification (package cortex-clientid), when installed. */
 const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
-const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note' ] });
+const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
 const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
@@ -737,15 +737,19 @@ return baseclass.extend({
 	classes: [ 'phone', 'tablet', 'laptop', 'desktop', 'tv', 'streaming', 'speaker', 'console', 'printer', 'camera', 'iot', 'watch', 'server', 'network' ],
 	classGlyph: (cls) => CLASS_GLYPH[cls] || 'generic',
 
-	/* A note (string, '' clears it) is kept across updates that omit it. */
-	setAlias(mac, name, alias, note) {
+	/* A note, vendor and model (strings, '' clears them) are kept across
+	   updates that omit them; vendor and model left undefined keep the
+	   alias's own. */
+	setAlias(mac, name, alias, note, vendor, model) {
 		const n = String(name || '').trim();
+		const v = vendor === undefined ? alias?.vendor : vendor;
+		const m = model === undefined ? alias?.model : model;
 
-		if (!n && !alias?.icon && !alias?.class && !note)
-			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '');
+		if (!n && !alias?.icon && !alias?.class && !note && !v && !m)
+			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '', '', '');
 
 		/* undefined keys are left out of the request */
-		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note);
+		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note, vendor, model);
 	},
 
 	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),
