@@ -106,12 +106,16 @@ fetch() { # url -> extracted dir name on stdout
 	d="$WORK/${f%.tar.zst}"
 	# kept between CI runs (actions/cache of work/): unpack only once, so
 	# what was compiled before stays and only changed packages rebuild.
-	# .complete marks a fully unpacked tree: a cut download once left a half
+	# .unpacked marks a fully unpacked tree: a cut download once left a half
 	# tree in the cache that later runs would have trusted.
-	# caches from before the marker: an SDK that has compiled (build_dir) was
-	# unpacked whole; anything else (the cut Image Builder) is fetched again
-	[ ! -f "$d/.complete" ] && [ -d "$d/build_dir" ] && touch "$d/.complete"
-	if [ ! -f "$d/.complete" ]; then
+	# caches from before the marker: only an SDK that has compiled (build_dir)
+	# was surely unpacked whole. The Image Builder ships a build_dir of its
+	# own, so it is always fetched again (the first marker, .complete, was set
+	# on the cut Image Builder by that mistake and is ignored).
+	case $f in openwrt-sdk-*)
+		[ ! -f "$d/.unpacked" ] && [ -d "$d/build_dir" ] && touch "$d/.unpacked" ;;
+	esac
+	if [ ! -f "$d/.unpacked" ]; then
 		rm -rf "$d"
 		sum=$(get "$(dirname "$url")/sha256sums" |
 			awk -v f="*$f" -v g="$f" '$2==f||$2==g{print $1}')
@@ -129,7 +133,7 @@ fetch() { # url -> extracted dir name on stdout
 		done
 		tar --zstd -xf "$WORK/$f" -C "$WORK" || { rm -rf "$d"; exit 1; }
 		rm -f "$WORK/$f"
-		touch "$d/.complete"
+		touch "$d/.unpacked"
 	fi
 	echo "$d"
 }
