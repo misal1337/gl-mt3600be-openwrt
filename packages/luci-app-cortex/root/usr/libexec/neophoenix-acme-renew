@@ -1,0 +1,60 @@
+#!/bin/sh
+# neophoenix-acme-renew: renew a Dynamic DNS name's SSL certificate (Let's
+# Encrypt, ZeroSSL, Google Trust Services; acme cert sections from the
+# Internet page) N days before it expires, N = option cortex_renew_before
+# (1-30). Uploaded certificates (cortex_manual '1') are left alone, and so
+# is a section without the option (acme.sh's own schedule).
+#
+# acme.sh renews when its Le_NextRenewTime has passed; it sets that to
+# issue time + Le_RenewalDays (30 by default: two months early for a
+# 90-day certificate). This sets both from the certificate's real dates,
+# so it also fits shorter lifetimes (Let's Encrypt's 64/45-day ones).
+# Runs after every issue/renewal (hotplug.d/acme/60-neophoenix-renew) and
+# daily at 23:50 (cron), before acme's nightly run at 00:00.
+. /lib/functions.sh
+
+STATE=${ACME_STATE:-/etc/acme}
+
+one() {
+	local s=$1 en man n d dir conf cer end start next life
+	config_get en "$s" enabled 0
+	config_get man "$s" cortex_manual 0
+	config_get n "$s" cortex_renew_before
+	[ "$en" = 1 ] && [ "$man" != 1 ] && [ -n "$n" ] || return 0
+	case "$n" in *[!0-9]*) return 0 ;; esac
+	[ "$n" -ge 1 ] && [ "$n" -le 30 ] || return 0
+	config_get d "$s" domains
+	d=${d%% *}
+	for dir in "$STATE/${d}_ecc" "$STATE/$d"; do [ -f "$dir/$d.conf" ] && break; done
+	conf=$dir/$d.conf cer=$dir/$d.cer
+	[ -f "$conf" ] && [ -s "$cer" ] || return 0
+
+	end=$(openssl x509 -enddate -noout -in "$cer" 2>/dev/null) || return 0
+	start=$(openssl x509 -startdate -noout -in "$cer" 2>/dev/null) || return 0
+	end=${end#notAfter=}; end=$(date -u -D "%b %d %H:%M:%S %Y" -d "${end% GMT}" +%s 2>/dev/null)
+	start=${start#notBefore=}; start=$(date -u -D "%b %d %H:%M:%S %Y" -d "${start% GMT}" +%s 2>/dev/null)
+	[ -n "$end" ] && [ -n "$start" ] && [ "$end" -gt "$start" ] || return 0
+
+	next=$((end - n * 86400))
+	life=$(( (end - start) / 86400 ))
+	# a certificate shorter than N days: renew at half its life
+	[ "$life" -gt "$n" ] || next=$((start + (end - start) / 2))
+	[ "$(sed -n "s/^Le_NextRenewTime='\{0,1\}\([0-9]*\)'\{0,1\}$/\1/p" "$conf")" = "$next" ] && return 0
+
+	set_conf "$conf" Le_RenewalDays "$(( life > n ? life - n : life / 2 ))"
+	set_conf "$conf" Le_NextRenewTime "$next"
+	set_conf "$conf" Le_NextRenewTimeStr "$(date -u -d "@$next" +%Y-%m-%dT%H:%M:%SZ)"
+	logger -t acme-renew "$d: renews $(date -u -d "@$next" '+%Y-%m-%d %H:%M') UTC, $n days before it expires"
+}
+
+set_conf() {
+	if grep -q "^$2=" "$1"; then
+		sed -i "s/^$2=.*/$2='$3'/" "$1"
+	else
+		echo "$2='$3'" >> "$1"
+	fi
+}
+
+config_load acme
+config_foreach one cert
+exit 0

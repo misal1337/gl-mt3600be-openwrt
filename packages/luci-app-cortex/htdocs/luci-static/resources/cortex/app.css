@@ -433,7 +433,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 
 .u-chart-wrap { position: relative; height: 220px; }
 .u-chart { position: absolute; top: 0; right: 0; bottom: 0; left: 56px; width: calc(100% - 56px); height: 100%; overflow: visible; }
-.u-grid { stroke: var(--u-div); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.u-grid { stroke: var(--u-div); stroke-width: 1; vector-effect: non-scaling-stroke; shape-rendering: crispEdges; }
 .u-area { fill: var(--c); stroke: none; opacity: .18; }
 .u-line { fill: none; stroke: var(--c); stroke-width: 1.5; stroke-linejoin: round; }
 .u-chart-y { position: absolute; top: 0; bottom: 0; left: 0; width: 52px; }
@@ -488,6 +488,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-acts-row { display: flex; align-items: center; gap: 8px; }
 .u-acts-row > input { flex: 1; min-width: 0; }
 .u-acts-row > .u-bad { flex: 1; }
+.u-pic .u-pic-prev { flex: none; width: 48px; height: 48px; object-fit: contain; }
 .u-acts-msg { margin-top: 12px; font-size: 11px; line-height: 16px; }
 .u-acts .u-link { margin-top: 6px; }
 .u-mt8 { margin-top: 8px; }
@@ -891,9 +892,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 @media (max-width: 1000px) {
 	.u-dgrid { grid-template-columns: minmax(0, 1fr); }
 }
-.u-cgrid { position: relative; height: 220px; }
-.u-cgrid-g { position: absolute; inset: 8px 0 24px; display: grid; grid-template-rows: repeat(6, 1fr); border-left: 1px solid var(--u-div); }
-.u-cgrid-g > i { border-top: 1px solid var(--u-div); }
+.u-cgrid { position: relative; }
 .u-cgrid-m { position: absolute; top: 50%; left: 50%; display: flex; align-items: flex-start; gap: 12px; width: min(380px, 90%); transform: translate(-50%, -50%); color: var(--u-t2); }
 .u-cgrid-m > .cx-icon { flex: none; width: 36px; height: 36px; color: var(--u-blue); opacity: .3; }
 .u-cgrid-m > div { display: flex; flex-direction: column; gap: 4px; }

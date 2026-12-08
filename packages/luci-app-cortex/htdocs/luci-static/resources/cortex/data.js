@@ -48,6 +48,13 @@ const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'comman
 const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
 const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
+const callImageSet = rpc.declare({ object: 'cortex.clientid', method: 'set_image', params: [ 'mac', 'data' ] });
+const callImageDel = rpc.declare({ object: 'cortex.clientid', method: 'del_image', params: [ 'mac' ] });
+
+/* own client pictures: uploads up to 1 MB, stored as at most 20 KB at the
+   size of the largest ui.com picture the pages ask for (128 px: 2x of the
+   48 px client list box, 1x of the 2x topology box) */
+const IMG_UPLOAD_MAX = 1024 * 1024, IMG_STORE_MAX = 20480, IMG_SIDE = 128;
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
 const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
 const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
@@ -745,7 +752,7 @@ return baseclass.extend({
 		const v = vendor === undefined ? alias?.vendor : vendor;
 		const m = model === undefined ? alias?.model : model;
 
-		if (!n && !alias?.icon && !alias?.class && !note && !v && !m)
+		if (!n && !alias?.icon && !alias?.class && !note && !v && !m && !alias?.image)
 			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '', '', '');
 
 		/* undefined keys are left out of the request */
@@ -786,15 +793,79 @@ return baseclass.extend({
 	/* The matched device of a cortex-clientid entry: { id, vid, name, vendor } */
 	devOf(id) {
 		const ok = (n) => Number.isInteger(n) && n > 0;
-
-		return id && (ok(id.dev_id) || ok(id.dev_vendor_id))
+		const dev = id && (ok(id.dev_id) || ok(id.dev_vendor_id))
 			? { id: ok(id.dev_id) ? id.dev_id : null, vid: ok(id.dev_vendor_id) ? id.dev_vendor_id : null, name: id.dev_name || null, vendor: id.dev_vendor || null }
 			: null;
+
+		/* an uploaded picture wins over the ui.com one */
+		return id?.image ? Object.assign(dev || {}, { img: id.image }) : dev;
 	},
+
+	/*
+	 * An uploaded picture for client mac: a file of up to 1 MB (PNG, JPEG,
+	 * WebP, GIF, SVG...) drawn centred into IMG_SIDE x IMG_SIDE with a
+	 * transparent edge, then WebP at falling quality (PNG where the browser
+	 * cannot make WebP) and smaller sides until it fits in 20 KB.
+	 */
+	async setImage(mac, file) {
+		if (!file) throw new Error(_('Choose a picture.'));
+		if (file.size > IMG_UPLOAD_MAX) throw new Error(_('The picture is larger than 1 MB.'));
+
+		const url = URL.createObjectURL(file);
+		const img = await new Promise((ok, bad) => {
+			const i = new Image();
+			i.onload = () => ok(i);
+			i.onerror = () => bad(new Error(_('This file is not a picture the browser can open.')));
+			i.src = url;
+		}).finally(() => setTimeout(() => URL.revokeObjectURL(url), 1000));
+
+		const w = img.naturalWidth || IMG_SIDE, h = img.naturalHeight || IMG_SIDE;
+		const blobOf = (cv, type, q) => new Promise((ok) => cv.toBlob(ok, type, q));
+		let out = null;
+
+		for (const side of [ IMG_SIDE, 96, 64 ]) {
+			const cv = E('canvas', { 'width': side, 'height': side });
+			const g = cv.getContext('2d');
+			const k = Math.min(side / w, side / h);
+
+			g.imageSmoothingQuality = 'high';
+			g.drawImage(img, (side - w * k) / 2, (side - h * k) / 2, w * k, h * k);
+
+			for (const q of [ 0.92, 0.85, 0.75, 0.6, 0.45 ]) {
+				const b = await blobOf(cv, 'image/webp', q);
+				if (b?.type != 'image/webp') break;
+				if (b.size <= IMG_STORE_MAX) { out = b; break; }
+			}
+			if (!out) {
+				const b = await blobOf(cv, 'image/png');
+				if (b && b.size <= IMG_STORE_MAX) out = b;
+			}
+			if (out) break;
+		}
+
+		if (!out) throw new Error(_('The picture could not be made small enough (20 KB).'));
+
+		const b64 = await new Promise((ok, bad) => {
+			const r = new FileReader();
+			r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, ''));
+			r.onerror = () => bad(new Error(_('The picture could not be read.')));
+			r.readAsDataURL(out);
+		});
+		const r = await callImageSet(mac, b64);
+
+		if (!r?.ok) throw new Error(r?.error || _('The router did not save the picture.'));
+
+		return r.image;
+	},
+
+	delImage: (mac) => callImageDel(mac),
 
 	/* Image URLs of a client's device for a box of px CSS pixels:
 	   { src, srcset } or null (no match, or device icons turned off). */
 	devImage(dev, px) {
+		if (dev?.img)
+			return { src: dev.img, srcset: null };
+
 		if (!devIcons || !dev || !(dev.id || dev.vid))
 			return null;
 

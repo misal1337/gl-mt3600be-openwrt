@@ -44,9 +44,11 @@ const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect:
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
 
-function chartEmpty(title, text) {
-	return E('div', { 'class': 'u-cgrid' }, [
-		E('div', { 'class': 'u-cgrid-g' }, Array.from({ length: 6 }, () => E('i'))),
+/* "no data yet": chart c's own grid at its size (the old CSS-grid lines
+   fell between pixels at 125 % scaling), the message on top */
+function chartEmpty(c, title, text) {
+	return E('div', { 'class': `u-cgrid u-chart-wrap u-cx${c.dual ? ' u-cx-dual' : ''}`, 'style': `height:${c.H}px` }, [
+		c.blank(),
 		E('div', { 'class': 'u-cgrid-m' }, [ cui.icon('chart-column'), E('div', {}, [ E('strong', {}, [ title ]), text ? E('span', {}, [ text ]) : '' ]) ])
 	]);
 }
@@ -635,8 +637,8 @@ return view.extend({
 			this.hist = null;
 			this.chart.hide();
 			this.healthEl.hidden = true;
-			dom.content(this.chartBody, this.chartView == 'wifi' ? chartEmpty(_('No WiFi Clients Found'), _('Turn on a WiFi radio and add WiFi clients to see performance data.')) :
-				chartEmpty(_('Needs More Data'), _('The router has no interface with traffic counters.')));
+			dom.content(this.chartBody, this.chartView == 'wifi' ? chartEmpty(this.chart, _('No WiFi Clients Found'), _('Turn on a WiFi radio and add WiFi clients to see performance data.')) :
+				chartEmpty(this.chart, _('Needs More Data'), _('The router has no interface with traffic counters.')));
 			return Promise.resolve();
 		}
 
@@ -665,7 +667,7 @@ return view.extend({
 			if (values[0].filter((v) => v != null).length < 5) {
 				this.hist = null;
 				this.chart.hide();
-				dom.content(this.chartBody, chartEmpty(_('Needs More Data'),
+				dom.content(this.chartBody, chartEmpty(this.chart, _('Needs More Data'),
 					metric == 'peak' && !maximum ? _('This interface does not have a peak-rate archive.') :
 						_('The statistics service keeps available history in RAM and starts again after each reboot.')));
 				return;

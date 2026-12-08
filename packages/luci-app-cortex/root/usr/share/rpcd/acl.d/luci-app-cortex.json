@@ -19,7 +19,8 @@
 				"cortex.brand": [ "logo" ],
 				"cortex.extra": [ "certs", "leds", "region", "health" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
-				"luci.upnp": [ "get_status" ]
+				"luci.upnp": [ "get_status" ],
+				"cortex.tools": [ "status" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],
@@ -42,22 +43,23 @@
 				"/usr/share/ddns/custom/*": [ "read" ],
 				"/usr/share/ddns/list": [ "read" ]
 			},
-			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd" ],
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab" ],
 			"cgi-io": [ "exec" ]
 		},
 		"write": {
 			"ubus": {
 				"hostapd.*": [ "del_client" ],
 				"uci": [ "add", "set", "delete", "order", "rename", "revert" ],
-				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings" ],
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_image", "del_image", "set_settings" ],
 				"cortex.isp": [ "set_settings" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
 				"cortex.extra": [ "mtu_probe", "acme_eab", "acme_renew", "cert_export", "cert_import", "upstream6", "leds_set", "region_set" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ],
-				"rc": [ "init" ]
+				"rc": [ "init" ],
+				"cortex.tools": [ "mode_set", "share_user" ]
 			},
-			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd" ]
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab" ]
 		}
 	},
 	"luci-app-cortex-setup": {

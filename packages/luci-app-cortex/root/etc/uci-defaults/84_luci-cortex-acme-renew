@@ -1,0 +1,7 @@
+#!/bin/sh
+# SSL renewal N days before expiry (/usr/libexec/neophoenix-acme-renew):
+# daily at 23:50, before acme's nightly renewal run at 00:00
+grep -q neophoenix-acme-renew /etc/crontabs/root 2>/dev/null ||
+	echo '50 23 * * * /usr/libexec/neophoenix-acme-renew' >> /etc/crontabs/root
+/etc/init.d/cron restart >/dev/null 2>&1
+exit 0

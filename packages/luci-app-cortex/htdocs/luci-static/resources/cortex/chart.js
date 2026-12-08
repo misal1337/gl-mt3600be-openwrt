@@ -231,6 +231,38 @@ const Chart = baseclass.extend({
 	off(k) { return this.n - (this.d.values[k]?.length || 0); },
 	val(k, i) { const j = i - this.off(k); return j >= 0 ? this.d.values[k][j] : null; },
 
+	/* the background grid for scale y with top value top */
+	gridLines(frag, y, top) {
+		const grid = this.o.grid;
+
+		if (grid) {
+			const yt = y(top), yb = this.H - this.pad;
+
+			/* rows on the scale (a multiple of its 4 labelled steps), so every
+			   label sits on a line */
+			for (let r = 0; r <= grid.rows; r++)
+				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * r / grid.rows), 'y2': y(top * r / grid.rows) }));
+			for (let c = 0; c <= grid.cols; c++)
+				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': W * c / grid.cols, 'x2': W * c / grid.cols, 'y1': yt, 'y2': yb }));
+		}
+		else
+			for (let g = 0; g <= 4; g++)
+				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
+	},
+
+	/* the grid alone, where draw() puts it with no data, for a "no data yet"
+	   placeholder: the same lines as the real chart at any display scaling */
+	blank() {
+		const H = this.H, pad = this.pad;
+		const svg = svgEl('svg', { 'viewBox': `0 0 ${W} ${H}`, 'preserveAspectRatio': 'none', 'class': 'u-chart', 'aria-hidden': 'true' });
+		const frag = document.createDocumentFragment();
+
+		this.gridLines(frag, (v) => H - pad - (v / 1.1) * (H - pad - 4), 1);
+		svg.appendChild(frag);
+
+		return svg;
+	},
+
 	draw() {
 		const H = this.H, pad = this.pad, n = this.n, S = this.o.series;
 		/* visible values of the main (two = false) or the second scale */
@@ -249,19 +281,7 @@ const Chart = baseclass.extend({
 
 		const grid = this.o.grid;
 
-		if (grid) {
-			const yt = y(top), yb = H - pad;
-
-			/* rows on the scale (a multiple of its 4 labelled steps), so every
-			   label sits on a line */
-			for (let r = 0; r <= grid.rows; r++)
-				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * r / grid.rows), 'y2': y(top * r / grid.rows) }));
-			for (let c = 0; c <= grid.cols; c++)
-				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': W * c / grid.cols, 'x2': W * c / grid.cols, 'y1': yt, 'y2': yb }));
-		}
-		else
-			for (let g = 0; g <= 4; g++)
-				frag.appendChild(svgEl('line', { 'class': 'u-grid', 'x1': 0, 'x2': W, 'y1': y(top * g / 4), 'y2': y(top * g / 4) }));
+		this.gridLines(frag, y, top);
 
 		/* vgrid: a vertical line at each time label */
 		if (this.o.vgrid && !grid)

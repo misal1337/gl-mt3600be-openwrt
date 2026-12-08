@@ -1,0 +1,126 @@
+#!/bin/sh
+# NeoPhoenix IPv6 allow for Quectel 4G/5G modems (QCMAP Linux: RM520N-GL
+# and the like, with or without QManager). Installed by a NeoPhoenix
+# router's Internet page (Set Up under "IPv6 Through the Router in Front").
+#
+# The modem shares its cellular /64 on its LAN (bridge0) and drops new
+# Internet IPv6 to the LAN (QManager's QMANAGER_FWD6, or QCMAP's own
+# rules). This keeps one chain, NP_V6ALLOW, hooked first in FORWARD for
+# traffic in from the cellular side, accepting only the addresses of the
+# NeoPhoenix router(s) listed in np-v6allow.conf; their own firewall
+# decides the rest. A router is found by its WAN MAC address: the
+# addresses the modem's neighbour table maps to that MAC (kept 24 h after
+# last seen, since a dropped packet never refreshes them), plus the
+# EUI-64 address of that MAC in the modem's current /64.
+#
+#   np-v6allow-qcmap watch   keep it in place (the service, every few s)
+#   np-v6allow-qcmap once    one pass
+#   np-v6allow-qcmap list    the addresses allowed now
+#   np-v6allow-qcmap off     unhook and delete the chain
+#
+# np-v6allow.conf: "<id> <mac>" per line.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+DIR=/usrdata/np-v6allow
+CONF=$DIR/np-v6allow.conf
+SEEN=/run/np-v6allow.seen
+CH=NP_V6ALLOW
+HOOK="-i rmnet+ -o bridge0 -j $CH"
+W="-w 5"
+KEEP=86400
+
+log() { logger -t np-v6allow "$*" 2>/dev/null; }
+
+# the EUI-64 interface id of a MAC, as ip(8) prints it:
+# 94:83:c4:c9:a7:48 -> 9683:c4ff:fec9:a748
+eui64() {
+	IFS=: read -r m1 m2 m3 m4 m5 m6 <<EOM
+$1
+EOM
+	printf '%x:%x:%x:%x\n' $(( ((0x$m1 ^ 2) << 8) | 0x$m2 )) $(( (0x$m3 << 8) | 0xff )) $(( 0xfe00 | 0x$m4 )) $(( (0x$m5 << 8) | 0x$m6 ))
+}
+
+# the /64 the modem gives its LAN, as "2409:40c0:d:9507:"
+prefix64() {
+	ip -6 route show dev bridge0 2>/dev/null | awk '$1 ~ /^[23][0-9a-f]*:.*\/64$/ { sub(/::\/64$/, ":", $1); print $1; exit }'
+}
+
+# addresses to allow now, sorted, one per line
+wanted() {
+	[ -s "$CONF" ] || return 0
+	now=$(date +%s)
+	pfx=$(prefix64)
+	touch "$SEEN"
+	while read -r id mac; do
+		case "$mac" in ??:??:??:??:??:??) ;; *) continue ;; esac
+		ip -6 neigh show dev bridge0 2>/dev/null | awk -v m="$mac" -v t="$now" \
+			'$1 ~ /^[23][0-9a-f]*:/ && $0 ~ ("lladdr " m "( |$)") && $0 !~ /FAILED|INCOMPLETE/ { print $1, t }'
+		# the EUI-64 address in the current /64: needs no neighbour entry
+		[ -n "$pfx" ] && echo "$pfx$(eui64 "$mac") $now"
+	done < "$CONF" > "$SEEN.new"
+	# merge with the remembered ones; forget after KEEP seconds, or when
+	# the address is no longer in the modem's /64 (a new prefix)
+	cat "$SEEN" "$SEEN.new" | awk -v t="$now" -v k="$KEEP" -v p="$pfx" \
+		'{ if (!($1 in s) || $2 > s[$1]) s[$1] = $2 } END { for (a in s) if (t - s[a] < k && (p == "" || index(a, p) == 1)) print a, s[a] }' |
+		sort > "$SEEN.tmp"
+	mv "$SEEN.tmp" "$SEEN"; rm -f "$SEEN.new"
+	cut -d' ' -f1 "$SEEN"
+}
+
+current() {
+	ip6tables $W -S "$CH" 2>/dev/null | awk '$1 == "-A" { for (i = 1; i < NF; i++) if ($i == "-d") { sub(/\/128$/, "", $(i + 1)); print $(i + 1) } }' | sort
+}
+
+# our hook must be FORWARD's first rule: QManager re-inserts its drop
+# chain at position 1 and QCMAP flushes FORWARD when IPv6 comes up
+hooked_first() {
+	[ "$(ip6tables $W -S FORWARD 2>/dev/null | sed -n 2p)" = "-A FORWARD $HOOK" ]
+}
+
+fix() {
+	ip6tables $W -S "$CH" >/dev/null 2>&1 || ip6tables $W -N "$CH" || return 1
+	want=$(wanted)
+	if [ "$want" != "$(current)" ]; then
+		# build the new list before the old one goes: accept rules only,
+		# so a half-built list never opens more than asked
+		for a in $want; do ip6tables $W -C "$CH" -d "$a/128" -j ACCEPT 2>/dev/null || ip6tables $W -A "$CH" -d "$a/128" -j ACCEPT; done
+		for a in $(current); do echo "$want" | grep -qx "$a" || ip6tables $W -D "$CH" -d "$a/128" -j ACCEPT; done
+		log "allowed: $(echo $want)"
+	fi
+	hooked_first && return 0
+	while ip6tables $W -C FORWARD $HOOK 2>/dev/null; do ip6tables $W -D FORWARD $HOOK || break; done
+	ip6tables $W -I FORWARD 1 $HOOK && log "hooked $CH first in FORWARD"
+}
+
+off() {
+	while ip6tables $W -C FORWARD $HOOK 2>/dev/null; do ip6tables $W -D FORWARD $HOOK || break; done
+	ip6tables $W -F "$CH" 2>/dev/null
+	ip6tables $W -X "$CH" 2>/dev/null
+	rm -f "$SEEN"
+}
+
+# what QCMAP changes when it rebuilds FORWARD (cheap, takes no xtables
+# lock): forwarding on/off and the cellular addresses
+sig() { echo "$(cat /proc/sys/net/ipv6/conf/all/forwarding) $(awk '$6 ~ /^rmnet/ { print $1 }' /proc/net/if_inet6 </dev/null | sort | tr '\n' ' ')"; }
+nsig() { ip -6 neigh show dev bridge0 2>/dev/null | awk '$1 ~ /^[23]/ && /lladdr/ { print $1, $5 }' | sort | md5sum; }
+
+case "$1" in
+	once) fix ;;
+	list) [ -f "$SEEN" ] && cut -d' ' -f1 "$SEEN" ;;
+	off) off ;;
+	watch)
+		last= lastn= tick=0 due=3
+		while :; do
+			[ -s "$CONF" ] || { off; exit 0; }
+			s=$(sig) n=$(nsig)
+			if [ "$s" != "$last" ]; then last=$s due=4; fi
+			# a new neighbour, a few ticks after a QCMAP change, else every minute
+			if [ "$n" != "$lastn" ] || [ "$due" -gt 0 ] || [ "$tick" -ge 12 ]; then
+				lastn=$n tick=0
+				[ "$due" -gt 0 ] && due=$((due - 1))
+				fix
+			fi
+			tick=$((tick + 1))
+			sleep 5
+		done ;;
+	*) echo "usage: $0 watch|once|list|off" >&2; exit 1 ;;
+esac

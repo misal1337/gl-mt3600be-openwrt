@@ -7,6 +7,13 @@
 //   refresh   { mac? }                 -> { ok }
 //   set_alias { mac, name?, icon?, class?, note?, vendor?, model? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
+//   set_image { mac, data }            -> { ok, image } | { ok: false, error }
+//       an own picture for the client: data = base64 of a WebP or PNG of at
+//       most 20 KB (the page shrinks the upload to 128 x 128 first). Saved
+//       as /www/cortex-icons/<mac>-<time>.<ext> (kept over firmware
+//       updates), named in the alias (uci cortex client: image); it wins
+//       over the ui.com picture and shows even with those turned off.
+//   del_image { mac }                  -> { ok }
 //   schema                             -> { classes, icons }
 //   search_devices { q?, category?, limit? } -> { available, devices, more }
 //   get_override { mac }               -> { override }
@@ -36,7 +43,7 @@
 // images from static.ui.com (see cortex.clientid.fingerprint).
 'use strict';
 
-import { readfile, writefile, access, stat } from 'fs';
+import { readfile, writefile, access, stat, unlink, mkdir } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'cortex.clientid.classify';
@@ -48,6 +55,9 @@ const DATA = '/tmp/cortex-clientid/clients.json';
 const RATES = '/tmp/cortex-clientid/rates.json';
 const CONFIG = '/etc/config/cortex';
 const CATALOG = '/tmp/cortex-clientid/' + fp.PICKER_INDEX;
+const IMAGES = '/www/cortex-icons';
+const IMAGE_MAX = 20480;
+const IMAGE_NAME = /^[0-9a-f]{12}-[0-9a-z]+.(webp|png)$/;
 let catalog_index = null, catalog_stamp = null;
 
 function catalog() {
@@ -92,7 +102,8 @@ function load_aliases(c) {
 				class: valid_class(s.class) ? s.class : null,
 				note: clean(s.note, 256),
 				vendor: clean(s.vendor, 64),
-				model: clean(s.model, 64)
+				model: clean(s.model, 64),
+				image: match(s.image ?? '', IMAGE_NAME) ? s.image : null
 			};
 	});
 
@@ -116,8 +127,9 @@ function blank(mac) {
 function apply_alias(e, a) {
 	const out = { ...e };
 
-	out.alias = { name: a.name, icon: a.icon, class: a.class, note: a.note, vendor: a.vendor, model: a.model };
+	out.alias = { name: a.name, icon: a.icon, class: a.class, note: a.note, vendor: a.vendor, model: a.model, image: a.image };
 	out.note = a.note;
+	out.image = a.image ? `/cortex-icons/${a.image}` : null;
 
 	if (a.vendor) {
 		out.vendor = a.vendor;
@@ -249,7 +261,7 @@ const methods = {
 
 			// name, icon and class describe the alias as a whole; a note
 			// survives updates that do not mention it.
-			if (!name && !icon && !cls && !keep_note && !keep_vendor && !keep_model) {
+			if (!name && !icon && !cls && !keep_note && !keep_vendor && !keep_model && !cur?.image) {
 				if (cur)
 					c.delete('cortex', cur.section);
 
@@ -292,6 +304,8 @@ const methods = {
 			c.load('cortex');
 			c.foreach('cortex', 'client', (s) => {
 				if (normmac(s.mac) == mac) {
+					if (match(s.image ?? '', IMAGE_NAME))
+						unlink(`${IMAGES}/${s.image}`);
 					c.delete('cortex', s['.name']);
 					n++;
 				}
@@ -300,6 +314,79 @@ const methods = {
 			c.commit('cortex');
 
 			return { ok: true, removed: n };
+		}
+	},
+
+	set_image: {
+		args: { mac: '', data: '' },
+		call: function(req) {
+			const mac = normmac(req.args?.mac);
+
+			if (!mac)
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			const bin = b64dec(req.args?.data ?? '');
+
+			if (!bin || !length(bin))
+				return { ok: false, error: 'The picture could not be read.' };
+			if (length(bin) > IMAGE_MAX)
+				return { ok: false, error: 'The picture is larger than 20 KB.' };
+
+			const ext = (substr(bin, 0, 4) == 'RIFF' && substr(bin, 8, 4) == 'WEBP') ? 'webp' :
+				(substr(bin, 0, 8) == 'PNG
+
+') ? 'png' : null;
+
+			if (!ext)
+				return { ok: false, error: 'Only WebP and PNG pictures are stored.' };
+
+			mkdir(IMAGES, 0o755);
+			const file = `${replace(lc(mac), /:/g, '')}-${sprintf('%x', time())}.${ext}`;
+
+			if (!writefile(`${IMAGES}/${file}`, bin))
+				return { ok: false, error: 'The picture could not be saved.' };
+
+			ensure_config();
+
+			const c = cursor();
+			const cur = load_aliases(c)[mac];
+			const sid = cur?.section ?? c.add('cortex', 'client');
+
+			c.set('cortex', sid, 'mac', mac);
+			c.set('cortex', sid, 'image', file);
+			c.commit('cortex');
+
+			if (cur?.image && cur.image != file)
+				unlink(`${IMAGES}/${cur.image}`);
+
+			return { ok: true, image: `/cortex-icons/${file}` };
+		}
+	},
+
+	del_image: {
+		args: { mac: '' },
+		call: function(req) {
+			const mac = normmac(req.args?.mac);
+
+			if (!mac)
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
+
+			if (!access(CONFIG))
+				return { ok: true };
+
+			const c = cursor();
+			const cur = load_aliases(c)[mac];
+
+			if (cur?.image) {
+				unlink(`${IMAGES}/${cur.image}`);
+				c.delete('cortex', cur.section, 'image');
+				/* nothing else left in the alias: it goes */
+				if (!cur.name && !cur.icon && !cur.class && !cur.note && !cur.vendor && !cur.model)
+					c.delete('cortex', cur.section);
+				c.commit('cortex');
+			}
+
+			return { ok: true };
 		}
 	},
 

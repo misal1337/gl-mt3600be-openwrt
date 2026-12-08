@@ -87,8 +87,10 @@ return baseclass.extend({
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
-				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ]
+				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ],
+				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
+			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All Traffic is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
@@ -121,6 +123,8 @@ return baseclass.extend({
 			validate: (v) => !s && !v ? _('Paste or load a configuration.') : null }, _('Configuration'));
 		f.check('all', _('Route All Traffic'), s ? s.route_allowed_ips != '0' : true, _('Send all Internet traffic through this tunnel'),
 			{ help: _('Off: only the networks in the configuration\'s AllowedIPs use it (Site-to-Site).') });
+		f.check('ks', _('Kill Switch'), s ? s.cortex_killswitch == '1' : false, _('Block instead of leaking when the tunnel is down'),
+			{ help: _('While the tunnel is enabled, what it carries never uses the plain Internet connection, even when it drops.') });
 
 		const done = (close) => () => { close(); this.refresh(); };
 
@@ -163,6 +167,7 @@ return baseclass.extend({
 					throw new Error(_('Paste or load a configuration.'));
 
 				set.put('network', sid, 'route_allowed_ips', v.all ? null : '0');
+				set.put('network', sid, 'cortex_killswitch', v.ks ? '1' : null);
 				set.put('network', sid, 'disabled', v.enabled ? null : '1');
 			},
 			remove: s ? async () => {

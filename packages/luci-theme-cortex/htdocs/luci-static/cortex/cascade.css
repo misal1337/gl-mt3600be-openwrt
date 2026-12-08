@@ -467,7 +467,8 @@ span.u-logo, span.u-login-logo {
 	flex-direction: column;
 	justify-content: space-between;
 	width: var(--u-rail-w);
-	padding: 0 5px;
+	/* UniFi 11.1: the first icon sits 24 px under the header's border (16 + the 40 px cell's 8) */
+	padding: 16px 5px 0;
 	border-right: 1px solid var(--u-div);
 	background: var(--u-page);
 }

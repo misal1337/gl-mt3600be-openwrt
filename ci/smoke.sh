@@ -12,7 +12,7 @@
 # Usage: ci/smoke.sh <dir with our .apk files>
 set -uo pipefail
 
-VER=${OPENWRT:-25.12.6}
+VER=${OPENWRT:-25.12-SNAPSHOT}
 PKGS=$(cd "$1" && pwd)
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 W=${SMOKE_WORK:-$(pwd)/smoke}
@@ -25,8 +25,13 @@ log() { printf '\n=== %s\n' "$*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
 log "image"
-if [ "$VER" = snapshot ]; then f=openwrt-x86-64-generic-ext4-combined.img.gz; D=snapshots
-else f=openwrt-$VER-x86-64-generic-ext4-combined.img.gz; D=releases/$VER; fi
+case $VER in
+snapshot) f=openwrt-x86-64-generic-ext4-combined.img.gz; D=snapshots ;;
+# the branch build's file name carries its revision
+*-SNAPSHOT) D=releases/$VER
+	f=$(curl -fsSL "https://downloads.openwrt.org/$D/targets/x86/64/sha256sums" | grep -o 'openwrt-[^ ]*-x86-64-generic-ext4-combined.img.gz' | head -n1) ;;
+*) f=openwrt-$VER-x86-64-generic-ext4-combined.img.gz; D=releases/$VER ;;
+esac
 curl -fsSL --retry 3 -o "$f" "https://downloads.openwrt.org/$D/targets/x86/64/$f" || exit 1
 gunzip -c "$f" > "$IMG" 2>/dev/null; [ -s "$IMG" ] || exit 1
 
@@ -174,6 +179,64 @@ S 'ubus call cortex.extra upstream6 "{\"action\":\"status\",\"host\":\"1.2.3.4;r
 grep -q '"ok": false' "$W/u6.txt" || bad "upstream6 accepted a bad address"
 S 'ls /var/run/cortex-upstream6.pw 2>/dev/null' | grep -q . && bad "upstream6 left the password file"
 S '/usr/libexec/cortex-tailscale-keep status' | grep -qx unsupported || bad "tailscale keep should be unsupported off the Beryl"
+log "SSL renewal N days before expiry: acme.sh's next renewal time moves to the certificate's end minus 5 days"
+S 'apk add openssl-util >/dev/null 2>&1; mkdir -p /etc/acme/rn.example.com_ecc; cd /etc/acme/rn.example.com_ecc
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 20 -subj /CN=rn.example.com -keyout /tmp/rn.key -out rn.example.com.cer 2>/dev/null
+	printf "Le_Domain=%s\nLe_NextRenewTime=%s\n" rn.example.com 1 > rn.example.com.conf
+	uci -q batch <<EOB
+set acme.np_rn=cert
+set acme.np_rn.enabled=1
+add_list acme.np_rn.domains=rn.example.com
+set acme.np_rn.cortex_renew_before=5
+commit acme
+EOB
+	/usr/libexec/neophoenix-acme-renew
+	end=$(openssl x509 -enddate -noout -in rn.example.com.cer | sed "s/notAfter=//; s/ GMT//")
+	echo "want=$(( $(date -u -D "%b %d %H:%M:%S %Y" -d "$end" +%s) - 5 * 86400 ))"; grep "^Le_NextRenewTime=\|^Le_RenewalDays=" rn.example.com.conf
+	grep -q neophoenix-acme-renew /etc/crontabs/root && echo cron=yes' > "$W/rn.txt" 2>&1; cat "$W/rn.txt"
+want=$(sed -n 's/^want=//p' "$W/rn.txt")
+grep -q "^Le_NextRenewTime='$want'" "$W/rn.txt" || bad "acme renew: next renewal is not 5 days before expiry"
+grep -q "^Le_RenewalDays='15'" "$W/rn.txt" || bad "acme renew: renewal days not lifetime - 5"
+grep -q "cron=yes" "$W/rn.txt" || bad "acme renew: no nightly cron entry"
+S 'uci -q delete acme.np_rn; uci commit acme; rm -rf /etc/acme/rn.example.com_ecc /tmp/rn.key'
+
+log "own client picture: a small PNG is stored under /www/cortex-icons and listed; oversize or non-pictures are refused; removing deletes it"
+S 'sh -s' > "$W/img.txt" 2>&1 <<'EOS'
+M=02:00:00:00:00:aa
+# a 1x1 transparent PNG
+PNG=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
+ubus call cortex.clientid set_image "{\"mac\":\"$M\",\"data\":\"$PNG\"}"
+ls /www/cortex-icons/
+ubus call cortex.clientid list | grep -o '"image": "/cortex-icons/[^"]*"' | head -n 1
+ubus call cortex.clientid set_image "{\"mac\":\"$M\",\"data\":\"aGVsbG8=\"}"
+BIG=$(head -c 30000 /dev/urandom | base64 -w0)
+ubus call cortex.clientid set_image "{\"mac\":\"$M\",\"data\":\"$BIG\"}"
+ubus call cortex.clientid del_image "{\"mac\":\"$M\"}"
+echo "left=$(ls /www/cortex-icons/ | wc -l)"
+EOS
+cat "$W/img.txt" | cut -c1-200
+grep -q '^0200000000aa-[0-9a-f]*.png$' "$W/img.txt" || bad "set_image stored no PNG file"
+grep -q '"image": "/cortex-icons/0200000000aa-' "$W/img.txt" || bad "the client list does not carry the uploaded picture"
+grep -q 'Only WebP and PNG' "$W/img.txt" || bad "set_image accepted a file that is no picture"
+grep -q 'larger than 20 KB' "$W/img.txt" || bad "set_image accepted more than 20 KB"
+grep -q '^left=0$' "$W/img.txt" || bad "del_image left the file behind"
+
+log "VPN kill switch: an enabled full-tunnel WireGuard client with the switch on blocks LAN -> WAN forwarding; off removes it"
+S 'uci -q batch <<EOB
+set network.kstest=interface
+set network.kstest.proto=wireguard
+set network.kstest.cortex_killswitch=1
+add network wireguard_kstest
+set network.@wireguard_kstest[-1].allowed_ips=0.0.0.0/0
+set network.@wireguard_kstest[-1].route_allowed_ips=1
+commit network
+EOB
+/usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks' > "$W/ks.txt" 2>&1; cat "$W/ks.txt"
+grep -q 'kill switch: kstest' "$W/ks.txt" || bad "kill switch: no full-tunnel reject rule"
+grep -q 'elements = {.*"' "$W/ks.txt" || bad "kill switch: no WAN device in the set"
+S 'uci set network.kstest.disabled=1; uci commit network; /usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks 2>&1' | grep -q 'kill switch' && bad "kill switch stays on for a disabled tunnel"
+S 'uci -q delete network.kstest; while uci -q delete network.@wireguard_kstest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-killswitch apply'
+
 log "own certificate upload: a matching certificate and key for a Dynamic DNS name are installed, kept off acme.sh and exportable"
 S 'apk add openssl-util >/dev/null 2>&1; uci -q set ddns.np_t=service; uci set ddns.np_t.lookup_host=np.example.com; uci commit ddns
 	cd /tmp && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=np.example.com -addext subjectAltName=DNS:np.example.com -keyout t.key -out t.crt 2>/dev/null
@@ -196,6 +259,104 @@ grep -q '"ok": false' "$W/fc2.txt" && grep -q 'sha256' "$W/fc2.txt" || bad "file
 S 'ubus call cortex.update file_install "{\"sha256\":\"x\"}"' > "$W/fi.txt" 2>&1; cat "$W/fi.txt"
 grep -q '"ok": false' "$W/fi.txt" || bad "file_install without a checked image"
 
+log "v0.3 features: packages (mwan3, pbr, conntrack, ksmbd, minidlna, lighttpd WebDAV)"
+S 'apk add curl mwan3 pbr conntrack ksmbd-server minidlna lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file >/dev/null 2>&1
+	/etc/init.d/lighttpd stop 2>/dev/null; /etc/init.d/lighttpd disable 2>/dev/null
+	rm -f /etc/config/neophoenix; sh /rom/etc/uci-defaults/85_luci-cortex-tools 2>/dev/null || sh /etc/uci-defaults/85_luci-cortex-tools 2>/dev/null
+	ls /usr/lib/lua 2>/dev/null >/dev/null; ls /usr/share/rpcd/ucode/cortex-tools.uc /usr/sbin/neophoenix-tools /etc/init.d/neophoenix-tools /etc/rc.button/BTN_0' 2>&1 | tail -n 8
+S '[ -f /etc/config/neophoenix ] || { touch /etc/config/neophoenix; uci set neophoenix.reboot=schedule; uci set neophoenix.leds=schedule; uci set neophoenix.switch=switch; uci set neophoenix.dmz=dmz; uci commit neophoenix; }
+	uci -q get neophoenix.multiwan >/dev/null || { uci set neophoenix.multiwan=multiwan; uci set neophoenix.share=share; uci commit neophoenix; }
+	/etc/init.d/rpcd restart; sleep 3; ubus call cortex.tools status' > "$W/tools.txt" 2>&1; head -c 1500 "$W/tools.txt"; echo
+grep -q '"mode": "router"' "$W/tools.txt" || bad "cortex.tools status did not answer"
+grep -q '"mwan3": true' "$W/tools.txt" || bad "cortex.tools: mwan3 not seen as installed"
+
+log "schedules: a restart time and LED night mode write their cron lines; off removes them"
+S 'uci set neophoenix.reboot.enabled=1; uci set neophoenix.reboot.time=04:05; uci add_list neophoenix.reboot.days=1; uci add_list neophoenix.reboot.days=3
+	uci set neophoenix.leds.enabled=1; uci set neophoenix.leds.off=22:00; uci set neophoenix.leds.on=07:00; uci commit neophoenix
+	/usr/sbin/neophoenix-tools apply; grep neophoenix /etc/crontabs/root' > "$W/cron.txt" 2>&1; cat "$W/cron.txt"
+grep -q '^5 4 \* \* 1,3 /usr/sbin/neophoenix-tools reboot' "$W/cron.txt" || bad "scheduled restart: no cron line (5 4 * * 1,3)"
+grep -q '^\* \* \* \* \* /usr/sbin/neophoenix-tools tick' "$W/cron.txt" || bad "LED night mode: no per-minute tick"
+S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; grep -c neophoenix /etc/crontabs/root' | grep -q '^0$' || bad "schedules off left cron lines behind"
+S 'up=$(cut -d. -f1 /proc/uptime); [ $up -lt 900 ] && /usr/sbin/neophoenix-tools reboot && logread | grep -q "scheduled restart skipped" && echo guarded' | grep -q guarded || echo "(uptime over 15 min: restart guard not tested)"
+
+log "Parental Controls: a paused device is in the blocked set, a rule outside its hours is not, removing the rules removes the table"
+S 'uci set neophoenix.pc1=parental; uci set neophoenix.pc1.name=Test; uci add_list neophoenix.pc1.mac=02:00:00:00:00:01; uci set neophoenix.pc1.always=1
+	uci set neophoenix.pc2=parental; uci add_list neophoenix.pc2.mac=02:00:00:00:00:02
+	h=$(( ($(date +%H | sed "s/^0//") + 2) % 24 )); uci set neophoenix.pc2.start=$(printf %02d $h):00; uci set neophoenix.pc2.stop=$(printf %02d $(( (h + 1) % 24 ))):00
+	uci commit neophoenix; /usr/sbin/neophoenix-tools apply; nft list table inet neophoenix_pc; ubus call cortex.tools status | grep -A3 blocked' > "$W/pc.txt" 2>&1; cat "$W/pc.txt"
+grep -q '02:00:00:00:00:01' "$W/pc.txt" || bad "parental: the paused device is not blocked"
+grep -q '02:00:00:00:00:02' "$W/pc.txt" && bad "parental: a device is blocked outside its hours"
+grep -q 'Parental Controls' "$W/pc.txt" || bad "parental: no reject rule"
+S 'uci -q delete neophoenix.pc1; uci -q delete neophoenix.pc2; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; nft list table inet neophoenix_pc 2>&1' | grep -q 'blocked' && bad "parental: table left behind without rules"
+
+log "DMZ: on adds a DNAT table that keeps the router's own ports (Tailscale); off removes it"
+S 'uci set neophoenix.dmz.enabled=1; uci set neophoenix.dmz.ip=192.168.1.50; uci commit neophoenix; /usr/sbin/neophoenix-tools dmz; nft list table inet neophoenix_dmz' > "$W/dmz.txt" 2>&1; cat "$W/dmz.txt"
+grep -q 'dnat ip to 192.168.1.50' "$W/dmz.txt" || bad "DMZ: no DNAT rule"
+grep -q 'udp . 41641' "$W/dmz.txt" || bad "DMZ: Tailscale's port not kept by the router"
+S 'uci set neophoenix.dmz.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools dmz; nft list table inet neophoenix_dmz 2>&1' | grep -q dnat && bad "DMZ: off left the table"
+
+log "side switch: released with action LEDs = LEDs forced off, pressed = back"
+S 'uci set neophoenix.switch.action=leds; uci commit neophoenix; ACTION=released sh /etc/rc.button/BTN_0; ls /var/run/neophoenix/; ACTION=pressed sh /etc/rc.button/BTN_0; ls /var/run/neophoenix/ | grep -c switch-leds-off; uci set neophoenix.switch.action=none; uci commit neophoenix' > "$W/sw.txt" 2>&1; cat "$W/sw.txt"
+grep -q '^switch-leds-off$' "$W/sw.txt" || bad "switch: released did not force the LEDs off"
+tail -n 1 "$W/sw.txt" | grep -q '^0$' || bad "switch: pressed did not bring the LEDs back"
+
+log "Multi-WAN: on writes mwan3's config and starts it, off stops it"
+S 'uci set neophoenix.multiwan.enabled=1; uci set neophoenix.multiwan.mode=failover; uci add_list neophoenix.multiwan.order=wan; uci commit neophoenix
+	/usr/sbin/neophoenix-tools apply; sleep 3; cat /etc/config/mwan3; /etc/init.d/mwan3 enabled && echo MWAN_ENABLED; uci get network.wan.metric' > "$W/mw.txt" 2>&1; head -n 40 "$W/mw.txt"
+grep -q "config interface 'wan'" "$W/mw.txt" || bad "Multi-WAN: mwan3 config has no wan interface"
+grep -q "option use_policy 'np_policy'" "$W/mw.txt" || bad "Multi-WAN: no default rule"
+grep -q MWAN_ENABLED "$W/mw.txt" || bad "Multi-WAN: mwan3 not enabled"
+grep -q '^1$' "$W/mw.txt" || bad "Multi-WAN: the wan metric was not set"
+S 'uci set neophoenix.multiwan.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; /etc/init.d/mwan3 enabled && echo STILL' | grep -q STILL && bad "Multi-WAN: off left mwan3 enabled"
+
+log "File Sharing: account, Samba share, WebDAV answers with the password and refuses without"
+mkdir -p "$W" ; S 'mkdir -p /mnt/t && echo hello > /mnt/t/x.txt
+	ubus call cortex.tools share_user "{\"user\":\"share\",\"password\":\"sharepass1\"}"
+	uci set neophoenix.share.path=/mnt; uci set neophoenix.share.samba=1; uci set neophoenix.share.webdav=1; uci set neophoenix.share.dlna=1; uci commit neophoenix
+	/usr/sbin/neophoenix-tools apply; sleep 4; uci show ksmbd.np_share; pgrep -f ksmbd.mountd >/dev/null && echo KSMBD_UP; pgrep minidlna >/dev/null && echo DLNA_UP
+	curl -s -o /dev/null -w "auth=%{http_code}\n" -u share:sharepass1 -X PROPFIND -H "Depth: 1" http://127.0.0.1:8080/
+	curl -s -o /dev/null -w "noauth=%{http_code}\n" -X PROPFIND -H "Depth: 1" http://127.0.0.1:8080/
+	curl -s -u share:sharepass1 http://127.0.0.1:8080/t/x.txt' > "$W/share.txt" 2>&1; cat "$W/share.txt"
+grep -q '"ok": true' "$W/share.txt" || bad "share_user failed"
+grep -q "ksmbd.np_share.path='/mnt'" "$W/share.txt" || bad "Samba: no share section"
+grep -q KSMBD_UP "$W/share.txt" || bad "Samba: ksmbd not running"
+grep -q DLNA_UP "$W/share.txt" || bad "DLNA: minidlna not running"
+grep -q 'auth=207' "$W/share.txt" || bad "WebDAV: PROPFIND with the account did not answer 207"
+grep -q 'noauth=401' "$W/share.txt" || bad "WebDAV: answered without a password"
+grep -q '^hello$' "$W/share.txt" || bad "WebDAV: file not served"
+S 'uci set neophoenix.share.samba=0; uci set neophoenix.share.webdav=0; uci set neophoenix.share.dlna=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; sleep 2
+	pgrep -f "lighttpd -D -f /var/etc/neophoenix-webdav" && echo DAV_STILL; uci -q get ksmbd.np_share && echo SMB_STILL; rm -rf /mnt/t' > "$W/share2.txt" 2>&1
+grep -q -E 'DAV_STILL|SMB_STILL' "$W/share2.txt" && bad "File Sharing: off left a service running"
+
+log "VPN Routes + kill switch: a device a route sends over the plain WAN passes the kill switch"
+S 'uci -q batch <<EOB
+set network.kstest=interface
+set network.kstest.proto=wireguard
+set network.kstest.cortex_killswitch=1
+add network wireguard_kstest
+set network.@wireguard_kstest[-1].allowed_ips=0.0.0.0/0
+set network.@wireguard_kstest[-1].route_allowed_ips=1
+commit network
+EOB
+uci set pbr.config.enabled=1; uci set pbr.np_t=policy; uci set pbr.np_t.name=T; uci set pbr.np_t.interface=wan; uci set pbr.np_t.src_addr="02:00:00:00:00:09 192.168.1.9"; uci commit pbr
+rm -f /var/run/neophoenix-ks.sig; /usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks
+uci -q delete pbr.np_t; uci set pbr.config.enabled=0; uci commit pbr
+uci -q delete network.kstest; while uci -q delete network.@wireguard_kstest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-killswitch apply' > "$W/pbr.txt" 2>&1; cat "$W/pbr.txt"
+grep -q 'ether saddr 02:00:00:00:00:09 return' "$W/pbr.txt" || grep -q 'ether saddr { 02:00:00:00:00:09 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's MAC"
+grep -q 'ip saddr 192.168.1.9 return' "$W/pbr.txt" || grep -q 'ip saddr { 192.168.1.9 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's address"
+
+log "Router Mode: Access Point and back (the VM's LAN is DHCP already, so SSH stays)"
+S 'ubus call cortex.tools mode_set "{\"mode\":\"ap\"}"' > "$W/ap.txt" 2>&1; cat "$W/ap.txt"
+sleep 20; for i in $(seq 1 30); do S true 2>/dev/null && break; sleep 3; done
+S 'uci get network.wan.disabled; uci get network.lan_rescue.ipaddr; uci get dhcp.lan.ignore; uci get neophoenix.mode.mode; ls /etc/neophoenix/router' > "$W/ap2.txt" 2>&1; cat "$W/ap2.txt"
+grep -q '"ok": true' "$W/ap.txt" || bad "mode_set ap failed"
+grep -q '169.254.8.1/16' "$W/ap2.txt" || bad "AP mode: no rescue address"
+grep -q '^ap$' "$W/ap2.txt" || bad "AP mode: mode not recorded"
+S 'ubus call cortex.tools mode_set "{\"mode\":\"router\"}"' > "$W/rt.txt" 2>&1
+sleep 20; for i in $(seq 1 30); do S true 2>/dev/null && break; sleep 3; done
+S 'uci -q get network.lan_rescue || echo NO_RESCUE; uci -q get network.wan.disabled || echo WAN_ON; uci get neophoenix.mode.mode' > "$W/rt2.txt" 2>&1; cat "$W/rt.txt" "$W/rt2.txt"
+grep -q NO_RESCUE "$W/rt2.txt" && grep -q WAN_ON "$W/rt2.txt" && grep -q '^router$' "$W/rt2.txt" || bad "back to Router mode did not restore the settings"
+
 log "log"
 S 'logread' | sed -n '/smoke: MARK/,$p' > "$W/logread.txt"
 grep -i -E "ucode|rpcd|syntax|exception|reference error|type error" "$W/logread.txt" | grep -v -i "rpcd: .*started\|Starting" | tail -n 30 | tee "$W/logerr.txt"
@@ -205,7 +366,8 @@ log "LuCI pages"
 U=http://127.0.0.1:$HTTPP/cgi-bin/luci
 curl -s -c "$W/jar" -o /dev/null -d 'luci_username=root&luci_password=' "$U/"
 for page in admin admin/settings/updates admin/system/neophoenix-updates admin/settings/vpn admin/settings/repeater admin/settings/internet \
-	admin/settings/management admin/settings/terminal admin/services/tailscale admin/network/amneziawg admin/status/overview; do
+	admin/settings/management admin/settings/terminal admin/services/tailscale admin/network/amneziawg admin/status/overview \
+	admin/settings/multiwan admin/settings/mode admin/settings/vpnroutes admin/settings/parental admin/settings/sharing; do
 	for look in cortex classic; do
 		ck=; [ $look = classic ] && ck="-b cortex_classic=1"
 		code=$(curl -s -b "$W/jar" $ck -o "$W/page.html" -w '%{http_code}' "$U/$page")

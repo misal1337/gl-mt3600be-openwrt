@@ -71,7 +71,8 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
 const NATIVE_SECTION = { overview: 0, policy: 2, updates: 3, management: 3, hardware: 3 };
 const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network', internet: 'globe', vpn: 'monitor-check', cybersecure: 'shield',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
-	updates: 'hard-drive-download', management: 'server-cog', phone: 'phone' };
+	updates: 'hard-drive-download', management: 'server-cog', phone: 'phone',
+	multiwan: 'split', mode: 'router', vpnroutes: 'waypoints', parental: 'calendar-days', sharing: 'archive' };
 const MODEL = 'cortex.model';
 
 function media() {

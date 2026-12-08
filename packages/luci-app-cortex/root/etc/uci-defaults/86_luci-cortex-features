@@ -1,0 +1,32 @@
+#!/bin/sh
+# First time only (a firmware update keeps what was set):
+#  - Multi-WAN: mwan3 off with an empty config (its example sections would
+#    otherwise take over routing); Settings > Multi-WAN writes it
+#  - VPN routes: pbr's example policies removed (all off anyway)
+# Every boot after an install or update: the stock lighttpd stays off (WebDAV
+# runs its own on port 8080; uhttpd has port 80). The image ships it, mwan3,
+# ksmbd and minidlna disabled (the build's DISABLED_SERVICES);
+# neophoenix-tools starts the ones that are switched on.
+[ -x /etc/init.d/lighttpd ] && /etc/init.d/lighttpd disable 2>/dev/null
+uci -q get neophoenix.multiwan >/dev/null && exit 0
+uci set neophoenix.multiwan=multiwan
+uci set neophoenix.multiwan.enabled=0
+uci set neophoenix.multiwan.mode=failover
+uci set neophoenix.share=share
+uci set neophoenix.share.path=/mnt
+uci set neophoenix.share.name=USB
+uci set neophoenix.share.samba=0
+uci set neophoenix.share.dlna=0
+uci set neophoenix.share.webdav=0
+uci commit neophoenix
+if [ -f /etc/config/mwan3 ]; then
+	printf "config globals 'globals'\n\toption mmx_mask '0x3F00'\n" > /etc/config/mwan3
+	/etc/init.d/mwan3 disable 2>/dev/null
+fi
+if [ -f /etc/config/pbr ]; then
+	while uci -q delete pbr.@policy[0]; do :; done
+	while uci -q delete pbr.@dns_policy[0]; do :; done
+	uci set pbr.config.enabled=0
+	uci commit pbr
+fi
+exit 0

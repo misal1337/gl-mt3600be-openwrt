@@ -1,0 +1,539 @@
+#!/bin/sh
+# neophoenix-tools: the timed and switched parts of NeoPhoenix
+# (/etc/config/neophoenix, set on Settings > Management, Parental Controls
+# and Router Mode):
+#
+#   schedule 'reboot'  enabled, time HH:MM, days (0-6, 0 = Sunday; none = daily)
+#                      a restart at that time; never within 15 minutes of
+#                      boot (a clock that is wrong after boot cannot loop it)
+#   schedule 'leds'    enabled, off HH:MM, on HH:MM: the LEDs dark at night
+#   switch 'switch'    action none|wifi|vpn|leds (+ iface for vpn): what the
+#                      side switch does; "on" = the position the switch
+#                      reports as pressed (Management shows where it is now)
+#   parental <name>    enabled, mac (list), always (1 = Internet paused),
+#                      days, start HH:MM, stop HH:MM: these devices get no
+#                      Internet then (table inet neophoenix_pc, a MAC set,
+#                      checked before the firewall's own rules; open
+#                      connections of a device are cut when it is blocked)
+#   dmz 'dmz'          enabled, ip: IPv4 connections from the Internet that
+#                      no port forward takes go to this device, except the
+#                      ports this router itself opens to the Internet
+#                      (table inet neophoenix_dmz)
+#
+# Cron (/etc/crontabs/root, lines tagged "# neophoenix") runs "tick" every
+# minute while a timed setting needs it, and "reboot" at the restart time.
+#
+#   neophoenix-tools apply | tick | reboot | boot | dmz | switch pressed|released | status
+. /lib/functions.sh
+
+TAG='# neophoenix'
+CRON=/etc/crontabs/root
+RUN=/var/run/neophoenix
+PC=neophoenix_pc
+DMZ=neophoenix_dmz
+mkdir -p "$RUN"
+
+log() { logger -t neophoenix "$*"; }
+
+# minutes since midnight of "HH:MM" (empty if malformed)
+mins() {
+	case "$1" in
+	[0-2][0-9]:[0-5][0-9]) echo $(( ${1%%:*} * 60 + ${1##*:} )) ;;
+	esac
+}
+
+NOW=$(( $(date +%H | sed 's/^0//') * 60 + $(date +%M | sed 's/^0//') ))
+DOW=$(date +%w)
+
+# is now within [start, stop)? (overnight windows wrap past midnight)
+in_window() {
+	local a b
+	a=$(mins "$1"); b=$(mins "$2")
+	[ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] || return 1
+	if [ "$a" -lt "$b" ]; then
+		[ "$NOW" -ge "$a" ] && [ "$NOW" -lt "$b" ]
+	else
+		[ "$NOW" -ge "$a" ] || [ "$NOW" -lt "$b" ]
+	fi
+}
+
+# does a days list (0-6) include today? An overnight window that started
+# yesterday counts for yesterday's day. Empty list = every day.
+day_ok() {
+	local days=$1 start=$2 stop=$3 d=$DOW a b
+	[ -z "$days" ] && return 0
+	a=$(mins "$start"); b=$(mins "$stop")
+	if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -gt "$b" ] && [ "$NOW" -lt "$b" ]; then
+		d=$(( (DOW + 6) % 7 ))
+	fi
+	case " $days " in *" $d "*) return 0 ;; esac
+	return 1
+}
+
+# ---- LEDs ---------------------------------------------------------------
+
+LEDS="blue:status white:status blue:run white:system"
+
+leds_dark() {
+	for l in $LEDS; do
+		[ -d "/sys/class/leds/$l" ] || continue
+		echo none > "/sys/class/leds/$l/trigger"
+		echo 0 > "/sys/class/leds/$l/brightness"
+	done
+}
+
+# back to what Management > LED set (led_np_* sections), else the boot state
+leds_restore() {
+	if uci -q get system.led_np_blue >/dev/null || uci -q get system.led_np_white >/dev/null; then
+		/etc/init.d/led restart >/dev/null 2>&1
+	else
+		for l in $LEDS; do
+			[ -d "/sys/class/leds/$l" ] || continue
+			echo none > "/sys/class/leds/$l/trigger"
+			case $l in blue:*) echo 1 ;; *) echo 0 ;; esac > "/sys/class/leds/$l/brightness"
+		done
+	fi
+}
+
+leds_tick() {
+	local want=0 en off on
+	config_get en leds enabled 0
+	config_get off leds off
+	config_get on leds on
+	[ "$en" = 1 ] && in_window "$off" "$on" && want=1
+	[ -f "$RUN/switch-leds-off" ] && want=1
+	if [ "$want" = 1 ] && [ ! -f "$RUN/leds-dark" ]; then
+		leds_dark; touch "$RUN/leds-dark"; log "LEDs off"
+	elif [ "$want" = 0 ] && [ -f "$RUN/leds-dark" ]; then
+		rm -f "$RUN/leds-dark"; leds_restore; log "LEDs back on"
+	fi
+}
+
+# ---- Parental Controls ----------------------------------------------------
+
+BLOCK=
+pc_rule() {
+	local s=$1 en always days start stop macs
+	config_get en "$s" enabled 1
+	[ "$en" = 1 ] || return 0
+	config_get always "$s" always 0
+	config_get macs "$s" mac
+	config_get days "$s" days
+	config_get start "$s" start
+	config_get stop "$s" stop
+	if [ "$always" = 1 ] || { in_window "$start" "$stop" && day_ok "$days" "$start" "$stop"; }; then
+		BLOCK="$BLOCK $macs"
+	fi
+}
+
+# the IPv4 and IPv6 addresses a MAC has now (neighbour table)
+ips_of() {
+	ip neigh show | awk -v m="$1" 'tolower($0) ~ m { print $1 }'
+}
+
+pc_tick() {
+	local any=0 new old m e
+	BLOCK=
+	config_foreach pc_rule parental
+	new=$(for m in $BLOCK; do echo "$m"; done | tr 'A-F' 'a-f' | grep -E '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' | sort -u)
+	old=$(cat "$RUN/pc.list" 2>/dev/null)
+	if [ -n "$(uci -q show neophoenix | grep '=parental$')" ]; then any=1; fi
+	if [ "$any" = 0 ]; then
+		nft delete table inet $PC 2>/dev/null
+		rm -f "$RUN/pc.list"
+		return 0
+	fi
+	if ! nft list table inet $PC >/dev/null 2>&1; then
+		nft -f - <<-EOF || { log "parental: could not load the rules"; return 1; }
+		table inet $PC {
+			set blocked { type ether_addr; }
+			chain forward {
+				type filter hook forward priority filter - 10; policy accept;
+				ether saddr @blocked counter reject with icmpx admin-prohibited comment "Parental Controls"
+			}
+		}
+		EOF
+		old=
+	fi
+	[ "$new" = "$old" ] && return 0
+	e=$(echo $new | sed 's/ /, /g')
+	{
+		echo "flush set inet $PC blocked"
+		[ -n "$e" ] && echo "add element inet $PC blocked { $e }"
+	} | nft -f - || { log "parental: could not update the blocked devices"; return 1; }
+	echo "$new" > "$RUN/pc.list"
+	# open connections of newly blocked devices are cut (they would go on:
+	# established and offloaded flows skip the check)
+	for m in $new; do
+		case " $(echo $old) " in *" $m "*) continue ;; esac
+		for a in $(ips_of "$m"); do
+			conntrack -D -s "$a" >/dev/null 2>&1
+			conntrack -D -d "$a" >/dev/null 2>&1
+		done
+	done
+	log "parental: blocked now: ${new:-none}"
+}
+
+# ---- DMZ ----------------------------------------------------------------
+
+# devices of the interfaces in the wan firewall zone (not VPNs)
+wan_devs() {
+	local z n d st
+	for z in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=zone$/\1/p'); do
+		[ "$(uci -q get firewall.$z.name)" = wan ] || continue
+		for d in $(uci -q get firewall.$z.device); do echo "$d"; done
+		for n in $(uci -q get firewall.$z.network); do
+			case " $(uci -q get network.$n.proto) " in " wireguard "|" amneziawg "|" none ") continue ;; esac
+			st=$(ifstatus "$n" 2>/dev/null) || continue
+			for k in l3_device device; do
+				d=$(echo "$st" | jsonfilter -e "@.$k" 2>/dev/null)
+				[ -n "$d" ] && echo "$d"
+			done
+		done
+	done | sort -u
+}
+
+# ports this router opens to the Internet itself (firewall rules from wan
+# with no destination zone), and Tailscale's: they stay with the router
+EXC=
+exc_rule() {
+	local s=$1 src dest tgt en proto ports p x
+	config_get src "$s" src
+	config_get dest "$s" dest
+	config_get tgt "$s" target
+	config_get en "$s" enabled 1
+	[ "$src" = wan ] && [ -z "$dest" ] && [ "$tgt" = ACCEPT ] && [ "$en" != 0 ] || return 0
+	config_get proto "$s" proto "tcp udp"
+	config_get ports "$s" dest_port
+	[ -n "$ports" ] || return 0
+	for p in $proto; do
+		case $p in tcp|udp) ;; *) continue ;; esac
+		for x in $ports; do
+			case $x in *[!0-9:-]*) continue ;; esac
+			EXC="$EXC${EXC:+, }$p . $(echo "$x" | tr ':' '-')"
+		done
+	done
+}
+
+dmz_apply() {
+	local en ip devs sig tsp
+	en=$(uci -q get neophoenix.dmz.enabled)
+	ip=$(uci -q get neophoenix.dmz.ip)
+	if [ "$en" != 1 ] || ! echo "$ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+		nft delete table inet $DMZ 2>/dev/null && log "DMZ off"
+		rm -f "$RUN/dmz.sig"
+		return 0
+	fi
+	EXC=
+	config_load firewall
+	config_foreach exc_rule rule
+	tsp=$(uci -q get tailscale.settings.port)
+	EXC="$EXC${EXC:+, }udp . ${tsp:-41641}"
+	devs=$(wan_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
+	sig="$ip|$devs|$EXC"
+	[ "$sig" = "$(cat "$RUN/dmz.sig" 2>/dev/null)" ] && nft list table inet $DMZ >/dev/null 2>&1 && return 0
+	{
+		nft list table inet $DMZ >/dev/null 2>&1 && echo "delete table inet $DMZ"
+		echo "table inet $DMZ {"
+		echo "	set wan { type ifname; ${devs:+elements = { $devs }; }}"
+		echo "	set keep { type inet_proto . inet_service; flags interval; elements = { $EXC }; }"
+		# after the firewall's port forwards (dstnat): a connection one of
+		# them took is not changed again
+		echo "	chain pre {"
+		echo "		type nat hook prerouting priority dstnat + 5; policy accept;"
+		echo "		meta nfproto != ipv4 return"
+		echo "		iifname != @wan return"
+		echo "		fib daddr type != local return"
+		echo "		meta l4proto icmp return"
+		echo "		meta l4proto . th dport @keep return"
+		echo "		counter dnat ip to $ip comment \"DMZ\""
+		echo "	}"
+		echo "}"
+	} > "$RUN/dmz.nft"
+	if nft -f "$RUN/dmz.nft"; then
+		echo "$sig" > "$RUN/dmz.sig"
+		log "DMZ: $ip (kept by the router: ${EXC:-nothing})"
+	else
+		log "DMZ: could not load the rules"
+	fi
+}
+
+# ---- the side switch ---------------------------------------------------------
+
+# the switch's position now, from the GPIO state (debugfs), if readable:
+# on = the state the kernel reports as pressed (BTN_0 = 1)
+switch_now() {
+	local l
+	[ -r /sys/kernel/debug/gpio ] || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+	l=$(grep -i '|mode ' /sys/kernel/debug/gpio 2>/dev/null | head -n1)
+	[ -n "$l" ] || return 1
+	case "$l" in
+	*" in  hi"*|*" in hi"*) case "$l" in *ACTIVE?LOW*) echo off ;; *) echo on ;; esac ;;
+	*" in  lo"*|*" in lo"*) case "$l" in *ACTIVE?LOW*) echo on ;; *) echo off ;; esac ;;
+	*) return 1 ;;
+	esac
+}
+
+switch_do() {
+	local pos=$1 act ifc
+	echo "$pos" > "$RUN/switch"
+	act=$(uci -q get neophoenix.switch.action)
+	ifc=$(uci -q get neophoenix.switch.iface)
+	case "$act" in
+	wifi)
+		if [ "$pos" = on ]; then wifi up; else wifi down; fi ;;
+	vpn)
+		[ -n "$ifc" ] && uci -q get network."$ifc" >/dev/null || return 0
+		if [ "$pos" = on ]; then ifup "$ifc"; else ifdown "$ifc"; fi ;;
+	leds)
+		if [ "$pos" = on ]; then rm -f "$RUN/switch-leds-off"; else touch "$RUN/switch-leds-off"; fi
+		config_load neophoenix
+		leds_tick ;;
+	esac
+	log "switch $pos${act:+: $act${ifc:+ $ifc}}"
+}
+
+# ---- Multi-WAN (mwan3) ------------------------------------------------------
+#
+# multiwan 'multiwan': enabled, mode failover|balance, order (interfaces,
+# first = preferred), track_ip (list). /etc/config/mwan3 is written from it
+# (NeoPhoenix owns that file while Multi-WAN is on): one IPv4 interface,
+# member and policy per connection; IPv6 keeps its normal routes.
+
+sig_of() { md5sum "$@" 2>/dev/null | md5sum | cut -c1-32; }
+
+mwan_apply() {
+	local en mode order track i=0 n m
+	en=$(uci -q get neophoenix.multiwan.enabled)
+	[ -x /etc/init.d/mwan3 ] || return 0
+	if [ "$en" != 1 ]; then
+		if [ -f "$RUN/mwan.sig" ] || /etc/init.d/mwan3 enabled; then
+			/etc/init.d/mwan3 stop >/dev/null 2>&1
+			/etc/init.d/mwan3 disable
+			rm -f "$RUN/mwan.sig"
+			log "Multi-WAN off"
+		fi
+		return 0
+	fi
+	mode=$(uci -q get neophoenix.multiwan.mode)
+	order=$(uci -q get neophoenix.multiwan.order)
+	track=$(uci -q get neophoenix.multiwan.track_ip)
+	[ -n "$track" ] || track="1.1.1.1 8.8.8.8 9.9.9.9"
+	{
+		echo "config globals 'globals'"
+		echo "	option mmx_mask '0x3F00'"
+		for n in $order; do
+			uci -q get network."$n" >/dev/null || continue
+			i=$((i + 1))
+			echo; echo "config interface '$n'"
+			echo "	option enabled '1'"
+			echo "	option family 'ipv4'"
+			echo "	option initial_state 'online'"
+			echo "	option track_method 'ping'"
+			for t in $track; do echo "	list track_ip '$t'"; done
+			echo "	option reliability '1'"
+			echo "	option count '1'"
+			echo "	option timeout '2'"
+			echo "	option interval '5'"
+			echo "	option failure_interval '5'"
+			echo "	option recovery_interval '5'"
+			echo "	option down '3'"
+			echo "	option up '3'"
+			echo; echo "config member '${n}_m'"
+			echo "	option interface '$n'"
+			[ "$mode" = balance ] && m=1 || m=$i
+			echo "	option metric '$m'"
+			echo "	option weight '1'"
+		done
+		echo; echo "config policy 'np_policy'"
+		for n in $order; do uci -q get network."$n" >/dev/null && echo "	list use_member '${n}_m'"; done
+		echo "	option last_resort 'default'"
+		if [ "$mode" = balance ]; then
+			# HTTPS sessions keep one connection (logins break otherwise)
+			echo; echo "config rule 'np_https'"
+			echo "	option proto 'tcp'"
+			echo "	option dest_port '443'"
+			echo "	option family 'ipv4'"
+			echo "	option sticky '1'"
+			echo "	option timeout '600'"
+			echo "	option use_policy 'np_policy'"
+		fi
+		echo; echo "config rule 'np_default'"
+		echo "	option dest_ip '0.0.0.0/0'"
+		echo "	option family 'ipv4'"
+		echo "	option use_policy 'np_policy'"
+	} > "$RUN/mwan3.new"
+	# mwan3 wants a distinct route metric on each connection: 1, 2, 3 ... in
+	# the chosen order (only changed where needed)
+	i=0 m=0
+	for n in $order; do
+		uci -q get network."$n" >/dev/null || continue
+		i=$((i + 1))
+		[ "$(uci -q get network."$n".metric)" = "$i" ] && continue
+		uci set network."$n".metric="$i"; m=1
+	done
+	[ "$m" = 1 ] && { uci commit network; ubus call network reload; }
+	local same=0
+	if cmp -s "$RUN/mwan3.new" /etc/config/mwan3; then same=1; rm -f "$RUN/mwan3.new"
+	else mv "$RUN/mwan3.new" /etc/config/mwan3; fi
+	n=$(sig_of /etc/config/mwan3)
+	# at boot mwan3 started by itself with this very file: no restart
+	[ "$1" = boot ] && [ "$same" = 1 ] && [ "$m" = 0 ] && /etc/init.d/mwan3 enabled && echo "$n" > "$RUN/mwan.sig"
+	/etc/init.d/mwan3 enabled || /etc/init.d/mwan3 enable
+	if [ "$n" != "$(cat "$RUN/mwan.sig" 2>/dev/null)" ]; then
+		/etc/init.d/mwan3 restart >/dev/null 2>&1
+		echo "$n" > "$RUN/mwan.sig"
+		log "Multi-WAN ($mode): $order"
+	fi
+}
+
+# ---- File Sharing (USB) ---------------------------------------------------------
+#
+# share 'share': path (a folder under /mnt), samba, dlna, webdav (0/1),
+# readonly, guest (Samba without a password), name. The services' own
+# configs are written from it: ksmbd share np_share, minidlna, and our
+# WebDAV server (lighttpd on port 8080, /var/etc/neophoenix-webdav.conf,
+# users from /etc/neophoenix/webdav.htpasswd).
+
+share_apply() {
+	local path name ro guest smb dlna dav
+	path=$(uci -q get neophoenix.share.path); path=${path:-/mnt}
+	case "$path" in /mnt|/mnt/*) ;; *) path=/mnt ;; esac
+	case "$path" in *..*) path=/mnt ;; esac
+	name=$(uci -q get neophoenix.share.name); name=${name:-USB}
+	ro=$(uci -q get neophoenix.share.readonly)
+	guest=$(uci -q get neophoenix.share.guest)
+	smb=$(uci -q get neophoenix.share.samba)
+	dlna=$(uci -q get neophoenix.share.dlna)
+	dav=$(uci -q get neophoenix.share.webdav)
+	local sig="$path|$name|$ro|$guest|$smb|$dlna|$dav|$(uci -q get neophoenix.share.user)"
+	[ "$sig" = "$(cat "$RUN/share.sig" 2>/dev/null)" ] && return 0
+	echo "$sig" > "$RUN/share.sig"
+
+	if [ -x /etc/init.d/ksmbd ]; then
+		local was
+		was=$(uci -q get ksmbd.np_share.path)
+		if [ "$smb" = 1 ]; then
+			uci -q get ksmbd.@globals[0] >/dev/null || uci add ksmbd globals >/dev/null
+			uci set ksmbd.@globals[0].description="$(uci -q get system.@system[0].hostname || echo NeoPhoenix)"
+			uci set ksmbd.np_share=share
+			uci set ksmbd.np_share.name="$name"
+			uci set ksmbd.np_share.path="$path"
+			uci set ksmbd.np_share.read_only="$([ "$ro" = 1 ] && echo yes || echo no)"
+			uci set ksmbd.np_share.guest_ok="$([ "$guest" = 1 ] && echo yes || echo no)"
+			uci set ksmbd.np_share.browseable=yes
+			uci set ksmbd.np_share.create_mask=0666
+			uci set ksmbd.np_share.dir_mask=0777
+			uci set ksmbd.np_share.force_root=1
+			if [ "$guest" = 1 ]; then uci -q delete ksmbd.np_share.users
+			else uci set ksmbd.np_share.users="$(uci -q get neophoenix.share.user || echo share)"; fi
+			[ -n "$(uci changes ksmbd)" ] && uci commit ksmbd
+			/etc/init.d/ksmbd enabled || /etc/init.d/ksmbd enable
+			/etc/init.d/ksmbd restart >/dev/null 2>&1
+		elif [ -n "$was" ]; then
+			uci delete ksmbd.np_share; uci commit ksmbd
+			/etc/init.d/ksmbd stop >/dev/null 2>&1
+			/etc/init.d/ksmbd disable
+		fi
+	fi
+
+	if [ -x /etc/init.d/minidlna ]; then
+		if [ "$dlna" = 1 ]; then
+			uci set minidlna.config.enabled=1
+			uci set minidlna.config.friendly_name="$(uci -q get system.@system[0].hostname || echo NeoPhoenix)"
+			uci -q delete minidlna.config.media_dir
+			uci add_list minidlna.config.media_dir="$path"
+			uci set minidlna.config.interface=br-lan
+			uci set minidlna.config.db_dir=/var/run/minidlna
+			[ -n "$(uci changes minidlna)" ] && uci commit minidlna
+			/etc/init.d/minidlna enabled || /etc/init.d/minidlna enable
+			/etc/init.d/minidlna restart >/dev/null 2>&1
+		elif [ "$(uci -q get minidlna.config.enabled)" = 1 ]; then
+			uci set minidlna.config.enabled=0; uci commit minidlna
+			/etc/init.d/minidlna stop >/dev/null 2>&1
+			/etc/init.d/minidlna disable
+		fi
+	fi
+
+	if [ -x /etc/init.d/neophoenix-webdav ]; then
+		if [ "$dav" = 1 ]; then
+			/etc/init.d/neophoenix-webdav enabled || /etc/init.d/neophoenix-webdav enable
+			/etc/init.d/neophoenix-webdav restart >/dev/null 2>&1
+		else
+			/etc/init.d/neophoenix-webdav stop >/dev/null 2>&1
+			/etc/init.d/neophoenix-webdav disable
+		fi
+	fi
+}
+
+# ---- cron -----------------------------------------------------------------
+
+cron_apply() {
+	local lines= en t days h m dow need=0
+	config_get en reboot enabled 0
+	config_get t reboot time
+	config_get days reboot days
+	if [ "$en" = 1 ] && [ -n "$(mins "$t")" ]; then
+		h=${t%%:*}; m=${t##*:}
+		dow=$(echo $days | tr ' ' ',')
+		lines="${m#0} ${h#0} * * ${dow:-*} /usr/sbin/neophoenix-tools reboot $TAG"
+	fi
+	[ "$(uci -q get neophoenix.leds.enabled)" = 1 ] && need=1
+	[ -n "$(uci -q show neophoenix | grep '=parental$')" ] && need=1
+	[ "$need" = 1 ] && lines="$lines${lines:+
+}* * * * * /usr/sbin/neophoenix-tools tick $TAG"
+
+	touch "$CRON"
+	old=$(grep -F "$TAG" "$CRON")
+	[ "$old" = "$lines" ] && return 0
+	{ grep -vF "$TAG" "$CRON"; [ -n "$lines" ] && echo "$lines"; } > "$CRON.np" && mv "$CRON.np" "$CRON"
+	/etc/init.d/cron enable
+	/etc/init.d/cron restart
+}
+
+tick() {
+	config_load neophoenix
+	leds_tick
+	pc_tick
+}
+
+case "$1" in
+apply)
+	config_load neophoenix
+	cron_apply
+	leds_tick
+	pc_tick
+	dmz_apply
+	mwan_apply
+	share_apply ;;
+tick) tick ;;
+dmz) dmz_apply ;;
+boot)
+	# the switch's position at boot: its action happens as if just moved
+	p=$(switch_now) && [ "$(uci -q get neophoenix.switch.action)" != none ] && switch_do "$p"
+	config_load neophoenix
+	cron_apply
+	leds_tick
+	pc_tick
+	dmz_apply
+	mwan_apply boot
+	share_apply ;;
+reboot)
+	up=$(cut -d. -f1 /proc/uptime)
+	[ "${up:-0}" -ge 900 ] || { log "scheduled restart skipped: up only ${up}s"; exit 0; }
+	log "scheduled restart"
+	sync; reboot ;;
+switch)
+	case "$2" in
+	pressed) switch_do on ;;
+	released) switch_do off ;;
+	*) exit 1 ;;
+	esac ;;
+status)
+	p=$(switch_now) || p=$(cat "$RUN/switch" 2>/dev/null)
+	echo "switch=${p:-}"
+	echo "leds_dark=$([ -f "$RUN/leds-dark" ] && echo 1 || echo 0)"
+	echo "blocked=$(cat "$RUN/pc.list" 2>/dev/null | tr '\n' ' ')"
+	echo "dmz=$(nft list table inet $DMZ >/dev/null 2>&1 && echo 1 || echo 0)" ;;
+*) echo "usage: $0 apply|tick|reboot|boot|dmz|switch pressed|released|status" >&2; exit 1 ;;
+esac

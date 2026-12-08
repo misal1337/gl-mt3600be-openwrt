@@ -105,8 +105,12 @@ return view.extend({
 				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
 				[ _('VPN Type'), () => 'WireGuard' ],
 				[ _('Server'), (s) => peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-' ],
-				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ]
+				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
+				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
+			rows.length ? set.info(client ?
+				_('Kill Switch: while this VPN is enabled, the networks behind this router reach the Internet only through it. If the tunnel drops, their Internet stops instead of falling back to the plain connection (IPv4 and IPv6). The router itself and Tailscale are not blocked. Turn the VPN off to use the plain connection again.') :
+				_('Kill Switch: while this VPN is enabled, traffic to its remote subnets never leaves by the plain Internet connection, even when the tunnel is down.')) : '',
 			set.info(_('This page lists these tunnels; create and edit them under Network > Interfaces with the WireGuard protocol.'))
 		], [ [ _('Manage'), L.url('admin/network/network') ] ]) ];
 	},

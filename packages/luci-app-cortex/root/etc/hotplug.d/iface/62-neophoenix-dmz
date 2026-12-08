@@ -1,0 +1,6 @@
+#!/bin/sh
+# DMZ: the WAN devices can have changed
+case "$ACTION" in ifup|ifdown|ifupdate) ;; *) exit 0 ;; esac
+[ "$(uci -q get neophoenix.dmz.enabled)" = 1 ] || exit 0
+[ -x /usr/sbin/neophoenix-tools ] && /usr/sbin/neophoenix-tools dmz
+exit 0

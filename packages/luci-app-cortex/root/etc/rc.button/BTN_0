@@ -1,0 +1,8 @@
+#!/bin/sh
+# the side switch (gpio-keys "mode", BTN_0, a switch: pressed = one
+# position, released = the other): Settings > Management > Side Switch
+[ -x /usr/sbin/neophoenix-tools ] || return 0
+case "$ACTION" in
+pressed|released) /usr/sbin/neophoenix-tools switch "$ACTION" ;;
+esac
+return 0

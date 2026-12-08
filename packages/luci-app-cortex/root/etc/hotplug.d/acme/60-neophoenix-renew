@@ -1,0 +1,6 @@
+#!/bin/sh
+# After acme.sh issued or renewed a certificate: its next renewal N days
+# before it expires (option cortex_renew_before; /usr/libexec/neophoenix-acme-renew)
+[ "$ACTION" = issued ] || [ "$ACTION" = renewed ] || exit 0
+[ -x /usr/libexec/neophoenix-acme-renew ] && /usr/libexec/neophoenix-acme-renew
+exit 0

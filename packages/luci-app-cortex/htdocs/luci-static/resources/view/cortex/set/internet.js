@@ -235,7 +235,8 @@ return view.extend({
 	/*
 	 * A 4G/5G modem or router in front with its own firewall drops Internet
 	 * IPv6 to this router, so the Dynamic DNS name does not answer even with
-	 * WAN Access on. For an OpenWrt one, this signs in over SSH once and
+	 * WAN Access on. For an OpenWrt one (fw4) or a Quectel modem on its own
+	 * firmware (QCMAP, upstream6/qcmap.sh), this signs in over SSH once and
 	 * adds a rule there that lets IPv6 through to this router only (found
 	 * by its MAC address, so it follows a new address). The password is
 	 * used for that one call and never stored.
@@ -247,10 +248,10 @@ return view.extend({
 		const gw = (uci.get('network', 'wan', 'gateway')) || '';
 
 		f.input('host', _('Router Address'), gw, { placeholder: '192.168.1.1',
-			help: _('The LAN address of the modem or router this one is connected to (its web page address).') });
+			help: _('The address of the modem or router in front. It is the address of its web page.') });
 		f.input('user', _('SSH User'), 'root', {});
 		f.input('pass', _('SSH Password'), '', { password: true,
-			help: _('Used once to sign in, never stored. Works with OpenWrt (22.03 or newer) on the router in front; other modems are not supported yet.') });
+			help: _('Used once to sign in. It is never saved.') });
 
 		/* the gateway from the live WAN status when the WAN uses DHCP */
 		set.ifaces().then((l) => {
@@ -262,11 +263,13 @@ return view.extend({
 
 		const show = (r) => {
 			if (!r?.ok) return say([ r?.error || _('No answer.') ], true);
-			if (r.kind == 'openwrt-fw3') return say([ _('This OpenWrt is older than 22.03 (firewall3): not supported yet.') ], true);
-			if (r.kind != 'openwrt') return say([ _('This router does not run OpenWrt: not supported yet. Allow incoming IPv6 to this router (or its port 443) in its own settings.') ], true);
-			const fp = r.fingerprint ? E('div', { 'class': 'u-muted' }, [ _('SSH key of the router in front: %s').format(r.fingerprint) ]) : '';
-			if (!r.installed) return say([ _('Not set up on the router in front.'), fp ]);
-			say([ _('Set up: Internet IPv6 reaches this router through the router in front (zone %s).').format(r.zone || '-'),
+			if (r.kind == 'openwrt-fw3') return say([ _('This OpenWrt is older than 22.03. It is not supported.') ], true);
+			if (r.kind != 'openwrt' && r.kind != 'qcmap') return say([ _('This device is not supported. Open its own settings and allow incoming IPv6 to this router.') ], true);
+			const fp = r.fingerprint ? E('div', { 'class': 'u-muted' }, [ _('SSH key of the device: %s').format(r.fingerprint) ]) : '';
+			const who = r.model ? E('div', { 'class': 'u-muted' }, [ _('Device: %s').format(r.model) ]) : '';
+			if (!r.installed) return say([ _('Not set up yet.'), who, fp ]);
+			say([ r.kind == 'qcmap' ? _('Done. IPv6 from the Internet now reaches this router. After a firmware flash of the modem, press Set Up again.') :
+				_('Done. IPv6 from the Internet now reaches this router (firewall zone %s).').format(r.zone || '-'), who,
 				(r.allowed || []).length ? E('div', {}, [ _('Allowed now: %s').format(r.allowed.join(', ')) ]) : '', fp ]);
 		};
 		const run = (action) => async (ev) => {
@@ -285,7 +288,16 @@ return view.extend({
 
 		return [
 			E('p', { 'class': 'u-muted', 'style': 'margin:0 0 12px' }, [
-				_('If this router is behind a 4G/5G modem or another router, that one\'s firewall usually blocks IPv6 from the Internet, so Dynamic DNS and WAN Access over IPv6 do not answer. For an OpenWrt modem this adds a rule there that lets IPv6 through to this router only. It keeps working when this router gets a new address, and survives firmware updates of the router in front, but not its factory reset.') ]),
+				_('Is this router connected to a 4G/5G modem or another router? Then that device usually blocks IPv6 from the Internet. Your Dynamic DNS name and WAN Access will not work over IPv6.') ]),
+			E('p', { 'class': 'u-muted', 'style': 'margin:0 0 12px' }, [
+				_('Set Up fixes this. It signs in to that device once and adds one rule. The rule lets IPv6 through to this router only. It keeps working when this router gets a new address. After a factory reset of that device, press Set Up again.') ]),
+			E('div', { 'class': 'u-muted', 'style': 'margin:0 0 12px' }, [
+				E('strong', {}, [ _('Works with') ]),
+				E('ul', { 'style': 'margin:4px 0 0; padding-left:18px' }, [
+					E('li', {}, [ _('OpenWrt 22.03 or newer (22.03, 23.05, 24.10, 25.12), on any router or modem. The rule stays after firmware updates. OpenWrt 21.02 and older are not supported.') ]),
+					E('li', {}, [ _('Quectel 5G modems on their own firmware, with SSH as root. Tested: RM520N-GL. Not tested yet: RM500Q, RM502Q, RM521F, RM530N and RM551E. A firmware flash of the modem removes the rule.') ])
+				])
+			]),
 			f.node,
 			E('div', { 'class': 'u-slinks' }, [ b(_('Set Up'), 'install', 'cbi-button-positive important'), b(_('Check'), 'status'), b(_('Remove'), 'remove', 'cbi-button-negative') ]),
 			msg

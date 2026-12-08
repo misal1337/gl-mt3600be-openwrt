@@ -1,13 +1,14 @@
 #!/bin/sh
 # cortex-upstream6: let Internet IPv6 through the router in front of this
-# one (an OpenWrt 4G/5G modem or router) to this router only.
+# one (an OpenWrt router or modem, or a Quectel 4G/5G modem) to this
+# router only.
 #
 #   cortex-upstream6 status|install|remove <host> <user>
 #
 # The password comes in /var/run/cortex-upstream6.pw (0600, written by the
 # rpcd plugin) and is deleted at once: it is never stored and never on a
 # command line (dbclient reads DROPBEAR_PASSWORD). Prints "key=value"
-# lines: kind (openwrt | openwrt-fw3 | other), installed, allowed, iaid,
+# lines: kind (openwrt | openwrt-fw3 | qcmap | other), installed, allowed, iaid,
 # zone, fingerprint (of the upstream's SSH host key), error.
 ACT=$1 HOST=$2 USER=$3
 PW=/var/run/cortex-upstream6.pw
@@ -57,8 +58,16 @@ case "$out" in
 		esac ;;
 esac
 
-[ "$ACT" = install ] && { ssh_up "cat > /tmp/np-v6allow" < "$DIR/np-v6allow" || fail "copying the helper failed"; }
-ssh_up "sh -s -- $ACT $SET $MAC $ADDRS" < "$DIR/openwrt.sh" | grep -E '^[a-z]+=' | tr -d '\r'
+# what the router in front runs: OpenWrt, or a Quectel modem's own Linux
+# (QCMAP, with or without QManager: /etc/quectel-project-version)
+OS=$(ssh_up 'if grep -q "^DISTRIB_ID=.\?OpenWrt" /etc/openwrt_release 2>/dev/null; then echo openwrt; elif [ -f /etc/quectel-project-version ]; then echo qcmap; else echo other; fi' </dev/null | tr -d '\r')
+case "$OS" in
+	openwrt) HELPER=np-v6allow SCRIPT=openwrt.sh ;;
+	qcmap) HELPER=np-v6allow-qcmap SCRIPT=qcmap.sh ;;
+	*) rm -rf "$TMP"; kill $WD 2>/dev/null; echo "kind=other"; exit 0 ;;
+esac
+[ "$ACT" = install ] && { ssh_up "cat > /tmp/$HELPER" < "$DIR/$HELPER" || fail "copying the helper failed"; }
+ssh_up "sh -s -- $ACT $SET $MAC $ADDRS" < "$DIR/$SCRIPT" | grep -E '^[a-z]+=' | tr -d '\r'
 rm -rf "$TMP"
 kill $WD 2>/dev/null
 exit 0

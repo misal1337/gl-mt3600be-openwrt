@@ -615,9 +615,29 @@ return view.extend({
 		};
 		const fail = (e) => { dom.content(status, e.message || String(e)); status.className = 'u-acts-msg u-bad'; };
 
+		/* an own picture: up to 1 MB picked, shrunk in the browser to the
+		   size of the other device pictures and stored as at most 20 KB */
+		const pic = E('input', { 'type': 'file', 'accept': 'image/*', 'style': 'display:none', 'change': (ev) => {
+			const f = ev.target.files?.[0];
+			ev.target.value = '';
+			if (!f) return;
+			dom.content(status, _('Resizing and saving…')); status.className = 'u-acts-msg';
+			data.setImage(c.mac, f).then(done(_('Picture saved.')), fail);
+		} });
+		const picRow = E('div', { 'class': 'u-acts-row u-pic' }, [
+			cui.client(c, 48, 'cx-icon u-glyph u-pic-prev'),
+			E('button', { 'type': 'button', 'class': 'btn', 'click': () => pic.click() }, [ legacy?.image ? _('Change Picture…') : _('Upload Picture…') ]),
+			legacy?.image ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () =>
+				data.delImage(c.mac).then(done(_('Picture removed.')), fail) }, [ _('Remove') ]) : '',
+			pic
+		]);
+
 		return [
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 			nameIn,
+			E('label', { 'class': 'u-flabel' }, [ _('Picture') ]),
+			picRow,
+			E('p', { 'class': 'u-fhelp' }, [ _('PNG, JPEG, WebP or SVG, up to 1 MB. It is resized to fit the other device pictures and stored in 20 KB or less. It is kept over firmware updates.') ]),
 			...groups,
 			E('label', { 'class': 'u-flabel' }, [ _('Vendor') ]),
 			vendorIn,

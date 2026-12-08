@@ -600,6 +600,26 @@ return baseclass.extend({
 		return E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
 	},
 
+	/*
+	 * VPN kill switch of tunnel interface sid (option cortex_killswitch,
+	 * /usr/sbin/neophoenix-killswitch): a switch for a table cell. A click
+	 * stages it (Save & Apply, with rollback) and does not open the row.
+	 */
+	killSwitch(sid) {
+		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': _('Kill Switch'),
+			'checked': uci.get('network', sid, 'cortex_killswitch') == '1' ? '' : null,
+			'data-tip': _('Block the Internet for the networks behind this router when this VPN is down, instead of using the plain connection'),
+			'click': (ev) => ev.stopPropagation(),
+			'keydown': (ev) => ev.stopPropagation(),
+			'change': (ev) => {
+				this.put('network', sid, 'cortex_killswitch', ev.target.checked ? '1' : null);
+				ev.target.disabled = true;
+				uci.save().then(() => ui.changes.init()).finally(() => { ev.target.disabled = false; });
+			} });
+
+		return E('label', { 'class': 'u-ks', 'click': (ev) => ev.stopPropagation() }, [ c ]);
+	},
+
 	/* Pending UCI changes for these configs, as a count. */
 	pending(configs) {
 		return quiet(callChanges(), {}).then((c) => (configs || Object.keys(c)).reduce((n, k) => n + (c[k] || []).length, 0));

@@ -1,0 +1,5 @@
+#!/bin/sh
+# VPN kill switch: the WAN devices or a tunnel can have changed
+case "$ACTION" in ifup|ifdown|ifupdate) ;; *) exit 0 ;; esac
+[ -x /usr/sbin/neophoenix-killswitch ] && /usr/sbin/neophoenix-killswitch apply
+exit 0

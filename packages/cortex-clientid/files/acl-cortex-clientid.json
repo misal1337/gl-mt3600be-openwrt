@@ -8,7 +8,7 @@
 		},
 		"write": {
 			"ubus": {
-				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_settings", "set_override" ]
+				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_image", "del_image", "set_settings", "set_override" ]
 			},
 			"uci": [ "cortex" ]
 		}

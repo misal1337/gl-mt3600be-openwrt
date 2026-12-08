@@ -12,8 +12,8 @@ on:
         description: take the README dashboard screenshot (1) or not (empty)
         default: ""
       openwrt:
-        description: "OpenWrt base of that build: 25.12.6 or snapshot"
-        default: "25.12.6"
+        description: "OpenWrt base of that build: 25.12-SNAPSHOT, 25.12.6 or snapshot"
+        default: "25.12-SNAPSHOT"
 jobs:
   smoke:
     runs-on: ubuntu-24.04

@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# NeoPhoenix schedules, side switch, Parental Controls and DMZ
+# (/usr/sbin/neophoenix-tools, /etc/config/neophoenix): set up at boot and
+# again whenever those settings or the firewall are applied.
+START=99
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/neophoenix-tools boot
+}
+
+reload_service() {
+	/usr/sbin/neophoenix-tools apply
+}
+
+service_triggers() {
+	procd_add_reload_trigger "neophoenix" "firewall"
+}

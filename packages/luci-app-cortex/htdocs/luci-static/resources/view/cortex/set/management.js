@@ -30,6 +30,10 @@ const callLeds = rpc.declare({ object: 'cortex.extra', method: 'leds' });
 const callLedsSet = rpc.declare({ object: 'cortex.extra', method: 'leds_set', params: [ 'mode', 'low' ] });
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
+const callTools = rpc.declare({ object: 'cortex.tools', method: 'status', expect: { '': {} } });
+
+const DAYS = [ [ '1', _('Mon') ], [ '2', _('Tue') ], [ '3', _('Wed') ], [ '4', _('Thu') ], [ '5', _('Fri') ], [ '6', _('Sat') ], [ '0', _('Sun') ] ];
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /* the regulatory countries the radios know: any radio will do, but one may list nothing */
 function countries() {
@@ -48,10 +52,11 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
 			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
-			set.quiet(callIsp(), {}) ]);
+			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null) ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools ]) {
+		this.tools = tools || {};
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -202,8 +207,72 @@ return view.extend({
 			this.section('backups', null, this.backups()),
 			this.section('advanced', _('Advanced'), this.advanced()),
 			this.section('cwmp', _('TR-069'), this.cwmp()),
+			this.section('schedules', _('Schedules and Side Switch'), this.schedules()),
 			this.section('controls', _('Controls'), this.controls())
 		]);
+	},
+
+	/*
+	 * Scheduled restart, LEDs off at night and what the side switch does
+	 * (/etc/config/neophoenix reboot, leds, switch; staged, carried out by
+	 * /usr/sbin/neophoenix-tools). Times are the router's time zone.
+	 */
+	schedules() {
+		if (!uci.get('neophoenix', 'reboot') && !this.tools.have)
+			return [ this.row(_('Schedules'), E('span', { 'class': 'u-muted' }, [ _('Not included in this firmware.') ])) ];
+
+		const rb = uci.get('neophoenix', 'reboot') || {};
+		const ld = uci.get('neophoenix', 'leds') || {};
+		const sw = uci.get('neophoenix', 'switch') || {};
+		const vpns = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg)$/.test(s.proto || ''));
+		const pos = this.tools.switch;
+		const f = new set.Form();
+
+		f.check('rb', _('Scheduled Restart'), rb.enabled == '1', _('Restart the router at a set time'), { toggle: true });
+		f.input('rbtime', _('Restart At'), rb.time || '04:00', { type: 'time', show: (v) => v.rb,
+			validate: (v) => TIME.test(v) ? null : _('Enter a time, e.g. 04:00.') });
+		f.multi('rbdays', _('On'), L.toArray(rb.days).length ? L.toArray(rb.days) : DAYS.map(([ k ]) => k), DAYS, { show: (v) => v.rb,
+			validate: (v, a) => !a.rb || v.length ? null : _('Pick at least one day.') });
+		f.check('ld', _('LED Night Mode'), ld.enabled == '1', _('Turn the LEDs off at night'), { toggle: true });
+		f.input('ldoff', _('LEDs Off At'), ld.off || '22:00', { type: 'time', show: (v) => v.ld,
+			validate: (v) => TIME.test(v) ? null : _('Enter a time, e.g. 22:00.') });
+		f.input('ldon', _('LEDs On At'), ld.on || '07:00', { type: 'time', show: (v) => v.ld,
+			validate: (v, a) => !TIME.test(v) ? _('Enter a time, e.g. 07:00.') : v == a.ldoff ? _('Use two different times.') : null });
+		if (this.tools.have?.switch !== false) {
+			f.select('sw', _('Side Switch'), sw.action || 'none', [
+				[ 'none', _('Does nothing') ],
+				[ 'wifi', _('Wi-Fi on / off') ],
+				[ 'leds', _('LEDs on / off') ]
+			].concat(vpns.length ? [ [ 'vpn', _('VPN tunnel on / off') ] ] : []), {
+				help: _('Position now: %s. "On" is the position the switch is in when it shows On here; moving it applies the setting at once, and the position counts again at every start.')
+					.format(pos == 'on' ? _('On') : pos == 'off' ? _('Off') : _('not known')) });
+			if (vpns.length)
+				f.select('swif', _('Tunnel'), sw.iface || vpns[0]['.name'], vpns.map((s) => [ s['.name'], `${s['.name']} (${s.proto == 'amneziawg' ? 'AmneziaWG' : 'WireGuard'})` ]),
+					{ show: (v) => v.sw == 'vpn' });
+		}
+
+		const ed = set.editor({
+			flat: true,
+			form: f,
+			back: () => { uci.unload('neophoenix'); uci.load('neophoenix').then(() => this.draw()); },
+			save: (v) => {
+				[ [ 'reboot', 'schedule' ], [ 'leds', 'schedule' ], [ 'switch', 'switch' ] ].forEach(([ sid, t ]) => {
+					if (!uci.get('neophoenix', sid)) uci.add('neophoenix', t, sid);
+				});
+				set.put('neophoenix', 'reboot', 'enabled', v.rb ? '1' : '0');
+				set.put('neophoenix', 'reboot', 'time', v.rbtime);
+				set.put('neophoenix', 'reboot', 'days', v.rbdays.length == 7 ? null : v.rbdays);
+				set.put('neophoenix', 'leds', 'enabled', v.ld ? '1' : '0');
+				set.put('neophoenix', 'leds', 'off', v.ldoff);
+				set.put('neophoenix', 'leds', 'on', v.ldon);
+				if (v.sw != null) {
+					set.put('neophoenix', 'switch', 'action', v.sw);
+					set.put('neophoenix', 'switch', 'iface', v.sw == 'vpn' ? v.swif : null);
+				}
+			}
+		});
+
+		return [ ed ];
 	},
 
 	section(id, title, rows) {

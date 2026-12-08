@@ -30,6 +30,14 @@
 .u-stbl td strong { color: var(--u-t1); font-weight: 400; }
 .u-stbl tr.u-click { cursor: pointer; }
 .u-stbl tr.u-click:hover td, .u-stbl tr.u-click:focus td { background: var(--u-hover); outline: 0; }
+/* key/value rows of a settings box (Tailscale, Repeater status): the pairs
+   sit side by side and wrap to more lines as the window narrows. The rows
+   are the table's own children (no tbody), so they are the flex items */
+table.u-kv { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 24px; min-height: 0; width: 100%; }
+table.u-kv > tbody { display: contents; }
+table.u-kv tr { display: flex; align-items: baseline; gap: 12px; min-width: 0; max-width: 100%; padding: 6px 8px; border-top: 1px solid var(--u-div); }
+table.u-kv th, table.u-kv td { display: block; padding: 0; border: 0; line-height: 20px; }
+table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-two { display: flex; flex-direction: column; line-height: 16px; }
 .u-two small { color: var(--u-t3); font-size: 11px; }
 .u-slinks { display: flex; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; }
@@ -459,3 +467,10 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-doh-list .u-tbl td { vertical-align: top; }
 .u-doh-list .u-muted { font-size: 12px; word-break: break-all; }
 .u-doh-add { margin-top: 12px; }
+
+/* Multi-WAN: the ordered connection list */
+.u-mw-list { display: flex; flex-direction: column; gap: 4px; }
+.u-mw-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; padding: 6px 8px; border: 1px solid var(--u-div); border-radius: 6px; }
+.u-mw-btns { display: flex; gap: 4px; }
+.u-mw-mv { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
+.u-mw-mv .cx-icon { width: 16px; height: 16px; }

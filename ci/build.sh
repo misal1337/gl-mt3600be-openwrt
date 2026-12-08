@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Beryl 7 firmware on Linux x86_64 (GitHub Actions):
-# OPENWRT=25.12.6 (default, the release) or OPENWRT=snapshot (OpenWrt main as
+# OPENWRT=25.12-SNAPSHOT (default, the 25.12 branch), 25.12.6 or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
 #      Tailscale, AmneziaWG module + tools) against the release kernel;
@@ -14,7 +14,10 @@
 # Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
 set -euo pipefail
 
-VER=${OPENWRT:-25.12.6}
+# Default 25.12-SNAPSHOT: OpenWrt's own nightly build of the 25.12 branch,
+# i.e. 25.12.6 plus every fix since (kernel, dnsmasq, uhttpd, mbedtls, ...),
+# with its matching SDK, Image Builder and kmods. 25.12.6 builds the release.
+VER=${OPENWRT:-25.12-SNAPSHOT}
 WIFI=${WIFI:-backport}
 # OpenWrt main as of the 2026-12-06 snapshot (r38812): its mac80211 and mt76
 OWRT_MAIN=9a7dadf52f6f056e2b44f8eec4d930204bcfb424
@@ -69,9 +72,19 @@ IMAGE_PACKAGES=(
 	https-dns-proxy luci-app-https-dns-proxy adblock-fast luci-app-adblock-fast
 	# Region Blocking (CyberSecure): banIP country sets in nftables
 	banip
+	# Multi-WAN (failover / load balancing over Ethernet, repeater, USB, modem)
+	mwan3
+	# VPN routes per device or domain (pbr; domains need dnsmasq-full's nftset)
+	pbr -dnsmasq dnsmasq-full
+	# Parental Controls cut open connections of a blocked device
+	conntrack
+	# File Sharing: USB drives (mounted under /mnt) over Samba, DLNA, WebDAV
+	kmod-usb-storage kmod-usb-storage-uas block-mount
+	kmod-fs-ext4 kmod-fs-exfat kmod-fs-ntfs3 kmod-fs-vfat kmod-nls-utf8 kmod-nls-cp437 kmod-nls-iso8859-1
+	ksmbd-server minidlna lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file
 	# web terminal (root login) and tools
 	ttyd luci-app-ttyd curl ca-bundle jsonfilter ip-full ethtool resolveip
-	luci-app-firewall luci-app-package-manager
+	luci-app-firewall luci-app-package-manager luci-app-pbr
 )
 
 log() { printf '\n=== %s\n' "$*"; }
@@ -93,8 +106,8 @@ mkdir -p "$WORK" "$OUT"
 rm -rf "$OUT"/*
 
 SNAP=
-if [ "$VER" = snapshot ]; then
-	# snapshot SDK and Image Builder file names carry no version: a new
+case $VER in snapshot|*-SNAPSHOT)
+	# snapshot SDK and Image Builder file names carry no revision: a new
 	# snapshot (new kernel build) must not reuse the old ones from the cache
 	SNAP=$(curl -fsSL "$BASE/version.buildinfo")
 	[ -n "$SNAP" ] || { echo "no snapshot version"; exit 1; }
@@ -102,7 +115,9 @@ if [ "$VER" = snapshot ]; then
 		echo "snapshot $SNAP (cache had $(cat "$WORK/.snapshot" 2>/dev/null || echo none)): fresh SDK and Image Builder"
 		rm -rf "$WORK"/openwrt-sdk-* "$WORK"/openwrt-imagebuilder-*
 	fi
-	echo "$SNAP" > "$WORK/.snapshot"
+	echo "$SNAP" > "$WORK/.snapshot" ;;
+esac
+if [ "$VER" = snapshot ]; then
 	# the newest Wi-Fi driver (see packages-snapshot/README)
 	OURS+=(mt76)
 	WIFI=snapshot
@@ -144,7 +159,15 @@ snapshot)
 	find package -maxdepth 3 -name mt76 ! -path "package/beryl7-snapshot/*" -exec rm -rf {} + 2>/dev/null || true ;;
 backport)
 	mkdir -p package/beryl7-backport
-	ln -s "$MAIN/package/kernel/mac80211" package/beryl7-backport/mac80211
+	cp -r "$MAIN/package/kernel/mac80211" package/beryl7-backport/mac80211
+	# 6.12 stable took over two upstream changes that main's backports still
+	# make for every kernel below 6.15/6.16 (the 25.12 branch's own fixes):
+	#  6.12.114+ renamed net_device netns_local to netns_immutable
+	#  6.12.119+ has sk_requests_wifi_status() (packages-snapshot/mac80211-612-patches)
+	P=package/beryl7-backport/mac80211/patches/build/210-wireless_netns_local_backport.patch
+	sed -i 's/^+#if LINUX_VERSION_IS_GEQ(6,15,0)$/+#if LINUX_VERSION_IS_GEQ(6,15,0) || (LINUX_VERSION_IS_GEQ(6,12,114) \&\& !LINUX_VERSION_IS_GEQ(6,13,0))/' "$P"
+	grep -q '6,12,114' "$P" || { echo "main's netns_local patch changed: check $P"; exit 1; }
+	cp "$TOP"/packages-snapshot/mac80211-612-patches/*.patch package/beryl7-backport/mac80211/patches/build/
 	# a copy, plus the reverts of the mt76 changes that need a newer
 	# kernel's WED API than 6.12 has (packages-snapshot/mt76-backport-patches)
 	cp -r "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
@@ -265,7 +288,12 @@ FILES=$WORK/files
 rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
 mkdir -p "$FILES/etc"
 OWRT=$VER FLAV=release
-[ -z "$SNAP" ] || { OWRT="SNAPSHOT $SNAP"; FLAV=dev; }
+# main's snapshot is a dev build; the 25.12 branch build is a release
+# (the stable branch, updated by the dashboard updater like any release)
+case $VER in
+snapshot) OWRT="SNAPSHOT $SNAP"; FLAV=dev ;;
+*-SNAPSHOT) OWRT="${VER%-SNAPSHOT} branch $SNAP" ;;
+esac
 printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FILES/etc/cortex-release"
 
 log "Image Builder $VER"
@@ -273,7 +301,11 @@ IB=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-imagebuilde
 rm -f "$IB"/packages/*.apk
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
+# services that start only when their page turns them on (neophoenix-tools);
+# the stock lighttpd never (WebDAV runs its own on port 8080, uhttpd has 80)
+DISABLED="lighttpd mwan3 ksmbd minidlna neophoenix-webdav"
 make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
+	DISABLED_SERVICES="$DISABLED" \
 	EXTRA_IMAGE_NAME=neophoenix BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40
 
 IMG=$(ls "$OUT"/image/*"$PROFILE"*squashfs-sysupgrade.bin)

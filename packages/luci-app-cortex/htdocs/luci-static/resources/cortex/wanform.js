@@ -198,7 +198,7 @@ return baseclass.extend({
 			const it = { sid: d['.name'], iface: d.interface || n, service: d.service_name || '', host, zone,
 				token: cf ? (d.password || '') : '', user: cf ? '' : (d.username || ''), pass: cf ? '' : (d.password || ''),
 				enabled: d.enabled == '1', url: d.update_url, ipv: d.use_ipv6 == '1' ? '6' : '4',
-				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, kid: '', hmac: '' };
+				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, renew: c?.cortex_renew_before ?? '5', kid: '', hmac: '' };
 
 			it.was = Object.assign({}, it);
 			return it;
@@ -254,6 +254,11 @@ return baseclass.extend({
 			m.input('email', _('E-mail'), it?.email || email0, { show: ssl, placeholder: 'you@example.com',
 				help: _('For the certificate authority\'s account and expiry notices.'),
 				validate: (v, all) => !ssl(all) || /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(v) ? null : _('Enter an e-mail address.') });
+			/* acme.sh renews 30 days after issue by default; this moves it to N days
+			   before the real expiry (/usr/libexec/neophoenix-acme-renew) */
+			m.select('renew', _('Renew'), it?.renew ?? '5', [ 3, 5, 7, 10, 14, 30 ].map((d) => [ String(d), _('%d days before it expires').format(d) ])
+				.concat([ [ '', _('acme.sh default (30 days after it was issued)') ] ]), { show: ssl,
+				help: _('Checked every night; a failed renewal is tried again each night until it expires. Uploaded certificates are not renewed by the router.') });
 			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google',
 				help: _('Google needs an External Account Binding: Google Cloud console › Certificate Manager › Public CA › create an EAB key. Needed once.') });
 			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true });
@@ -679,6 +684,7 @@ return baseclass.extend({
 				set.put('acme', cid, 'acme_server', d.ca);
 				set.put('acme', cid, 'key_type', 'ec256');
 				set.put('acme', cid, 'cortex_web', d.web ? '1' : null);
+				set.put('acme', cid, 'cortex_renew_before', d.renew || null);
 				if (!d.web) this.webCertOff(d.host);
 			}
 		});

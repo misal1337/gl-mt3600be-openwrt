@@ -1,0 +1,32 @@
+#!/bin/sh
+# /etc/config/neophoenix (neophoenix-tools): its sections, all off
+if [ ! -f /etc/config/neophoenix ]; then
+	touch /etc/config/neophoenix
+	# first time: USB drives mount by themselves under /mnt (File Sharing)
+	[ -f /etc/config/fstab ] || touch /etc/config/fstab
+	uci -q get fstab.@global[0] >/dev/null || uci add fstab global >/dev/null
+	uci set fstab.@global[0].anon_mount=1
+	uci commit fstab
+fi
+uci -q get neophoenix.reboot >/dev/null || {
+	uci set neophoenix.reboot=schedule
+	uci set neophoenix.reboot.enabled=0
+	uci set neophoenix.reboot.time=04:00
+}
+uci -q get neophoenix.leds >/dev/null || {
+	uci set neophoenix.leds=schedule
+	uci set neophoenix.leds.enabled=0
+	uci set neophoenix.leds.off=22:00
+	uci set neophoenix.leds.on=07:00
+}
+uci -q get neophoenix.switch >/dev/null || {
+	uci set neophoenix.switch=switch
+	uci set neophoenix.switch.action=none
+}
+uci -q get neophoenix.dmz >/dev/null || {
+	uci set neophoenix.dmz=dmz
+	uci set neophoenix.dmz.enabled=0
+}
+uci commit neophoenix
+/etc/init.d/neophoenix-tools enable
+exit 0

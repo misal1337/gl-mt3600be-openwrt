@@ -1,0 +1,150 @@
+#!/bin/sh
+# neophoenix-killswitch: the VPN kill switch (Settings > VPN: VPN Client,
+# Site-to-Site and AmneziaWG; not Tailscale, not the VPN Server).
+#
+# A WireGuard or AmneziaWG tunnel with option cortex_killswitch '1' (and not
+# disabled) keeps the networks behind this router off the plain Internet
+# connection, whether the tunnel is up or not:
+#   - a tunnel that takes all traffic (route all / AllowedIPs 0.0.0.0/0 or
+#     ::/0): nothing forwarded from the LAN side leaves by a WAN device, IPv4
+#     and IPv6, so a dropped tunnel blocks instead of leaking;
+#   - a Site-to-Site tunnel: its remote subnets never leave by a WAN device.
+# The router's own traffic (the tunnel handshake, DNS, updates) is not
+# blocked, and neither is Tailscale (tailscale0) traffic.
+#
+# The rules sit in their own table, inet neophoenix_ks, so a firewall reload
+# does not remove them. WAN devices = the devices of the interfaces in a
+# masquerading firewall zone that are not VPNs; they change with WAN, USB
+# and repeater uplinks, so this runs on every interface event (hotplug
+# 61-neophoenix-killswitch) and when network/firewall config is applied
+# (/etc/init.d/neophoenix-killswitch).
+#
+#   neophoenix-killswitch apply | off | status
+T=neophoenix_ks
+VPN_PROTOS=" wireguard amneziawg tailscale openvpn none "
+
+. /lib/functions.sh
+
+log() { logger -t killswitch "$*"; }
+
+# WAN devices: interfaces of masquerading zones that are not VPNs
+wan_devs() {
+	for z in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=zone$/\1/p'); do
+		[ "$(uci -q get firewall.$z.masq)" = 1 ] || continue
+		for d in $(uci -q get firewall.$z.device); do echo "$d"; done
+		for n in $(uci -q get firewall.$z.network); do
+			case "$VPN_PROTOS" in *" $(uci -q get network.$n.proto) "*) continue ;; esac
+			st=$(ifstatus "$n" 2>/dev/null) || continue
+			for k in l3_device device; do
+				d=$(echo "$st" | jsonfilter -e "@.$k" 2>/dev/null)
+				[ -n "$d" ] && echo "$d"
+			done
+		done
+	done | grep -v '^tailscale' | sort -u
+}
+
+FULL=0 NETS4= NETS6= NAMES=
+BY4= BY6= BYMAC=
+
+# devices a VPN route (pbr policy) sends over a plain WAN connection on
+# purpose: the kill switch lets them through
+pbr_bypass() {
+	local s=$1 en ifc src a
+	config_get en "$s" enabled 1
+	[ "$en" = 0 ] && return 0
+	config_get ifc "$s" interface
+	config_get src "$s" src_addr
+	[ -n "$ifc" ] && [ -n "$src" ] || return 0
+	# a plain connection: a network interface that is not a VPN
+	uci -q get network."$ifc" >/dev/null || return 0
+	case "$VPN_PROTOS" in *" $(uci -q get network.$ifc.proto) "*) return 0 ;; esac
+	for a in $src; do
+		if echo "$a" | grep -qE '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$'; then BYMAC="$BYMAC${BYMAC:+, }$a"
+		elif echo "$a" | grep -qE '^[0-9a-fA-F:]+:[0-9a-fA-F:]*(/[0-9]{1,3})?$'; then BY6="$BY6${BY6:+, }$a"
+		elif echo "$a" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$'; then BY4="$BY4${BY4:+, }$a"
+		fi
+	done
+}
+
+# one network interface: on, which kind, which subnets
+check_if() {
+	local n=$1 proto ks dis all ips
+	config_get proto "$n" proto
+	config_get ks "$n" cortex_killswitch 0
+	config_get dis "$n" disabled 0
+	[ "$ks" = 1 ] && [ "$dis" != 1 ] || return 0
+	case "$proto" in
+	wireguard)
+		ips=
+		for p in $(uci -q show network | sed -n "s/^network\.\([^.]*\)=wireguard_$n\$/\1/p"); do
+			[ "$(uci -q get network.$p.disabled)" = 1 ] && continue
+			[ "$(uci -q get network.$p.route_allowed_ips)" = 1 ] || continue
+			ips="$ips $(uci -q get network.$p.allowed_ips)"
+		done
+		;;
+	amneziawg)
+		[ "$(uci -q get network.$n.route_allowed_ips)" = 0 ] && all=0 || all=1
+		ips=$(sed -n 's/^[[:space:]]*[Aa]llowed[Ii][Pp][Ss][[:space:]]*=[[:space:]]*//p' "/etc/amneziawg/$n.conf" 2>/dev/null | tr ',' ' ')
+		[ "$all" = 1 ] || ips=$(echo $ips | tr ' ' '\n' | grep -v '^0\.0\.0\.0/0$\|^::/0$')
+		;;
+	*) return 0 ;;
+	esac
+	NAMES="$NAMES $n"
+	for a in $ips; do
+		case "$a" in
+			0.0.0.0/0|::/0) FULL=1 ;;
+			*:*) NETS6="$NETS6${NETS6:+, }$a" ;;
+			*.*) NETS4="$NETS4${NETS4:+, }$a" ;;
+		esac
+	done
+}
+
+off() { nft delete table inet $T 2>/dev/null; }
+
+apply() {
+	config_load network
+	config_foreach check_if interface
+	if [ -z "$NAMES" ]; then
+		nft list table inet $T >/dev/null 2>&1 && { off; log "off"; }
+		return 0
+	fi
+	[ -f /etc/config/pbr ] && [ "$(uci -q get pbr.config.enabled)" = 1 ] && { config_load pbr; config_foreach pbr_bypass policy; }
+	devs=$(wan_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
+	sig="$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC"
+	[ "$sig" = "$(cat /var/run/neophoenix-ks.sig 2>/dev/null)" ] && nft list table inet $T >/dev/null 2>&1 && return 0
+	{
+		echo "table inet $T {"
+		echo "	set wan { type ifname; ${devs:+elements = { $devs }; }}"
+		echo "	chain forward {"
+		echo "		type filter hook forward priority filter - 5; policy accept;"
+		echo "		oifname != @wan return"
+		echo "		iifname @wan return"
+		echo "		iifname \"tailscale*\" return"
+		[ -n "$BYMAC" ] && echo "		ether saddr { $BYMAC } return comment \"VPN route: plain connection\""
+		[ -n "$BY4" ] && echo "		ip saddr { $BY4 } return comment \"VPN route: plain connection\""
+		[ -n "$BY6" ] && echo "		ip6 saddr { $BY6 } return comment \"VPN route: plain connection\""
+		if [ "$FULL" = 1 ]; then
+			echo "		counter reject with icmpx admin-prohibited comment \"kill switch:$NAMES\""
+		else
+			[ -n "$NETS4" ] && echo "		ip daddr { $NETS4 } counter reject with icmpx admin-prohibited"
+			[ -n "$NETS6" ] && echo "		ip6 daddr { $NETS6 } counter reject with icmpx admin-prohibited"
+		fi
+		echo "	}"
+		echo "}"
+	} > /var/run/neophoenix-ks.nft
+	# replace the whole table in one transaction: no moment without rules
+	if { nft list table inet $T >/dev/null 2>&1 && echo "delete table inet $T"; cat /var/run/neophoenix-ks.nft; } | nft -f -; then
+		echo "$sig" > /var/run/neophoenix-ks.sig
+		log "on for$NAMES ($( [ "$FULL" = 1 ] && echo "all traffic" || echo "subnets $NETS4 $NETS6" )), WAN devices: ${devs:-none yet}"
+	else
+		log "could not load the rules"
+		return 1
+	fi
+}
+
+case "$1" in
+	apply) apply ;;
+	off) off; rm -f /var/run/neophoenix-ks.sig ;;
+	status) nft list table inet $T 2>/dev/null || echo "off" ;;
+	*) echo "usage: $0 apply|off|status" >&2; exit 1 ;;
+esac

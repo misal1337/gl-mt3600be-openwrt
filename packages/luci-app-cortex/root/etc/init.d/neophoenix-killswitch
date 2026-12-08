@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# VPN kill switch (/usr/sbin/neophoenix-killswitch): set up early at boot
+# and again whenever network or firewall settings are applied.
+START=19
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/neophoenix-killswitch apply
+}
+
+reload_service() {
+	/usr/sbin/neophoenix-killswitch apply
+}
+
+stop_service() {
+	/usr/sbin/neophoenix-killswitch off
+}
+
+service_triggers() {
+	procd_add_reload_trigger "network" "firewall" "pbr"
+}
