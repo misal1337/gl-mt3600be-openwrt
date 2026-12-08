@@ -29,10 +29,11 @@ case $VER in
 snapshot) f=openwrt-x86-64-generic-ext4-combined.img.gz; D=snapshots ;;
 # the branch build's file name carries its revision
 *-SNAPSHOT) D=releases/$VER
-	f=$(curl -fsSL "https://downloads.openwrt.org/$D/targets/x86/64/sha256sums" | grep -o 'openwrt-[^ ]*-x86-64-generic-ext4-combined.img.gz' | head -n1) ;;
+	f=$(curl -fsSL --http1.1 --retry 8 --retry-all-errors --retry-delay 5 "https://downloads.openwrt.org/$D/targets/x86/64/sha256sums" | grep -o 'openwrt-[^ ]*-x86-64-generic-ext4-combined.img.gz' | head -n1) ;;
 *) f=openwrt-$VER-x86-64-generic-ext4-combined.img.gz; D=releases/$VER ;;
 esac
-curl -fsSL --retry 3 -o "$f" "https://downloads.openwrt.org/$D/targets/x86/64/$f" || exit 1
+[ -n "$f" ] || { echo "no x86-64 image in sha256sums" >&2; exit 1; }
+curl -fsSL --http1.1 --retry 8 --retry-all-errors --retry-delay 5 -o "$f" "https://downloads.openwrt.org/$D/targets/x86/64/$f" || exit 1
 gunzip -c "$f" > "$IMG" 2>/dev/null; [ -s "$IMG" ] || exit 1
 
 log "prepare rootfs (ssh key, DHCP on the QEMU network, our packages)"

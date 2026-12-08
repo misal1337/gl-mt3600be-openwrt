@@ -89,6 +89,17 @@ IMAGE_PACKAGES=(
 
 log() { printf '\n=== %s\n' "$*"; }
 
+# small files (sha256sums, version.buildinfo): the mirror cut HTTP/2 streams
+# twice on 2026-12-08, so HTTP/1.1 and retries on every error
+get() { curl -fsSL --http1.1 --retry 8 --retry-all-errors --retry-delay 5 "$@"; }
+
+pick() { # file-name pattern -> one file name from $BASE/sha256sums, or fail
+	local n
+	n=$(get "$BASE/sha256sums" | grep -o "$1" | head -n1) || true
+	[ -n "$n" ] || { echo "no $1 in $BASE/sha256sums" >&2; exit 1; }
+	echo "$n"
+}
+
 fetch() { # url -> extracted dir name on stdout
 	local url=$1 f d sum i
 	f=$(basename "$url")
@@ -102,7 +113,7 @@ fetch() { # url -> extracted dir name on stdout
 	[ ! -f "$d/.complete" ] && [ -d "$d/build_dir" ] && touch "$d/.complete"
 	if [ ! -f "$d/.complete" ]; then
 		rm -rf "$d"
-		sum=$(curl -fsSL --retry 5 --retry-all-errors "$(dirname "$url")/sha256sums" |
+		sum=$(get "$(dirname "$url")/sha256sums" |
 			awk -v f="*$f" -v g="$f" '$2==f||$2==g{print $1}')
 		[ -n "$sum" ] || { echo "no checksum for $f" >&2; exit 1; }
 		for i in 1 2 3 4 5; do
@@ -130,7 +141,7 @@ SNAP=
 case $VER in snapshot|*-SNAPSHOT)
 	# snapshot SDK and Image Builder file names carry no revision: a new
 	# snapshot (new kernel build) must not reuse the old ones from the cache
-	SNAP=$(curl -fsSL "$BASE/version.buildinfo")
+	SNAP=$(get "$BASE/version.buildinfo")
 	[ -n "$SNAP" ] || { echo "no snapshot version"; exit 1; }
 	if [ "$(cat "$WORK/.snapshot" 2>/dev/null)" != "$SNAP" ]; then
 		echo "snapshot $SNAP (cache had $(cat "$WORK/.snapshot" 2>/dev/null || echo none)): fresh SDK and Image Builder"
@@ -165,7 +176,8 @@ log "lint"
 bash "$TOP/ci/lint.sh"
 
 log "SDK $VER"
-SDK=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\.tar\.zst' | head -n1)")
+N=$(pick 'openwrt-sdk-[^ ]*\.tar\.zst')
+SDK=$(fetch "$BASE/$N")
 cd "$SDK"
 # feeds: fetched once per cache (the release feeds of 25.12)
 [ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
@@ -318,7 +330,8 @@ esac
 printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FILES/etc/cortex-release"
 
 log "Image Builder $VER"
-IB=$(fetch "$BASE/$(curl -fsSL "$BASE/sha256sums" | grep -o 'openwrt-imagebuilder-[^ ]*\.tar\.zst' | head -n1)")
+N=$(pick 'openwrt-imagebuilder-[^ ]*\.tar\.zst')
+IB=$(fetch "$BASE/$N")
 rm -f "$IB"/packages/*.apk
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
