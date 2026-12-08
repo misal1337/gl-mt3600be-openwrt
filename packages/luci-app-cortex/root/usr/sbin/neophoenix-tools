@@ -232,10 +232,12 @@ dmz_apply() {
 	devs=$(wan_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
 	sig="$ip|$devs|$EXC"
 	[ "$sig" = "$(cat "$RUN/dmz.sig" 2>/dev/null)" ] && nft list table inet $DMZ >/dev/null 2>&1 && return 0
+	wanset=
+	[ -n "$devs" ] && wanset="elements = { $devs }; "
 	{
 		nft list table inet $DMZ >/dev/null 2>&1 && echo "delete table inet $DMZ"
 		echo "table inet $DMZ {"
-		echo "	set wan { type ifname; ${devs:+elements = { $devs }; }}"
+		echo "	set wan { type ifname; ${wanset}}"
 		echo "	set keep { type inet_proto . inet_service; flags interval; elements = { $EXC }; }"
 		# after the firewall's port forwards (dstnat): a connection one of
 		# them took is not changed again

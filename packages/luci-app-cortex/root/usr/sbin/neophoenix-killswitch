@@ -112,9 +112,13 @@ apply() {
 	devs=$(wan_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
 	sig="$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC"
 	[ "$sig" = "$(cat /var/run/neophoenix-ks.sig 2>/dev/null)" ] && nft list table inet $T >/dev/null 2>&1 && return 0
+	# keep the braces of the set out of a ${var:+...} expansion: the inner }
+	# would end the expansion and nft would reject the ruleset
+	wanset=
+	[ -n "$devs" ] && wanset="elements = { $devs }; "
 	{
 		echo "table inet $T {"
-		echo "	set wan { type ifname; ${devs:+elements = { $devs }; }}"
+		echo "	set wan { type ifname; ${wanset}}"
 		echo "	chain forward {"
 		echo "		type filter hook forward priority filter - 5; policy accept;"
 		echo "		oifname != @wan return"
