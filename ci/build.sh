@@ -90,16 +90,37 @@ IMAGE_PACKAGES=(
 log() { printf '\n=== %s\n' "$*"; }
 
 fetch() { # url -> extracted dir name on stdout
-	local url=$1 f
+	local url=$1 f d sum i
 	f=$(basename "$url")
+	d="$WORK/${f%.tar.zst}"
 	# kept between CI runs (actions/cache of work/): unpack only once, so
-	# what was compiled before stays and only changed packages rebuild
-	if [ ! -d "$WORK/${f%.tar.zst}" ]; then
-		curl -fsSL --retry 3 -o "$WORK/$f" "$url" >&2
-		tar --zstd -xf "$WORK/$f" -C "$WORK"
+	# what was compiled before stays and only changed packages rebuild.
+	# .complete marks a fully unpacked tree: a cut download once left a half
+	# tree in the cache that later runs would have trusted.
+	# caches from before the marker: an SDK that has compiled (build_dir) was
+	# unpacked whole; anything else (the cut Image Builder) is fetched again
+	[ ! -f "$d/.complete" ] && [ -d "$d/build_dir" ] && touch "$d/.complete"
+	if [ ! -f "$d/.complete" ]; then
+		rm -rf "$d"
+		sum=$(curl -fsSL --retry 5 --retry-all-errors "$(dirname "$url")/sha256sums" |
+			awk -v f="*$f" -v g="$f" '$2==f||$2==g{print $1}')
+		[ -n "$sum" ] || { echo "no checksum for $f" >&2; exit 1; }
+		for i in 1 2 3 4 5; do
+			# HTTP/1.1 + resume: the mirror's HTTP/2 stream broke mid-file;
+			# a stall (<100 KB/s for 60 s) aborts and resumes instead of hanging
+			curl -fSL --http1.1 -C - --retry 5 --retry-all-errors \
+				--speed-limit 102400 --speed-time 60 -s \
+				-o "$WORK/$f" "$url" >&2 || true
+			echo "$sum  $WORK/$f" | sha256sum -c --status && break
+			[ "$i" = 3 ] && rm -f "$WORK/$f"	# bad bytes, not just short: start over
+			echo "download of $f incomplete (try $i), resuming" >&2
+			[ "$i" = 5 ] && { echo "download of $f failed" >&2; exit 1; }
+		done
+		tar --zstd -xf "$WORK/$f" -C "$WORK" || { rm -rf "$d"; exit 1; }
 		rm -f "$WORK/$f"
+		touch "$d/.complete"
 	fi
-	echo "$WORK/${f%.tar.zst}"
+	echo "$d"
 }
 
 mkdir -p "$WORK" "$OUT"
