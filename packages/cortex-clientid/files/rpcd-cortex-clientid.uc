@@ -333,9 +333,7 @@ const methods = {
 				return { ok: false, error: 'The picture is larger than 20 KB.' };
 
 			const ext = (substr(bin, 0, 4) == 'RIFF' && substr(bin, 8, 4) == 'WEBP') ? 'webp' :
-				(substr(bin, 0, 8) == 'PNG
-
-') ? 'png' : null;
+				(ord(bin, 0) == 0x89 && substr(bin, 1, 7) == 'PNG\r\n\x1a\n') ? 'png' : null;
 
 			if (!ext)
 				return { ok: false, error: 'Only WebP and PNG pictures are stored.' };

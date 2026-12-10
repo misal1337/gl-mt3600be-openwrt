@@ -499,6 +499,11 @@ tick() {
 	pc_tick
 }
 
+# apply/boot one at a time: share_user applies in the background, and an
+# older apply finishing late switched WebDAV off again right after a newer
+# one started it (each reads the config when it starts)
+case "$1" in apply|boot) lock /var/lock/neophoenix-tools.lock; trap "lock -u /var/lock/neophoenix-tools.lock" EXIT ;; esac
+
 case "$1" in
 apply)
 	config_load neophoenix

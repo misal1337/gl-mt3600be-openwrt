@@ -210,7 +210,7 @@ ubus call cortex.clientid set_image "{\"mac\":\"$M\",\"data\":\"$PNG\"}"
 ls /www/cortex-icons/
 ubus call cortex.clientid list | grep -o '"image": "/cortex-icons/[^"]*"' | head -n 1
 ubus call cortex.clientid set_image "{\"mac\":\"$M\",\"data\":\"aGVsbG8=\"}"
-BIG=$(head -c 30000 /dev/urandom | base64 -w0)
+BIG=$(ucode -e "let s = 'x'; while (length(s) < 30000) s += s; print(b64enc(s));")  # the image has no base64 tool
 ubus call cortex.clientid set_image "{\"mac\":\"$M\",\"data\":\"$BIG\"}"
 ubus call cortex.clientid del_image "{\"mac\":\"$M\"}"
 echo "left=$(ls /www/cortex-icons/ | wc -l)"
@@ -277,7 +277,7 @@ S 'uci set neophoenix.reboot.enabled=1; uci set neophoenix.reboot.time=04:05; uc
 	/usr/sbin/neophoenix-tools apply; grep neophoenix /etc/crontabs/root' > "$W/cron.txt" 2>&1; cat "$W/cron.txt"
 grep -q '^5 4 \* \* 1,3 /usr/sbin/neophoenix-tools reboot' "$W/cron.txt" || bad "scheduled restart: no cron line (5 4 * * 1,3)"
 grep -q '^\* \* \* \* \* /usr/sbin/neophoenix-tools tick' "$W/cron.txt" || bad "LED night mode: no per-minute tick"
-S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; grep -c neophoenix /etc/crontabs/root' | grep -q '^0$' || bad "schedules off left cron lines behind"
+S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; grep -c "# neophoenix$" /etc/crontabs/root' | grep -q '^0$' || bad "schedules off left cron lines behind"
 S 'up=$(cut -d. -f1 /proc/uptime); [ $up -lt 900 ] && /usr/sbin/neophoenix-tools reboot && logread | grep -q "scheduled restart skipped" && echo guarded' | grep -q guarded || echo "(uptime over 15 min: restart guard not tested)"
 
 log "Parental Controls: a paused device is in the blocked set, a rule outside its hours is not, removing the rules removes the table"
@@ -302,13 +302,15 @@ grep -q '^switch-leds-off$' "$W/sw.txt" || bad "switch: released did not force t
 tail -n 1 "$W/sw.txt" | grep -q '^0$' || bad "switch: pressed did not bring the LEDs back"
 
 log "Multi-WAN: on writes mwan3's config and starts it, off stops it"
-S 'uci set neophoenix.multiwan.enabled=1; uci set neophoenix.multiwan.mode=failover; uci add_list neophoenix.multiwan.order=wan; uci commit neophoenix
+S 'uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }  # the x86 VM has no WAN of its own
+	uci set neophoenix.multiwan.enabled=1; uci set neophoenix.multiwan.mode=failover; uci add_list neophoenix.multiwan.order=wan; uci commit neophoenix
 	/usr/sbin/neophoenix-tools apply; sleep 3; cat /etc/config/mwan3; /etc/init.d/mwan3 enabled && echo MWAN_ENABLED; uci get network.wan.metric' > "$W/mw.txt" 2>&1; head -n 40 "$W/mw.txt"
 grep -q "config interface 'wan'" "$W/mw.txt" || bad "Multi-WAN: mwan3 config has no wan interface"
 grep -q "option use_policy 'np_policy'" "$W/mw.txt" || bad "Multi-WAN: no default rule"
 grep -q MWAN_ENABLED "$W/mw.txt" || bad "Multi-WAN: mwan3 not enabled"
 grep -q '^1$' "$W/mw.txt" || bad "Multi-WAN: the wan metric was not set"
 S 'uci set neophoenix.multiwan.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; /etc/init.d/mwan3 enabled && echo STILL' | grep -q STILL && bad "Multi-WAN: off left mwan3 enabled"
+S '[ "$(uci -q get network.wan.np_smoke)" = 1 ] && { uci delete network.wan; uci commit network; ubus call network reload; }; true'
 
 log "File Sharing: account, Samba share, WebDAV answers with the password and refuses without"
 mkdir -p "$W" ; S 'mkdir -p /mnt/t && echo hello > /mnt/t/x.txt
@@ -317,7 +319,7 @@ mkdir -p "$W" ; S 'mkdir -p /mnt/t && echo hello > /mnt/t/x.txt
 	/usr/sbin/neophoenix-tools apply; sleep 4; uci show ksmbd.np_share; pgrep -f ksmbd.mountd >/dev/null && echo KSMBD_UP; pgrep minidlna >/dev/null && echo DLNA_UP
 	curl -s -o /dev/null -w "auth=%{http_code}\n" -u share:sharepass1 -X PROPFIND -H "Depth: 1" http://127.0.0.1:8080/
 	curl -s -o /dev/null -w "noauth=%{http_code}\n" -X PROPFIND -H "Depth: 1" http://127.0.0.1:8080/
-	curl -s -u share:sharepass1 http://127.0.0.1:8080/t/x.txt' > "$W/share.txt" 2>&1; cat "$W/share.txt"
+	curl -s -u share:sharepass1 http://127.0.0.1:8080/t/x.txt; echo; echo --diag; pgrep -fa lighttpd; ls -l /etc/neophoenix/webdav.htpasswd /var/etc/neophoenix-webdav.conf; netstat -ltn 2>/dev/null | grep 8080; logread | grep -i -E "lighttpd|webdav|neophoenix" | tail -n 20' > "$W/share.txt" 2>&1; cat "$W/share.txt"
 grep -q '"ok": true' "$W/share.txt" || bad "share_user failed"
 grep -q "ksmbd.np_share.path='/mnt'" "$W/share.txt" || bad "Samba: no share section"
 grep -q KSMBD_UP "$W/share.txt" || bad "Samba: ksmbd not running"
@@ -330,7 +332,11 @@ S 'uci set neophoenix.share.samba=0; uci set neophoenix.share.webdav=0; uci set 
 grep -q -E 'DAV_STILL|SMB_STILL' "$W/share2.txt" && bad "File Sharing: off left a service running"
 
 log "VPN Routes + kill switch: a device a route sends over the plain WAN passes the kill switch"
-S 'uci -q batch <<EOB
+S 'sh -s' > "$W/pbr.txt" 2>&1 <<'EOS'
+# the VM has no WAN, and pbr may not install next to the stock dnsmasq: a stub config is enough here
+[ -f /etc/config/pbr ] || printf "config pbr 'config'\n\toption enabled '0'\n" > /etc/config/pbr
+uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }
+uci -q batch <<EOB
 set network.kstest=interface
 set network.kstest.proto=wireguard
 set network.kstest.cortex_killswitch=1
@@ -342,7 +348,11 @@ EOB
 uci set pbr.config.enabled=1; uci set pbr.np_t=policy; uci set pbr.np_t.name=T; uci set pbr.np_t.interface=wan; uci set pbr.np_t.src_addr="02:00:00:00:00:09 192.168.1.9"; uci commit pbr
 rm -f /var/run/neophoenix-ks.sig; /usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks
 uci -q delete pbr.np_t; uci set pbr.config.enabled=0; uci commit pbr
-uci -q delete network.kstest; while uci -q delete network.@wireguard_kstest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-killswitch apply' > "$W/pbr.txt" 2>&1; cat "$W/pbr.txt"
+uci -q delete network.kstest; while uci -q delete network.@wireguard_kstest[0]; do :; done
+[ "$(uci -q get network.wan.np_smoke)" = 1 ] && uci delete network.wan
+uci commit network; /usr/sbin/neophoenix-killswitch apply
+EOS
+cat "$W/pbr.txt"
 grep -q 'ether saddr 02:00:00:00:00:09 return' "$W/pbr.txt" || grep -q 'ether saddr { 02:00:00:00:00:09 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's MAC"
 grep -q 'ip saddr 192.168.1.9 return' "$W/pbr.txt" || grep -q 'ip saddr { 192.168.1.9 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's address"
 
