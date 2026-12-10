@@ -82,7 +82,8 @@ return view.extend({
 	repeaters() {
 		const zn = L.toArray(this.wanZone()?.network);
 
-		return uci.sections('network', 'interface').filter((s) => /^trm_/.test(s['.name']) && zn.indexOf(s['.name']) >= 0 && s.disabled != '1');
+		/* travelmate also makes an IPv6 half (trm_wwan6, proto dhcpv6): the same uplink, not a second one */
+		return uci.sections('network', 'interface').filter((s) => /^trm_/.test(s['.name']) && zn.indexOf(s['.name']) >= 0 && s.disabled != '1' && s.proto != 'dhcpv6');
 	},
 
 	/* the Wi-Fi network a repeater uplink is joined to (its enabled station) */
