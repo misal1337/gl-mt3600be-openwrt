@@ -253,7 +253,7 @@ case $WIFI in snapshot|backport)
 		echo "# CONFIG_PACKAGE_kmod-$k is not set" >> .config
 	done ;;
 esac
-make defconfig >/dev/null
+make defconfig >"$WORK/defconfig.log" 2>&1 || { grep -v -E "recursive dependency|depends on|selected by|For a resolution|subsection|^s*$" "$WORK/defconfig.log" | tail -n 40; echo "make defconfig failed"; exit 1; }
 grep -E '^CONFIG_ALL(_KMODS|_NONSHARED)?=y' .config && { echo "the SDK still builds every package"; exit 1; }
 # all of ours in one parallel make: shared dependencies build once, and
 # with the cache only what changed is compiled again
