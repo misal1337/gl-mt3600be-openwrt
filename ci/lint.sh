@@ -63,4 +63,9 @@ while IFS= read -r f; do
 		catch (e) { console.log("== " + process.argv[1] + "\n" + e.message); process.exit(1); }' "$f" || bad=1
 done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/tests/*')
 
+# the updater's library tests (version compare, release parsing, gates):
+# wrong version handling offered v0.3 over and over again
+UP="$TOP/packages/cortex-update"
+(cd "$UP/tests" && "$UC" -S -L "$UP/files/lib/*.uc" -L "$(dirname "$UC")/*.so" test.uc) || { echo "== cortex-update tests"; bad=1; }
+
 [ $bad = 0 ] && echo "lint: ok" || { echo "lint: FAILED"; exit 1; }

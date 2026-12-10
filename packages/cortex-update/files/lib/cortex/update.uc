@@ -62,7 +62,15 @@ export function compare(a, b) {
 export function classify(installed, latest) {
 	if (!latest) return 'none';
 
-	const c = compare(installed, latest);
+	let c = compare(installed, latest);
+
+	/* a branch-named build ("v0.3-features": NeoPhoenix v0.3 was stamped so)
+	 * compares by its version, else that release is offered forever */
+	if (c == null) {
+		const m = match(installed ?? '', /^(v[0-9]{1,9}(\.[0-9]{1,9}){0,5})-[A-Za-z0-9._-]+$/);
+
+		if (m) c = compare(m[1], latest);
+	}
 
 	if (c == null) return 'unknown';
 

@@ -34,6 +34,9 @@ eq(up.classify('v2026.12.3', 'v2026.12.2'), 'newer', 'classify newer');
 eq(up.classify('dev-0123456789', 'v2026.12.2'), 'unknown', 'classify dev');
 eq(up.classify(null, 'v2026.12.2'), 'unknown', 'classify unstamped');
 eq(up.classify('v2026.12.1', null), 'none', 'classify no release');
+eq(up.classify('v0.3-features', 'v0.3'), 'current', 'branch-named build is its version (v0.3 offered forever)');
+eq(up.classify('v0.3-features', 'v0.4'), 'upgrade', 'branch-named build upgrades to the next release');
+eq(up.classify('main-v0.3', 'v0.4'), 'unknown', 'only a v-prefix with a suffix counts');
 
 /* /etc/g2425g-release */
 eq(up.parse_release_file("RELEASE=v2026.12.2\nFLAVOUR=release\n"), { release: 'v2026.12.2', flavour: 'release' }, 'release file');

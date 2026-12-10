@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Beryl 7 firmware on Linux x86_64 (GitHub Actions):
-# OPENWRT=25.12-SNAPSHOT (default, the 25.12 branch), 25.12.6 or OPENWRT=snapshot (OpenWrt main as
+# OPENWRT=25.12.6 (default, the release), 25.12-SNAPSHOT or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
 #      Tailscale, AmneziaWG module + tools) against the release kernel;
@@ -14,10 +14,9 @@
 # Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
 set -euo pipefail
 
-# Default 25.12-SNAPSHOT: OpenWrt's own nightly build of the 25.12 branch,
-# i.e. 25.12.6 plus every fix since (kernel, dnsmasq, uhttpd, mbedtls, ...),
-# with its matching SDK, Image Builder and kmods. 25.12.6 builds the release.
-VER=${OPENWRT:-25.12-SNAPSHOT}
+# Default 25.12.6, the release (v0.4 went back to it from v0.3's branch
+# build). 25.12-SNAPSHOT builds OpenWrt's nightly of the 25.12 branch.
+VER=${OPENWRT:-25.12.6}
 WIFI=${WIFI:-backport}
 # OpenWrt main as of the 2026-12-06 snapshot (r38812): its mac80211 and mt76
 OWRT_MAIN=9a7dadf52f6f056e2b44f8eec4d930204bcfb424
@@ -201,10 +200,14 @@ backport)
 	# make for every kernel below 6.15/6.16 (the 25.12 branch's own fixes):
 	#  6.12.114+ renamed net_device netns_local to netns_immutable
 	#  6.12.119+ has sk_requests_wifi_status() (packages-snapshot/mac80211-612-patches)
-	P=package/beryl7-backport/mac80211/patches/build/210-wireless_netns_local_backport.patch
-	sed -i 's/^+#if LINUX_VERSION_IS_GEQ(6,15,0)$/+#if LINUX_VERSION_IS_GEQ(6,15,0) || (LINUX_VERSION_IS_GEQ(6,12,114) \&\& !LINUX_VERSION_IS_GEQ(6,13,0))/' "$P"
-	grep -q '6,12,114' "$P" || { echo "main's netns_local patch changed: check $P"; exit 1; }
-	cp "$TOP"/packages-snapshot/mac80211-612-patches/*.patch package/beryl7-backport/mac80211/patches/build/
+	# Only the branch build's kernel needs them: on the 25.12.6 release the
+	# Wi-Fi stack stays exactly as in v0.2.
+	case $VER in *-SNAPSHOT)
+		P=package/beryl7-backport/mac80211/patches/build/210-wireless_netns_local_backport.patch
+		sed -i 's/^+#if LINUX_VERSION_IS_GEQ(6,15,0)$/+#if LINUX_VERSION_IS_GEQ(6,15,0) || (LINUX_VERSION_IS_GEQ(6,12,114) \&\& !LINUX_VERSION_IS_GEQ(6,13,0))/' "$P"
+		grep -q '6,12,114' "$P" || { echo "main's netns_local patch changed: check $P"; exit 1; }
+		cp "$TOP"/packages-snapshot/mac80211-612-patches/*.patch package/beryl7-backport/mac80211/patches/build/ ;;
+	esac
 	# a copy, plus the reverts of the mt76 changes that need a newer
 	# kernel's WED API than 6.12 has (packages-snapshot/mt76-backport-patches)
 	cp -r "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
@@ -269,6 +272,20 @@ if [ "$WIFI" = backport ]; then
 	} | sha256sum | cut -c1-16)
 	WIFI_STORE=$WORK/wifi-store/$key
 	find "$WORK/wifi-store" -mindepth 1 -maxdepth 1 ! -name "$key" -exec rm -rf {} + 2>/dev/null || true
+	# WIFI_PREBUILT: a released build's compiled Wi-Fi packages (the workflow
+	# fetches v0.2's), used as they are when built for this SDK's kernel: the
+	# same driver bytes as that release, and nothing to compile
+	if [ ! -f "$WIFI_STORE/ok" ] && [ -n "${WIFI_PREBUILT:-}" ] && [ -d "$WIFI_PREBUILT" ]; then
+		kv=$(sed -n 's/^LINUX_VERSION-6\.12 = \(\.[0-9]*\)$/6.12\1/p' include/kernel-6.12 2>/dev/null)
+		if [ -n "$kv" ] && ls "$WIFI_PREBUILT"/kmod-mac80211-"$kv".*.apk "$WIFI_PREBUILT"/kmod-mt7996e-"$kv".*.apk >/dev/null 2>&1; then
+			mkdir -p "$WIFI_STORE"
+			cp "$WIFI_PREBUILT"/kmod-mt7*.apk "$WIFI_PREBUILT"/kmod-cfg80211*.apk "$WIFI_PREBUILT"/kmod-mac80211*.apk "$WIFI_STORE/"
+			touch "$WIFI_STORE/ok"
+			echo "Wi-Fi stack: prebuilt packages for kernel $kv from $WIFI_PREBUILT"
+		else
+			echo "Wi-Fi stack: prebuilt packages are not for kernel ${kv:-?}, compiling"
+		fi
+	fi
 	if [ -f "$WIFI_STORE/ok" ]; then
 		echo "Wi-Fi stack $key: from the store ($(ls "$WIFI_STORE"/*.apk | wc -l) packages), not compiled"
 		keep=(); for p in "${OURS[@]}"; do case $p in mac80211|mt76) ;; *) keep+=("$p") ;; esac; done
@@ -317,10 +334,12 @@ fi
 [ -z "$missing" ] || { echo "not compiled:" $missing; exit 1; }
 
 log "release stamp"
-RELEASE=${RELEASE:-${GITHUB_REF_NAME:-}}
 # NeoPhoenix v0.1, v0.2, ... (VERSION, raised by 0.1 for every release); a
-# v-tag build takes the tag
-case "$RELEASE" in v[0-9]*) ;; *) RELEASE=v$(tr -dc '0-9.' < "$TOP/VERSION") ;; esac
+# tag build takes its tag. Only a real tag counts: v0.3 was built from the
+# branch "v0.3-features", whose name was stamped as the version, and the
+# updater could never match it with the v0.3 release (offered it forever).
+[ "${GITHUB_REF_TYPE:-}" = tag ] && RELEASE=${RELEASE:-$GITHUB_REF_NAME}
+echo "${RELEASE:-}" | grep -Eq '^v[0-9]+(\.[0-9]+)*$' || RELEASE=v$(tr -dc '0-9.' < "$TOP/VERSION")
 FILES=$WORK/files
 rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
 mkdir -p "$FILES/etc"
