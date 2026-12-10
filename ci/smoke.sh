@@ -322,6 +322,7 @@ S 'uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set
 	/usr/sbin/neophoenix-tools apply; sleep 3; cat /etc/config/mwan3; /etc/init.d/mwan3 enabled && echo MWAN_ENABLED; uci get network.wan.metric' > "$W/mw.txt" 2>&1; head -n 40 "$W/mw.txt"
 grep -q "config interface 'wan'" "$W/mw.txt" || bad "Multi-WAN: mwan3 config has no wan interface"
 grep -q "option use_policy 'np_policy'" "$W/mw.txt" || bad "Multi-WAN: no default rule"
+grep -q "config rule 'np_tailscale'" "$W/mw.txt" || bad "Multi-WAN: Tailscale (100.64.0.0/10) is not kept out of mwan3's routing"
 grep -q MWAN_ENABLED "$W/mw.txt" || bad "Multi-WAN: mwan3 not enabled"
 grep -q "option weight '99'" "$W/mw.txt" || bad "Multi-WAN: the Weighted connection's weight is not in mwan3's member"
 grep -q '^1$' "$W/mw.txt" || bad "Multi-WAN: the wan metric was not set"

@@ -371,6 +371,15 @@ mwan_apply() {
 		echo; echo "config policy 'np_policy'"
 		for n in $order; do uci -q get network."$n" >/dev/null && echo "	list use_member '${n}_m'"; done
 		echo "	option last_resort 'default'"
+		# Tailscale (100.64.0.0/10, its routes in table 52) and other VPN
+		# networks are not connected networks for mwan3: without this the
+		# router's replies to a Tailscale peer were sent out of the WAN
+		# (Tailscale pings worked, nothing else). "default" = no mwan3
+		# routing, the normal ip rules (Tailscale's included) decide.
+		echo; echo "config rule 'np_tailscale'"
+		echo "	option dest_ip '100.64.0.0/10'"
+		echo "	option family 'ipv4'"
+		echo "	option use_policy 'default'"
 		if [ "$nw" -ge 2 ]; then
 			# HTTPS sessions keep one connection (logins break otherwise)
 			echo; echo "config rule 'np_https'"
