@@ -4,6 +4,7 @@
 'require rpc';
 'require uci';
 'require cortex.set as set';
+'require cortex.page.parental as parental';
 'require cortex.ui as cui';
 
 /*
@@ -48,10 +49,11 @@ const STATUS = {
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}), set.quiet(uci.load('firewall'), null),
-			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null) ]);
+			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null), parental.load() ]);
 	},
 
-	render([ , , st, , , doh, , region ]) {
+	render([ , , st, , , doh, , region, pc ]) {
+		this.pc = pc;
 		this.st = st || {};
 		this.region = region || {};
 		this.doh = doh;
@@ -313,6 +315,8 @@ return view.extend({
 				E('p', { 'class': 'u-muted' }, [ _('Block domains with DNS-level lists and Ad Blocking.') ]),
 				...this.content()
 			], installed ? [ [ _('Manage'), L.url('admin/services/adblock-fast') ] ] : null),
+			/* Parental Controls (was its own page) */
+			this.pcNode ??= parental.render(this.pc),
 			set.box(_('Traffic Logging'), 'scroll-text', [
 				E('p', { 'class': 'u-muted' }, [ _('Traffic per device and application, and the router\'s event log.') ])
 			], [ [ _('Insights'), L.url('admin/insights') ], [ _('Logs'), L.url('admin/status/logs/events') ] ])

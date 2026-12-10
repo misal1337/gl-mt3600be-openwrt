@@ -7,6 +7,7 @@
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
+'require cortex.page.vpnroutes as vpnroutes';
 
 /*
  * Settings > VPN (UniFi Network 11.1): VPN Server (WireGuard servers on
@@ -23,10 +24,11 @@ const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : n
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load() ]);
 	},
 
-	render([ , , live, ifaces ]) {
+	render([ , , live, ifaces, routes ]) {
+		this.routes = routes;
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
@@ -40,7 +42,7 @@ return view.extend({
 
 		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
 		this.cgnat = unreachable;
-		this.tab = [ 'client', 's2s', 'tailscale', 'amnezia' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
+		this.tab = [ 'client', 's2s', 'tailscale', 'amnezia', 'routes' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 
@@ -49,13 +51,13 @@ return view.extend({
 
 	draw() {
 		const tabs = [ { id: 'server', label: _('VPN Server') }, { id: 'client', label: _('VPN Client') }, { id: 's2s', label: _('Site-to-Site VPN') },
-			{ id: 'tailscale', label: _('Tailscale') }, { id: 'amnezia', label: _('AmneziaWG') } ];
+			{ id: 'tailscale', label: _('Tailscale') }, { id: 'amnezia', label: _('AmneziaWG') }, { id: 'routes', label: _('VPN Routes') } ];
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs'),
 			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
-				this.tab == 'amnezia' ? awg.render(this) : this.tunnelTab(this.tab == 'client'))
+				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] : this.tunnelTab(this.tab == 'client'))
 		]);
 	},
 

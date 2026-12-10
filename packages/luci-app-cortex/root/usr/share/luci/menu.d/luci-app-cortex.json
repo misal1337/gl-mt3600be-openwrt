@@ -202,19 +202,6 @@
 			]
 		}
 	},
-	"admin/settings/mode": {
-		"title": "Router Mode",
-		"order": 4,
-		"action": {
-			"type": "view",
-			"path": "cortex/set/mode"
-		},
-		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
-		}
-	},
 	"admin/settings/vpn": {
 		"title": "VPN",
 		"order": 5,
@@ -228,19 +215,6 @@
 			]
 		}
 	},
-	"admin/settings/vpnroutes": {
-		"title": "VPN Routes",
-		"order": 5,
-		"action": {
-			"type": "view",
-			"path": "cortex/set/vpnroutes"
-		},
-		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
-		}
-	},
 	"admin/settings/cybersecure": {
 		"title": "CyberSecure",
 		"order": 6,
@@ -251,19 +225,6 @@
 		"depends": {
 			"acl": [
 				"luci-app-cortex-vpn"
-			]
-		}
-	},
-	"admin/settings/parental": {
-		"title": "Parental Controls",
-		"order": 6,
-		"action": {
-			"type": "view",
-			"path": "cortex/set/parental"
-		},
-		"depends": {
-			"acl": [
-				"luci-app-cortex"
 			]
 		}
 	},

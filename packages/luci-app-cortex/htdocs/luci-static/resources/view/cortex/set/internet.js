@@ -10,6 +10,7 @@
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
+'require cortex.page.mode as mode';
 'require cortex.chart as chart';
 'require cortex.ui as cui';
 'require ui';
@@ -40,10 +41,11 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp', 'wireless' ]).then(() => set.quiet(uci.load('neophoenix'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => g)),
-			L.resolveDefault(callIsp(), null) ]);
+			L.resolveDefault(callIsp(), null), mode.load() ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, md ]) {
+		this.md = md;
 		this.isp = isp;
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
@@ -254,6 +256,8 @@ return view.extend({
 					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
 						_('The speed test is not installed.') ]) ]) ])
 			]),
+			/* Router Mode and DMZ (was its own page) */
+			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
 			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),

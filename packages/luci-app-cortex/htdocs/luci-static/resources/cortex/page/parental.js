@@ -1,5 +1,5 @@
 'use strict';
-'require view';
+'require baseclass';
 'require dom';
 'require uci';
 'require ui';
@@ -25,7 +25,7 @@ const DAYS = [ [ '1', _('Mon') ], [ '2', _('Tue') ], [ '3', _('Wed') ], [ '4', _
 const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-return view.extend({
+return baseclass.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), set.quiet(callStatus(), {}), set.quiet(callHints(), {}) ]);
 	},
@@ -33,7 +33,7 @@ return view.extend({
 	render([ , , st, hints ]) {
 		this.st = st || {};
 		this.hints = hints || {};
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set-in' });
 		this.list();
 
 		return this.root;
@@ -140,7 +140,4 @@ return view.extend({
 		}));
 	},
 
-	handleSave: null,
-	handleSaveApply: null,
-	handleReset: null
 });

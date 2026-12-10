@@ -1,5 +1,5 @@
 'use strict';
-'require view';
+'require baseclass';
 'require dom';
 'require uci';
 'require rpc';
@@ -23,7 +23,7 @@ const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expe
 const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 const DEST = /^(([0-9]{1,3}\.){3}[0-9]{1,3}(\/\d{1,2})?|[0-9a-fA-F:]+:[0-9a-fA-F:]*(\/\d{1,3})?|([A-Za-z0-9-]+\.)+[A-Za-z]{2,})$/;
 
-return view.extend({
+return baseclass.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('pbr'), null), uci.load('network'), uci.load('firewall'), set.quiet(callStatus(), {}), set.quiet(callHints(), {}) ]);
 	},
@@ -31,7 +31,7 @@ return view.extend({
 	render([ , pbr, , , st, hints ]) {
 		this.st = st || {};
 		this.hints = hints || {};
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set-in' });
 		if (!uci.get('pbr', 'config'))
 			dom.content(this.root, set.box(_('VPN Routes'), 'waypoints', [ set.info(_('pbr is not installed in this firmware.')) ]));
 		else
@@ -142,7 +142,4 @@ return view.extend({
 		}
 	},
 
-	handleSave: null,
-	handleSaveApply: null,
-	handleReset: null
 });

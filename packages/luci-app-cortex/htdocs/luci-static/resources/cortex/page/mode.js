@@ -1,5 +1,5 @@
 'use strict';
-'require view';
+'require baseclass';
 'require dom';
 'require uci';
 'require ui';
@@ -20,7 +20,7 @@ const callStatus = rpc.declare({ object: 'cortex.tools', method: 'status', expec
 const callMode = rpc.declare({ object: 'cortex.tools', method: 'mode_set', params: [ 'mode' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 
-return view.extend({
+return baseclass.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), uci.load('network'), uci.load('system'), set.quiet(callStatus(), {}), set.quiet(callHints(), {}) ]);
 	},
@@ -28,7 +28,7 @@ return view.extend({
 	render([ , , , , st, hints ]) {
 		this.st = st || {};
 		this.hints = hints || {};
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set-in' });
 		this.draw();
 
 		return this.root;
@@ -128,7 +128,4 @@ return view.extend({
 		], null, 'mode-dmz');
 	},
 
-	handleSave: null,
-	handleSaveApply: null,
-	handleReset: null
 });

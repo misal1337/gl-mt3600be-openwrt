@@ -297,15 +297,27 @@ switch_do() {
 
 # ---- Multi-WAN (mwan3) ------------------------------------------------------
 #
-# multiwan 'multiwan': enabled, mode failover|balance, order (interfaces,
-# first = preferred), track_ip (list). /etc/config/mwan3 is written from it
+# multiwan 'multiwan': enabled, order (interfaces, first = priority 1),
+# track_ip (list) and per connection, as UniFi's WAN Load Balancing:
+# lb_<iface> failover|weighted and weight_<iface> (1-99). Weighted
+# connections share the traffic by weight; failover-only ones take over in
+# priority order when no weighted one works. (mode balance|failover, from
+# before: the default type of a connection without lb_<iface>.) /etc/config/mwan3 is written from it
 # (NeoPhoenix owns that file while Multi-WAN is on): one IPv4 interface,
 # member and policy per connection; IPv6 keeps its normal routes.
+
+# a connection's load balancing type: failover (default) or weighted
+mw_lb() {
+	local v
+	v=$(uci -q get neophoenix.multiwan.lb_"$1")
+	[ -n "$v" ] || { [ "$(uci -q get neophoenix.multiwan.mode)" = balance ] && v=weighted || v=failover; }
+	echo "$v"
+}
 
 sig_of() { md5sum "$@" 2>/dev/null | md5sum | cut -c1-32; }
 
 mwan_apply() {
-	local en mode order track i=0 n m
+	local en mode order track i=0 n m lb w nw=0
 	en=$(uci -q get neophoenix.multiwan.enabled)
 	[ -x /etc/init.d/mwan3 ] || return 0
 	if [ "$en" != 1 ]; then
@@ -321,6 +333,9 @@ mwan_apply() {
 	order=$(uci -q get neophoenix.multiwan.order)
 	track=$(uci -q get neophoenix.multiwan.track_ip)
 	[ -n "$track" ] || track="1.1.1.1 8.8.8.8 9.9.9.9"
+	for n in $order; do
+		uci -q get network."$n" >/dev/null && [ "$(mw_lb "$n")" = weighted ] && nw=$((nw + 1))
+	done
 	{
 		echo "config globals 'globals'"
 		echo "	option mmx_mask '0x3F00'"
@@ -343,14 +358,20 @@ mwan_apply() {
 			echo "	option up '3'"
 			echo; echo "config member '${n}_m'"
 			echo "	option interface '$n'"
-			[ "$mode" = balance ] && m=1 || m=$i
+			# weighted: all on metric 1, shared by weight; failover-only: after
+			# them, one metric per priority
+			lb=$(mw_lb "$n")
+			w=$(uci -q get neophoenix.multiwan.weight_"$n")
+			case "$w" in ''|*[!0-9]*) w=50 ;; esac
+			[ "$w" -ge 1 ] && [ "$w" -le 99 ] || w=50
+			[ "$lb" = weighted ] && m=1 || m=$((i + 1))
 			echo "	option metric '$m'"
-			echo "	option weight '1'"
+			echo "	option weight '$([ "$lb" = weighted ] && echo "$w" || echo 1)'"
 		done
 		echo; echo "config policy 'np_policy'"
 		for n in $order; do uci -q get network."$n" >/dev/null && echo "	list use_member '${n}_m'"; done
 		echo "	option last_resort 'default'"
-		if [ "$mode" = balance ]; then
+		if [ "$nw" -ge 2 ]; then
 			# HTTPS sessions keep one connection (logins break otherwise)
 			echo; echo "config rule 'np_https'"
 			echo "	option proto 'tcp'"
@@ -385,7 +406,7 @@ mwan_apply() {
 	if [ "$n" != "$(cat "$RUN/mwan.sig" 2>/dev/null)" ]; then
 		/etc/init.d/mwan3 restart >/dev/null 2>&1
 		echo "$n" > "$RUN/mwan.sig"
-		log "Multi-WAN ($mode): $order"
+		log "Multi-WAN: $order ($nw weighted)"
 	fi
 	tsmark
 }
