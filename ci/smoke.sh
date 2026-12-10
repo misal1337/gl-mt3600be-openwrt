@@ -317,11 +317,13 @@ tail -n 1 "$W/sw.txt" | grep -q '^0$' || bad "switch: pressed did not bring the 
 
 log "Multi-WAN: on writes mwan3's config and starts it, off stops it"
 S 'uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }  # the x86 VM has no WAN of its own
-	uci set neophoenix.multiwan.enabled=1; uci set neophoenix.multiwan.mode=failover; uci add_list neophoenix.multiwan.order=wan; uci commit neophoenix
+	uci set neophoenix.multiwan.enabled=1; uci set neophoenix.multiwan.mode=failover; uci add_list neophoenix.multiwan.order=wan
+	uci set neophoenix.multiwan.lb_wan=weighted; uci set neophoenix.multiwan.weight_wan=99; uci commit neophoenix
 	/usr/sbin/neophoenix-tools apply; sleep 3; cat /etc/config/mwan3; /etc/init.d/mwan3 enabled && echo MWAN_ENABLED; uci get network.wan.metric' > "$W/mw.txt" 2>&1; head -n 40 "$W/mw.txt"
 grep -q "config interface 'wan'" "$W/mw.txt" || bad "Multi-WAN: mwan3 config has no wan interface"
 grep -q "option use_policy 'np_policy'" "$W/mw.txt" || bad "Multi-WAN: no default rule"
 grep -q MWAN_ENABLED "$W/mw.txt" || bad "Multi-WAN: mwan3 not enabled"
+grep -q "option weight '99'" "$W/mw.txt" || bad "Multi-WAN: the Weighted connection's weight is not in mwan3's member"
 grep -q '^1$' "$W/mw.txt" || bad "Multi-WAN: the wan metric was not set"
 # tailscaled (nftables mode) puts these two rules into mwan3's iptables-nft
 # mangle table (seen on the Beryl): iptables can no longer read it, so every

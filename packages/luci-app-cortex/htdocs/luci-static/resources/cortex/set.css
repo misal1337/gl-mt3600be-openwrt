@@ -500,3 +500,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 	background: rgba(var(--u-red-rgb), .12); color: var(--u-red); font: inherit; font-size: 13px; line-height: 18px; text-align: left; cursor: pointer; }
 .u-wssl-fail .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 1px; }
 .u-wssl-fail span { overflow-wrap: anywhere; }
+/* Internet: Multi-WAN priority (number, up/down) like UniFi */
+.u-mw-prio { display: inline-flex; align-items: center; gap: 4px; }
+.u-mw-num { min-width: 14px; font-variant-numeric: tabular-nums; }
+.u-mw-prio .u-mw-mv { width: 24px; height: 24px; min-height: 0; }
+.u-mw-prio .u-mw-mv[disabled] { opacity: .3; }

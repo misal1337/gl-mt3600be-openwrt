@@ -189,19 +189,6 @@
 			}
 		}
 	},
-	"admin/settings/multiwan": {
-		"title": "Multi-WAN",
-		"order": 4,
-		"action": {
-			"type": "view",
-			"path": "cortex/set/multiwan"
-		},
-		"depends": {
-			"acl": [
-				"luci-app-cortex"
-			]
-		}
-	},
 	"admin/settings/vpn": {
 		"title": "VPN",
 		"order": 5,
