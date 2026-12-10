@@ -867,7 +867,7 @@ return view.extend({
 		dom.content(this.console, [
 			E('section', { 'class': 'u-box u-console' }, [
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE/.test(b.model || '')
-					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.webp')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 46 })
+					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 46 })
 					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]) ]),
 				E('div', { 'class': 'u-chain' }, [
 					chainItem('router', 1, _('Gateway')),

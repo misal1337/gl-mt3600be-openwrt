@@ -230,7 +230,7 @@ return view.extend({
 		/* this router: its own picture on the Beryl 7 */
 		const self = {
 			id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
-			img: /MT3600BE/.test(b.model || '') ? `${L.env.media}/router.webp` : null,
+			img: /MT3600BE/.test(b.model || '') ? `${L.env.media}/router.png` : null,
 			href: L.url('admin/devices') + '#device=self',
 			children: ports.concat(radios, loose)
 		};

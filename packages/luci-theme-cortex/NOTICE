@@ -10,8 +10,8 @@ covered by this package's Apache-2.0 licence. The "Beryl 7" wordmark
 GL.iNet product name, used only to identify the hardware this firmware runs
 on; this project is not affiliated with or endorsed by GL.iNet.
 
-The Beryl 7 product photo (htdocs/luci-static/cortex/router.webp, login
-page; luci-app-cortex's cortex/router-sm.webp, dashboard) is GL.iNet's
+The Beryl 7 product photo (htdocs/luci-static/cortex/router.png, login
+page; luci-app-cortex's cortex/router-sm.png, dashboard) is GL.iNet's
 product image, trimmed and resized, shown only to identify the hardware. It
 is not covered by this package's Apache-2.0 licence.
 

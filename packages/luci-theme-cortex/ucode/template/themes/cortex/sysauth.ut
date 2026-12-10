@@ -7,7 +7,7 @@
 {% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 {# the product photo is of the Beryl 7 (GL-MT3600BE); other boards get the name alone #}
-{% const photo = match(board.model ?? '', /MT3600BE/) ? `${media}/router.webp?v=${cx.v}` : null; %}
+{% const photo = match(board.model ?? '', /MT3600BE/) ? `${media}/router.png?v=${cx.v}` : null; %}
 
 <link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
 <main class="u-login">

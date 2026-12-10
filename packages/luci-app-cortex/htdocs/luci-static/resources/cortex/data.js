@@ -831,15 +831,10 @@ return baseclass.extend({
 			g.imageSmoothingQuality = 'high';
 			g.drawImage(img, (side - w * k) / 2, (side - h * k) / 2, w * k, h * k);
 
-			for (const q of [ 0.92, 0.85, 0.75, 0.6, 0.45 ]) {
-				const b = await blobOf(cv, 'image/webp', q);
-				if (b?.type != 'image/webp') break;
-				if (b.size <= IMG_STORE_MAX) { out = b; break; }
-			}
-			if (!out) {
-				const b = await blobOf(cv, 'image/png');
-				if (b && b.size <= IMG_STORE_MAX) out = b;
-			}
+			/* PNG, not WebP: uhttpd sends .webp as application/octet-stream, and
+			   download managers (IDM, Firefox) then grab the picture as a file */
+			const b = await blobOf(cv, 'image/png');
+			if (b && b.size <= IMG_STORE_MAX) out = b;
 			if (out) break;
 		}
 

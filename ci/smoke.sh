@@ -224,6 +224,14 @@ cat "$W/img.txt" | cut -c1-200
 grep -q '^0200000000aa-[0-9a-f]*.png$' "$W/img.txt" || bad "set_image stored no PNG file"
 grep -q '"image": "/cortex-icons/0200000000aa-' "$W/img.txt" || bad "the client list does not carry the uploaded picture"
 grep -q 'Only WebP and PNG' "$W/img.txt" || bad "set_image accepted a file that is no picture"
+# every picture the pages load must come with an image type: uhttpd sends
+# unknown extensions (.webp) as application/octet-stream, and download
+# managers then grab the file instead of the page showing it
+S 'for f in $(find /www/luci-static -type f -name "*.webp"); do echo "WEBP $f"; done
+	for u in /luci-static/resources/cortex/router-sm.png /luci-static/cortex/router.png /luci-static/cortex/logo.svg; do
+		echo "$u $(curl -sI "http://127.0.0.1$u" | tr -d "" | sed -n "s/^[Cc]ontent-[Tt]ype: //p")"; done' > "$W/mime.txt" 2>&1; cat "$W/mime.txt"
+grep -q "^WEBP" "$W/mime.txt" && bad "a .webp file is served (application/octet-stream)"
+grep -v "^WEBP" "$W/mime.txt" | grep -qv " image/" && bad "a picture is not served with an image type"
 grep -q 'larger than 20 KB' "$W/img.txt" || bad "set_image accepted more than 20 KB"
 grep -q '^left=0$' "$W/img.txt" || bad "del_image left the file behind"
 
