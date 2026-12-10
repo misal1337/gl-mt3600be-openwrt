@@ -2,7 +2,8 @@
 // connection for the dashboard (name, and the AS number whose logo the
 // browser loads from static.ui.com).
 //
-//   status                         -> { enabled, asn, name, country, time, error, pending }
+//   status                         -> { enabled, asn, name, country, time, error, pending,
+//                                       wans: { iface: { asn, name, country, error } } }
 //   set_settings { enabled: bool } -> { enabled }
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"): when the cached
@@ -16,7 +17,7 @@
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
-import { readfile, stat, unlink, writefile, mkdir } from 'fs';
+import { readfile, stat, unlink, writefile, mkdir, popen } from 'fs';
 import { cursor } from 'uci';
 
 const DIR = '/tmp/cortex', CACHE = `${DIR}/isp.json`, RUN = `${DIR}/isp.running`, TRY = `${DIR}/isp.attempt`;
@@ -29,17 +30,36 @@ function enabled() {
 	return v == null || !(v == '0' || v == 'false' || v == 'off');
 }
 
-/* what the cached answer belongs to: the IPv4 default route's gateway and device */
-function uplink_key() {
-	for (let l in split(readfile('/proc/net/route') ?? '', '\n')) {
-		const f = split(trim(l), /\s+/);
+/*
+ * The Internet connections up now: interfaces with an IPv4 address and an
+ * IPv4 default route, as [ iface, device, gateway, metric ], the one with
+ * the lowest-metric default route (it carries the traffic) first.
+ */
+function uplinks() {
+	const p = popen('ubus call network.interface dump 2>/dev/null', 'r');
+	let d = null;
 
-		if (length(f) > 3 && f[1] == '00000000' && f[7] == '00000000')
-			return `${f[0]}/${f[2]}`;
+	try { d = json(p?.read('all') ?? 'null'); } catch (e) { d = null; }
+	p?.close();
+
+	const out = [];
+	for (let i in d?.interface ?? []) {
+		if (!i.up || !length(i['ipv4-address'] ?? []))
+			continue;
+		const r = filter(i.route ?? [], (x) => x.target == '0.0.0.0' && x.mask == 0)[0];
+		if (r)
+			push(out, [ i.interface, i.l3_device ?? i.device ?? '', r.nexthop ?? '', +(r.metric ?? 0) ]);
 	}
 
-	return null;
+	return sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
 }
+
+/* what the cached answer belongs to: every connection's interface, device and gateway */
+function uplink_key(l) {
+	return length(l) ? join(' ', map(l, (x) => `${x[0]}/${x[1]}/${x[2]}`)) : null;
+}
+
+const safe = (s) => replace(s ?? '', /[^A-Za-z0-9._@\/-]/g, '');
 
 function cached() {
 	try { return json(readfile(CACHE) ?? 'null'); }
@@ -59,7 +79,7 @@ const methods = {
 			if (!enabled())
 				return { enabled: false, asn: null, name: null, country: null, time: null, error: null, pending: false };
 
-			const key = uplink_key(), c = cached();
+			const ups = uplinks(), key = uplink_key(ups), c = cached();
 			let pending = running();
 			const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
 			const tried = stat(TRY);
@@ -68,14 +88,16 @@ const methods = {
 				mkdir(DIR);
 				writefile(TRY, '');
 				writefile(RUN, '');
-				system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/-]/g, '')}' >/dev/null 2>&1 &`);
+				system(`/usr/libexec/cortex-isp '${safe(key)}' ${join(' ', map(ups, (x) => `'${safe(x[0])}=${safe(x[1])}'`))} >/dev/null 2>&1 &`);
 				pending = true;
 			}
 
 			const ok = c && c.key == key;
 
 			return { enabled: true, asn: ok ? c.asn : null, name: ok ? c.name : null, country: ok ? c.country : null,
-				time: ok ? c.time : null, error: ok ? c.error : null, pending };
+				time: ok ? c.time : null, error: ok ? c.error : null, pending,
+				/* per connection (UniFi shows each WAN's ISP): { iface: { asn, name, country, error } } */
+				wans: ok ? (c.wans ?? {}) : {} };
 		}
 	},
 

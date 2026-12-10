@@ -296,10 +296,13 @@ return view.extend({
 		};
 		const cols = [
 			[ _('ISP'), (s) => {
-				const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+				/* each connection's own ISP (looked up through it); older
+				   answers only have the one carrying the traffic */
+				const own = this.isp?.enabled ? this.isp.wans?.[s['.name']] : null;
 				const cur = gw?.iface?.interface;
+				const isp = own?.name ? own : this.isp?.enabled && this.isp.name && cur && (s['.name'] == cur || `${s['.name']}_6` == cur) ? this.isp : null;
 
-				if (!isp || !cur || (s['.name'] != cur && `${s['.name']}_6` != cur) || !this.live[s['.name']]?.up)
+				if (!isp || !this.live[s['.name']]?.up)
 					return null;
 				const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
 					'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });

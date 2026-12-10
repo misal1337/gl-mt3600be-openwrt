@@ -12,13 +12,19 @@
 // dropped here and never stored. Started in the background by the rpcd
 // object cortex.isp, never more than once at a time.
 //
-// usage: cortex-isp <key>    (key: what the result belongs to, see cortex-isp.uc)
+// Each Internet connection is asked on its own (UniFi shows the ISP of
+// every WAN): with Multi-WAN through "mwan3 use <interface>" (mwan3 routes
+// by mark, so binding to a device alone fails), else curl --interface; one
+// connection alone takes the normal route. Written per interface under
+// "wans", and the one with the lowest-metric default route at the top level.
+//
+// usage: cortex-isp <key> <iface>=<device> ...   (key: see cortex-isp.uc)
 //
 // Licensed to the public under the Apache License 2.0.
 
 'use strict';
 
-import { popen, open, writefile, rename, mkdir, unlink } from 'fs';
+import { popen, open, writefile, rename, mkdir, unlink, access } from 'fs';
 
 const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`;
 const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-names.tsv';
@@ -59,20 +65,60 @@ function known_name(asn) {
 
 mkdir(DIR);
 
-const p = popen(`uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${URL}' 2>/dev/null`, 'r');
-const body = p?.read('all');
+const SAFE = /^[A-Za-z0-9_.@-]{1,32}$/;
+const UF = `uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${URL}' 2>/dev/null`;
+const CURL = (dev) => `curl -s -m 10 --interface '${dev}' -A cortex-isp -e 'https://speed.cloudflare.com/' '${URL}' 2>/dev/null`;
 
-p?.close();
+function ask_text(cmd) {
+	const p = popen(cmd, 'r');
+	const s = p?.read('all') ?? '';
 
-let d = null;
+	p?.close();
+	return s;
+}
 
-try { d = json(body ?? ''); }
-catch (e) { d = null; }
+function ask(cmd) {
+	const p = popen(cmd, 'r');
+	const body = p?.read('all');
 
-const asn = +(d?.asn ?? 0);
-const res = asn > 0
-	? { asn, name: known_name(asn) ?? short_name(d.asOrganization), org: d.asOrganization ?? null, country: d.country ?? null, time: time(), key: ARGV[0] ?? null, error: null }
-	: { asn: null, name: null, org: null, country: null, time: time(), key: ARGV[0] ?? null, error: body == null ? 'no answer' : 'no AS number in the answer' };
+	p?.close();
+	try { return json(body ?? ''); }
+	catch (e) { return null; }
+}
+
+function lookup(iface, dev, multi) {
+	const cmds = [];
+	let d = null;
+
+	if (!multi)
+		push(cmds, UF);
+	else {
+		if (access('/usr/sbin/mwan3') && length(trim(ask_text(`uci -q get mwan3.'${iface}' 2>/dev/null`))))
+			push(cmds, `/usr/sbin/mwan3 use '${iface}' ${UF}`);
+		if (access('/usr/bin/curl') && dev)
+			push(cmds, CURL(dev));
+	}
+	for (let c in cmds) {
+		d = ask(c);
+		if (+(d?.asn ?? 0) > 0) break;
+	}
+
+	const asn = +(d?.asn ?? 0);
+
+	return asn > 0
+		? { asn, name: known_name(asn) ?? short_name(d.asOrganization), org: d.asOrganization ?? null, country: d.country ?? null, error: null }
+		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
+}
+
+const list = filter(map(slice(ARGV, 1), (a) => split(a, '=')), (x) => length(x) == 2 && match(x[0], SAFE) && match(x[1], SAFE));
+const wans = {};
+
+for (let x in list)
+	wans[x[0]] = lookup(x[0], x[1], length(list) > 1);
+
+/* the top level: the first connection given (the one with the default route) */
+const top = length(list) ? wans[list[0][0]] : lookup(null, null, false);
+const res = { asn: top.asn, name: top.name, org: top.org, country: top.country, error: top.error, wans, time: time(), key: ARGV[0] ?? null };
 
 writefile(`${OUT}.tmp`, sprintf('%J\n', res));
 rename(`${OUT}.tmp`, OUT);

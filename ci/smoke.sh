@@ -158,6 +158,10 @@ S 'for f in /usr/share/rpcd/ucode/*.uc; do
 	done
 done' | tee "$W/objects.txt"
 grep -q MISSING "$W/objects.txt" && bad "rpcd objects did not load (see above)"
+# the ISP lookup reports each connection (UniFi shows every WAN's ISP) and its helper parses
+S 'ubus call cortex.isp status; sleep 1; /usr/libexec/cortex-isp smoke lo=lo; grep -q "\"lo\"" /tmp/cortex/isp.json && echo HELPER_OK; cat /tmp/cortex/isp.json' > "$W/isp.txt" 2>&1; cat "$W/isp.txt"
+grep -q '"wans"' "$W/isp.txt" || bad "cortex.isp status has no per-connection ISP (wans)"
+grep -q HELPER_OK "$W/isp.txt" || bad "cortex-isp helper wrote no per-connection answer"
 
 for o in cortex.update cortex.repeater cortex.tailscale; do
 	out=$(S "ubus call $o status" 2>&1)

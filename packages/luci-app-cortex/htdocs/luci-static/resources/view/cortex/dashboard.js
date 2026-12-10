@@ -885,6 +885,9 @@ return view.extend({
 		const rel = b.release || {};
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+		/* the shown connection's own ISP (each WAN is looked up through itself) */
+		const own = this.isp?.enabled ? this.isp.wans?.[ui?.interface] : null;
+		const wIsp = own?.name ? own : isAct ? isp : null;
 		const ai = (name) => (this.chanai?.radios || []).filter((x) => x.name == name)[0];
 		const widths = (r) => {
 			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];
@@ -937,8 +940,8 @@ return view.extend({
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
 					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (isAct) { ev.preventDefault(); this.ispPanel(); } },
-						'data-tip': isAct && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : wname(ui)} · AS${+isp.asn}` : null },
-						isAct && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
+						'data-tip': wIsp ? `${isAct && s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : wname(ui)} · AS${+wIsp.asn}` : null },
+						wIsp ? [ this.ispTag(wIsp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
