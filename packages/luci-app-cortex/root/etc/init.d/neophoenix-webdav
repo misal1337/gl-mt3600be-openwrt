@@ -23,7 +23,9 @@ start_service() {
 	server.modules = ( "mod_auth", "mod_authn_file", "mod_webdav" )
 	server.document-root = "$path"
 	server.port = 8080
-	server.use-ipv6 = "enable"
+	# IPv4 and IPv6 (server.use-ipv6 alone listened on [::] only, IPv6-only)
+	server.bind = "0.0.0.0"
+	\$SERVER["socket"] == "[::]:8080" { }
 	server.upload-dirs = ( "$path" )
 	server.errorlog-use-syslog = "enable"
 	server.tag = "WebDAV"

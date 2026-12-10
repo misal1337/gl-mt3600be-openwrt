@@ -488,7 +488,9 @@ cron_apply() {
 	touch "$CRON"
 	old=$(grep -F "$TAG" "$CRON")
 	[ "$old" = "$lines" ] && return 0
-	{ grep -vF "$TAG" "$CRON"; [ -n "$lines" ] && echo "$lines"; } > "$CRON.np" && mv "$CRON.np" "$CRON"
+	# (the group must not end in a failed test: with no lines left it did, and
+	# the old crontab stayed, so switching every schedule off kept them running)
+	{ grep -vF "$TAG" "$CRON"; if [ -n "$lines" ]; then echo "$lines"; fi; } > "$CRON.np" && mv "$CRON.np" "$CRON"
 	/etc/init.d/cron enable
 	/etc/init.d/cron restart
 }

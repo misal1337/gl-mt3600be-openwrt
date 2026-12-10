@@ -335,7 +335,7 @@ log "VPN Routes + kill switch: a device a route sends over the plain WAN passes 
 S 'sh -s' > "$W/pbr.txt" 2>&1 <<'EOS'
 # the VM has no WAN, and pbr may not install next to the stock dnsmasq: a stub config is enough here
 [ -f /etc/config/pbr ] || printf "config pbr 'config'\n\toption enabled '0'\n" > /etc/config/pbr
-uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }
+uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=dhcp; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }
 uci -q batch <<EOB
 set network.kstest=interface
 set network.kstest.proto=wireguard
