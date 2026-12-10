@@ -35,6 +35,7 @@ const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': 
 const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
 const callMtu = rpc.declare({ object: 'cortex.extra', method: 'mtu_probe', params: [ 'iface' ] });
+const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const callCertExport = rpc.declare({ object: 'cortex.extra', method: 'cert_export', params: [ 'domain' ] });
 const callCertImport = rpc.declare({ object: 'cortex.extra', method: 'cert_import', params: [ 'domain', 'cert', 'key', 'web' ] });
 
@@ -94,11 +95,54 @@ return baseclass.extend({
 
 		return Promise.all([ opt('sqm'), opt('upnpd'), opt('ddns'),
 			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []),
-			opt('acme'), opt('uhttpd'), opt('ttyd'), L.resolveDefault(callDump(), []) ])
-			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; });
+			opt('acme'), opt('uhttpd'), opt('ttyd'), L.resolveDefault(callDump(), []), L.resolveDefault(callCerts(), []) ])
+			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; this.certs = r[9] || []; });
 	},
 
 	PON: PON,
+
+	/*
+	 * A Dynamic DNS name's certificate: ok (issued, green padlock), run (being
+	 * requested, or waiting for Save & Apply: yellow padlock with moving
+	 * dots), fail (the last request failed: red), or null (no SSL).
+	 */
+	sslCert(i) {
+		return (this.certs || []).filter((c) => c.domain == i.host)[0] || null;
+	},
+
+	sslState(i) {
+		const c = this.sslCert(i);
+
+		if (!i.ssl && !i.manual)
+			return null;
+		if (c?.running)
+			return 'run';
+		if (c?.failed)
+			return 'fail';
+		return c?.exists ? 'ok' : 'run';
+	},
+
+	sslLock(i) {
+		const st = this.sslState(i);
+		const tip = { ok: _('SSL certificate installed'), run: _('Getting the SSL certificate…'), fail: _('The SSL certificate request failed') }[st];
+
+		return st ? E('span', { 'class': `u-wssl ${st}`, 'data-tip': tip, 'aria-label': tip }, [ data.icon('lock'),
+			st == 'run' ? E('span', { 'class': 'u-wssl-dots', 'aria-hidden': 'true' }, [ E('i'), E('i'), E('i') ]) : '' ]) : '';
+	},
+
+	/* the failure line under the table; a click hides it (remembered per failure) */
+	sslFail(i, redraw) {
+		const f = this.sslState(i) == 'fail' ? this.sslCert(i)?.failed : null;
+		const key = `cortex.sslfail.${i.host}`;
+
+		if (!f) return null;
+		try { if (localStorage.getItem(key) == String(f.time)) return null; } catch (e) {}
+
+		return E('button', { 'type': 'button', 'class': 'u-wssl-fail', 'data-tip': _('Click to hide'), 'click': () => {
+			try { localStorage.setItem(key, String(f.time)); } catch (e) {}
+			redraw();
+		} }, [ data.icon('triangle-alert'), E('span', {}, [ _('SSL for %s failed%s').format(i.host, f.reason ? `: ${f.reason}` : '.') ]) ]);
+	},
 	REPEATER: REPEATER,
 
 	/* a port's name for people: the fibre port, else the Ethernet label */
@@ -216,13 +260,22 @@ return baseclass.extend({
 				shown.length ? set.table([
 					[ _('Service'), (i) => i.service ? label(i.service) : (i.url ? _('Custom') : '-') ],
 					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host' }, [ i.host || '-' ]) ],
-					[ _('Address'), (i) => `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ],
+					[ _('Address'), (i) => E('span', { 'class': 'u-wssl-a' }, [ this.sslLock(i), `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ]) ],
 					[ _('SSL'), (i) => i.manual ? _('Uploaded') : i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
 				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ pub.v4 || pub.v6 ? _('No Dynamic DNS service uses this connection.') :
 					pub.addr ? _('Dynamic DNS and SSL certificates need a public IP address. This connection has %s, a private address (behind another router or the provider\'s CGNAT), so they are not offered.').format(pub.addr) :
 					_('Dynamic DNS and SSL certificates are offered once this connection is up with a public IP address.') ]),
+				/* a failed certificate request, until clicked away */
+				...shown.map((i) => this.sslFail(i, draw)).filter(Boolean),
 				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ] ]) : ''
 			]);
+			/* while a request runs, ask again every 5 s */
+			window.clearTimeout(this.sslTimer);
+			if (shown.some((i) => this.sslState(i) == 'run'))
+				this.sslTimer = window.setTimeout(() => {
+					if (!wrap.isConnected) return;
+					L.resolveDefault(callCerts(), null).then((c) => { if (c) this.certs = c; if (wrap.isConnected) draw(); });
+				}, 5000);
 		};
 		const edit = (it) => {
 			const m = new set.Form();

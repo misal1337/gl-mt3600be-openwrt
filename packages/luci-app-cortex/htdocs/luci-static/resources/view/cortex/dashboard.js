@@ -131,11 +131,46 @@ return view.extend({
 			.filter((h, i, a) => a.indexOf(h) == i);
 	},
 
+	/* copy text; the element's tooltip says "Copied" for a moment. The
+	   Clipboard API needs HTTPS: over http://192.168.8.1 a hidden text area
+	   and execCommand('copy') do it */
+	copy(el, text) {
+		const said = (msg) => {
+			const tip = el.dataset.tip;
+
+			el.dataset.tip = msg;
+			el.classList.add('u-copied');
+			window.setTimeout(() => { el.dataset.tip = tip; el.classList.remove('u-copied'); }, 1500);
+		};
+		const old = () => {
+			const ta = E('textarea', { 'readonly': '', 'style': 'position:fixed;top:0;left:0;opacity:0' }, [ text ]);
+
+			document.body.appendChild(ta);
+			ta.select();
+			let ok = false;
+			try { ok = document.execCommand('copy'); } catch (e) {}
+			ta.remove();
+			said(ok ? _('Copied') : _('Could not copy'));
+		};
+
+		if (navigator.clipboard && window.isSecureContext)
+			navigator.clipboard.writeText(text).then(() => said(_('Copied')), old);
+		else
+			old();
+	},
+
 	/* an address with the padlock before it when a certificate covers it */
 	addr(text, fam, long) {
 		const names = text ? this.sslNames(fam) : [];
-		const t = long ? E('span', { 'class': 'u-ip6', 'data-tip': text }, [ text ]) : E('span', {}, [ text || '-' ]);
-		if (!names.length) return text ? (long ? t : text) : '-';
+		if (!text) return '-';
+		/* the full address in the tooltip (on the outer element: the inner one
+		   clips its overflow, and the tooltip with it); a click copies it */
+		const tip = _('%s · click to copy').format(text);
+		const t = E('span', { 'class': 'u-copy', 'role': 'button', 'tabindex': '0', 'data-tip': tip, 'aria-label': tip,
+			'click': (ev) => this.copy(ev.currentTarget, text),
+			'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.copy(ev.currentTarget, text); } } },
+			[ E('span', { 'class': long ? 'u-ip6' : '' }, [ text ]) ]);
+		if (!names.length) return t;
 		/* the padlock before the address, as a browser shows it before the URL */
 		return E('span', { 'class': 'u-addr' }, [
 			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);

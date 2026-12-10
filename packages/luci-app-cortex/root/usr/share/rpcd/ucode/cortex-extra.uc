@@ -5,9 +5,12 @@
 //       a binary search with "don't fragment" pings (iputils ping -M do) to
 //       1.1.1.1, else 8.8.8.8, from the connection's own device
 //   certs                -> { certs: [ { section, domain, server, exists,
-//                             expires, issuer, web } ], log: [ lines ] }
+//                             expires, issuer, web, running, failed } ], log: [ lines ] }
 //       the ACME certificates (/etc/config/acme, /etc/ssl/acme) and the last
-//       lines acme.sh logged
+//       lines acme.sh logged; running: acme.sh works on the domain now;
+//       failed: { time, reason } when the last request failed after the
+//       certificate was written (acme's hook moves the state to
+//       /etc/acme/<domain>[_ecc].failed-<unix time>)
 //   health               -> { wans: { iface: [ [ hour, ms | null ] ] }, now }
 //       the hourly Cloudflare latency per WAN (/usr/libexec/cortex-health)
 //   region               -> { installed, on, both, countries: [cc], list: [ [cc, name] ],
@@ -126,8 +129,19 @@ const methods = {
 					expires = e ? e[1] : null;
 					issuer = o ? o[1] : null;
 				}
+				/* in progress: an acme.sh for this domain runs (busybox ps shows the arguments) */
+				const running = s.cortex_manual != '1' && length(trim(sh(`ps w | grep -F acme.sh | grep -v grep | grep -F -- ${q(d)}`).out)) > 0;
+				/* failed: acme's state moved aside after the certificate (if any) was written */
+				const ft = +trim(sh(`ls -d /etc/acme/${q(d)}_ecc.failed-* /etc/acme/${q(d)}.failed-* 2>/dev/null | sed 's/.*failed-//' | sort -n | tail -n 1`).out) || 0;
+				const ct = +trim(sh(`date -r ${q(f)} +%s 2>/dev/null`).out) || 0;
+				let failed = null;
+				if (!running && ft > ct) {
+					const why = filter(split(sh("logread -e acme 2>/dev/null | grep -iE 'error|fail|invalid|timeout|timed out|refused|not found' | tail -n 3").out, '
+'), length);
+					failed = { time: ft, reason: length(why) ? replace(replace(why[-1], /^.*?]: /, ''), /CF_Token="[^"]*"/g, 'CF_Token="…"') : null };
+				}
 				push(out, { section: s['.name'], domain: d, server: s.acme_server ?? 'letsencrypt', enabled: s.enabled != '0',
-					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1' });
+					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1', running, failed });
 			});
 			const log = filter(split(sh('logread -e acme 2>/dev/null | tail -n 6').out, '\n'), length);
 			return { certs: out, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };

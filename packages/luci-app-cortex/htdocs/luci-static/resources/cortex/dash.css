@@ -206,7 +206,13 @@
 .u-ip6 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 /* an address with an SSL certificate: the padlock before it (DDNS name as the tip) */
 .u-addr { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
-.u-addr .u-ip6 { min-width: 0; }
+.u-addr .u-ip6, .u-addr .u-copy { min-width: 0; }
+/* an address: click to copy; the tooltip (full address, then "Copied") sits on
+   this outer element, since .u-ip6 clips its overflow and a tooltip in it */
+.u-copy { display: block; min-width: 0; cursor: copy; border-radius: 2px; }
+.u-copy:hover > span { color: var(--u-t1); text-decoration: underline dotted var(--u-t4); text-underline-offset: 3px; }
+.u-copy:focus-visible { outline: 2px solid var(--u-blue); outline-offset: 2px; }
+.u-copy[data-tip]:hover::after { left: auto; right: 0; transform: none; }
 .u-ssl { display: inline-flex; flex: none; color: var(--u-green); }
 .u-ssl svg { width: 14px; height: 14px; }
 

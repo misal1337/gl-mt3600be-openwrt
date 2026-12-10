@@ -482,3 +482,21 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mw-btns { display: flex; gap: 4px; }
 .u-mw-mv { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
 .u-mw-mv .cx-icon { width: 16px; height: 16px; }
+/* Dynamic DNS: the certificate's padlock before the address (wanform.sslLock):
+   green issued, yellow with moving dots while it is requested, red failed */
+.u-wssl-a { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.u-wssl { display: inline-flex; flex: none; align-items: flex-end; gap: 1px; }
+.u-wssl .cx-icon { width: 14px; height: 14px; }
+.u-wssl.ok { color: var(--u-green); }
+.u-wssl.run { color: var(--u-orange); }
+.u-wssl.fail { color: var(--u-red); }
+.u-wssl-dots { display: inline-flex; gap: 1px; margin-bottom: 1px; }
+.u-wssl-dots i { width: 2px; height: 2px; border-radius: 50%; background: currentColor; opacity: .2; animation: u-wssl-dot 1.2s infinite; }
+.u-wssl-dots i:nth-child(2) { animation-delay: .2s; }
+.u-wssl-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes u-wssl-dot { 0%, 60%, 100% { opacity: .2; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .u-wssl-dots i { animation: none; opacity: 1; } }
+.u-wssl-fail { display: flex; align-items: flex-start; gap: 6px; width: 100%; margin: 8px 0 0; padding: 6px 8px; border: 0; border-radius: 4px;
+	background: rgba(var(--u-red-rgb), .12); color: var(--u-red); font: inherit; font-size: 13px; line-height: 18px; text-align: left; cursor: pointer; }
+.u-wssl-fail .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.u-wssl-fail span { overflow-wrap: anywhere; }
