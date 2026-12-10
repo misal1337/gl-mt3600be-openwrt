@@ -25,6 +25,8 @@
 
 /* the fibre port's network device (GPON datapath plan) */
 const PON = 'pon0';
+/* the port menu's Wi-Fi repeater entry (never a real device name) */
+const REPEATER = '@repeater';
 
 /* Dynamic DNS: Cloudflare (ddns-scripts-cloudflare), and the providers whose
    API token also proves a domain to acme.sh: [ dnsapi hook, its variable ] */
@@ -97,6 +99,7 @@ return baseclass.extend({
 	},
 
 	PON: PON,
+	REPEATER: REPEATER,
 
 	/* a port's name for people: the fibre port, else the Ethernet label */
 	portLabel: (p) => p == PON ? _('Fibre (PON)') : data.portLabel(p),
@@ -421,13 +424,25 @@ return baseclass.extend({
 		const eth = Array.from(ctx.ports).filter((p) => p != PON);
 		const pon = ctx.pon || r.port == PON;
 		const tx = !!ctx.ponTx;
+		/* a new connection can be the Wi-Fi repeater: its uplink (travelmate's
+		   trm_wwan) is set up on Settings › Repeater, which picks the network */
+		const rep = !n && !!ctx.repeater;
 
 		f.select('port', _('Port'), r.port, [ [ '', _('Select a port') ], ...eth.map((p) => [ p, ctx.up(p) ? _('%s (link active)').format(data.portLabel(p)) : data.portLabel(p) ]),
+			...(rep ? [ [ REPEATER, _('WiFi Repeater (hotel, café or other Wi-Fi)') ] ] : []),
 			...(pon ? [ [ PON, tx ? _('Fibre (PON)') : _('Fibre (PON), upstream not available yet') ] ] : []) ], {
 			validate: (v, all) => !v ? _('Select the port connected to your modem or ONT.') :
+				v == REPEATER ? _('Choose the Wi-Fi network on the Repeater page (button below).') :
 				v == PON ? (tx || all.ponok ? null : _('Confirm below that this connection stays down for now.')) : all.override ? null : ctx.guarded(v),
-			help: ctx.br ? _('Connect your modem or ONT here. This port will stop serving local devices.') : null });
-		f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'), { show: (v) => v.port != PON && !!ctx.guarded(v.port) });
+			help: ctx.br ? _('Connect your modem or ONT here, or pick WiFi Repeater to use a Wi-Fi network as the Internet connection.') : null });
+		if (rep)
+			f.text('', E('div', { 'class': 'u-sinfo' }, [ data.icon('wifi'), E('div', {}, [
+				E('span', {}, [ ctx.repeater == 'set' ?
+					_('The WiFi repeater connection already exists. It is listed under Internet and Multi-WAN; its Wi-Fi networks are managed on the Repeater page.') :
+					_('The Wi-Fi network to use (hotel, café, phone hotspot) is chosen on the Repeater page. Once connected, it appears here under Internet and can be used in Multi-WAN together with the WAN port.') ]),
+				E('div', { 'style': 'margin-top:8px' }, [ E('a', { 'class': 'btn cbi-button-positive important', 'href': L.url('admin/settings/repeater') }, [ _('Open Repeater') ]) ])
+			]) ]), { show: (v) => v.port == REPEATER });
+		f.check('override', _('Access warning'), false, _('I have another way to reach the router. Use this port anyway.'), { show: (v) => v.port != PON && v.port != REPEATER && !!ctx.guarded(v.port) });
 		f.text('', E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			_('Fibre upstream is not available yet. This firmware only receives on the fibre port and keeps the laser off, so nothing is sent to your provider and this connection stays down. It is saved as set here and can come up once a firmware can send on the fibre port. Until then, reach the Internet through an Ethernet port.') ]) ]),
 			{ show: (v) => v.port == PON && !tx });

@@ -23,7 +23,7 @@
 const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
 const callStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
 const callFileCheck = rpc.declare({ object: 'cortex.update', method: 'file_check' });
-const callFileInstall = rpc.declare({ object: 'cortex.update', method: 'file_install', params: [ 'sha256', 'keep' ] });
+const callFileInstall = rpc.declare({ object: 'cortex.update', method: 'file_install', params: [ 'sha256', 'mode' ] });
 const IMG = '/tmp/firmware.bin';
 const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
 
@@ -149,7 +149,14 @@ return view.extend({
 		const v = r?.version;
 		const ver = v ? [ v.dist, v.version, v.revision ].filter(Boolean).join(' ') : _('Unknown');
 		const kv = (k, val) => E('div', { 'class': 'u-kv' }, [ E('span', {}, [ k ]), E('span', { 'class': 'u-mono' }, [ val ]) ]);
-		const keep = E('input', { 'type': 'checkbox', 'checked': '' });
+		/* what stays: all settings, only the Tailscale login and SSL certificates, or nothing */
+		const f = new set.Form();
+
+		f.radios('mode', _('Settings'), 'all', [
+			[ 'all', _('Upgrade (preserve all settings)') ],
+			[ 'essentials', _('Upgrade (preserve Tailscale login and SSL certificates)') ],
+			[ 'none', _('Factory Reset (clear all settings)') ]
+		], { help: _('Without all settings the router starts at its defaults (https://192.168.8.1); choose Factory Reset for a clean start or when going back to GL.iNet firmware.') });
 
 		if (!r?.ok)
 			return ui.showModal(_('This image cannot be installed'), [
@@ -163,17 +170,18 @@ return view.extend({
 			kv(_('Size'), '%1024.2mB'.format(r.size)),
 			kv(_('SHA-256'), r.sha256),
 			kv(_('Running now'), r.installed || _('Unknown')),
-			E('label', { 'class': 'u-fcheck', 'style': 'margin-top:12px' }, [ keep, E('span', {}, [ _('Keep settings') ]) ]),
-			E('p', { 'class': 'u-fhelp' }, [ _('Turn this off for a clean start, or when going back to GL.iNet firmware: the router then returns to its defaults (https://192.168.8.1).') ]),
+			E('div', { 'class': 'u-fstack', 'style': 'margin-top:12px' }, [ f.node ]),
 			E('div', { 'class': 'button-row' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': drop }, [ _('Cancel') ]),
 				' ',
-				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => this.installFile(r, keep.checked) }, [ _('Install') ])
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => this.installFile(r, f.values().mode) }, [ _('Install') ])
 			])
 		]);
 	},
 
-	installFile(r, keep) {
+	installFile(r, mode) {
+		const keep = mode == 'all';
+
 		const line = E('p', { 'class': 'spinning' }, [ _('Checking the image again…') ]);
 
 		ui.showModal(_('Installing firmware'), [ line ]);
@@ -187,12 +195,13 @@ return view.extend({
 			ui.showModal(_('Installing firmware'), [
 				E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
 				E('p', { 'class': 'u-muted' }, [ keep ? _('This page reloads when the router answers again.') :
+					mode == 'essentials' ? _('The settings are reset, except the Tailscale login and SSL certificates: connect to the router again and open https://192.168.8.1.') :
 					_('The settings are reset: connect to the router again and open https://192.168.8.1.') ])
 			]);
 			ui.awaitReconnect(window.location.host, '192.168.8.1');
 		};
 
-		return callFileInstall(r.sha256, keep).then(async (x) => {
+		return callFileInstall(r.sha256, mode).then(async (x) => {
 			if (!x?.ok) return fail(x?.error);
 
 			const t0 = Date.now();

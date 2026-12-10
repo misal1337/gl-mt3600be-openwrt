@@ -1,0 +1,23 @@
+#!/bin/sh
+# Repeater stability (NeoPhoenix v0.5), once per router (also after an
+# upgrade that keeps the settings):
+#   trm_netcheck 0   travelmate no longer drops a connected uplink when its
+#                    Internet check fails. With netcheck on, a short outage
+#                    of the hotel Wi-Fi (or, with Multi-WAN, mwan3's routing
+#                    of the check bound to the Wi-Fi device) cut the link,
+#                    and after trm_maxretry cuts the uplink stayed disabled.
+#                    Whether a connection carries traffic is Multi-WAN's
+#                    job (mwan3 tracking); captive portals are still found.
+#   trm_minquality 20   a weak hotel signal (25-35 %) no longer counts as
+#                    "out of range" and drops the link on a short dip
+#   trm_maxretry 10  more tries before a failing uplink is given up
+[ "$(uci -q get travelmate.global.cortex_stable)" = 1 ] && exit 0
+uci -q get travelmate.global >/dev/null || exit 0
+uci set travelmate.global.trm_netcheck=0
+uci set travelmate.global.trm_minquality=20
+uci set travelmate.global.trm_maxretry=10
+uci set travelmate.global.cortex_stable=1
+uci commit travelmate
+# uplinks travelmate disabled for "no internet" before: back on
+rm -f /var/run/travelmate/travelmate.revive
+exit 0

@@ -38,7 +38,7 @@ const callUpstream6 = rpc.declare({ object: 'cortex.extra', method: 'upstream6',
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp' ]).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp', 'wireless' ]).then(() => set.quiet(uci.load('neophoenix'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), set.quiet(uci.load('g2425g-gpon'), null).then((g) => set.quiet(uci.load('sqm'), null).then(() => g)),
 			L.resolveDefault(callIsp(), null) ]);
 	},
@@ -74,6 +74,31 @@ return view.extend({
 	wanZone: () => wan.wanZone(),
 	wans: () => wan.wans(),
 	bridge: () => wan.bridge(),
+
+	/* the repeater's uplinks (travelmate trm_*) in the wan zone: Internet
+	   connections too, set up on Settings › Repeater */
+	repeaters() {
+		const zn = L.toArray(this.wanZone()?.network);
+
+		return uci.sections('network', 'interface').filter((s) => /^trm_/.test(s['.name']) && zn.indexOf(s['.name']) >= 0 && s.disabled != '1');
+	},
+
+	/* the Wi-Fi network a repeater uplink is joined to (its enabled station) */
+	repeaterSsid(n) {
+		return uci.sections('wireless', 'wifi-iface').filter((w) => w.mode == 'sta' && w.disabled != '1' && L.toArray(w.network).indexOf(n) >= 0)[0]?.ssid || null;
+	},
+
+	/* a connection's part in Multi-WAN (null when Multi-WAN is off) */
+	mwRole(n) {
+		const mw = uci.get('neophoenix', 'multiwan');
+
+		if (mw?.enabled != '1')
+			return null;
+
+		const i = L.toArray(mw.order).indexOf(n);
+
+		return i < 0 ? _('Not used') : mw.mode == 'balance' ? _('Load balanced') : i == 0 ? _('Primary') : _('Backup %d').format(i);
+	},
 
 	/*
 	 * UniFi's Peak Util.: the highest 5-minute throughput of the last day
@@ -133,6 +158,10 @@ return view.extend({
 	list() {
 		history.replaceState(null, '', location.pathname);
 		const wans = this.wans();
+		const reps = this.repeaters();
+		const isRep = (s) => /^trm_/.test(s['.name']);
+		/* Multi-WAN's order: a column only while it is on */
+		const mw = wans.concat(reps).some((s) => this.mwRole(s['.name']));
 		const gw = this.snap?.uplink;
 		const lat = (s) => {
 			const t = this.lat?.targets?.filter((x) => x.enabled !== false && x.current != null)[0];
@@ -152,7 +181,8 @@ return view.extend({
 				img.addEventListener('error', () => img.remove());
 				return E('span', { 'class': 'u-isp', 'data-tip': `AS${+isp.asn}` }, [ isp.asn ? img : '', isp.name ]);
 			} ],
-			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, s['.name'].toUpperCase()) ],
+			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, isRep(s) ? _('REPEATER') : s['.name'].toUpperCase()) ],
+			...(mw ? [ [ _('Multi-WAN'), (s) => this.mwRole(s['.name']) ] ] : []),
 			[ _('Interface'), (s) => typeOf(s) ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
@@ -162,7 +192,13 @@ return view.extend({
 
 				return a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address;
 			} ],
-			[ _('Port'), (s) => { const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
+			[ _('Port'), (s) => {
+				if (isRep(s)) {
+					const ssid = this.repeaterSsid(s['.name']);
+
+					return ssid ? `${_('WiFi Repeater')} · ${ssid}` : _('WiFi Repeater');
+				}
+				const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
@@ -201,7 +237,9 @@ return view.extend({
 		});
 
 		dom.content(this.root, [
-			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
+			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
+			set.box(null, null, set.table(cols, wans.concat(reps), (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
+				[ [ _('Create New'), () => this.edit(null) ], [ _('Multi-WAN'), L.url('admin/settings/multiwan') ] ]),
 			E('div', { 'class': 'u-it-ports' }, [
 				set.table([
 					[ _('Port'), (p) => p.label ],
@@ -597,7 +635,9 @@ return view.extend({
 		if (port) ports.add(port);
 
 		const { form: f, before } = wanform.build(s, {
-			ports, br: br.length > 0, pon: true, ponTx: !!this.gst?.onu,
+			ports, br: br.length > 0, pon: !!this.gpon?.ri?.partition, ponTx: !!this.gst?.onu,
+			/* no fibre port on the Beryl 7: the Wi-Fi repeater is offered instead */
+			repeater: this.repeaters().length ? 'set' : 'new',
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
 			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null
 		});

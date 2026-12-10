@@ -91,6 +91,11 @@ log "programs and services of our packages are executable"
 S 'for f in /etc/init.d/cortex-* /usr/sbin/cortex-* /usr/libexec/cortex-*; do [ -e "$f" ] && { [ -x "$f" ] && echo "ok   $f" || echo "NOTEXEC $f"; }; done' | tee "$W/exec.txt"
 grep -q "^NOTEXEC" "$W/exec.txt" && bad "not executable (git mode 100644?): $(grep '^NOTEXEC' "$W/exec.txt" | cut -d' ' -f2 | tr '\n' ' ')"
 
+log "repeater stability settings (62-cortex-repeater-stable)"
+[ -n "${OVERLAY:-}" ] && S 'sh' < "$TOP/packages/cortex-repeater/files/uci-defaults-stable"
+S 'echo "netcheck=$(uci -q get travelmate.global.trm_netcheck) quality=$(uci -q get travelmate.global.trm_minquality) retry=$(uci -q get travelmate.global.trm_maxretry) done=$(uci -q get travelmate.global.cortex_stable)"' | tee "$W/trm.txt"
+grep -q "netcheck=0 quality=20 retry=10 done=1" "$W/trm.txt" || bad "repeater: travelmate still drops uplinks on a failed Internet check"
+
 log "ucode modules (each one imported as the router does)"
 S 'cd /usr/share/ucode && for f in $(find cortex -name "*.uc"); do
 	m=$(echo "${f%.uc}" | tr / .)

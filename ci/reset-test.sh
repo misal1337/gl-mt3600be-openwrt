@@ -1,0 +1,110 @@
+#!/bin/bash
+# Factory reset test on a real OpenWrt settings overlay: the x86-64 squashfs
+# image keeps its settings in rootfs_data like the Beryl 7's UBI volume, and
+# jffs2reset, mount_root and preinit are the same code. Boots it in QEMU
+# (reboots allowed) and runs, from this source tree:
+#   1. neophoenix-reset essentials: settings back to the defaults, the
+#      Tailscale login and the SSL certificates kept;
+#   2. neophoenix-reset all: nothing kept;
+#   3. sysupgrade -f with neophoenix-essentials' archive (the firmware
+#      file's "preserve Tailscale login and SSL certificates").
+# A fresh OpenWrt has no root password: SSH logs in without one.
+# Usage: ci/reset-test.sh
+set -uo pipefail
+
+VER=${OPENWRT:-25.12.6}
+TOP=$(cd "$(dirname "$0")/.." && pwd)
+W=${RESET_WORK:-$(pwd)/reset}
+IMG=$W/openwrt.img
+SSHP=2223
+fail=0
+
+mkdir -p "$W" && cd "$W" || exit 1
+log() { printf '\n=== %s\n' "$*"; }
+bad() { echo "FAIL: $*"; fail=1; }
+
+log "image"
+f=openwrt-$VER-x86-64-generic-squashfs-combined.img.gz
+curl -fsSL --http1.1 --retry 8 --retry-all-errors --retry-delay 5 -o "$f" "https://downloads.openwrt.org/releases/$VER/targets/x86/64/$f" || exit 1
+gunzip -c "$f" > "$IMG" 2>/dev/null; [ -s "$IMG" ] || exit 1
+
+log "boot"
+KVM=; [ -w /dev/kvm ] && KVM="-enable-kvm -cpu host"
+# the LAN is 192.168.1.1 on the first NIC: QEMU's user network is that subnet
+qemu-system-x86_64 $KVM -m 1024 -smp 2 -nographic \
+	-drive file="$IMG",format=raw,if=virtio \
+	-netdev user,id=n0,net=192.168.1.0/24,host=192.168.1.2,dhcpstart=192.168.1.100,hostfwd=tcp:127.0.0.1:$SSHP-192.168.1.1:22 \
+	-device virtio-net-pci,netdev=n0 >"$W/console.log" 2>&1 &
+QPID=$!
+trap 'kill $QPID 2>/dev/null' EXIT
+
+S() { sshpass -p '' ssh -q -p $SSHP -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
+	-o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive root@127.0.0.1 "$@"; }
+up() { for i in $(seq 1 80); do S true 2>/dev/null && return 0; sleep 3; done; tail -n 40 "$W/console.log"; return 1; }
+# the router goes down, then comes back
+cycle() {
+	local i
+	for i in $(seq 1 40); do S true 2>/dev/null || break; sleep 2; done
+	S true 2>/dev/null && { bad "$1: the router did not restart"; return 1; }
+	up || { bad "$1: the router did not come back"; return 1; }
+	# the boot finished: uci-defaults ran (they are deleted after they ran)
+	for i in $(seq 1 30); do [ "$(S 'ls /etc/uci-defaults 2>/dev/null | wc -l')" = 0 ] && break; sleep 2; done
+}
+put() { # copy the scripts (a reset removes them: they are not in the image)
+	S 'mkdir -p /usr/libexec; cat > /usr/libexec/neophoenix-essentials; chmod 755 /usr/libexec/neophoenix-essentials' < "$TOP/packages/cortex-update/files/neophoenix-essentials"
+	S 'cat > /usr/libexec/neophoenix-reset; chmod 755 /usr/libexec/neophoenix-reset' < "$TOP/packages/cortex-update/files/neophoenix-reset"
+}
+# a router with settings, a Tailscale login and a certificate the web server uses
+setup() {
+	S 'uci set system.@system[0].hostname=resettest; uci commit system; touch /etc/smoke-marker
+		mkdir -p /etc/tailscale /etc/ssl/acme /etc/acme/example.org_ecc
+		echo "state-'"$1"'" > /etc/tailscale/tailscaled.state
+		printf "config tailscale main\n\toption installed 1\n" > /etc/config/cortex-tailscale
+		echo KEY > /etc/ssl/acme/example.org.key; echo CRT > /etc/ssl/acme/example.org.fullchain.crt
+		echo ACC > /etc/acme/example.org_ecc/example.org.conf
+		[ -f /etc/config/uhttpd ] || { touch /etc/config/uhttpd; uci set uhttpd.main=uhttpd; }
+		uci set uhttpd.main.cert=/etc/ssl/acme/example.org.fullchain.crt; uci set uhttpd.main.key="/etc/ssl/acme/example.org.key"; uci commit uhttpd'
+}
+state() {
+	S 'echo "host=$(uci -q get system.@system[0].hostname) marker=$([ -e /etc/smoke-marker ] && echo yes || echo no)"
+		echo "ts=$(cat /etc/tailscale/tailscaled.state 2>/dev/null) tsconf=$(uci -q get cortex-tailscale.main.installed)"
+		echo "key=$(cat /etc/ssl/acme/example.org.key 2>/dev/null) acme=$(cat /etc/acme/example.org_ecc/example.org.conf 2>/dev/null)"
+		echo "webcert=$(uci -q get uhttpd.main.cert) tgz=$([ -e /sysupgrade.tgz ] && echo left || echo gone)"
+		echo "romweb=$([ -f /rom/etc/config/uhttpd ] && echo yes || echo no)"'
+}
+
+up || { echo "FAIL: OpenWrt did not come up (or SSH needs a password)"; exit 1; }
+S 'mount | grep -E " /overlay | / "; cat /proc/mtd 2>/dev/null; df -h /overlay | tail -n1'
+
+log "1. Factory Reset (preserve Tailscale login and SSL certificates)"
+put; setup one
+S '/usr/libexec/neophoenix-essentials /tmp/e.tgz && tar -tzf /tmp/e.tgz | sort && echo "--- uci-defaults:" && tar -xzOf /tmp/e.tgz etc/uci-defaults/98-neophoenix-kept-certs'
+S 'setsid /usr/libexec/neophoenix-reset essentials </dev/null >/dev/null 2>&1 &'
+cycle "reset essentials" && { state | tee "$W/r1.txt"
+	grep -q "host=OpenWrt marker=no" "$W/r1.txt" || bad "reset essentials: the settings were not reset"
+	grep -q "ts=state-one tsconf=1" "$W/r1.txt" || bad "reset essentials: the Tailscale login is gone"
+	grep -q "key=KEY acme=ACC" "$W/r1.txt" || bad "reset essentials: the certificates are gone"
+	grep -q "tgz=gone" "$W/r1.txt" || bad "reset essentials: /sysupgrade.tgz was left behind"
+	! grep -q "romweb=yes" "$W/r1.txt" || grep -q "webcert=/etc/ssl/acme/example.org.fullchain.crt" "$W/r1.txt" ||
+		bad "reset essentials: the web server does not use the kept certificate"; }
+
+log "2. Factory Reset (clear all settings)"
+put; setup two
+S 'setsid /usr/libexec/neophoenix-reset all </dev/null >/dev/null 2>&1 &'
+cycle "reset all" && { state | tee "$W/r2.txt"
+	grep -q "host=OpenWrt marker=no" "$W/r2.txt" || bad "reset all: the settings were not reset"
+	grep -q "ts= " "$W/r2.txt" || bad "reset all: the Tailscale login was kept"
+	grep -q "key= acme=$" "$W/r2.txt" || bad "reset all: the certificates were kept"; }
+
+log "3. Upgrade (preserve Tailscale login and SSL certificates): sysupgrade -f"
+put; setup three
+S 'cat > /tmp/fw.img.gz' < "$W/$f"
+S '/usr/libexec/neophoenix-essentials /tmp/e.tgz && sysupgrade -T /tmp/fw.img.gz && (setsid sysupgrade -v -f /tmp/e.tgz /tmp/fw.img.gz </dev/null >/dev/null 2>&1 &)'
+cycle "upgrade essentials" && { state | tee "$W/r3.txt"
+	grep -q "host=OpenWrt marker=no" "$W/r3.txt" || bad "upgrade essentials: the settings were kept"
+	grep -q "ts=state-three tsconf=1" "$W/r3.txt" || bad "upgrade essentials: the Tailscale login is gone"
+	grep -q "key=KEY acme=ACC" "$W/r3.txt" || bad "upgrade essentials: the certificates are gone"; }
+
+log "result"
+[ $fail = 0 ] && echo "reset test passed" || { echo "reset test FAILED"; tail -n 60 "$W/console.log"; }
+exit $fail

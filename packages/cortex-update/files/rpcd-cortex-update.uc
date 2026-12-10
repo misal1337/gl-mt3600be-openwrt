@@ -15,8 +15,13 @@
 //   dismiss   { tag }       -> { ok }       "Later": no popup for this tag
 //   file_check              -> { ok, error, size, sha256, version, devices, installed }
 //                                for /tmp/firmware.bin (LuCI's upload path)
-//   file_install { sha256, keep }
+//   file_install { sha256, keep, mode }
+//                           mode: all (keep, the default), essentials (only
+//                           the Tailscale login and SSL certificates) or none
 //                           -> { ok, started } | { ok: false, error }
+//   factory_reset { mode }  all | essentials (keeps the Tailscale login and
+//                           SSL certificates); restarts the router
+//                           -> { ok } | { ok: false, error }
 //   get_settings            -> { enabled, auto_install, time, minute, hour, flavour }
 //   set_settings { enabled, auto_install, time }
 //                           -> { ok, staged } | { ok: false, error, fields }
@@ -180,15 +185,35 @@ const methods = {
 	},
 
 	file_install: {
-		args: { sha256: '', keep: true },
+		args: { sha256: '', keep: true, mode: '' },
 		call: function(req) {
 			const sha = req.args?.sha256 ?? '';
-			const keep = !(req.args?.keep === false || req.args?.keep == 0);
+			const m = req.args?.mode ?? '';
+			const keep = m == 'essentials' ? 'essentials' : m == 'none' || req.args?.keep === false || req.args?.keep == 0 ? '0' : '1';
 
 			if (!match(sha, /^[0-9a-f]{64}$/))
 				return { ok: false, error: 'check the image first' };
+			if (m != '' && !(m in [ 'all', 'essentials', 'none' ]))
+				return { ok: false, error: 'mode must be all, essentials or none' };
 
-			return cli(`file install --sha256 ${sha} --keep ${keep ? 1 : 0}`);
+			return cli(`file install --sha256 ${sha} --keep ${keep}`);
+		}
+	},
+
+	factory_reset: {
+		args: { mode: '' },
+		call: function(req) {
+			const m = req.args?.mode ?? '';
+
+			if (!(m in [ 'all', 'essentials' ]))
+				return { ok: false, error: 'mode must be all or essentials' };
+			if (!access('/usr/libexec/neophoenix-reset', 'x'))
+				return { ok: false, error: 'neophoenix-reset is missing' };
+
+			/* detached: the answer reaches the page before the router goes down */
+			system(`setsid /usr/libexec/neophoenix-reset ${m} </dev/null >/dev/null 2>&1 &`);
+
+			return { ok: true };
 		}
 	},
 

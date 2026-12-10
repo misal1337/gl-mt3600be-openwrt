@@ -43,11 +43,13 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
+/* the dashboard chart: smallest and largest height, and the room left under the cards */
+const CHART_MIN = 160, CHART_MAX = 430, FIT_MARGIN = 24;
 
 /* "no data yet": chart c's own grid at its size (the old CSS-grid lines
    fell between pixels at 125 % scaling), the message on top */
 function chartEmpty(c, title, text) {
-	return E('div', { 'class': `u-cgrid u-chart-wrap u-cx${c.dual ? ' u-cx-dual' : ''}`, 'style': `height:${c.H}px` }, [
+	return E('div', { 'class': `u-cgrid u-chart-wrap u-cx${c.dual ? ' u-cx-dual' : ''}`, 'style': `height:${c.fitH || c.H}px` }, [
 		c.blank(),
 		E('div', { 'class': 'u-cgrid-m' }, [ cui.icon('chart-column'), E('div', {}, [ E('strong', {}, [ title ]), text ? E('span', {}, [ text ]) : '' ]) ])
 	]);
@@ -64,13 +66,35 @@ function upLong(s) {
 	return `${d ? `${d}d ` : ''}${d || h ? `${h}h ` : ''}${m}m ${s % 60}s`;
 }
 
-/* the device whose counters stand for Internet traffic (see the header) */
-function uplinkDev(s) {
+/*
+ * The Internet connections the dashboard can switch between (UniFi's
+ * "Internet 1 | Internet 2"): the WAN interfaces without their IPv6
+ * companions (wan6, wan_6), the WAN port's first, the repeater's last.
+ */
+function wanList(s) {
+	const rank = (n) => n == 'wan' ? 0 : /^wan\d+$/.test(n) ? 1 : /^trm_/.test(n) ? 3 : 2;
+	const all = (s.wans || []).filter((i) => i.interface && !/_6$/.test(i.interface) && i.proto != 'dhcpv6' &&
+		!(/^(.+)6$/.test(i.interface) && (s.wans || []).some((x) => `${x.interface}6` == i.interface)));
+
+	return all.sort((a, b) => rank(a.interface) - rank(b.interface) || a.interface.localeCompare(b.interface, undefined, { numeric: true }));
+}
+
+/* the connection picked on the dashboard (null: the one carrying traffic now) */
+function wanPicked(s, sel) {
+	const l = wanList(s);
+
+	return l.length > 1 && sel ? l.filter((i) => i.interface == sel)[0] || null : null;
+}
+
+/* the device whose counters stand for Internet traffic (see the header);
+   sel: a connection picked on the dashboard */
+function uplinkDev(s, sel) {
 	const u = s.uplink;
-	const w = u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0];
+	const p = wanPicked(s, sel);
+	const w = p || (u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0]);
 	const up = s.ports.filter((p) => p.up);
 
-	if (u?.kind == 'fibre')
+	if (!p && u?.kind == 'fibre')
 		return { name: u.device, label: _('Fibre (GPON)'), facing: false };
 	if (w)
 		return { name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false };
@@ -129,7 +153,8 @@ return view.extend({
 		this.latSt = lat;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
-		this.dev = uplinkDev(snap);
+		this.wanSel = cui.store('cortex.dash.wan') || null;
+		this.dev = uplinkDev(snap, this.wanSel);
 		this.names = {};
 		String(protos || '').split('\n').forEach((l) => { const m = l.match(/^(\d+)\s+(\d+)\s+(.+)$/); if (m) this.names[`${m[1]} ${m[2]}`] = m[3].trim(); });
 		const savedRange = cui.store('cortex.dash.range');
@@ -216,6 +241,17 @@ return view.extend({
 			])
 		]);
 
+		/* the chart takes the height the rest of the right column leaves on
+		   the screen, so the whole dashboard fits one screen (1080 p at
+		   100 %, 1440 p at 125 %, 2160 p at 200 %): re-fitted when the window
+		   or any card changes size */
+		const main = root.lastElementChild;
+		let fitRaf = 0;
+		const fit = () => { window.cancelAnimationFrame(fitRaf); fitRaf = window.requestAnimationFrame(() => this.fitChart(main)); };
+		window.addEventListener('resize', fit);
+		if (window.ResizeObserver)
+			new ResizeObserver(fit).observe(main);
+
 		this.slotBox = E('div', {});
 		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
 
@@ -233,7 +269,7 @@ return view.extend({
 			this.snap = s;
 			this.snapAt = Date.now();
 			this.chanai = c;
-			const dev = uplinkDev(s);
+			const dev = uplinkDev(s, this.wanSel);
 			if (dev?.name != this.dev?.name) { this.dev = dev; this.samples = []; }
 			if (this.updateSources())
 				this.history();
@@ -681,9 +717,40 @@ return view.extend({
 			this.drawChart(key != this.histKey);
 			this.histKey = key;
 
-			if (this.chartBody.firstChild !== this.chart.node)
+			if (this.chartBody.firstChild !== this.chart.node) {
+				if (this.chart.fitH)
+					this.chart.node.style.height = `${this.chart.fitH}px`;
 				dom.content(this.chartBody, this.chart.node);
+			}
 		});
+	},
+
+	/*
+	 * The chart's height: what the right column needs less than the
+	 * window's height goes to the chart (or comes from it), between
+	 * CHART_MIN and CHART_MAX. In the one-column layout (narrow windows) the
+	 * page scrolls anyway: a fixed middle height.
+	 */
+	fitChart(main) {
+		const el = this.chartBody.firstElementChild;
+
+		if (!el || !main?.isConnected)
+			return;
+
+		const cur = el.getBoundingClientRect().height;
+		let h;
+
+		if (window.matchMedia('(max-width: 1000px)').matches)
+			h = 260;
+		else {
+			const bottom = main.getBoundingClientRect().bottom + window.scrollY;
+
+			h = Math.round(Math.min(CHART_MAX, Math.max(CHART_MIN, cur + window.innerHeight - FIT_MARGIN - bottom)));
+		}
+
+		this.chart.fitH = h;
+		if (Math.abs(h - cur) >= 2)
+			el.style.height = `${h}px`;
 	},
 
 	/* the history plus one live point: the 500 ms samples since its last row */
@@ -759,19 +826,27 @@ return view.extend({
 		const aps = s.radios.filter((r) => !r.disabled).length;
 		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
 		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
-		const ui = s.uplink?.iface;
+		/* the connection shown: the one picked with the Internet 1 | 2 switch, else the one carrying traffic */
+		const wl = wanList(s);
+		const act = s.uplink?.iface;
+		const ui = wanPicked(s, this.wanSel) || act;
+		const isAct = !!ui && ui.interface == act?.interface;
+		const wname = (i) => /^trm_/.test(i.interface) ? _('Repeater') : i.interface.toUpperCase();
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
 		const ip6 = this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
 		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */
 		const fwNew = u?.compare == 'upgrade' || (u?.available && u?.compare == 'unknown' && u?.latest?.tag);
+		/* "Update Available" only once a newer release has been fetched; a
+		   check that failed or has not run yet offers nothing to install
+		   (the reason stays in the tooltip and on Settings › Updates) */
 		const fwState = fwNew ? _('Update Available') :
 			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] ||
-			/* checked, and GitHub has no release to offer: nothing newer to install */
-			(!u?.latest && u?.last_check ? _('Up to date') : u?.error ? _('Could not check') : _('Not checked yet'));
-		const fwTip = u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) :
-			!u?.latest && u?.last_check ? _('No newer release is published.') : u?.error || null;
+			(!u?.latest && u?.last_check && !u?.error ? _('Up to date') : _('No update available'));
+		const fwTip = u?.error ? _('The last check did not reach GitHub: %s. It is tried again by itself.').format(u.error) :
+			u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) :
+			u?.last_check ? _('No newer release is published.') : _('Not checked yet.');
 		const rel = b.release || {};
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
@@ -811,13 +886,26 @@ return view.extend({
 					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
 					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
-				E('div', { 'class': 'u-dsep' }),
+				wl.length > 1 ? E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection') }, wl.map((i, k) =>
+					E('button', { 'type': 'button', 'class': `u-dwsw-b${i.interface == ui?.interface ? ' on' : ''}`, 'aria-pressed': String(i.interface == ui?.interface),
+						'data-tip': `${wname(i)}${i.interface == act?.interface ? ` · ${_('Carries the traffic now')}` : i.up ? ` · ${_('Connected')}` : ` · ${_('Offline')}`}`,
+						'click': () => {
+							/* the active one means "follow the traffic" (after a failover too) */
+							this.wanSel = i.interface == act?.interface ? null : i.interface;
+							cui.store('cortex.dash.wan', this.wanSel);
+							this.dev = uplinkDev(this.snap, this.wanSel);
+							this.samples = [];
+							this.last = {};
+							this.draw();
+						} }, [ E('i', { 'class': `u-dwsw-d${i.up ? ' up' : ''}` }), _('Internet %d').format(k + 1) ]))) : E('div', { 'class': 'u-dsep' }),
 				E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
-					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
-						'data-tip': ui && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : ui.interface.toUpperCase()} · AS${+isp.asn}` : null },
-						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (s.uplink.kind == 'fibre' ? _('Fibre') : ui.interface.toUpperCase()) : _('Internet') ]),
-						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
+					/* the provider lookup and the availability are for the connection carrying the traffic */
+					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (isAct) { ev.preventDefault(); this.ispPanel(); } },
+						'data-tip': isAct && isp ? `${s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : wname(ui)} · AS${+isp.asn}` : null },
+						isAct && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
+						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
+							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),

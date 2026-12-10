@@ -32,7 +32,8 @@ fi
 	uci set travelmate.global.trm_captive=1
 	# do not join random open networks by itself
 	uci set travelmate.global.trm_autoadd=0
-	uci set travelmate.global.trm_netcheck=1
+	# a failed Internet check must not drop the uplink (see 62-cortex-repeater-stable)
+	uci set travelmate.global.trm_netcheck=0
 	uci commit travelmate
 }
 exit 0

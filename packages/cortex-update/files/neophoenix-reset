@@ -1,0 +1,35 @@
+#!/bin/sh
+# neophoenix-reset all|essentials: factory reset, then restart.
+#
+#   all          every setting back to the defaults; the saved Tailscale
+#                copy in the "log" partition is erased too
+#   essentials   the same, but the Tailscale login and the SSL certificates
+#                stay (neophoenix-essentials): their archive is put at
+#                /sysupgrade.tgz, which jffs2reset -k and the next boot's
+#                cleanup keep, and preinit unpacks it before anything starts
+#
+# Started detached by rpcd (cortex.update factory_reset), so the page gets
+# its answer before the router goes down.
+# Licensed under the GNU General Public License v2.0 only.
+
+mode=$1
+log() { logger -t neophoenix-reset "$*"; }
+
+case "$mode" in
+	all|essentials) ;;
+	*) echo "usage: $0 all|essentials" >&2; exit 2 ;;
+esac
+
+sleep 2
+
+if [ "$mode" = essentials ]; then
+	/usr/libexec/neophoenix-essentials /tmp/neophoenix-reset.tgz || { log "could not save the Tailscale login and certificates; nothing was reset"; exit 1; }
+	cp /tmp/neophoenix-reset.tgz /sysupgrade.tgz && sync || { rm -f /sysupgrade.tgz; log "could not store the archive; nothing was reset"; exit 1; }
+	log "factory reset, keeping the Tailscale login and SSL certificates"
+	jffs2reset -y -k && reboot
+else
+	[ -x /usr/libexec/cortex-tailscale-keep ] && /usr/libexec/cortex-tailscale-keep erase
+	rm -f /sysupgrade.tgz
+	log "factory reset"
+	jffs2reset -y && reboot
+fi

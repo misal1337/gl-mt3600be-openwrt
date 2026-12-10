@@ -323,6 +323,10 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wiz-body .u-fradios { flex-direction: column; gap: 2px; }
 .u-wiz-body .u-fradios .u-fcheck { align-items: flex-start; min-height: 0; padding-block: 6px; line-height: 20px; }
 .u-wiz-body .u-fradios .u-fcheck > input { margin-top: 3px; }
+/* a stacked choice in a dialog (firmware file: what to keep; factory reset) */
+.u-fstack .u-fradios { flex-direction: column; gap: 2px; }
+.u-fstack .u-fradios .u-fcheck { align-items: flex-start; min-height: 0; padding-block: 6px; line-height: 20px; }
+.u-fstack .u-fradios .u-fcheck > input { margin-top: 3px; }
 /* a spacer above the actions evens out the progress line over the block, so
    the block is centred in the window; it shrinks first when a step is tall */
 .u-wiz-main::after { content: ""; flex: 1 1 0; order: 1; max-height: 46px; }
@@ -417,6 +421,10 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wlist-add > .btn { flex: none; height: 32px; }
 .u-wddns .u-stbl { width: 100%; }
 .u-wddns-host { overflow-wrap: anywhere; }
+/* the hostname cell wraps and takes the spare width: with every cell on one
+   line (nowrap) a long name pushed the table past the editor and the
+   wrapper showed a scrollbar all the time */
+.u-wddns .u-stbl td:has(> .u-wddns-host) { width: 100%; min-width: 120px; white-space: normal; }
 .u-wddns .u-slinks { margin-top: 6px; }
 .u-wmodal .u-form { min-width: min(420px, 80vw); }
 

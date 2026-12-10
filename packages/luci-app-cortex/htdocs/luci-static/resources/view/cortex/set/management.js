@@ -24,6 +24,7 @@
 const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
+const callFactoryReset = rpc.declare({ object: 'cortex.update', method: 'factory_reset', params: [ 'mode' ] });
 const callInfo = rpc.declare({ object: 'system', method: 'info', expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callLeds = rpc.declare({ object: 'cortex.extra', method: 'leds' });
@@ -455,11 +456,44 @@ return view.extend({
 			}));
 		};
 
+		/* factory reset: everything, or everything but the Tailscale login and SSL certificates */
+		const reset = (ev) => {
+			const opener = ev.currentTarget;
+			const close = () => { ui.hideModal(); opener.focus(); };
+			const f = new set.Form();
+
+			f.radios('mode', _('Reset'), 'essentials', [
+				[ 'essentials', _('Reset (preserve Tailscale login and SSL certificates)') ],
+				[ 'all', _('Factory Reset (clear all settings)') ]
+			], { help: _('Wi-Fi, passwords, networks and every other setting return to the defaults. The router restarts at https://192.168.8.1 with its default Wi-Fi.') });
+
+			ui.showModal(_('Reset the router?'), [
+				E('div', { 'class': 'u-fstack' }, [ f.node ]),
+				E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': close }, [ _('Cancel') ]), ' ',
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => {
+						const mode = f.values().mode;
+
+						L.resolveDefault(callFactoryReset(mode), null).then((r) => {
+							if (!r?.ok)
+								throw new Error(r?.error || _('The router did not answer.'));
+
+							ui.showModal(_('Resetting…'), [
+								E('p', { 'class': 'spinning' }, [ _('Restoring the defaults, then restarting. This takes a few minutes.') ]),
+								E('p', { 'class': 'u-muted' }, [ mode == 'essentials' ? _('The Tailscale login and SSL certificates are kept. Connect to the router again and open https://192.168.8.1.') :
+									_('Connect to the router again and open https://192.168.8.1.') ])
+							]);
+							window.setTimeout(() => ui.awaitReconnect(window.location.host, '192.168.8.1'), 15000);
+						}).catch((e) => { ui.hideModal(); ui.addNotification(null, E('p', {}, [ e.message ])); });
+					} }, [ _('Reset') ]) ])
+			]);
+		};
+
 		return [
 			this.slot ? set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) : '',
 			this.row(_('Firmware'), this.link(null, _('Updates') + ' ›', { href: L.url('admin/settings/updates') })),
 			this.row(_('Setup'), this.link('list-checks', _('Run setup again'), { href: L.url('admin/setup') })),
-			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ]))
+			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ])),
+			this.row(_('Factory Reset'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reset }, [ data.icon('rotate-ccw'), ' ', _('Factory Reset') ]))
 		];
 	},
 

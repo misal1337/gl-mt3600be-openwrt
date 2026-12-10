@@ -1,0 +1,47 @@
+#!/bin/sh
+# neophoenix-essentials <out.tgz>: a sysupgrade-style archive of only the
+# Tailscale login and the SSL certificates, for a firmware upgrade or a
+# factory reset that keeps just these (sysupgrade -f, or /sysupgrade.tgz
+# kept by jffs2reset -k and unpacked at the next boot):
+#
+#   Tailscale   /etc/tailscale (the login), /etc/config/cortex-tailscale
+#               (with installed=1 the service reinstalls Tailscale itself)
+#   SSL         /etc/acme (acme.sh: accounts, renewals), /etc/ssl/acme (the
+#               issued and uploaded certificates), /etc/config/acme,
+#               /etc/uhttpd.crt|key and /etc/ttyd.crt|key
+#
+# The web interface and the terminal use these certificates again: a
+# uci-defaults script in the archive puts their certificate options back
+# at the first boot. Everything else returns to the defaults.
+# Licensed under the GNU General Public License v2.0 only.
+
+out=$1
+[ -n "$out" ] || { echo "usage: $0 <out.tgz>" >&2; exit 2; }
+
+T=$(mktemp -d /tmp/neophoenix-essentials.XXXXXX) || exit 1
+trap 'rm -rf "$T"' EXIT
+
+for p in /etc/tailscale /etc/config/cortex-tailscale /etc/acme /etc/ssl/acme /etc/config/acme \
+	/etc/uhttpd.crt /etc/uhttpd.key /etc/ttyd.crt /etc/ttyd.key; do
+	[ -e "$p" ] || continue
+	mkdir -p "$T$(dirname "$p")" && cp -a "$p" "$T$(dirname "$p")/" || exit 1
+done
+
+# the certificate options of the web interface and the terminal, as now
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\''/g")"; }
+mkdir -p "$T/etc/uci-defaults"
+{
+	echo '#!/bin/sh'
+	echo '# put back the certificates of the web interface and the terminal (neophoenix-essentials)'
+	for o in cert key; do
+		v=$(uci -q get "uhttpd.main.$o") && [ -n "$v" ] && echo "uci -q set uhttpd.main.$o=$(q "$v")"
+	done
+	for o in ssl ssl_cert ssl_key; do
+		v=$(uci -q get "ttyd.@ttyd[0].$o") && [ -n "$v" ] && echo "uci -q get ttyd.@ttyd[0] >/dev/null && uci -q set ttyd.@ttyd[0].$o=$(q "$v")"
+	done
+	echo 'uci -q commit uhttpd; uci -q commit ttyd'
+	echo 'exit 0'
+} > "$T/etc/uci-defaults/98-neophoenix-kept-certs"
+chmod 755 "$T/etc/uci-defaults/98-neophoenix-kept-certs"
+
+tar -czf "$out.tmp" -C "$T" etc && mv "$out.tmp" "$out"

@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-update
 PKG_VERSION:=1.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -48,8 +48,10 @@ endef
 define Package/cortex-update/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/lib/upgrade/keep.d \
 		$(1)/usr/share/ucode/cortex $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d \
-		$(1)/etc/uci-defaults
+		$(1)/etc/uci-defaults $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/cortex-update.uc $(1)/usr/sbin/cortex-update
+	$(INSTALL_BIN) ./files/neophoenix-essentials $(1)/usr/libexec/neophoenix-essentials
+	$(INSTALL_BIN) ./files/neophoenix-reset $(1)/usr/libexec/neophoenix-reset
 	$(INSTALL_BIN) ./files/cortex-update.init $(1)/etc/init.d/cortex-update
 	$(INSTALL_CONF) ./files/cortex-update.config $(1)/etc/config/cortex-update
 	$(INSTALL_DATA) ./files/lib/cortex/update.uc $(1)/usr/share/ucode/cortex/update.uc

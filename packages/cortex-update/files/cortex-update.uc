@@ -19,10 +19,12 @@
 //       an image uploaded by hand (/tmp/firmware.bin, where LuCI's own
 //       upload puts it, so every page installs the same file): size,
 //       SHA-256, firmware metadata, board check and sysupgrade -T
-//   cortex-update file install --sha256 H [--keep 0|1] [--wait]
+//   cortex-update file install --sha256 H [--keep 1|essentials|0] [--wait]
 //       check that file again (the same SHA-256 as when it was checked)
-//       and start sysupgrade, settings kept unless --keep 0; progress as
-//       for install (tag "file")
+//       and start sysupgrade: --keep 1 (default) keeps all settings,
+//       essentials only the Tailscale login and the SSL certificates
+//       (neophoenix-essentials), 0 none (the saved Tailscale copy in the
+//       "log" partition is erased too); progress as for install (tag "file")
 //   cortex-update auto         the daily cron run: check, and install
 //                              only when auto_install allows it
 //   cortex-update cron         write the crontab entry from uci (init script)
@@ -45,6 +47,8 @@ import * as up from 'cortex.update';
 
 const CONF = 'cortex-update';
 const UA = 'cortex-update/1.0 (OpenWrt)';
+/* the Tailscale login and SSL certificates for an upgrade that keeps only them */
+const ESS_TGZ = '/tmp/neophoenix-essentials.tgz';
 
 let RUN = '/var/run/cortex-update';
 let O = {};
@@ -573,12 +577,13 @@ function cmd_file(o) {
 	if (busy('download') || busy('install'))
 		return { ok: false, error: 'running' };
 
-	const keep = o.keep != '0';
-	const P = { phase: 'verifying', tag: 'file', source: 'file', sha256: o.sha256, keep, error: null };
+	const mode = o.keep == '0' ? 'none' : o.keep == 'essentials' ? 'essentials' : 'all';
+	const keep = mode == 'all';
+	const P = { phase: 'verifying', tag: 'file', source: 'file', sha256: o.sha256, keep, keep_mode: mode, error: null };
 
 	if (!o.wait) {
 		progress(P);
-		spawn(`file install --wait --sha256 ${o.sha256} --keep ${keep ? 1 : 0}${O.file ? ` --file ${shq(O.file)}` : ''}${passthrough()}`);
+		spawn(`file install --wait --sha256 ${o.sha256} --keep ${{ all: 1, essentials: 'essentials', none: 0 }[mode]}${O.file ? ` --file ${shq(O.file)}` : ''}${passthrough()}`);
 
 		return { ok: true, started: true };
 	}
@@ -607,10 +612,32 @@ function cmd_file(o) {
 	P.flavour = i.flavour;
 	P.install_started = time();
 	progress(P);
-	log(`installing an uploaded image (SHA-256 ${o.sha256}) over ${i.release ?? 'unknown'}; settings ${keep ? 'kept' : 'reset'}`);
+	log(`installing an uploaded image (SHA-256 ${o.sha256}) over ${i.release ?? 'unknown'}; settings ${{ all: 'kept', essentials: 'reset, Tailscale login and SSL certificates kept', none: 'reset' }[mode]}`);
+
+	/* essentials: sysupgrade restores only this archive (-f) instead of the
+	   settings; none: the saved Tailscale copy goes too, so nothing comes back */
+	let opt = '';
+
+	if (mode == 'essentials') {
+		const a = run(`${O.essentials ?? '/usr/libexec/neophoenix-essentials'} ${ESS_TGZ}`);
+
+		if (a.rc != 0) {
+			P.phase = 'failed';
+			P.error = `could not save the Tailscale login and certificates: ${a.out}`;
+			progress(P);
+			unlock('install');
+
+			return { ok: false, error: P.error };
+		}
+		opt = ` -f ${ESS_TGZ}`;
+	}
+	else if (mode == 'none') {
+		opt = ' -n';
+		run('[ -x /usr/libexec/cortex-tailscale-keep ] && /usr/libexec/cortex-tailscale-keep erase');
+	}
 
 	const spawner = O.spawn ?? '/sbin/start-stop-daemon';
-	const r = run(`${spawner} -S -b -x ${O.sysupgrade ?? '/sbin/sysupgrade'} -- -v${keep ? '' : ' -n'} ${shq(img)}`);
+	const r = run(`${spawner} -S -b -x ${O.sysupgrade ?? '/sbin/sysupgrade'} -- -v${opt} ${shq(img)}`);
 
 	unlock('install');
 
