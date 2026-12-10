@@ -276,7 +276,10 @@ if [ "$WIFI" = backport ]; then
 	# fetches v0.2's), used as they are when built for this SDK's kernel: the
 	# same driver bytes as that release, and nothing to compile
 	if [ ! -f "$WIFI_STORE/ok" ] && [ -n "${WIFI_PREBUILT:-}" ] && [ -d "$WIFI_PREBUILT" ]; then
-		kv=$(sed -n 's/^LINUX_VERSION-6\.12 = \(\.[0-9]*\)$/6.12\1/p' include/kernel-6.12 2>/dev/null)
+		# (the SDK has it in target/linux/generic; a missing file must not end
+		# the build under set -e, it only means: compile)
+		kv=$(cat target/linux/generic/kernel-6.12 include/kernel-6.12 2>/dev/null |
+			sed -n 's/^LINUX_VERSION-6\.12 = \(\.[0-9]*\)$/6.12\1/p' | head -n 1) || true
 		if [ -n "$kv" ] && ls "$WIFI_PREBUILT"/kmod-mac80211-"$kv".*.apk "$WIFI_PREBUILT"/kmod-mt7996e-"$kv".*.apk >/dev/null 2>&1; then
 			mkdir -p "$WIFI_STORE"
 			cp "$WIFI_PREBUILT"/kmod-mt7*.apk "$WIFI_PREBUILT"/kmod-cfg80211*.apk "$WIFI_PREBUILT"/kmod-mac80211*.apk "$WIFI_STORE/"

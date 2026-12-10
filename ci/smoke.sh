@@ -277,7 +277,8 @@ S 'uci set neophoenix.reboot.enabled=1; uci set neophoenix.reboot.time=04:05; uc
 	/usr/sbin/neophoenix-tools apply; grep neophoenix /etc/crontabs/root' > "$W/cron.txt" 2>&1; cat "$W/cron.txt"
 grep -q '^5 4 \* \* 1,3 /usr/sbin/neophoenix-tools reboot' "$W/cron.txt" || bad "scheduled restart: no cron line (5 4 * * 1,3)"
 grep -q '^\* \* \* \* \* /usr/sbin/neophoenix-tools tick' "$W/cron.txt" || bad "LED night mode: no per-minute tick"
-S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; grep -c "# neophoenix$" /etc/crontabs/root' | grep -q '^0$' || bad "schedules off left cron lines behind"
+S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; echo "left=$(grep -c "# neophoenix$" /etc/crontabs/root)"; cat /etc/crontabs/root; uci show neophoenix | grep -E "enabled|=parental"' > "$W/cron2.txt" 2>&1; cat "$W/cron2.txt"
+grep -q '^left=0$' "$W/cron2.txt" || bad "schedules off left cron lines behind"
 S 'up=$(cut -d. -f1 /proc/uptime); [ $up -lt 900 ] && /usr/sbin/neophoenix-tools reboot && logread | grep -q "scheduled restart skipped" && echo guarded' | grep -q guarded || echo "(uptime over 15 min: restart guard not tested)"
 
 log "Parental Controls: a paused device is in the blocked set, a rule outside its hours is not, removing the rules removes the table"
@@ -316,7 +317,7 @@ log "File Sharing: account, Samba share, WebDAV answers with the password and re
 mkdir -p "$W" ; S 'mkdir -p /mnt/t && echo hello > /mnt/t/x.txt
 	ubus call cortex.tools share_user "{\"user\":\"share\",\"password\":\"sharepass1\"}"
 	uci set neophoenix.share.path=/mnt; uci set neophoenix.share.samba=1; uci set neophoenix.share.webdav=1; uci set neophoenix.share.dlna=1; uci commit neophoenix
-	/usr/sbin/neophoenix-tools apply; sleep 4; uci show ksmbd.np_share; pgrep -f ksmbd.mountd >/dev/null && echo KSMBD_UP; pgrep minidlna >/dev/null && echo DLNA_UP
+	/usr/sbin/neophoenix-tools apply; sleep 4; uci show ksmbd.np_share; pgrep ksmbd.mountd >/dev/null && echo KSMBD_UP; pgrep minidlna >/dev/null && echo DLNA_UP
 	curl -s -o /dev/null -w "auth=%{http_code}\n" -u share:sharepass1 -X PROPFIND -H "Depth: 1" http://127.0.0.1:8080/
 	curl -s -o /dev/null -w "noauth=%{http_code}\n" -X PROPFIND -H "Depth: 1" http://127.0.0.1:8080/
 	curl -s -u share:sharepass1 http://127.0.0.1:8080/t/x.txt; echo; echo --diag; pgrep -fa lighttpd; ls -l /etc/neophoenix/webdav.htpasswd /var/etc/neophoenix-webdav.conf; netstat -ltn 2>/dev/null | grep 8080; logread | grep -i -E "lighttpd|webdav|neophoenix" | tail -n 20' > "$W/share.txt" 2>&1; cat "$W/share.txt"
@@ -328,7 +329,7 @@ grep -q 'auth=207' "$W/share.txt" || bad "WebDAV: PROPFIND with the account did 
 grep -q 'noauth=401' "$W/share.txt" || bad "WebDAV: answered without a password"
 grep -q '^hello$' "$W/share.txt" || bad "WebDAV: file not served"
 S 'uci set neophoenix.share.samba=0; uci set neophoenix.share.webdav=0; uci set neophoenix.share.dlna=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; sleep 2
-	pgrep -f "lighttpd -D -f /var/etc/neophoenix-webdav" && echo DAV_STILL; uci -q get ksmbd.np_share && echo SMB_STILL; rm -rf /mnt/t' > "$W/share2.txt" 2>&1
+	pgrep -f "^/usr/sbin/lighttpd -D -f /var/etc/neophoenix-webdav" >/dev/null && echo DAV_STILL; uci -q get ksmbd.np_share && echo SMB_STILL; rm -rf /mnt/t' > "$W/share2.txt" 2>&1; cat "$W/share2.txt"
 grep -q -E 'DAV_STILL|SMB_STILL' "$W/share2.txt" && bad "File Sharing: off left a service running"
 
 log "VPN Routes + kill switch: a device a route sends over the plain WAN passes the kill switch"
