@@ -387,6 +387,39 @@ mwan_apply() {
 		echo "$n" > "$RUN/mwan.sig"
 		log "Multi-WAN ($mode): $order"
 	fi
+	tsmark
+}
+
+# tailscaled (nftables mode) adds two conntrack-mark rules (mask 0x00ff0000)
+# straight into the PREROUTING/OUTPUT chains of "ip mangle" / "ip6 mangle",
+# the tables mwan3 manages with iptables-nft. iptables then cannot read the
+# table ("table `mangle' is incompatible"), every later mwan3 change fails
+# ("Chain already exists") and failover stops following the connections.
+# Move those rules, unchanged and still ahead of mwan3 (priority mangle - 1),
+# to our own table, then let mwan3 rebuild its rules. Run after mwan3 starts,
+# after tailscaled starts and every minute while Multi-WAN is on.
+tsmark() {
+	local fam ch hook h r moved=0
+	for fam in ip ip6; do
+		nft list table $fam mangle >/dev/null 2>&1 || continue
+		for ch in PREROUTING OUTPUT; do
+			for h in $(nft -a list chain $fam mangle $ch 2>/dev/null | sed -n 's/.*0x00ff0000.* # handle \([0-9]*\)$/\1/p'); do
+				r=$(nft -a list chain $fam mangle $ch | sed -n "s/^[[:space:]]*\(.*\) # handle $h\$/\1/p" |
+					sed 's/counter packets [0-9]* bytes [0-9]*/counter/')
+				[ -n "$r" ] || continue
+				if [ $ch = PREROUTING ]; then hook='type filter hook prerouting priority mangle - 1; policy accept;'
+				else hook='type route hook output priority mangle - 1; policy accept;'; fi
+				nft add table $fam neophoenix_tsmark
+				nft add chain $fam neophoenix_tsmark $ch "{ $hook }"
+				nft list chain $fam neophoenix_tsmark $ch | grep -qF "$r" || nft add rule $fam neophoenix_tsmark $ch $r || continue
+				nft delete rule $fam mangle $ch handle "$h" && moved=1
+			done
+		done
+	done
+	[ $moved = 1 ] || return 0
+	log "moved Tailscale's conntrack-mark rules out of mwan3's mangle table"
+	pgrep -f mwan3track >/dev/null && /etc/init.d/mwan3 restart >/dev/null 2>&1
+	return 0
 }
 
 # ---- File Sharing (USB) ---------------------------------------------------------
@@ -482,6 +515,8 @@ cron_apply() {
 	fi
 	[ "$(uci -q get neophoenix.leds.enabled)" = 1 ] && need=1
 	[ -n "$(uci -q show neophoenix | grep '=parental$')" ] && need=1
+	# Multi-WAN: keep mwan3's mangle table readable (tsmark)
+	[ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] && need=1
 	[ "$need" = 1 ] && lines="$lines${lines:+
 }* * * * * /usr/sbin/neophoenix-tools tick $TAG"
 
@@ -499,6 +534,7 @@ tick() {
 	config_load neophoenix
 	leds_tick
 	pc_tick
+	[ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] && tsmark
 }
 
 # apply/boot one at a time: share_user applies in the background, and an
@@ -516,6 +552,7 @@ apply)
 	mwan_apply
 	share_apply ;;
 tick) tick ;;
+tsmark) tsmark ;;
 dmz) dmz_apply ;;
 boot)
 	# the switch's position at boot: its action happens as if just moved

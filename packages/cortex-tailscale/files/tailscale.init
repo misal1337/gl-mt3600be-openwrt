@@ -39,6 +39,11 @@ start_service() {
 	procd_set_param stderr 1
 	procd_close_instance
 
+	# Multi-WAN: tailscaled's conntrack-mark rules go into mwan3's mangle
+	# table and break it; neophoenix-tools moves them once they are in
+	[ -x /usr/sbin/neophoenix-tools ] && [ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] &&
+		( sleep 30; /usr/sbin/neophoenix-tools tsmark ) >/dev/null 2>&1 &
+
 	# a new login is saved for factory resets (keep on): soon after the
 	# start, then hourly by cron (a write only when the state changed)
 	[ "$(uci -q get cortex-tailscale.main.keep)" = 1 ] &&

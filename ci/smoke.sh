@@ -315,6 +315,19 @@ grep -q "config interface 'wan'" "$W/mw.txt" || bad "Multi-WAN: mwan3 config has
 grep -q "option use_policy 'np_policy'" "$W/mw.txt" || bad "Multi-WAN: no default rule"
 grep -q MWAN_ENABLED "$W/mw.txt" || bad "Multi-WAN: mwan3 not enabled"
 grep -q '^1$' "$W/mw.txt" || bad "Multi-WAN: the wan metric was not set"
+# tailscaled (nftables mode) puts these two rules into mwan3's iptables-nft
+# mangle table (seen on the Beryl): iptables can no longer read it, so every
+# mwan3 update failed. tsmark must move them to our own table
+S 'nft insert rule ip mangle PREROUTING ct state established,related ct mark \& 0x00ff0000 != 0x00000000 meta mark set ct mark \& 0x00ff0000
+	nft insert rule ip mangle OUTPUT ct state new meta mark \& 0x00ff0000 != 0x00000000 ct mark set meta mark \& 0x00ff0000
+	iptables -t mangle -S >/dev/null 2>&1 && echo "before=readable" || echo "before=broken"
+	/usr/sbin/neophoenix-tools tsmark; sleep 2
+	iptables -t mangle -S >/dev/null 2>&1 && echo "after=readable" || echo "after=broken"
+	echo "moved=$(nft list table ip neophoenix_tsmark 2>/dev/null | grep -c 0x00ff0000) left=$(nft list table ip mangle | grep -c 0x00ff0000)"
+	grep -q tsmark /etc/crontabs/root && echo ticks || crontab -l 2>/dev/null | grep tick' > "$W/tsm.txt" 2>&1; cat "$W/tsm.txt"
+grep -q "after=readable" "$W/tsm.txt" || bad "Multi-WAN: mwan3's mangle table still unreadable after tsmark (Tailscale rules)"
+grep -q "moved=2 left=0" "$W/tsm.txt" || bad "Multi-WAN: Tailscale's conntrack-mark rules were not moved"
+S 'nft delete table ip neophoenix_tsmark 2>/dev/null; true'
 S 'uci set neophoenix.multiwan.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; /etc/init.d/mwan3 enabled && echo STILL' | grep -q STILL && bad "Multi-WAN: off left mwan3 enabled"
 S '[ "$(uci -q get network.wan.np_smoke)" = 1 ] && { uci delete network.wan; uci commit network; ubus call network reload; }; true'
 

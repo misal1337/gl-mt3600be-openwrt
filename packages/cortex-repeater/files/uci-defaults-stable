@@ -17,6 +17,12 @@ uci set travelmate.global.trm_netcheck=0
 uci set travelmate.global.trm_minquality=20
 uci set travelmate.global.trm_maxretry=10
 uci set travelmate.global.cortex_stable=1
+# uplinks travelmate gave up on ("no internet" with netcheck on): on again
+i=0
+while uci -q get travelmate.@uplink[$i] >/dev/null; do
+	uci set travelmate.@uplink[$i].enabled=1
+	i=$((i + 1))
+done
 uci commit travelmate
 # uplinks travelmate disabled for "no internet" before: back on
 rm -f /var/run/travelmate/travelmate.revive
