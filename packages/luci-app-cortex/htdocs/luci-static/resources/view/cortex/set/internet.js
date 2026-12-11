@@ -440,7 +440,6 @@ return view.extend({
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
-		const wanOf = (dev) => wans.filter((s) => String(s.device || '').split('.')[0] == dev).map((s) => s['.name'].toUpperCase());
 		const portRows = (this.snap?.ports || []);
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
@@ -478,19 +477,9 @@ return view.extend({
 			set.box(null, null, set.table(cols, wans.concat(reps), (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ] ]),
 			this.mwHave() ? this.mwBox() : '',
+			/* (the port table, Port / WAN Assignment / Speed / Connection, repeated
+			   the WAN list above: removed) */
 			E('div', { 'class': 'u-it-ports' }, [
-				set.table([
-					[ _('Port'), (p) => p.label ],
-					[ _('Name'), (p) => p.device ],
-					[ _('WAN Assignment'), (p) => wanOf(p.device).join(', ') || null ],
-					[ _('Speed'), (p) => p.up && p.speed ? (p.speed >= 1000 ? `${p.speed / 1000} GbE` : `${p.speed} Mbps`) : null ],
-					/* UniFi: the ISP of the WAN on the port */
-					[ _('Connection'), (p) => {
-						const w = wans.filter((s) => String(s.device || '').split('.')[0] == p.device).map((s) => this.ispOf(s['.name'])).filter(Boolean)[0];
-
-						return p.up && w ? this.ispTag(w) : p.up ? _('Connected') : _('Not Connected');
-					} ]
-				], portRows),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Automatic Speed Test') ]), E('span', { 'class': 'u-it-fc' }, [
 					E('input', { 'type': 'checkbox', 'disabled': '', 'checked': this.sched?.enabled ? '' : null, 'aria-label': _('Automatic Speed Test') }), ' ',
