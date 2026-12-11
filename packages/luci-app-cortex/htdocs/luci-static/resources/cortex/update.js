@@ -5,9 +5,9 @@
 'require rpc';
 
 /*
- * Firmware updates, UniFi style: an "Update Available" popup with the
- * release's changelog (once per browser session, until "Later" dismisses
- * that release), the Updates card on Settings › System › Firmware, and the
+ * Firmware updates, UniFi style: an "update available" toast (once per
+ * browser session, until "Later" dismisses that release) that opens the
+ * release's changelog, the Updates card on Settings › System › Firmware, and the
  * download → verify → install → reboot progress dialog. Backed by the
  * rpcd object cortex.update (package cortex-update); without it nothing
  * is shown.
@@ -27,6 +27,7 @@ const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params
 const callDownload = rpc.declare({ object: 'cortex.update', method: 'download' });
 const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour' ] });
 const callDismiss = rpc.declare({ object: 'cortex.update', method: 'dismiss', params: [ 'tag' ] });
+const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callSetSettings = rpc.declare({ object: 'cortex.update', method: 'set_settings', params: [ 'enabled', 'auto_install', 'time' ] });
 
 const SEEN = 'cortex.update.popup';
@@ -343,6 +344,51 @@ function showRelease(st, popup) {
 	], 'u-upd-modal');
 }
 
+/*
+ * The toast a page shows by itself, UniFi style (top right, under the
+ * header): the router, "<device> update available", "Version x is
+ * available.", Review Update (the changelog dialog) and a menu with Update
+ * Now and Later (Later dismisses this release, as the dialog's did).
+ */
+function toast(st, board) {
+	const beryl = /MT3600BE/.test(board?.model || '');
+	const close = () => {
+		node.classList.remove('in');
+		window.setTimeout(() => node.remove(), 200);
+		document.removeEventListener('click', outside, true);
+	};
+	const later = () => { close(); L.resolveDefault(callDismiss(st.latest.tag), null); };
+	const menu = E('div', { 'class': 'u-utoast-m', 'role': 'menu', 'hidden': '' }, [
+		st.available ? E('button', { 'type': 'button', 'role': 'menuitem', 'click': () => { close(); start(st); } }, [ _('Update Now') ]) : '',
+		E('button', { 'type': 'button', 'role': 'menuitem', 'click': later }, [ _('Later') ])
+	]);
+	const more = E('button', { 'type': 'button', 'class': 'u-utoast-more', 'aria-label': _('More'), 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'click': () => {
+		menu.hidden = !menu.hidden;
+		more.setAttribute('aria-expanded', String(!menu.hidden));
+	} });
+	const outside = (ev) => { if (!more.contains(ev.target) && !menu.contains(ev.target)) { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); } };
+
+	more.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+	const node = E('div', { 'class': 'u-utoast', 'role': 'status', 'aria-live': 'polite' }, [
+		E('div', { 'class': 'u-utoast-g' }, [ beryl
+			? E('img', { 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 16 })
+			: E('span', { 'class': 'u-utoast-i' }) ]),
+		E('div', { 'class': 'u-utoast-b' }, [
+			E('strong', {}, [ beryl ? _('Beryl 7 update available') : _('Firmware update available') ]),
+			E('p', {}, [ _('Version %s is available.').format(String(st.latest.tag).replace(/^v/, '')) ]),
+			E('div', { 'class': 'u-utoast-a' }, [
+				E('button', { 'type': 'button', 'class': 'u-utoast-btn', 'click': () => { close(); showRelease(st, true); } }, [ _('Review Update') ]),
+				E('span', { 'class': 'u-utoast-mw' }, [ more, menu ])
+			])
+		])
+	]);
+
+	document.addEventListener('click', outside, true);
+	document.body.appendChild(node);
+	window.requestAnimationFrame(() => window.requestAnimationFrame(() => node.classList.add('in')));
+}
+
 /* ------------------------------------------------------------------ */
 
 return baseclass.extend({
@@ -350,6 +396,7 @@ return baseclass.extend({
 	parse: parse,
 	render: render,
 	whatsNew: whatsNew,
+	toast: (st, board) => { useStyles(); toast(st, board); },
 
 	/* -> status, or null without the backend */
 	status() {
@@ -387,7 +434,7 @@ return baseclass.extend({
 			try { sessionStorage.setItem(SEEN, tag); } catch (e) {}
 
 			useStyles();
-			showRelease(st, true);
+			return L.resolveDefault(callBoard(), null).then((b) => toast(st, b));
 		});
 	},
 
