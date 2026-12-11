@@ -307,14 +307,10 @@ switch_do() {
 # (NeoPhoenix owns that file while Multi-WAN is on): one IPv4 interface,
 # member and policy per connection; IPv6 keeps its normal routes.
 
-# a connection's load balancing type: failover (default) or weighted
+# a connection's load balancing type: always failover now (Weighted was
+# removed from the UI, 2026-12-11; old lb_/weight_/mode values are ignored)
 mw_lb() {
-	local v
-	v=$(uci -q get neophoenix.multiwan.lb_"$1")
-	[ -n "$v" ] || { [ "$(uci -q get neophoenix.multiwan.mode)" = balance ] && v=weighted || v=failover; }
-	# "Not used" is gone (Multi-WAN is always on): an old "off" is Failover Only
-	[ "$v" = off ] && v=failover
-	echo "$v"
+	echo failover
 }
 
 sig_of() { md5sum "$@" 2>/dev/null | md5sum | cut -c1-32; }

@@ -92,11 +92,9 @@ return view.extend({
 	},
 
 	/*
-	 * Multi-WAN as UniFi's Internet page (UCG: wan_failover_priority,
-	 * wan_load_balance_type failover-only|weighted, wan_load_balance_weight):
-	 * neophoenix multiwan order (priority 1 first), lb_<iface>
-	 * failover|weighted|off and weight_<iface> (1-99). neophoenix-tools
-	 * writes mwan3 from it.
+	 * Multi-WAN as UniFi's failover (UCG: wan_failover_priority):
+	 * neophoenix multiwan order (priority 1 first); neophoenix-tools writes
+	 * mwan3 from it.
 	 */
 	mwHave() {
 		return !!this.md?.[4]?.have?.mwan3;
@@ -107,25 +105,10 @@ return view.extend({
 		return this.mwHave();
 	},
 
-	mwLb(n) {
-		const mw = uci.get('neophoenix', 'multiwan') || {};
-		const v = mw[`lb_${n}`];
-
-		/* nothing ordered yet: the default, every connection Failover Only
-		   (Ethernet WAN Primary, the repeater its backup: mwOrder) */
-		if (!L.toArray(mw.order).length) return 'failover';
-		/* Multi-WAN is always on: every connection takes part. An old "off"
-		   (Not used) or one not in the order yet (the router adds it at the
-		   end) counts as Failover Only */
-		if (v && v != 'off') return v;
-		if (v == 'off' || L.toArray(mw.order).indexOf(n) < 0) return 'failover';
-		return mw.mode == 'balance' ? 'weighted' : 'failover';
-	},
-
-	mwWeight(n) {
-		const w = +uci.get('neophoenix', 'multiwan', `weight_${n}`);
-
-		return w >= 1 && w <= 99 ? w : 50;
+	/* failover only: every connection by its place in WAN Priority
+	   (Weighted load balancing was removed) */
+	mwLb() {
+		return 'failover';
 	},
 
 	mwSection() {
@@ -146,17 +129,11 @@ return view.extend({
 
 	mwStage(all, list) {
 		this.mwSection();
+		/* settings from Weighted load balancing go (failover only) */
+		const mw = uci.get('neophoenix', 'multiwan') || {};
+		Object.keys(mw).filter((k) => /^(lb|weight)_/.test(k)).forEach((k) => set.put('neophoenix', 'multiwan', k, null));
+		if (mw.mode && mw.mode != 'failover') set.put('neophoenix', 'multiwan', 'mode', null);
 		set.put('neophoenix', 'multiwan', 'order', list.filter((n) => all.indexOf(n) >= 0 && this.mwLb(n) != 'off'));
-	},
-
-	/* a connection's part in Multi-WAN (null when Multi-WAN is off) */
-	mwRole(n) {
-		if (!this.mwOn())
-			return null;
-
-		const lb = this.mwLb(n);
-
-		return lb == 'off' ? _('Not used') : lb == 'weighted' ? _('Weighted · %d').format(this.mwWeight(n)) : _('Failover Only');
 	},
 
 	/* a connection's own ISP (looked up through it); older answers only
@@ -279,8 +256,7 @@ return view.extend({
 	/*
 	 * UniFi's WAN Mode list: the connections in priority order, each row
 	 * dragged by its grip (or moved with the arrow keys on it) to change
-	 * the order; Role (Primary, First Failover…, Weighted) opens the
-	 * connection's load balancing.
+	 * the order; Role (Primary, First Failover…) follows the place.
 	 * The new order is staged; Save & Apply writes it.
 	 */
 	mwList(all) {
@@ -288,15 +264,8 @@ return view.extend({
 		const used = list.filter((x) => this.mwLb(x) != 'off');
 		const rest = list.filter((x) => used.indexOf(x) < 0);
 		const NTH = [ _('First Failover'), _('Second Failover'), _('Third Failover'), _('Fourth Failover'), _('Fifth Failover') ];
-		/* as neophoenix-tools writes mwan3: weighted ones share the top
-		   tier; failover-only ones follow in this order */
 		const role = (n) => {
-			const lb = this.mwLb(n);
-
-			if (lb == 'off') return _('Not used');
-			if (lb == 'weighted') return _('Weighted · %d').format(this.mwWeight(n));
-			const k = used.filter((x) => this.mwLb(x) != 'weighted').indexOf(n);
-			const f = used.some((x) => this.mwLb(x) == 'weighted') ? k : k - 1;
+			const f = used.indexOf(n) - 1;
 
 			return f < 0 ? _('Primary') : NTH[f] || _('Failover %d').format(f + 1);
 		};
@@ -348,54 +317,20 @@ return view.extend({
 					'pointerdown': drag,
 					'keydown': (ev) => { if (/^Arrow(Up|Down)$/.test(ev.key)) { ev.preventDefault(); move(n, ev.key == 'ArrowUp' ? -1 : 1); } } }) : '' ]),
 				E('span', { 'role': 'cell' }, [ this.connLabel(n) ]),
-				E('span', { 'role': 'cell' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'data-tip': _('Load balancing of this connection'),
-					'click': () => this.mwEdit(n, all) }, [ role(n) ]) ]),
+				/* by its place in the list: drag to change it */
+				E('span', { 'role': 'cell' }, [ role(n) ]),
 				E('span', { 'role': 'cell', 'class': up ? 'u-dok' : 'u-muted' }, [ up ? _('Online') : _('Offline') ])
 			]);
 		};
 
 		return E('div', { 'class': 'u-frow u-mw-wmode' }, [
-			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag to reorder; Weighted connections share the traffic by weight. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
+			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag the dots to reorder. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
 			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
 				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
 				...used.map(row),
 				...rest.map(row)
 			])
 		]);
-	},
-
-	/* one connection's load balancing in a drawer (the repeater's row opens
-	   the Repeater page, so this is where it is set for it) */
-	mwEdit(n, all) {
-		const f = new set.Form();
-		const label = this.connLabel(n);
-
-		/* Primary: failover-only, first in the order (UniFi's Primary) */
-		const used = this.mwOrder(all).filter((x) => this.mwLb(x) != 'off');
-		const first = used.filter((x) => this.mwLb(x) != 'weighted')[0];
-		const anyW = used.some((x) => this.mwLb(x) == 'weighted');
-		const cur = this.mwLb(n) == 'failover' && !anyW && first == n ? 'primary' : this.mwLb(n);
-
-		f.select('mwlb', _('Role'), cur, [
-			[ 'primary', _('Primary') ], [ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ] ],
-			{ help: _('Primary: carries the traffic while it works. Failover Only: takes over, in the order of WAN Priority, when the ones above it fail. Weighted: shares the traffic with the other weighted connections.') });
-		f.input('mwweight', _('Weight'), String(this.mwWeight(n)), { show: (v) => v.mwlb == 'weighted',
-			help: _('1-99: its share of new connections against the other weighted ones.'),
-			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 99 ? null : _('Enter a number from %d to %d.').format(1, 99) });
-
-		cui.drawer(label, (close) => set.editor({
-			form: f,
-			back: () => close(),
-			saved: () => { close(); this.list(); },
-			save: (v) => {
-				this.mwSection();
-				set.put('neophoenix', 'multiwan', `lb_${n}`, v.mwlb == 'primary' ? 'failover' : v.mwlb);
-				set.put('neophoenix', 'multiwan', `weight_${n}`, v.mwlb == 'weighted' ? v.mwweight : null);
-				/* Primary goes to the top; the one that was Primary becomes the First Failover */
-				const order = this.mwOrder(all);
-				this.mwStage(all, v.mwlb == 'primary' ? [ n ].concat(order.filter((x) => x != n)) : order);
-			}
-		}));
 	},
 
 	/* the connections' order (WAN Priority) and the addresses that tell whether one works */
@@ -955,16 +890,6 @@ return view.extend({
 			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null
 		});
 
-		/* Multi-WAN: this connection's load balancing (UniFi's per-WAN setting) */
-		if (this.mwOn()) {
-			f.select('mwlb', _('Load Balancing'), n ? this.mwLb(n) : 'failover', [
-				[ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ] ],
-				{ help: _('Failover Only: used when the connections above it in priority fail. Weighted: shares the traffic with the other weighted connections.') });
-			f.input('mwweight', _('Weight'), String(n ? this.mwWeight(n) : 50), { show: (v) => v.mwlb == 'weighted',
-				help: _('1-99: its share of new connections against the other weighted ones.'),
-				validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 99 ? null : _('Enter a number from %d to %d.').format(1, 99) });
-		}
-
 		if (n) {
 			let gone = false;	/* only a removal changes the list behind the drawer */
 
@@ -993,18 +918,7 @@ return view.extend({
 	},
 
 	save(n, v, before) {
-		const r = wanform.save(n, v, this.ports, before);
-		const name = n || v.name;
-
-		if (v.mwlb != null && name) {
-			const all = this.wans().concat(this.repeaters()).map((s) => s['.name']).concat([ name ]);
-
-			this.mwSection();
-			set.put('neophoenix', 'multiwan', `lb_${name}`, v.mwlb);
-			set.put('neophoenix', 'multiwan', `weight_${name}`, v.mwlb == 'weighted' ? v.mwweight : null);
-			this.mwStage(all, this.mwOrder(all));
-		}
-		return r;
+		return wanform.save(n, v, this.ports, before);
 	},
 
 	remove(n) {
