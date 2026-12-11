@@ -130,26 +130,10 @@ done
 S 'logread -e usbwan; uci -q show network.usb; uci -q show firewall | grep -E "network=.*usb"; ip -4 route | grep -E "10\.0\.3|default"'
 [ -n "$ok" ] && echo "ok   usb tethering: interface usb has an address over the USB adapter" || bad "USB tethering: no 'usb' interface with an address"
 
-log "Repeater scan: two virtual radios (mac80211_hwsim), one the hotel AP, the other scans through cortex.repeater"
-S 'apk add kmod-mac80211-hwsim wpad-basic-mbedtls wifi-scripts iw iwinfo rpcd-mod-iwinfo >/dev/null 2>&1 || echo "hwsim packages: install failed"
-	/etc/init.d/wpad enable; /etc/init.d/wpad start; sleep 2   # apk add does not start the hostapd service
-	/etc/init.d/network restart; sleep 4   # netifd learns the mac80211 handler of the new packages
-	rm -f /etc/config/wireless; wifi config >/dev/null 2>&1
-	for r in 0 1; do uci -q set wireless.radio$r.disabled=0; uci -q set wireless.default_radio$r.disabled=0; uci -q set wireless.radio$r.band=2g; uci -q set wireless.radio$r.htmode=HT20; done
-	uci -q set wireless.radio0.channel=1; uci -q set wireless.radio1.channel=6
-	uci -q set wireless.default_radio0.ssid=SmokeHotel; uci -q set wireless.default_radio0.encryption=psk2; uci -q set wireless.default_radio0.key=smoketest123
-	uci -q set wireless.default_radio1.ssid="Beryl 2.4G"; uci -q set wireless.default_radio1.encryption=none
-	uci commit wireless; /etc/init.d/rpcd restart; wifi up
-	for i in $(seq 45); do [ "$(ubus call network.wireless status 2>/dev/null | grep -c "\"up\": true")" -ge 2 ] && break; sleep 1; done; sleep 5
-	ubus call network.wireless status | grep -E "\"(up|ifname)\"" | head -n 6
-	ubus -t 40 call cortex.repeater scan "{\"radio\":\"radio1\"}"; echo "rc=$?"' > "$W/scan.txt" 2>&1
-head -c 1500 "$W/scan.txt"; echo
-if grep -q '"ssid": "SmokeHotel"' "$W/scan.txt"; then
-	grep -A6 '"ssid": "SmokeHotel"' "$W/scan.txt" | grep -q '"encryption": "psk2"' && echo "ok   repeater scan finds the hotel AP (WPA2)" || bad "repeater scan: SmokeHotel found, but not as WPA2"
-else
-	bad "repeater scan did not find the hotel AP"
-	S 'apk list -I 2>/dev/null | grep -E "wpad|hostapd|hwsim|wifi-scripts|iw-|iwinfo"; ls -l /usr/sbin/hostapd /usr/sbin/wpad 2>&1; iw dev; uci show wireless; ubus call network.wireless status; iwinfo; logread | grep -i -E "hostapd|wpa|radio|wifi|phy" | tail -n 40'
-fi
+# The repeater scan (two mac80211_hwsim radios, one the hotel AP) was dropped:
+# the CI VM's virtual radios fail with "Not supported (-95)", so it failed on
+# every run and said nothing about the firmware. The repeater is tested on the
+# Beryl itself.
 
 log "rpcd objects"
 S 'for f in /usr/share/rpcd/ucode/*.uc; do
@@ -288,13 +272,13 @@ S '[ -f /etc/config/neophoenix ] || { touch /etc/config/neophoenix; uci set neop
 grep -q '"mode": "router"' "$W/tools.txt" || bad "cortex.tools status did not answer"
 grep -q '"mwan3": true' "$W/tools.txt" || bad "cortex.tools: mwan3 not seen as installed"
 
-log "schedules: a restart time and LED night mode write their cron lines; off removes them"
+log "schedules: a restart time and LED night mode write their cron lines; off removes them (the minute tick stays: Multi-WAN is always on)"
 S 'uci set neophoenix.reboot.enabled=1; uci set neophoenix.reboot.time=04:05; uci add_list neophoenix.reboot.days=1; uci add_list neophoenix.reboot.days=3
 	uci set neophoenix.leds.enabled=1; uci set neophoenix.leds.off=22:00; uci set neophoenix.leds.on=07:00; uci commit neophoenix
 	/usr/sbin/neophoenix-tools apply; grep neophoenix /etc/crontabs/root' > "$W/cron.txt" 2>&1; cat "$W/cron.txt"
 grep -q '^5 4 \* \* 1,3 /usr/sbin/neophoenix-tools reboot' "$W/cron.txt" || bad "scheduled restart: no cron line (5 4 * * 1,3)"
 grep -q '^\* \* \* \* \* /usr/sbin/neophoenix-tools tick' "$W/cron.txt" || bad "LED night mode: no per-minute tick"
-S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; echo "left=$(grep -c "# neophoenix$" /etc/crontabs/root)"; cat /etc/crontabs/root; uci show neophoenix | grep -E "enabled|=parental"' > "$W/cron2.txt" 2>&1; cat "$W/cron2.txt"
+S 'uci set neophoenix.reboot.enabled=0; uci set neophoenix.leds.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; echo "left=$(grep "# neophoenix$" /etc/crontabs/root | grep -vc "neophoenix-tools tick")"; cat /etc/crontabs/root; uci show neophoenix | grep -E "enabled|=parental"' > "$W/cron2.txt" 2>&1; cat "$W/cron2.txt"
 grep -q '^left=0$' "$W/cron2.txt" || bad "schedules off left cron lines behind"
 S 'up=$(cut -d. -f1 /proc/uptime); [ $up -lt 900 ] && /usr/sbin/neophoenix-tools reboot && logread | grep -q "scheduled restart skipped" && echo guarded' | grep -q guarded || echo "(uptime over 15 min: restart guard not tested)"
 
@@ -343,7 +327,10 @@ S 'nft insert rule ip mangle PREROUTING ct state established,related ct mark \& 
 grep -q "after=readable" "$W/tsm.txt" || bad "Multi-WAN: mwan3's mangle table still unreadable after tsmark (Tailscale rules)"
 grep -q "moved=2 left=0" "$W/tsm.txt" || bad "Multi-WAN: Tailscale's conntrack-mark rules were not moved"
 S 'nft delete table ip neophoenix_tsmark 2>/dev/null; true'
-S 'uci set neophoenix.multiwan.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; /etc/init.d/mwan3 enabled && echo STILL' | grep -q STILL && bad "Multi-WAN: off left mwan3 enabled"
+# Multi-WAN is always on (like UniFi): the old enabled=0 must not turn it off
+S 'uci set neophoenix.multiwan.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; /etc/init.d/mwan3 enabled && echo STILL' | grep -q STILL || bad "Multi-WAN: enabled=0 turned mwan3 off (it is always on)"
+log "time parsing: 08:xx and 09:xx are not octal"
+S 'sed -n "/^mins() {/,/^}/p" /usr/sbin/neophoenix-tools > /tmp/mins.sh; . /tmp/mins.sh; echo "m=$(mins 08:09)"' | grep -q '^m=489$' || bad "mins 08:09 is not 489 (octal)"
 S '[ "$(uci -q get network.wan.np_smoke)" = 1 ] && { uci delete network.wan; uci commit network; ubus call network reload; }; true'
 
 log "File Sharing: account, Samba share, WebDAV answers with the password and refuses without"
