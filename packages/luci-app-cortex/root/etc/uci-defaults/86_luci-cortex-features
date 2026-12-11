@@ -20,7 +20,7 @@ uci set neophoenix.share.dlna=0
 uci set neophoenix.share.webdav=0
 uci commit neophoenix
 if [ -f /etc/config/mwan3 ]; then
-	printf "config globals 'globals'\n\toption mmx_mask '0x3F00'\n" > /etc/config/mwan3
+	printf "config globals 'globals'\n\toption mmx_mask '0x0F00'\n" > /etc/config/mwan3
 	/etc/init.d/mwan3 disable 2>/dev/null
 fi
 if [ -f /etc/config/pbr ]; then

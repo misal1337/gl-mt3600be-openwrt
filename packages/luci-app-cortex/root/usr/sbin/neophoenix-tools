@@ -316,6 +316,43 @@ mw_lb() {
 
 sig_of() { md5sum "$@" 2>/dev/null | md5sum | cut -c1-32; }
 
+MW_MASK=0x0F00
+
+# mwan3 keeps the mask it started with in /var/run/mwan3 (and its interface
+# limit in uci state) until it is stopped: a new mask needs a full stop and
+# that cache cleared, or the old limit (60, table 52 included) stays
+mw_mask_reset() {
+	local cur
+	cur=$(cat /var/run/mwan3/mmx_mask 2>/dev/null)
+	[ -n "$cur" ] || return 0
+	[ "$cur" = "$(echo $MW_MASK | tr 'A-F' 'a-f')" ] && return 0
+	/etc/init.d/mwan3 stop >/dev/null 2>&1
+	rm -f /var/run/mwan3/mmx_mask
+	uci -q -P /var/state revert mwan3.globals.iface_max
+	rm -f "$RUN/mwan.sig"
+	log "Multi-WAN: mwan3 mark mask now $MW_MASK (keeps Tailscale's routes)"
+}
+
+# Tailscale's routes (table 52) or its rule gone while it runs (an mwan3 stop with the
+# old mask, or anything else that flushed them): tailscaled does not put
+# them back by itself, the tailnet stops answering (only its own pings
+# work). Restart it: a short pause, then it connects through whichever
+# connection is up. At most once a minute.
+ts_heal() {
+	# (busybox pgrep -x compares the full path; pidof the name)
+	pidof tailscaled >/dev/null || return 0
+	ip -4 addr show dev tailscale0 2>/dev/null | grep -q 'inet 100\.' || return 0
+	# its routes and the rule that looks them up (at 5270, or 1370 when
+	# tailscaled saw mwan3 at its start; mwan3's stop deletes 1000-3999)
+	[ -n "$(ip route show table 52 2>/dev/null)" ] && ip rule 2>/dev/null | grep -q 'lookup 52' && return 0
+	local now last
+	now=$(cut -d. -f1 /proc/uptime); last=$(cat "$RUN/tsheal" 2>/dev/null || echo 0)
+	[ $((now - last)) -ge 60 ] || return 0
+	echo "$now" > "$RUN/tsheal"
+	log "Tailscale's routes were gone: restarting Tailscale"
+	/etc/init.d/tailscale restart >/dev/null 2>&1
+}
+
 mwan_apply() {
 	local en mode order track i=0 n m lb w nw=0
 	en=$(uci -q get neophoenix.multiwan.enabled)
@@ -326,9 +363,11 @@ mwan_apply() {
 			/etc/init.d/mwan3 disable
 			rm -f "$RUN/mwan.sig"
 			log "Multi-WAN off"
+			sleep 2; ts_heal
 		fi
 		return 0
 	fi
+	mw_mask_reset
 	mode=$(uci -q get neophoenix.multiwan.mode)
 	order=$(uci -q get neophoenix.multiwan.order)
 	# nothing ordered yet: the default, Ethernet WANs first (wan = Primary),
@@ -352,7 +391,10 @@ mwan_apply() {
 	done
 	{
 		echo "config globals 'globals'"
-		echo "	option mmx_mask '0x3F00'"
+		# 4 bits: at most 12 connections, so mwan3's stop, which flushes every
+		# numbered routing table up to that count, never reaches Tailscale's
+		# table 52 (with 0x3F00 it flushed tables 1-60 on every change)
+		echo "	option mmx_mask '$MW_MASK'"
 		for n in $order; do
 			uci -q get network."$n" >/dev/null || continue
 			i=$((i + 1))
@@ -432,6 +474,7 @@ mwan_apply() {
 		log "Multi-WAN: $order ($nw weighted)"
 	fi
 	tsmark
+	sleep 2; ts_heal
 }
 
 # tailscaled (nftables mode) adds two conntrack-mark rules (mask 0x00ff0000)
@@ -579,6 +622,7 @@ tick() {
 	leds_tick
 	pc_tick
 	[ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] && tsmark
+	ts_heal
 }
 
 # apply/boot one at a time: share_user applies in the background, and an
