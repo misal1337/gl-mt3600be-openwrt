@@ -120,7 +120,9 @@ span.u-dpick-logo { display: none; }
 .u-dhrow { display: flex; align-items: center; height: 20px; margin-top: 6px; }
 /* UniFi style: the ISP's logo alone (its name in the tip), the size of the
    console's ISP logo; a globe when the ISP or its logo is unknown */
-.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-end; width: 56px; padding-right: 8px; color: var(--u-t3); }
+/* as wide as the chart's left scale (44 px, its labels end at 40), so the
+   logos line up with the ms labels and the bars start at the grid */
+.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-end; width: 44px; padding-right: 4px; box-sizing: border-box; color: var(--u-t3); }
 .u-dhlbl .cx-icon { width: 16px; height: 16px; }
 .u-dhlogo { flex: none; width: 20px; height: 20px; object-fit: contain; }
 .u-dhealth { display: flex; flex: 1; gap: 1px; height: 8px; overflow: hidden; border-radius: 2px; }
@@ -228,7 +230,7 @@ span.u-dpick-logo { display: none; }
 	.u-cx-dual .u-chart-y { width: 56px; }
 	.u-cx-dual .u-chart-y2 { width: 32px; }
 	.u-dhealth-box { margin: 10px 56px 0 0; }
-	.u-dhlbl { width: 36px; }
+	.u-dhlbl { width: 36px; padding-right: 4px; }
 
 }
 
