@@ -55,9 +55,11 @@ function uplinks() {
 	return sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
 }
 
-/* what the cached answer belongs to: every connection's interface, device and gateway */
+/* what the cached answer belongs to: every connection's interface, device and
+   gateway, by name, not by priority: switching Primary changes the metrics,
+   not the ISPs, and must not throw the names away */
 function uplink_key(l) {
-	return length(l) ? join(' ', map(l, (x) => `${x[0]}/${x[1]}/${x[2]}`)) : null;
+	return length(l) ? join('@', sort(map(l, (x) => `${x[0]}/${x[1]}/${x[2]}`))) : null;
 }
 
 const safe = (s) => replace(s ?? '', /[^A-Za-z0-9._@\/-]/g, '');
@@ -86,22 +88,32 @@ const methods = {
 			const ups = uplinks(), key = uplinks_key_safe(ups), c = cached();
 			let pending = running();
 			const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
-			const tried = stat(TRY);
+			/* the retry limit is per set of connections: a connection plugged in or
+			   lost gets its lookup at once */
+			const tried = stat(TRY), tried_key = trim(readfile(TRY) ?? '');
 
-			if (key && stale && !pending && (!tried || time() - tried.mtime > RETRY)) {
+			if (key && stale && !pending && (!tried || tried_key != key || time() - tried.mtime > RETRY)) {
 				mkdir(DIR);
-				writefile(TRY, '');
+				writefile(TRY, key);
 				writefile(RUN, '');
 				system(`/usr/libexec/cortex-isp '${key}' ${join(' ', map(ups, (x) => `'${safe(x[0])}=${safe(x[1])}'`))} >/dev/null 2>&1 &`);
 				pending = true;
 			}
 
+			/* per connection (UniFi shows each WAN's ISP): { iface: { asn, name, country, error } };
+			   while a new lookup runs, the connections still there keep their names */
+			const wans = {};
+			for (let u in ups)
+				if (c?.wans?.[u[0]])
+					wans[u[0]] = c.wans[u[0]];
+
+			/* the headline is the ISP of the connection carrying traffic now (lowest metric) */
+			const top = length(ups) ? wans[ups[0][0]] : null;
 			const ok = c && c.key == key;
 
-			return { enabled: true, asn: ok ? c.asn : null, name: ok ? c.name : null, country: ok ? c.country : null,
-				time: ok ? c.time : null, error: ok ? c.error : null, pending,
-				/* per connection (UniFi shows each WAN's ISP): { iface: { asn, name, country, error } } */
-				wans: ok ? (c.wans ?? {}) : {} };
+			return { enabled: true, asn: top?.asn ?? (ok ? c.asn : null), name: top?.name ?? (ok ? c.name : null),
+				country: top?.country ?? (ok ? c.country : null),
+				time: c?.time ?? null, error: top ? top.error : (ok ? c.error : null), pending, wans };
 		}
 	},
 
