@@ -324,7 +324,7 @@
 			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
 		})('{{ cxv }}', '{{ resource }}/', {{ sprintf('%J', preload) }}, {{ sprintf('%J', blank_page ? null : url('admin/menu')) }}, {{ sprintf('%J', ctx.authsession ?? '') }});
 		</script>
-		<link rel="preload" href="{{ media }}/fonts/GoogleSans-Latin.woff2?v=14.000" as="font" type="font/woff2" crossorigin>
+		<link rel="preload" href="{{ media }}/fonts/GoogleSans-Latin.woff2?v=77-win" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
 		{% if (cxfav?.type == 'file'): %}
 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
