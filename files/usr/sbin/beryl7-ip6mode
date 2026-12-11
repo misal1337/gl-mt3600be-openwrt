@@ -6,8 +6,17 @@
 # no prefix is delegated: hotels, phones, many ISPs).
 #
 #   default   first boot: WAN IPv6 Passthrough, once (dhcp.lan.cortex_v6default)
-#   sync      while the LAN relays: also relay from the USB (usb6) and
-#             repeater (trm_wwan6) uplinks, which appear later
+#   sync      while the LAN relays: relay from ONE uplink, the one whose IPv4
+#             carries the traffic (lowest-metric default route) among wan6,
+#             usb6 and the repeater (trm_wwan6), which appear later. Called
+#             from hotplug.d/iface when an uplink goes up or down.
+#
+# Only one master: odhcpd relays neighbour discovery between ALL masters and
+# the LAN, so with the WAN and the repeater both on it proxied each upstream
+# network's hosts onto the other (two foreign /64s), moving their /128 routes
+# between eth0, br-lan and the repeater link several times a second.
+
+CANDS="wan6 usb6 trm_wwan6"
 
 master() {
 	local m=$1
@@ -21,6 +30,58 @@ master() {
 	uci set "dhcp.$m.ra=relay"
 	uci set "dhcp.$m.dhcpv6=relay"
 	uci set "dhcp.$m.ndp=relay"
+}
+
+# no longer relayed (kept as a section, so the choice is easy to see)
+unmaster() {
+	local m=$1
+	uci -q get "dhcp.$m" >/dev/null || return 0
+	uci -q delete "dhcp.$m.master"
+	uci -q delete "dhcp.$m.ra"
+	uci -q delete "dhcp.$m.dhcpv6"
+	uci -q delete "dhcp.$m.ndp"
+}
+
+# the IPv4 half of a DHCPv6 companion: wan6 -> wan, usb6 -> usb, trm_wwan6 -> trm_wwan
+v4of() {
+	case "$1" in
+	*_6) echo "${1%_6}" ;;
+	*6) echo "${1%6}" ;;
+	*) echo "$1" ;;
+	esac
+}
+
+# metric of the interface's IPv4 default route, empty when it has none / is down
+v4metric() {
+	local s m
+	s=$(ubus -S call "network.interface.$1" status 2>/dev/null) || return 0
+	[ "$(echo "$s" | jsonfilter -e '@.up' 2>/dev/null)" = true ] || return 0
+	[ -n "$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].target' 2>/dev/null)" ] || return 0
+	# ubus leaves a route's metric out when it is the interface's own
+	m=$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].metric' 2>/dev/null | head -n1)
+	[ -n "$m" ] || m=$(echo "$s" | jsonfilter -e '@.metric' 2>/dev/null)
+	echo "${m:-0}"
+}
+
+up6() {
+	[ "$(ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ]
+}
+
+# the uplink to relay from: the up one whose IPv4 carries the traffic; else
+# the first up one; else the configured WAN (wan6), so a cold boot relays it
+pick() {
+	local c m best="" bm=""
+	for c in $CANDS; do
+		[ "$(uci -q get "network.$c.proto")" = dhcpv6 ] || continue
+		m=$(v4metric "$(v4of "$c")")
+		[ -n "$m" ] || continue
+		if [ -z "$bm" ] || [ "$m" -lt "$bm" ]; then best=$c; bm=$m; fi
+	done
+	[ -n "$best" ] && { echo "$best"; return; }
+	for c in $CANDS; do
+		[ "$(uci -q get "network.$c.proto")" = dhcpv6 ] && up6 "$c" && { echo "$c"; return; }
+	done
+	[ "$(uci -q get network.wan6.proto)" = dhcpv6 ] && echo wan6
 }
 
 case "$1" in
@@ -46,9 +107,14 @@ sync)
 esac
 
 if [ "$(uci -q get dhcp.lan.ra)" = relay ]; then
-	master usb6
-	master trm_wwan6
+	want=$(pick)
+	for c in $CANDS; do
+		if [ "$c" = "$want" ]; then master "$c"; else unmaster "$c"; fi
+	done
 fi
-uci commit dhcp
-/etc/init.d/odhcpd enabled 2>/dev/null && /etc/init.d/odhcpd reload >/dev/null 2>&1
+# reload odhcpd only when the relay setup really changed
+if [ -n "$(uci -q changes dhcp)" ]; then
+	uci commit dhcp
+	/etc/init.d/odhcpd enabled 2>/dev/null && /etc/init.d/odhcpd reload >/dev/null 2>&1
+fi
 exit 0

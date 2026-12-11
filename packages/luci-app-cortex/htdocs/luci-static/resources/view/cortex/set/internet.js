@@ -148,29 +148,125 @@ return view.extend({
 		return lb == 'off' ? _('Not used') : lb == 'weighted' ? _('Weighted · %d').format(this.mwWeight(n)) : _('Failover Only');
 	},
 
-	/* Priority: its number and up/down arrows that stage the new order */
-	mwPrio(s, all) {
-		const n = s['.name'];
+	/* a connection's own ISP (looked up through it); older answers only
+	   have the one carrying the traffic. null while unknown or down. */
+	ispOf(n) {
+		const own = this.isp?.enabled ? this.isp.wans?.[n] : null;
+		const cur = this.snap?.uplink?.iface?.interface;
+		const isp = own?.name ? own : this.isp?.enabled && this.isp.name && cur && (n == cur || `${n}_6` == cur || `${n}6` == cur) ? this.isp : null;
+
+		return isp && this.live[n]?.up ? isp : null;
+	},
+
+	/* the ISP's logo (by AS number, from static.ui.com) and name */
+	ispTag(isp) {
+		if (!isp)
+			return null;
+		const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
+			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
+
+		img.addEventListener('error', () => img.remove());
+		return E('span', { 'class': 'u-isp', 'data-tip': isp.asn ? `AS${+isp.asn}` : null }, [ isp.asn ? img : '', isp.name ]);
+	},
+
+	connLabel(n) {
+		return /^trm_/.test(n) ? _('REPEATER') : n.toUpperCase();
+	},
+
+	/*
+	 * UniFi's WAN Mode list: the connections in priority order, each row
+	 * dragged by its grip (or moved with the arrow keys on it) to change
+	 * the order; Role (Primary, First Failover…, Weighted, Not used) opens
+	 * the connection's load balancing. Not used ones stay at the bottom.
+	 * The new order is staged; Save & Apply writes it.
+	 */
+	mwList(all) {
 		const list = this.mwOrder(all);
 		const used = list.filter((x) => this.mwLb(x) != 'off');
-		const i = used.indexOf(n);
-		const move = (d) => E('button', { 'type': 'button', 'class': 'btn u-mw-mv', 'disabled': i < 0 || i + d < 0 || i + d >= used.length ? '' : null,
-			'aria-label': d < 0 ? _('Move up') : _('Move down'), 'data-tip': d < 0 ? _('Higher priority') : _('Lower priority'),
-			'click': (ev) => {
-				ev.stopPropagation();
-				used.splice(i + d, 0, used.splice(i, 1)[0]);
-				this.mwStage(all, used.concat(list.filter((x) => used.indexOf(x) < 0)));
-				this.list();
-			} }, [ data.icon(d < 0 ? 'chevron-up' : 'chevron-down') ]);
+		const rest = list.filter((x) => used.indexOf(x) < 0);
+		const NTH = [ _('First Failover'), _('Second Failover'), _('Third Failover'), _('Fourth Failover'), _('Fifth Failover') ];
+		/* as neophoenix-tools writes mwan3: weighted ones share the top
+		   tier; failover-only ones follow in this order */
+		const role = (n) => {
+			const lb = this.mwLb(n);
 
-		return E('span', { 'class': 'u-mw-prio' }, [ E('span', { 'class': 'u-mw-num' }, [ i < 0 ? '-' : String(i + 1) ]), move(-1), move(1) ]);
+			if (lb == 'off') return _('Not used');
+			if (lb == 'weighted') return _('Weighted · %d').format(this.mwWeight(n));
+			const k = used.filter((x) => this.mwLb(x) != 'weighted').indexOf(n);
+			const f = used.some((x) => this.mwLb(x) == 'weighted') ? k : k - 1;
+
+			return f < 0 ? _('Primary') : NTH[f] || _('Failover %d').format(f + 1);
+		};
+		const save = (next) => {
+			this.mwStage(all, next.concat(rest));
+			this.list();
+		};
+		const move = (n, d) => {
+			const i = used.indexOf(n);
+
+			if (i + d < 0 || i + d >= used.length)
+				return;
+			const next = used.slice();
+			next.splice(i + d, 0, next.splice(i, 1)[0]);
+			save(next);
+			this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-wgrip`)?.focus();
+		};
+		const drag = (ev) => {
+			const row = ev.currentTarget.closest('.u-mw-wrow'), box = row.parentNode;
+			const rows = () => [ ...box.querySelectorAll('.u-mw-wrow[data-used]') ];
+			/* window listeners: moving the row in the DOM drops pointer capture;
+			   a row is display: contents, so its first cell gives its place */
+			const mv = (e) => {
+				const after = rows().filter((x) => { const r = x.firstElementChild.getBoundingClientRect(); return x != row && e.clientY < r.top + r.height / 2; })[0];
+				const last = rows().filter((x) => x != row).pop();
+
+				box.insertBefore(row, after || last?.nextSibling || null);
+			};
+			const up = () => {
+				[ 'pointermove', 'pointerup', 'pointercancel' ].forEach((t) => window.removeEventListener(t, t == 'pointermove' ? mv : up));
+				row.classList.remove('drag');
+				const next = rows().map((x) => x.dataset.k);
+
+				if (next.join() != used.join())
+					save(next);
+			};
+
+			ev.preventDefault();
+			row.classList.add('drag');
+			[ 'pointermove', 'pointerup', 'pointercancel' ].forEach((t) => window.addEventListener(t, t == 'pointermove' ? mv : up));
+		};
+		const row = (n) => {
+			const on = used.indexOf(n) >= 0;
+			const up = !!this.live[n]?.up;
+
+			return E('div', { 'class': 'u-mw-wrow', 'data-k': n, 'data-used': on ? '' : null, 'role': 'row' }, [
+				E('span', { 'role': 'cell' }, [ on && used.length > 1 ? E('button', { 'type': 'button', 'class': 'u-wgrip',
+					'aria-label': _('Move %s (drag, or arrow keys)').format(this.connLabel(n)),
+					'pointerdown': drag,
+					'keydown': (ev) => { if (/^Arrow(Up|Down)$/.test(ev.key)) { ev.preventDefault(); move(n, ev.key == 'ArrowUp' ? -1 : 1); } } }) : '' ]),
+				E('span', { 'role': 'cell' }, [ this.connLabel(n) ]),
+				E('span', { 'role': 'cell' }, [ this.ispTag(this.ispOf(n)) || E('span', { 'class': 'u-muted' }, [ '-' ]) ]),
+				E('span', { 'role': 'cell' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'data-tip': _('Load balancing of this connection'),
+					'click': () => this.mwEdit(n, all) }, [ role(n) ]) ]),
+				E('span', { 'role': 'cell', 'class': up ? 'u-dok' : 'u-muted' }, [ up ? _('Online') : _('Offline') ])
+			]);
+		};
+
+		return E('div', { 'class': 'u-frow u-mw-wmode' }, [
+			E('div', { 'class': 'u-flabel' }, [ _('WAN Priority') ]),
+			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
+				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('ISP'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
+				...used.map(row),
+				...rest.map(row)
+			])
+		]);
 	},
 
 	/* one connection's load balancing in a drawer (the repeater's row opens
 	   the Repeater page, so this is where it is set for it) */
 	mwEdit(n, all) {
 		const f = new set.Form();
-		const label = /^trm_/.test(n) ? _('REPEATER') : n.toUpperCase();
+		const label = this.connLabel(n);
 
 		f.select('mwlb', _('Load Balancing'), this.mwLb(n), [
 			[ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ], [ 'off', _('Not used by Multi-WAN') ] ],
@@ -195,10 +291,11 @@ return view.extend({
 	/* Multi-WAN on or off and the addresses that tell whether a connection works */
 	mwBox() {
 		const mw = uci.get('neophoenix', 'multiwan') || {};
+		const all = this.wans().concat(this.repeaters()).map((s) => s['.name']);
 		const f = new set.Form();
 
 		f.check('enabled', _('Multi-WAN'), mw.enabled == '1', _('Use more than one Internet connection'), { toggle: true,
-			help: _('Set the priority with the arrows in the list above and the load balancing in each connection (Failover Only or Weighted). IPv6 keeps its normal connection.') });
+			help: _('Drag the connections in WAN Priority into order and pick each one\'s role (Failover Only or Weighted). IPv6 keeps its normal connection.') });
 		f.input('track', _('Check Addresses'), L.toArray(mw.track_ip).join(' ') || '1.1.1.1 8.8.8.8 9.9.9.9', {
 			show: (v) => v.enabled,
 			help: _('A connection counts as working while one of these answers pings through it (every 5 seconds; 3 misses = down).'),
@@ -212,8 +309,6 @@ return view.extend({
 				back: () => { uci.unload('neophoenix'); uci.load('neophoenix').then(() => this.list()); },
 				saved: () => this.list(),
 				save: (v) => {
-					const all = this.wans().concat(this.repeaters()).map((s) => s['.name']);
-
 					this.mwSection();
 					set.put('neophoenix', 'multiwan', 'enabled', v.enabled ? '1' : '0');
 					set.put('neophoenix', 'multiwan', 'track_ip', v.track.split(/\s+/).filter(Boolean));
@@ -221,7 +316,9 @@ return view.extend({
 					if (v.enabled && !L.toArray(uci.get('neophoenix', 'multiwan', 'order')).length)
 						this.mwStage(all, this.mwOrder(all));
 				}
-			})
+			}),
+			/* the order, once Multi-WAN is on (saved) */
+			this.mwOn() ? this.mwList(all) : ''
 		], null, 'internet-multiwan');
 	},
 
@@ -295,23 +392,10 @@ return view.extend({
 			return this.live[s['.name']]?.up && t ? `${Math.round(t.current)} ms` : null;
 		};
 		const cols = [
-			[ _('ISP'), (s) => {
-				/* each connection's own ISP (looked up through it); older
-				   answers only have the one carrying the traffic */
-				const own = this.isp?.enabled ? this.isp.wans?.[s['.name']] : null;
-				const cur = gw?.iface?.interface;
-				const isp = own?.name ? own : this.isp?.enabled && this.isp.name && cur && (s['.name'] == cur || `${s['.name']}_6` == cur) ? this.isp : null;
-
-				if (!isp || !this.live[s['.name']]?.up)
-					return null;
-				const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
-					'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
-
-				img.addEventListener('error', () => img.remove());
-				return E('span', { 'class': 'u-isp', 'data-tip': `AS${+isp.asn}` }, [ isp.asn ? img : '', isp.name ]);
-			} ],
-			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, isRep(s) ? _('REPEATER') : s['.name'].toUpperCase()) ],
-			...(mw ? [ [ _('Priority'), (s) => this.mwPrio(s, allNames) ], [ _('Load Balancing'), (s) => E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => { ev.stopPropagation(); this.mwEdit(s['.name'], allNames); } },
+			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])) ],
+			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, this.connLabel(s['.name'])) ],
+			/* Multi-WAN on: its role here, the order in the WAN Priority list below */
+			...(mw ? [ [ _('Role'), (s) => E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => { ev.stopPropagation(); this.mwEdit(s['.name'], allNames); } },
 				[ this.mwRole(s['.name']) ]) ] ] : []),
 			[ _('Interface'), (s) => typeOf(s) ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
@@ -377,7 +461,12 @@ return view.extend({
 					[ _('Name'), (p) => p.device ],
 					[ _('WAN Assignment'), (p) => wanOf(p.device).join(', ') || null ],
 					[ _('Speed'), (p) => p.up && p.speed ? (p.speed >= 1000 ? `${p.speed / 1000} GbE` : `${p.speed} Mbps`) : null ],
-					[ _('Connection'), (p) => p.up ? _('Connected') : _('Not Connected') ]
+					/* UniFi: the ISP of the WAN on the port */
+					[ _('Connection'), (p) => {
+						const w = wans.filter((s) => String(s.device || '').split('.')[0] == p.device).map((s) => this.ispOf(s['.name'])).filter(Boolean)[0];
+
+						return p.up && w ? this.ispTag(w) : p.up ? _('Connected') : _('Not Connected');
+					} ]
 				], portRows),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Automatic Speed Test') ]), E('span', { 'class': 'u-it-fc' }, [

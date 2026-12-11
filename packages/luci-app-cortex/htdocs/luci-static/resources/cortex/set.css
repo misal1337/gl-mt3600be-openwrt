@@ -500,8 +500,14 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 	background: rgba(var(--u-red-rgb), .12); color: var(--u-red); font: inherit; font-size: 13px; line-height: 18px; text-align: left; cursor: pointer; }
 .u-wssl-fail .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 1px; }
 .u-wssl-fail span { overflow-wrap: anywhere; }
-/* Internet: Multi-WAN priority (number, up/down) like UniFi */
-.u-mw-prio { display: inline-flex; align-items: center; gap: 4px; }
-.u-mw-num { min-width: 14px; font-variant-numeric: tabular-nums; }
-.u-mw-prio .u-mw-mv { width: 24px; height: 24px; min-height: 0; }
-.u-mw-prio .u-mw-mv[disabled] { opacity: .3; }
+/* Internet: Multi-WAN priority list like UniFi's WAN Mode (grip, ID, ISP, Role, Status);
+   rows are dragged by the grip (.u-wgrip, app.css) */
+.u-mw-wl { display: grid; grid-template-columns: 20px minmax(80px, auto) minmax(120px, 1fr) minmax(120px, auto) minmax(64px, auto); column-gap: 16px; flex: 1; min-width: 0; }
+.u-mw-wrow { display: contents; }
+.u-mw-wrow > span { display: flex; align-items: center; min-height: 40px; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
+.u-mw-whead > span { min-height: 32px; font-weight: 600; }
+.u-mw-wrow.drag > span { opacity: .6; background: rgba(127, 127, 127, .08); }
+.u-frow.u-mw-wmode { grid-template-columns: 256px minmax(0, 1fr); margin-top: 8px; }
+.u-mw-wrow:not([data-used]):not(.u-mw-whead) > span { color: var(--u-t3); }
+@media (max-width: 768px) { .u-frow.u-mw-wmode { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .u-mw-wl { grid-template-columns: 20px auto 1fr auto; } .u-mw-wrow > span:nth-child(5) { display: none; } }

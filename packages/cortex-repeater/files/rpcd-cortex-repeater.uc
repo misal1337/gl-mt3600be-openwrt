@@ -340,6 +340,10 @@ const methods = {
 			c.set('wireless', id, 'disabled', '1');
 			/* try the newest network first */
 			c.reorder('wireless', id, 0);
+			/* and connect to it now, as "prefer" does: travelmate keeps a
+			   connection that still works, so the current one is dropped */
+			for (let x in uplinks(c))
+				if (x.id != id && x.active) c.set('wireless', x.id, 'disabled', '1');
 
 			const u = c.add('travelmate', 'uplink');
 			c.set('travelmate', u, 'device', a.radio);
@@ -351,7 +355,7 @@ const methods = {
 
 			c.commit('wireless');
 			c.commit('travelmate');
-			bg('sleep 1; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
+			bg('sleep 1; wifi reload; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
 
 			return { ok: true, id };
 		}

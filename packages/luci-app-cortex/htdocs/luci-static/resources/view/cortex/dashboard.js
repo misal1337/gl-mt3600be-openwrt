@@ -838,7 +838,8 @@ return view.extend({
 		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => x.localeCompare(y)).map(([ wan, list ]) => {
 			const by = {};
 			list.forEach(([ t, ms ]) => by[t] = ms);
-			const name = wan == cur && isp ? `${isp} (${wan.toUpperCase()})` : wan.toUpperCase();
+			const ownName = this.isp?.enabled ? this.isp.wans?.[wan]?.name : null;
+			const name = ownName ? `${ownName} (${wan.toUpperCase()})` : wan == cur && isp ? `${isp} (${wan.toUpperCase()})` : wan.toUpperCase();
 
 			return E('div', { 'class': 'u-dhrow' }, [
 				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ wan.toUpperCase() ]),

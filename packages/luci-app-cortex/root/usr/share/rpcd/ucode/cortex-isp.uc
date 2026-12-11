@@ -48,7 +48,8 @@ function uplinks() {
 			continue;
 		const r = filter(i.route ?? [], (x) => x.target == '0.0.0.0' && x.mask == 0)[0];
 		if (r)
-			push(out, [ i.interface, i.l3_device ?? i.device ?? '', r.nexthop ?? '', +(r.metric ?? 0) ]);
+			/* a route without its own metric (ubus leaves 0 out) has the interface's */
+			push(out, [ i.interface, i.l3_device ?? i.device ?? '', r.nexthop ?? '', +(r.metric ?? i.metric ?? 0) ]);
 	}
 
 	return sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
@@ -60,6 +61,7 @@ function uplink_key(l) {
 }
 
 const safe = (s) => replace(s ?? '', /[^A-Za-z0-9._@\/-]/g, '');
+const uplinks_key_safe = (l) => length(l) ? safe(uplink_key(l)) : null;
 
 function cached() {
 	try { return json(readfile(CACHE) ?? 'null'); }
@@ -79,7 +81,9 @@ const methods = {
 			if (!enabled())
 				return { enabled: false, asn: null, name: null, country: null, time: null, error: null, pending: false };
 
-			const ups = uplinks(), key = uplink_key(ups), c = cached();
+			/* the helper gets (and stores) the key through safe(), which drops the
+			   spaces: compare it the same way, or two connections never match */
+			const ups = uplinks(), key = uplinks_key_safe(ups), c = cached();
 			let pending = running();
 			const stale = !c || c.key != key || time() - (c.time ?? 0) > MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > RETRY);
 			const tried = stat(TRY);
@@ -88,7 +92,7 @@ const methods = {
 				mkdir(DIR);
 				writefile(TRY, '');
 				writefile(RUN, '');
-				system(`/usr/libexec/cortex-isp '${safe(key)}' ${join(' ', map(ups, (x) => `'${safe(x[0])}=${safe(x[1])}'`))} >/dev/null 2>&1 &`);
+				system(`/usr/libexec/cortex-isp '${key}' ${join(' ', map(ups, (x) => `'${safe(x[0])}=${safe(x[1])}'`))} >/dev/null 2>&1 &`);
 				pending = true;
 			}
 
