@@ -103,6 +103,67 @@ return baseclass.extend({
 		return name;
 	},
 
+	/* the Ethernet port under a connection: "eth0" for eth0, eth0.744 or a
+	   VLAN device (802.1Q/802.1ad) on eth0 */
+	portOf(n) {
+		const dev = String(uci.get('network', n, 'device') || '');
+		const vd = uci.sections('network', 'device').filter((d) => d.name == dev && /^8021(q|ad)$/.test(d.type || ''))[0];
+
+		return vd ? String(vd.ifname || '') : dev.split('.')[0];
+	},
+
+	/* connection n onto port p (Gateway Ports): its VLAN tag goes with it, its
+	   IPv6 companion follows; a connection already on p swaps onto n's old
+	   port; p leaves the LAN bridge and a port nothing uses any more goes
+	   back to it. ports: the router's Ethernet ports. */
+	movePort(n, p, ports) {
+		const from = this.portOf(n);
+
+		if (!p || from == p)
+			return;
+
+		const other = this.wans().filter((w) => w['.name'] != n && this.portOf(w['.name']) == p)[0];
+		const onto = (c, port) => {
+			const dev = String(uci.get('network', c, 'device') || '');
+			const vd = uci.sections('network', 'device').filter((d) => d.name == dev && /^8021(q|ad)$/.test(d.type || ''))[0];
+
+			if (vd) {
+				set.put('network', vd['.name'], 'ifname', port);
+				return;
+			}
+			const nd = port + dev.slice(dev.split('.')[0].length);
+			const six = this.companion(c);
+
+			if (six?.ours && six.s.device == dev)
+				set.put('network', `${c}6`, 'device', nd);
+			set.put('network', c, 'device', nd);
+			/* its Smart Queue is on the device (pppoe-<n> stays) */
+			uci.sections('sqm', 'queue').filter((q) => q.interface == dev).forEach((q) => set.put('sqm', q['.name'], 'interface', nd));
+		};
+
+		const vm = vlan.model(vui.io);	/* before the port lists change */
+
+		onto(n, p);
+		if (other && from)
+			onto(other['.name'], from);
+
+		const b = this.bridge();
+
+		if (!b)
+			return;
+
+		const used = (port) => uci.sections('network', 'interface').some((x) => x.device && this.portOf(x['.name']) == port);
+		let list = L.toArray(b.ports).filter((x) => x != p);
+
+		if (from && !used(from) && (ports || []).indexOf(from) >= 0 && list.indexOf(from) < 0)
+			list = list.concat([ from ]);
+		if (list.join(' ') != L.toArray(b.ports).join(' ')) {
+			set.put('network', b['.name'], 'ports', list);
+			if (vm?.filtering)
+				vlan.write(vui.io, vm, { ports: list });
+		}
+	},
+
 	/* "<n>6": { s, ours }; ours when it is a DHCPv6 or static interface on
 	   the connection's device or on "@<n>" */
 	companion(n) {

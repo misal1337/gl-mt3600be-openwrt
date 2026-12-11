@@ -169,6 +169,93 @@ return view.extend({
 		return isp && this.live[n]?.up ? isp : null;
 	},
 
+	/*
+	 * Gateway Ports (UniFi's): every Ethernet port of the router, 1 to n in
+	 * the board's order, coloured by its link speed, and which WAN uses it.
+	 * Picking a WAN for a port moves that connection there (wan.movePort);
+	 * staged like every other change (Save & Apply).
+	 */
+	portsBox() {
+		const ports = (this.snap?.ports || []).filter((p) => p.device);
+
+		if (!ports.length)
+			return '';
+
+		const eth = this.wans().filter((w) => this.ports.indexOf(wan.portOf(w['.name'])) >= 0);
+		const wanOn = (dev) => eth.filter((w) => wan.portOf(w['.name']) == dev)[0]?.['.name'];
+		const uplink = this.snap?.uplink?.iface?.interface;
+		const live = (n) => !!n && (uplink == n || uplink == `${n}6` || uplink == `${n}_6`);
+		const tier = (p) => !p.up ? 'off' : !(p.speed > 0) ? 'auto' : p.speed > 10000 ? 'xg' : p.speed >= 10000 ? '10g' :
+			p.speed >= 5000 ? '5g' : p.speed >= 2500 ? '2g5' : p.speed >= 1000 ? '1g' : '100';
+		const TIER = { '100': '100 Mbps', '1g': 'GbE', '2g5': '2.5 GbE', '5g': '5 GbE', '10g': '10 GbE', 'xg': _('Above 10 GbE'), 'off': _('Disconnected') };
+		const speed = (p) => !p.up ? _('Disconnected') : !(p.speed > 0) ? _('Auto') :
+			p.speed > 10000 || p.speed == 5000 || p.speed == 2500 || p.speed == 10000 ? `${p.speed / 1000} GbE` : p.speed == 1000 ? 'GbE' : `${p.speed} Mbps`;
+		const tile = (p, i, small) => {
+			const n = wanOn(p.device);
+
+			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
+				'data-tip': small ? null : [ `${_('Port')} ${i + 1} (${p.device})`, n ? this.connLabel(n) : _('LAN'), speed(p) ].join(' · ') }, [
+				n ? data.icon('globe', 'u-gp-i') : '',
+				small ? '' : E('span', { 'class': 'u-gp-n' }, [ String(i + 1) ]),
+				!small && live(n) ? data.icon('chevron-up', 'u-gp-u') : ''
+			]);
+		};
+		const assign = (p) => {
+			const cur = wanOn(p.device) || '';
+			const sel = E('select', { 'class': 'cbi-input-select u-gp-sel', 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
+				'change': (ev) => {
+					const to = ev.target.value;
+					const go = () => {
+						wan.movePort(to, p.device, this.ports);
+						uci.save().then(() => ui.changes.init()).then(() => this.list());
+					};
+					const warn = !cur ? vui.wanGuard(this.snap, p.device) : null;
+
+					if (!to || to == cur) return;
+					if (!warn) return go();
+					ev.target.value = cur;
+					ui.showModal(_('Use this port for %s?').format(this.connLabel(to)), [
+						E('p', {}, [ warn ]),
+						E('div', { 'class': 'right' }, [
+							E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+							E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); go(); } }, [ _('Use Anyway') ])
+						])
+					]);
+				} }, [
+				/* a WAN's port is freed by removing or moving that WAN */
+				E('option', { 'value': '', 'disabled': cur ? '' : null }, [ _('Unassigned') ]),
+				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ]))
+			]);
+
+			return eth.length ? sel : _('Unassigned');
+		};
+		const conn = (p) => {
+			const n = wanOn(p.device);
+
+			if (n) return this.ispTag(this.ispOf(n)) || E('span', { 'class': 'u-muted' }, [ this.connLabel(n) ]);
+			if (!p.up) return '-';
+			const c = (p.clients || []).length;
+
+			return c ? _('LAN · %d devices').format(c) : _('LAN');
+		};
+		const seen = [ ...new Set(ports.map(tier)) ];
+		const order = [ '100', '1g', '2g5', '5g', '10g', 'xg' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
+
+		return set.box(_('Gateway Ports'), 'ethernet-port', [
+			E('div', { 'class': 'u-gp-row' }, ports.map((p, i) => tile(p, i))),
+			E('div', { 'class': 'u-gp-leg' }, [
+				...order.map((t) => E('span', {}, [ E('i', { 'class': `u-gp-sw u-gp-${t}` }), TIER[t] ])),
+				eth.some((w) => live(w['.name'])) ? E('span', {}, [ data.icon('chevron-up', 'u-gp-lu'), _('Uplink') ]) : ''
+			]),
+			set.table([
+				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), String(ports.indexOf(p) + 1) ]) ],
+				[ _('WAN Assignment'), assign ],
+				[ _('Speed'), (p) => E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ]) ],
+				[ _('Connection'), conn ]
+			], ports)
+		], null, 'internet-ports');
+	},
+
 	/* the ISP's logo (by AS number, from static.ui.com) and name */
 	ispTag(isp) {
 		if (!isp)
@@ -256,7 +343,6 @@ return view.extend({
 					'pointerdown': drag,
 					'keydown': (ev) => { if (/^Arrow(Up|Down)$/.test(ev.key)) { ev.preventDefault(); move(n, ev.key == 'ArrowUp' ? -1 : 1); } } }) : '' ]),
 				E('span', { 'role': 'cell' }, [ this.connLabel(n) ]),
-				E('span', { 'role': 'cell' }, [ this.ispTag(this.ispOf(n)) || E('span', { 'class': 'u-muted' }, [ '-' ]) ]),
 				E('span', { 'role': 'cell' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'data-tip': _('Load balancing of this connection'),
 					'click': () => this.mwEdit(n, all) }, [ role(n) ]) ]),
 				E('span', { 'role': 'cell', 'class': up ? 'u-dok' : 'u-muted' }, [ up ? _('Online') : _('Offline') ])
@@ -266,7 +352,7 @@ return view.extend({
 		return E('div', { 'class': 'u-frow u-mw-wmode' }, [
 			E('div', { 'class': 'u-flabel' }, [ _('WAN Priority') ]),
 			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
-				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('ISP'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
+				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
 				...used.map(row),
 				...rest.map(row)
 			])
@@ -469,6 +555,7 @@ return view.extend({
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
 			set.box(null, null, set.table(cols, wans.concat(reps), (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ] ]),
+			this.portsBox(),
 			this.mwHave() ? this.mwBox() : '',
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
