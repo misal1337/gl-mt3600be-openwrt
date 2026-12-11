@@ -9,10 +9,12 @@
 
 /* console */
 .u-dash .u-console { padding: 12px; }
-.u-dident { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 2px 0 8px; }
+/* the name row as tall as the Zapret button (32 px): the button is then as
+   far from the card's top and right edges as from the row below (13 px) */
+.u-dident { display: flex; align-items: center; gap: 12px; min-height: 32px; margin: 0 0 13px; }
 .u-dident .u-glyph { width: 28px; height: 28px; stroke-width: 1; color: var(--u-t2); }
 /* the Beryl 7's photo in place of the gateway glyph */
-.u-dident .u-dphoto { flex: none; width: 56px; height: 46px; margin: 0; object-fit: contain; }
+.u-dident .u-dphoto { flex: none; width: 96px; height: 27px; margin: 0; object-fit: contain; }
 /* the chart's connection list: ISP logos and names (UniFi style) */
 .u-dpick { position: relative; flex: 1 1 160px; min-width: 0; max-width: 260px; }
 .u-dpick-b { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 4px; background: var(--u-tint); box-shadow: none; color: var(--u-t1); font: inherit; text-align: left; cursor: pointer; }
