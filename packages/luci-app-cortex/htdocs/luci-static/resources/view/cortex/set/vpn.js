@@ -88,6 +88,8 @@ return view.extend({
 		return E('div', { 'class': 'u-vpnrun' }, [
 			set.info(r ? _('Running VPN: %s. Only one VPN can run at a time: turn it off before you turn on another one.').format(vpnName(r.kind, r.name)) :
 				_('No VPN is running. Only one VPN can run at a time (Tailscale itself, VPN servers and Site-to-Site tunnels are not counted).')),
+			v.fallback ? set.info(_('%s does not answer (its server is down, or the subscription or key is no longer valid). Without the Kill Switch, the traffic uses the plain Internet connection until it answers again.').format(vpnName(r?.kind, r?.name))) : '',
+			v.v6_blocked ? set.info(_('While %s carries all traffic, the devices behind this router get no IPv6 to the Internet (they use IPv4, through the VPN): their IPv6 addresses are your provider\'s and would leave without the VPN.').format(vpnName(r?.kind, r?.name))) : '',
 			v.ddns_paused ? set.info(_('Dynamic DNS is paused while %s carries all traffic, so the DNS name does not point at this router\'s real address. It resumes, and updates the address, when the VPN is turned off.').format(vpnName(r?.kind, r?.name))) : '',
 			...recent.map((b) => set.info(_('%s: %s was turned off, because %s was already running. Turn %s off first, then turn %s on again.')
 				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name), vpnName(b.by_kind, b.by_name), vpnName(b.kind, b.name))))
