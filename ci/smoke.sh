@@ -216,7 +216,7 @@ grep -q 'Only WebP and PNG' "$W/img.txt" || bad "set_image accepted a file that 
 # unknown extensions (.webp) as application/octet-stream, and download
 # managers then grab the file instead of the page showing it
 S 'for f in $(find /www/luci-static -type f -name "*.webp"); do echo "WEBP $f"; done
-	for u in /luci-static/resources/cortex/router-sm.png /luci-static/cortex/router.png /luci-static/cortex/logo.svg; do
+	for u in /luci-static/resources/cortex/router-front.png /luci-static/cortex/router.png /luci-static/cortex/logo.svg; do
 		echo "$u $(curl -sI "http://127.0.0.1$u" | tr -d "" | sed -n "s/^[Cc]ontent-[Tt]ype: //p")"; done' > "$W/mime.txt" 2>&1; cat "$W/mime.txt"
 grep -q "^WEBP" "$W/mime.txt" && bad "a .webp file is served (application/octet-stream)"
 grep -v "^WEBP" "$W/mime.txt" | grep -qv " image/" && bad "a picture is not served with an image type"
