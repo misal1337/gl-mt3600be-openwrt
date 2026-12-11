@@ -360,7 +360,18 @@
 			{% endif %}
 			<div id="indicators"></div>
 			{#- no root password: a link in the top bar instead of a banner over
-			    every page (the setup wizard asks for the password itself) -#}
+			    every page (the setup wizard asks for the password itself);
+			    each button stays until its own password is set: the root one while
+			    root has none, the WiFi one while a main (LAN) WiFi network is open -#}
+			{% let cxOpenWifi = false;
+			if (p1 != 'setup')
+				require('uci').cursor().foreach('wireless', 'wifi-iface', (s) => {
+					const nets = type(s.network) == 'array' ? s.network : split(s.network ?? '', ' ');
+					const e = split(s.encryption ?? 'none', '+')[0];
+					if (s.mode == 'ap' && s.disabled != '1' && index(nets, 'lan') >= 0 && (e == 'none' || e == 'owe'))
+						cxOpenWifi = true;
+				});
+			%}
 			{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && p1 != 'setup'):
 				let pwurl = dispatcher.lookup("admin/settings/system") ? url("admin/settings/system") + '#password' :
 					dispatcher.lookup("admin/system/admin") ? url("admin/system/admin") : null;
@@ -368,13 +379,13 @@
 			<a class="u-iconbtn u-setpw" href="{{ pwurl }}"
 				title="{{ _('There is no password set on this router. Set a root password to protect the web interface and SSH.') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set root password') }}</a>
-			{% endif %}
+			{% endif %}{% endif %}
 			{#- and the Wi-Fi password next to it: one for the 2.4 and 5 GHz networks -#}
-			{% if (dispatcher.lookup("admin/settings/wifi")): %}
+			{% if (cxOpenWifi && dispatcher.lookup("admin/settings/wifi")): %}
 			<a class="u-iconbtn u-setwifipw" href="{{ url('admin/settings/wifi') }}#password"
 				title="{{ _('Set one password for the 2.4 GHz and 5 GHz WiFi networks.') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set WiFi password') }}</a>
-			{% endif %}{% endif %}
+			{% endif %}
 			{#- like GL.iNet's "Advanced Settings": the full LuCI interface -#}
 			<a class="u-iconbtn u-luci" href="{{ url('admin/status/overview') }}" title="{{ _('Open LuCI (advanced settings)') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none"

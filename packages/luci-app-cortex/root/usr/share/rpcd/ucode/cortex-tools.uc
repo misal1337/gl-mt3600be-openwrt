@@ -29,6 +29,9 @@
 //       the File Sharing account: Samba (ksmbd.adduser) and WebDAV (MD5
 //       crypt in /etc/neophoenix/webdav.htpasswd); the password is not kept
 //       anywhere else
+//   sla { iface } -> { ok, servers: [ { name, ip, latency, loss, up } ], online_for }
+//       SLA Monitor of one connection: Cloudflare 1.1.1.1 and Google 8.8.8.8,
+//       pinged through it (mwan3 use)
 //   root_password { old, new } -> { ok, blank } | { ok: false, error, wrong_old }
 //       the administrator password (user root: this web interface and SSH,
 //       one password for both). The old password is checked first against
@@ -352,6 +355,35 @@ const methods = {
 			const rc = system(`(cat ${t}; sleep 1; cat ${t}) | passwd root >/dev/null 2>&1; r=$?; rm -f ${t}; exit $r`);
 
 			return rc == 0 ? { ok: true, blank: false } : { ok: false, error: 'The password could not be set.' };
+		}
+	},
+
+	/* SLA Monitor of one Internet connection: Cloudflare (1.1.1.1) and Google
+	   (8.8.8.8), three pings each through that connection (mwan3 use binds
+	   them to it, so each WAN is measured on its own), both at once */
+	sla: {
+		args: { iface: '' },
+		call: function(req) {
+			const i = req.args?.iface ?? '';
+			if (!match(i, /^[A-Za-z0-9_.-]{1,32}$/)) return { ok: false, error: 'Unknown connection.' };
+			const via = access('/usr/sbin/mwan3') && length(trim(sh(`uci -q get mwan3.${q(i)}`))) ? `/usr/sbin/mwan3 use ${q(i)} ` : '';
+			const tmp = `/var/run/np-sla.${replace(i, /[^A-Za-z0-9_]/g, '_')}`;
+			const SRV = [ [ 'Cloudflare', '1.1.1.1' ], [ 'Google', '8.8.8.8' ] ];
+
+			sh(join(' & ', map(SRV, (s, n) => `${via}ping -q -c 3 -W 1 ${s[1]} > ${tmp}.${n} 2>/dev/null`)) + '; wait');
+
+			const out = map(SRV, (s, n) => {
+				const t = readfile(`${tmp}.${n}`) ?? '';
+				system(`rm -f ${tmp}.${n}`);
+				const m = match(t, /([0-9]+) packets transmitted, ([0-9]+) (packets )?received/);
+				const r = match(t, /= [0-9.]+\/([0-9.]+)\//);
+				const sent = +(m?.[1] ?? 0), got = +(m?.[2] ?? 0);
+				return { name: s[0], ip: s[1], latency: r ? +r[1] : null, loss: sent ? int((sent - got) * 100 / sent + 0.5) : null, up: got > 0 };
+			});
+			/* how long the connection has been online, as Multi-WAN sees it */
+			const on = +(trim(readfile(`/var/run/mwan3track/${i}/ONLINE`) ?? '0'));
+			const now = +(split(readfile('/proc/uptime') ?? '0', '.')[0]);
+			return { ok: true, servers: out, online_for: on > 0 && now >= on ? now - on : null };
 		}
 	}
 };

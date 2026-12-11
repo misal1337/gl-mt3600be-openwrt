@@ -20,7 +20,7 @@
 				"cortex.extra": [ "certs", "leds", "region", "health", "vpn", "hints" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ],
-				"cortex.tools": [ "status", "zapret" ]
+				"cortex.tools": [ "status", "zapret", "sla" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],

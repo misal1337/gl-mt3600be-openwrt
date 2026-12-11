@@ -46,6 +46,7 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 const ALL = '__all';
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretSet = rpc.declare({ object: 'cortex.tools', method: 'zapret_set', params: [ 'on', 'force' ], expect: { '': {} } });
+const callSla = rpc.declare({ object: 'cortex.tools', method: 'sla', params: [ 'iface' ] });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
@@ -85,11 +86,16 @@ function wanList(s) {
 	return all.sort((a, b) => rank(a.interface) - rank(b.interface) || a.interface.localeCompare(b.interface, undefined, { numeric: true }));
 }
 
-/* the connection picked on the dashboard (null: the one carrying traffic now) */
+/* the dashboard opens on Internet 1 (the first in wanList), every time */
+const FIRST = '__first';
+
+/* the connection picked on the dashboard (null: the one carrying traffic
+   now; FIRST: Internet 1) */
 function wanPicked(s, sel) {
 	const l = wanList(s);
 
-	return l.length > 1 && sel ? l.filter((i) => i.interface == sel)[0] || null : null;
+	if (l.length < 2 || !sel) return null;
+	return sel == FIRST ? l[0] : l.filter((i) => i.interface == sel)[0] || null;
 }
 
 /* the device whose counters stand for Internet traffic (see the header);
@@ -202,7 +208,7 @@ return view.extend({
 		this.latSt = lat;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
-		this.wanSel = cui.store('cortex.dash.wan') || null;
+		this.wanSel = FIRST;
 		this.dev = uplinkDev(snap, this.wanSel);
 		this.names = {};
 		String(protos || '').split('\n').forEach((l) => { const m = l.match(/^(\d+)\s+(\d+)\s+(.+)$/); if (m) this.names[`${m[1]} ${m[2]}`] = m[3].trim(); });
@@ -732,11 +738,12 @@ return view.extend({
 	},
 
 	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
-	ispTag(isp) {
-		/* kept between redraws so the logo does not reload */
+	ispTag(isp, fresh) {
+		/* kept between redraws so the logo does not reload; fresh: a copy of
+		   its own (the side panel: one element cannot be in two places) */
 		const key = `${isp.asn}/${isp.name}`;
 
-		if (this.ispNode?.key == key)
+		if (!fresh && this.ispNode?.key == key)
 			return this.ispNode.el;
 
 		const img = E('img', { 'class': 'u-disp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy',
@@ -747,6 +754,8 @@ return view.extend({
 
 		const el = E('span', { 'class': 'u-disp-n' }, [ isp.asn ? img : '', isp.name ]);
 
+		if (fresh)
+			return el;
 		this.ispNode = { key, el };
 		return el;
 	},
@@ -1101,12 +1110,14 @@ return view.extend({
 		const swap = () => {
 			this.wanFading = false;
 			this.wanSel = sel;
-			cui.store('cortex.dash.wan', this.wanSel);
 			this.dev = uplinkDev(this.snap, this.wanSel);
 			this.samples = [];
 			this.last = {};
 			this.wanFadeIn = true;
 			this.draw();
+			/* the side panel, when open, follows to this connection (its contents fade) */
+			if (this.ipanel?.isOpen)
+				this.ispPanel(wanPicked(this.snap, this.wanSel) || this.snap.uplink?.iface);
 		};
 		if (!kv || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return swap();
 		this.wanFading = true;
@@ -1241,8 +1252,11 @@ return view.extend({
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
 					/* not a link: the tip is the AS number only (the name is already shown) */
-					[ E('span', { 'class': 'u-dwan', 'style': 'cursor:default',
-						'data-tip': +wIsp?.asn ? `ASN: ${+wIsp.asn}` : null },
+					[ E('span', { 'class': 'u-dwan', 'role': 'button', 'tabindex': '0', 'style': 'cursor:pointer',
+						'data-tip': +wIsp?.asn ? `ASN: ${+wIsp.asn}` : null,
+						/* the connection's side panel, as UniFi opens it from the ISP */
+						'click': () => this.ispPanel(ui),
+						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(ui); } } },
 						wIsp ? [ this.ispTag(wIsp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
@@ -1292,15 +1306,20 @@ return view.extend({
 	 * Capacity (Smart Queues' rates). Everything comes from what the
 	 * router measures; nothing is estimated.
 	 */
-	ispPanel() {
+	ispPanel(ui) {
 		const s = this.snap;
-		const ui = s.uplink?.iface;
+		const act = s.uplink?.iface;
 
+		ui ||= act;
 		if (!ui)
 			return;
 
-		const fibre = s.uplink.kind == 'fibre';
-		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+		const isAct = ui.interface == act?.interface;
+		const fibre = isAct && s.uplink.kind == 'fibre';
+		const rep = /^trm_/.test(ui.interface);
+		/* the connection's own ISP (each WAN is looked up through itself) */
+		const own = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
+		const isp = own?.name ? own : isAct && this.isp?.enabled && this.isp.name ? this.isp : null;
 		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.connName(ui.interface)})`;
 		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};
@@ -1315,30 +1334,26 @@ return view.extend({
 		this.ipanel ??= new cui.Panel({});
 		this.ipanel.open(title, [ { id: 'isp', icon: 'binoculars', label: _('Overview'), render: () => body } ], 'isp');
 
-		Promise.all([ fibre ? hw.gponStatus() : null, this.latHist('24h'), this.uptime() ]).then(([ g, hist, up ]) => {
-			const win = up || { full: false, range: null };
-			const targets = (this.latSt?.targets || []).filter((t) => t.enabled);
-			/* per target: share of 24 h probes answered (100 - mean loss of its points) */
-			const avail = targets.map((t, i) => {
-				const pts = (hist[i]?.points || []).filter((p) => p[4] != null);
-				return pts.length ? 100 - pts.reduce((a, p) => a + +p[4], 0) / pts.length : null;
-			});
-			const cur = targets.map((t) => t.current).filter((v) => v != null);
-			const loss = targets.map((t) => t.loss).filter((v) => v != null);
+		/* SLA Monitor: Cloudflare 1.1.1.1 and Google 8.8.8.8, pinged through
+		   this connection itself (cortex.tools sla), so each WAN has its own */
+		Promise.all([ fibre ? hw.gponStatus() : null, L.resolveDefault(callSla(ui.interface), null) ]).then(([ g, sla ]) => {
+			if (!this.ipanel?.isOpen || this.ipanel.key !== title) return;
+			const srv = sla?.ok ? sla.servers || [] : [];
+			const cur = srv.map((t) => t.latency).filter((v) => v != null);
+			const loss = srv.map((t) => t.loss).filter((v) => v != null);
 			const lat = cur.length ? Math.min(...cur) : null;
 			const lossNow = loss.length ? Math.min(...loss) : null;
-			const up24 = avail.filter((v) => v != null);
-			const uptime24 = up24.length ? Math.max(...up24) : null;
+			const passing = srv.length && srv.every((t) => t.up && (t.loss ?? 100) < 10);
 			const level = lat == null ? null : lat <= 50 && (lossNow ?? 0) < 2 ? 'good' : lat <= 150 && (lossNow ?? 0) < 10 ? 'fair' : 'poor';
 			const gt = fibre ? hw.gponText(g) : null;
 			const q = (uci.sections('sqm', 'queue') || []).filter((x) => x.enabled == '1' && (x.interface == ui.l3_device || x.interface == ui.device || x.interface == ui.interface))[0];
 			const mbit = (k) => `${Math.round(+k / 1000)} Mbps`;
-			const passing = up24.length && up24.every((v) => v >= 99);
 
 			dom.content(body, [
-				cui.section(_('Wired Connectivity Details'), cui.kv([
+				cui.section(rep ? _('Wireless Connectivity Details') : _('Wired Connectivity Details'), cui.kv([
 					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('Service Provider'), isp ? this.ispTag(isp) : '-' ],
+					[ _('Service Provider'), isp ? this.ispTag(isp, true) : '-' ],
+					[ _('ASN'), +isp?.asn ? E('span', { 'data-tip': isp.org || null }, [ `AS${+isp.asn}` ]) : '-' ],
 					[ _('Interface'), data.connName(ui.interface) ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
@@ -1349,7 +1364,6 @@ return view.extend({
 					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],
 					[ _('Latency'), ms(lat) ],
 					[ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ],
-					[ win.full ? _('Internet Uptime (24h)') : _('Internet Uptime (%s)').format(win.range || '-'), uptime24 == null ? '-' : `${+uptime24.toFixed(2)}%` ],
 					[ _('Connected For'), ui.uptime ? data.fmtDuration(ui.uptime) : '-' ]
 				]), { extra: level ? E('span', { 'class': level == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[level] ]) : null }),
 				fibre ? cui.section(_('Physical & Link Details'), cui.kv([
@@ -1358,15 +1372,16 @@ return view.extend({
 					[ _('Transmit Power'), gt.txpower ],
 					[ _('Optics Temperature'), gt.temp ],
 					[ _('ONU-ID'), gt.onuId ]
-				])) : cui.section(_('Physical & Link Details'), cui.kv([
-					[ _('Speed'), lower.speed ? ok(lower.speed) : '-' ],
-					[ _('Duplex'), lower.duplex || '-' ]
+				])) : rep ? '' : cui.section(_('Physical & Link Details'), cui.kv([
+					/* the port's negotiated link (netifd: link.speed in Mbit/s, link.duplex) */
+					[ _('Speed'), +lower.link?.speed > 0 ? ok(+lower.link.speed >= 1000 ? `${+lower.link.speed / 1000} GbE` : `${+lower.link.speed} Mbps`) : '-' ],
+					[ _('Duplex'), { full: _('Full Duplex'), half: _('Half Duplex') }[lower.link?.duplex] || '-' ]
 				])),
-				targets.length ? cui.section(_('SLA Monitor'), targets.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
-					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.current == null ? ' off' : ''}` }), ' ', `${t.method == 'tcp' || t.probe == 'tcp' ? 'TCP' : 'Ping'} (${t.host})` ]) ],
-					[ _('Latency'), ms(t.current) ],
-					[ win.full ? _('Availability') : _('Availability (%s)').format(win.range || '-'), avail[i] == null ? '-' : `${+avail[i].toFixed(2)}%` ]
-				]))), { extra: up24.length ? (passing ? ok(_('Passing')) : warn(_('Degraded'))) : null }) : '',
+				srv.length ? cui.section(_('SLA Monitor'), srv.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
+					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.up ? '' : ' off'}` }), ' ', `${t.name} (${t.ip})` ]) ],
+					[ _('Latency'), ms(t.latency) ],
+					[ _('Packet Loss'), t.loss == null ? '-' : `${t.loss}%` ]
+				]))), { extra: passing ? ok(_('Passing')) : warn(_('Degraded')) }) : cui.section(_('SLA Monitor'), [ E('span', { 'class': 'u-muted' }, [ _('No answer from the verification servers.') ]) ]),
 				q ? cui.section(_('Capacity'), cui.kv([
 					[ _('ISP Download Capacity'), +q.download ? mbit(q.download) : '-' ],
 					[ _('ISP Upload Capacity'), +q.upload ? mbit(q.upload) : '-' ]
