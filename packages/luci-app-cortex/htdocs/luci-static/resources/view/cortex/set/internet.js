@@ -35,6 +35,8 @@ const EDITABLE = [ 'dhcp', 'static', 'pppoe', 'dslite', 'map' ];
 /* IPv4 over IPv6 shows its method */
 const typeOf = (s) => s.proto == 'dslite' ? _('IPv4 over IPv6 (DS-Lite)') : s.proto == 'map' ? _('IPv4 over IPv6 (%s)').format(s.type == 'map-t' ? 'MAP-T' : 'MAP-E') : TYPE[s.proto] || s.proto;
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
+const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
 const callUpstream6 = rpc.declare({ object: 'cortex.extra', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
 return view.extend({
@@ -505,6 +507,7 @@ return view.extend({
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
+			this.zapNode ??= this.zapret(),
 			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.connName(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
@@ -512,6 +515,85 @@ return view.extend({
 			fold,
 			adv
 		]);
+	},
+
+	/*
+	 * Zapret Unblocking (switched with the Dashboard's shield button): the
+	 * strategy in use and Find What Works, which tries the strategies
+	 * against sites the provider blocks (neophoenix-zapret find, about a
+	 * minute or two) and keeps the best. Shown only when Zapret is installed;
+	 * read after the page, not in load().
+	 */
+	zapret() {
+		const wrap = E('div', {});
+		const body = E('div', {});
+		const sites = E('input', { 'type': 'text', 'aria-label': _('Test Sites'), 'placeholder': 'example.com, example.net' });
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Find What Works') ]);
+		const row = (label, ctl, help) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]),
+			E('div', { 'class': 'u-fctl' }, [ ctl, help ? E('div', { 'class': 'u-fhelp' }, [ help ]) : '' ]) ]);
+		let poll = null;
+
+		const results = (f) => {
+			if (!f || f.state == 'none') return '';
+			const of = (n) => _('%d of %d').format(n, f.max);
+			if (f.state == 'failed')
+				return set.info(_('Not tested: a VPN carries all traffic now. Turn it off and try again.'));
+			const rows = [ [ _('Without Zapret'), f.baseline == null ? '…' : of(f.baseline) ] ]
+				.concat((f.results || []).map((r) => [ r.name, of(r.score) ]))
+				.concat(f.state == 'running' && f.name ? [ [ f.name, _('Testing…') ] ] : []);
+			const verdict = f.state != 'done' ? _('Testing %d of %d…').format(Math.max(f.step, 1), f.total)
+				: f.score > f.baseline ? _('Kept: %s.').format(f.best)
+				: f.baseline >= f.max ? _('These sites open without Zapret: this connection does not block them.')
+				: _('No strategy opened more sites than without Zapret. The block may be by address, not by name.');
+			return E('div', {}, [
+				E('div', { 'class': 'u-fhelp' }, [ _('Sites opened (2 tries each):') ]),
+				E('div', {}, cui.kv(rows)),
+				E('div', { 'class': `u-fhelp${f.state == 'done' && f.score > f.baseline ? ' u-ok' : ''}` }, [ verdict ])
+			]);
+		};
+		const draw = (z) => {
+			const f = z.find, running = f?.state == 'running';
+			btn.disabled = running;
+			if (!sites.value && document.activeElement !== sites) sites.value = (z.test || []).join(', ');
+			dom.content(body, [
+				row(_('Status'), E('span', {}, [ z.enabled ? (z.running ? _('On') : _('Starting…')) : _('Off'), ' · ',
+					E('a', { 'href': L.url('admin/dashboard') }, [ _('switch it with the shield button on the Dashboard') ]) ])),
+				row(_('Strategy'), E('span', {}, [ z.strategy || '-' ])),
+				row(_('Test Sites'), sites, _('Sites your provider blocks, up to 5. The test opens each twice without Zapret, then with each strategy.')),
+				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ]),
+				row('', results(f))
+			]);
+			window.clearTimeout(poll);
+			if (running) poll = window.setTimeout(refresh, 2000);
+		};
+		const refresh = () => L.resolveDefault(callZapret(), null).then((z) => {
+			if (!z?.have) { dom.content(wrap, ''); return; }
+			if (!wrap.firstChild)
+				dom.content(wrap, set.box(_('Zapret Unblocking'), 'shield', [
+					set.info(_('Opens sites your provider blocks by reading their name (DPI). Traffic still goes through your provider, at full speed; it is not a VPN.')),
+					body ], null, 'internet-zapret'));
+			draw(z);
+		}).catch((e) => console.warn('zapret', e));
+
+		btn.addEventListener('click', () => {
+			const hosts = sites.value.split(/[\s,]+/).map((h) => h.replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase()).filter(Boolean);
+			msg.className = 'u-ebar-msg';
+			dom.content(msg, '');
+			btn.disabled = true;
+			L.resolveDefault(callZapretFind(hosts), { ok: false, error: _('The router did not answer. Reload this page to try again.') }).then((r) => {
+				if (!r?.ok) {
+					btn.disabled = false;
+					msg.className = 'u-ebar-msg u-bad';
+					dom.content(msg, r?.error || _('The router did not answer. Reload this page to try again.'));
+					return;
+				}
+				window.setTimeout(refresh, 1000);
+			});
+		});
+		refresh();
+
+		return wrap;
 	},
 
 	/*

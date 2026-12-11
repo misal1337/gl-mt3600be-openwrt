@@ -212,8 +212,9 @@ find)
 findstatus) cat $FIND 2>/dev/null || echo '{"state":"none"}' ;;
 status)
 	on=false; nft list table inet $T >/dev/null 2>&1 && pidof nfqws >/dev/null && on=true
-	printf '{"enabled":%s,"running":%s,"vpn":"%s","strategy":"%s"}\n' \
-		"$([ "$(uci -q get neophoenix.zapret.enabled)" = 1 ] && echo true || echo false)" "$on" "$(vpn)" \
+	t=$(uci -q get neophoenix.zapret.test)
+	printf '{"enabled":%s,"running":%s,"vpn":"%s","test":"%s","strategy":"%s"}\n' \
+		"$([ "$(uci -q get neophoenix.zapret.enabled)" = 1 ] && echo true || echo false)" "$on" "$(vpn)" "${t:-$TEST_DEFAULT}" \
 		"$(n=$(uci -q get neophoenix.zapret.strategy); [ -n "$n" ] && echo "$n" || strategies | head -n1 | cut -d'|' -f1)"
 	;;
 *) echo "usage: $0 rules|flush|fastpath|status|vpn|vpnoff|opts|find|findstatus" >&2; exit 1 ;;

@@ -20,7 +20,7 @@
 //       2 s after the answer (the page loses this address).
 //   zapret            -> { have, enabled, running, vpn: 'kind name' | '', strategy, find: Find What Works progress }
 //   zapret_set { on, force } -> { ok } | { ok: false, vpn } | { ok: false, error }
-//   zapret_find        -> { ok } | { ok: false, error }: Find What Works, in the background
+//   zapret_find { hosts } -> { ok } | { ok: false, error }: Find What Works, in the background
 //       Zapret Unblocking (/usr/sbin/neophoenix-zapret). Turning it on while
 //       a VPN carries all traffic answers { ok: false, vpn } unless force:
 //       with force that VPN is turned off first (Tailscale itself stays,
@@ -220,15 +220,29 @@ const methods = {
 			if (!access('/usr/bin/nfqws') || !access('/usr/sbin/neophoenix-zapret')) return { have: false };
 			const st = json(sh('/usr/sbin/neophoenix-zapret status') || '{}') ?? {};
 			const f = json(sh('/usr/sbin/neophoenix-zapret findstatus') || '{}') ?? {};
-			return { have: true, enabled: !!st.enabled, running: !!st.running, vpn: trim(st.vpn ?? ''), strategy: st.strategy ?? '', find: f };
+			return { have: true, enabled: !!st.enabled, running: !!st.running, vpn: trim(st.vpn ?? ''), strategy: st.strategy ?? '',
+				test: filter(split(st.test ?? '', ' '), length), find: f };
 		}
 	},
 
 	/* Find What Works: tries the strategies in the background (about a
 	   minute or two); progress and results come back in zapret.find */
 	zapret_find: {
-		call: function() {
+		args: { hosts: [] },
+		call: function(req) {
 			if (!access('/usr/bin/nfqws')) return { ok: false, error: 'Zapret is not installed.' };
+			/* the test sites: up to 5 names, kept for the next test */
+			const hosts = filter(req.args?.hosts ?? [], (h) => type(h) == 'string' && match(h, /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/) && length(h) <= 253);
+			if (length(req.args?.hosts ?? []) && length(hosts) != length(req.args.hosts))
+				return { ok: false, error: 'Enter site names such as example.com.' };
+			if (length(hosts) > 5) return { ok: false, error: 'Enter up to 5 sites.' };
+			if (length(hosts)) {
+				const c = cursor();
+				c.load('neophoenix');
+				if (!c.get('neophoenix', 'zapret')) c.set('neophoenix', 'zapret', 'zapret');
+				c.set('neophoenix', 'zapret', 'test', hosts);
+				c.commit('neophoenix');
+			}
 			if (trim(sh('/usr/sbin/neophoenix-zapret vpn')))
 				return { ok: false, error: 'A VPN carries all traffic now; turn it off to test.' };
 			system('/usr/sbin/neophoenix-zapret find >/dev/null 2>&1 &');
