@@ -330,6 +330,22 @@ return baseclass.extend({
 					try {
 						const r = await callKeep(on);
 						if (r?.ok === false) { msg.style.color = 'var(--u-red)'; return dom.content(msg, [ r.error ]); }
+						/* the flash write runs in the background (up to about a
+						   minute): ask until it is done */
+						if (r?.pending) {
+							dom.content(msg, [ on ? _('Saving… (writing to flash, up to a minute)') : _('Erasing…') ]);
+							let job = 'running';
+							for (let i = 0; i < 60 && job == 'running'; i++) {
+								await new Promise((ok) => window.setTimeout(ok, 3000));
+								job = (await L.resolveDefault(callStatus(), {}))?.keep_job || 'running';
+							}
+							if (job != 'ok') {
+								msg.style.color = 'var(--u-red)';
+								return dom.content(msg, [ job == 'failed' ? (on ? _('Saving the login failed (see the system log).') : _('Erasing the saved login failed.')) :
+									_('Still writing after 3 minutes; check the system log.') ]);
+							}
+							dom.content(msg, [ on ? _('Saved.') : _('Erased.') ]);
+						}
 						this.refresh();
 					} catch (e) {
 						msg.style.color = 'var(--u-red)';

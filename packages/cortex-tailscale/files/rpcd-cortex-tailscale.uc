@@ -117,6 +117,8 @@ const B = (v) => v ? 'true' : 'false';
 const KEEP = '/usr/libexec/cortex-tailscale-keep';
 
 /* "saved <time>" | "none" | "unsupported" -> { saved, time } | null */
+const KEEP_JOB = '/tmp/cortex-tailscale-keep.job';
+
 function keep_state() {
 	const p = popen(`${KEEP} status 2>/dev/null`);
 	const o = trim(p?.read('all') ?? '');
@@ -140,6 +142,7 @@ const methods = {
 				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
 				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
+				keep_job: trim(readfile(KEEP_JOB) ?? '') || null,
 				backend: run ? backend() : null, prefs: run ? prefs() : null,
 				/* bytes through tailscale0 (the Traffic column, as for the other VPNs) */
 				traffic: run && access('/sys/class/net/tailscale0') ? {
@@ -311,10 +314,13 @@ const methods = {
 			c.load('cortex-tailscale');
 			c.set('cortex-tailscale', 'main', 'keep', on ? '1' : '0');
 			c.commit('cortex-tailscale');
-			const rc = system(`${KEEP} ${on ? 'save' : 'erase'} >/dev/null 2>&1`);
-			if (rc != 0)
-				return { ok: false, error: on ? 'Saving the login failed (see the system log).' : 'Erasing the saved login failed.' };
-			return { ok: true, keep_state: keep_state() };
+			/* writing the flash area can take a minute, longer than the page
+			   waits for an answer: run it in the background, the page polls
+			   status.keep_job (running, ok, failed) */
+			const act = on ? 'save' : 'erase';
+			writefile(KEEP_JOB, 'running');
+			bg(`${KEEP} ${act} && echo ok > ${KEEP_JOB} || echo failed > ${KEEP_JOB}`);
+			return { ok: true, pending: true };
 		}
 	},
 
