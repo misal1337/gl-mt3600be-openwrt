@@ -26,8 +26,8 @@ const callRemove = rpc.declare({ object: 'cortex.awg', method: 'remove', params:
 
 const tunnels = () => uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg');
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
-/* the name shown: the one given, else the exit location, else the interface */
-const label = (s, w) => s.cortex_label || (w ? [ w.country, w.city ].filter(Boolean).join(' · ') : '') || s['.name'];
+/* the name shown: the one given, else the exit's country, else the interface */
+const label = (s, w) => s.cortex_label || w?.country || s['.name'];
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 
 /* vpn://... from the Amnezia app -> the wg-quick text of its AmneziaWG container */
@@ -84,12 +84,12 @@ return baseclass.extend({
 			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider.') ]),
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
-				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
+				[ _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
 					set.status(s.disabled != '1' && !!live[s['.name']], label(s, live[s['.name']]?.where)) ]) ],
-				/* where the VPN exits (looked up through the tunnel), with its address */
+				/* the server's address; its city and provider (looked up through the tunnel) as the tip */
 				[ _('Server'), (s) => { const w = live[s['.name']]?.where, ep = peer(s['.name'])?.endpoint;
-					return w ? E('span', { 'data-tip': w.isp ? _('Provider: %s').format(w.isp) : null }, [
-						[ w.country, w.city ].filter(Boolean).join(' · '), ep ? E('div', { 'class': 'u-muted' }, [ ep ]) : '' ]) : ep || '-'; } ],
+					const tip = w ? [ w.city, w.isp ].filter(Boolean).join(' · ') : '';
+					return E('span', { 'data-tip': tip || null }, [ ep || '-' ]); } ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
@@ -98,7 +98,7 @@ return baseclass.extend({
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
-			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All Traffic is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
+			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
@@ -133,8 +133,8 @@ return baseclass.extend({
 		} });
 
 		/* a name people read (the interface gets awg0, awg1…) */
-		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('The server\'s country and city'),
-			help: _('Empty: the country and city where this VPN exits, found once it connects. Each Amnezia configuration is one server: import one per country, then turn Route All on for the one to use.') });
+		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('The server\'s country'),
+			help: _('Empty: the country where this VPN exits, found once it connects. Each Amnezia configuration is one server: import one per country, then turn Route All on for the one to use.') });
 		/* Enabled, Route All and Kill Switch are the switches in the table;
 		   asked here only when importing */
 		if (!s)
