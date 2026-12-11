@@ -522,6 +522,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-body { min-width: 0; max-width: 700px; }
 .u-gp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .u-gp-t { position: relative; display: inline-flex; justify-content: center; width: 40px; height: 40px; border-radius: 3px; color: #111; }
+/* the section clips above the first row: tips open below the tiles */
+.u-gp-t[data-tip]:hover::after { bottom: auto; top: calc(100% + 6px); }
 .u-gp-t.sm { width: 20px; height: 20px; border-radius: 3px; align-items: center; }
 .u-gp-n { position: absolute; left: 4px; bottom: 1px; font-size: 13px; line-height: 15px; }
 .u-gp-t .u-gp-i { width: 14px; height: 14px; margin-top: 6px; stroke-width: 1.75; fill: none; }
