@@ -648,7 +648,7 @@ return view.extend({
 	/* one entry of the source list: ISP logo and name, else the connection's name */
 	pickItem(src) {
 		if (!src) return [ _('No source available') ];
-		const logo = src.isp?.asn ? E('img', { 'class': 'u-dpick-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
+		const logo = src.isp?.asn ? E('img', { 'class': 'u-dpick-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
 			'src': `https://static.ui.com/asn/${src.isp.asn}_101x101.png` }) : E('span', { 'class': 'u-dpick-logo' });
 		if (logo.tagName == 'IMG') logo.addEventListener('error', () => logo.replaceWith(E('span', { 'class': 'u-dpick-logo' })));
 		const name = src.isp?.name || src.label;
@@ -948,12 +948,13 @@ return view.extend({
 			const label = data.connName(wan);
 			const name = ownName ? `${ownName} (${label})` : wan == cur && isp ? `${isp} (${label})` : label;
 			/* the ISP's logo before the connection's name (no logo: the name alone) */
-			const logo = asn ? E('img', { 'class': 'u-dhlogo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 14, 'height': 14,
-				'src': `https://static.ui.com/asn/${asn}_101x101.png` }) : '';
-			if (logo) logo.addEventListener('error', () => logo.remove());
+			/* UniFi style: the ISP's logo only (its name in the tip), a globe without one */
+			const logo = asn ? E('img', { 'class': 'u-dhlogo', 'alt': name, 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
+				'src': `https://static.ui.com/asn/${asn}_101x101.png` }) : cui.icon('globe');
+			if (asn) logo.addEventListener('error', () => logo.replaceWith(cui.icon('globe')));
 
 			return E('div', { 'class': 'u-dhrow' }, [
-				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ logo, E('span', {}, [ label ]) ]),
+				E('span', { 'class': 'u-dhlbl', 'data-tip': name, 'aria-label': name }, [ logo ]),
 				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
 					const has = t in by, ms = by[t];
 					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';

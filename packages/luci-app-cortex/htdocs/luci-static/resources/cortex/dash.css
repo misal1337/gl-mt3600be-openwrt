@@ -20,7 +20,7 @@
 .u-dpick-b:disabled { cursor: default; opacity: .6; }
 .u-dpick-b > .cx-icon:last-child { flex: none; width: 14px; height: 14px; margin-left: auto; color: var(--u-t3); transition: transform .15s; }
 .u-dpick.open .u-dpick-b > .cx-icon:last-child { transform: rotate(180deg); }
-.u-dpick-logo { flex: none; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+.u-dpick-logo { flex: none; width: 20px; height: 20px; border-radius: 3px; object-fit: contain; }
 span.u-dpick-logo { display: none; }
 .u-dpick-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-dpick-s { flex: none; color: var(--u-t3); font-size: 11px; white-space: nowrap; }
@@ -115,17 +115,13 @@ span.u-dpick-logo { display: none; }
 /* health line: a row per WAN under the chart, a cell per hour */
 .u-dhealth-box { margin: 10px 64px 0 0; }
 .u-dhealth-box[hidden] { display: none; }
-.u-dhrow { display: flex; align-items: center; height: 16px; margin-top: 4px; }
-/* the ISP's logo and the connection's name, right-aligned up to the bars */
-.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 4px; width: 88px; padding-right: 8px; overflow: hidden; color: var(--u-t3); font-size: 10px; white-space: nowrap; }
-/* the chart's left gutter as wide as those labels (88 + 8 px), so the
-   connection bars line up with the grid above */
-.u-dash .u-chart-card .u-chart { left: 96px; width: calc(100% - 96px); }
-.u-dash .u-chart-card .u-chart-y { width: 92px; }
-.u-dash .u-chart-card .u-chart-x { left: 96px; }
-.u-dhlbl > span { overflow: hidden; text-overflow: ellipsis; }
-.u-dhlogo { flex: none; width: 14px; height: 14px; object-fit: contain; }
-.u-dhealth { display: flex; flex: 1; gap: 1px; height: 6px; overflow: hidden; border-radius: 1px; }
+.u-dhrow { display: flex; align-items: center; height: 20px; margin-top: 6px; }
+/* UniFi style: the ISP's logo alone (its name in the tip), the size of the
+   console's ISP logo; a globe when the ISP or its logo is unknown */
+.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-end; width: 56px; padding-right: 8px; color: var(--u-t3); }
+.u-dhlbl .cx-icon { width: 16px; height: 16px; }
+.u-dhlogo { flex: none; width: 20px; height: 20px; object-fit: contain; }
+.u-dhealth { display: flex; flex: 1; gap: 1px; height: 8px; overflow: hidden; border-radius: 2px; }
 .u-dhealth > i { flex: 1; min-width: 0; background: var(--u-green); }
 .u-dhealth > i.warn { background: #e5b400; }
 .u-dhealth > i.bad { background: var(--u-red); }
@@ -230,6 +226,7 @@ span.u-dpick-logo { display: none; }
 	.u-cx-dual .u-chart-y { width: 56px; }
 	.u-cx-dual .u-chart-y2 { width: 32px; }
 	.u-dhealth-box { margin: 10px 56px 0 0; }
+	.u-dhlbl { width: 36px; }
 
 }
 
