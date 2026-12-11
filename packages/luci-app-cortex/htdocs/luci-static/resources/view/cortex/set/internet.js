@@ -195,9 +195,9 @@ return view.extend({
 
 			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
 				'data-tip': small ? null : [ `${_('Port')} ${i + 1} (${p.device})`, n ? this.connLabel(n) : _('LAN'), speed(p) ].join(' · ') }, [
-				n ? data.icon('globe', 'u-gp-i') : '',
+				n ? data.icon('globe', 'cx-icon u-gp-i') : '',
 				small ? '' : E('span', { 'class': 'u-gp-n' }, [ String(i + 1) ]),
-				!small && live(n) ? data.icon('chevron-up', 'u-gp-u') : ''
+				!small && live(n) ? data.icon('chevron-up', 'cx-icon u-gp-u') : ''
 			]);
 		};
 		const assign = (p) => {
@@ -236,7 +236,7 @@ return view.extend({
 			if (!p.up) return '-';
 			const c = (p.clients || []).length;
 
-			return c ? _('LAN · %d devices').format(c) : _('LAN');
+			return c == 1 ? _('LAN · 1 device') : c ? _('LAN · %d devices').format(c) : _('LAN');
 		};
 		const seen = [ ...new Set(ports.map(tier)) ];
 		const order = [ '100', '1g', '2g5', '5g', '10g', 'xg' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
@@ -245,7 +245,7 @@ return view.extend({
 			E('div', { 'class': 'u-gp-row' }, ports.map((p, i) => tile(p, i))),
 			E('div', { 'class': 'u-gp-leg' }, [
 				...order.map((t) => E('span', {}, [ E('i', { 'class': `u-gp-sw u-gp-${t}` }), TIER[t] ])),
-				eth.some((w) => live(w['.name'])) ? E('span', {}, [ data.icon('chevron-up', 'u-gp-lu'), _('Uplink') ]) : ''
+				eth.some((w) => live(w['.name'])) ? E('span', {}, [ data.icon('chevron-up', 'cx-icon u-gp-lu'), _('Uplink') ]) : ''
 			]),
 			set.table([
 				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), String(ports.indexOf(p) + 1) ]) ],

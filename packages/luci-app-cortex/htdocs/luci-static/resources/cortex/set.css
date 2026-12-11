@@ -518,16 +518,16 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 @media (max-width: 640px) { .u-mw-wl { grid-template-columns: 24px auto 1fr auto; } }
 
 /* Gateway Ports: a tile per Ethernet port, coloured by link speed */
-.u-gp-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.u-gp-t { position: relative; display: inline-flex; justify-content: center; width: 50px; height: 50px; border-radius: 4px; color: #111; }
-.u-gp-t.sm { width: 24px; height: 24px; border-radius: 3px; align-items: center; }
-.u-gp-n { position: absolute; left: 6px; bottom: 3px; font-size: 14px; line-height: 16px; }
-.u-gp-i { width: 16px; height: 16px; margin-top: 8px; stroke-width: 1.5; }
-.u-gp-t.sm .u-gp-i { width: 14px; height: 14px; margin: 0; }
-.u-gp-u { position: absolute; right: 3px; bottom: 3px; width: 12px; height: 12px; stroke-width: 2.5; }
+.u-gp-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.u-gp-t { position: relative; display: inline-flex; justify-content: center; width: 36px; height: 36px; border-radius: 3px; color: #111; }
+.u-gp-t.sm { width: 18px; height: 18px; border-radius: 2px; align-items: center; }
+.u-gp-n { position: absolute; left: 4px; bottom: 1px; font-size: 12px; line-height: 14px; }
+.u-gp-t .u-gp-i { width: 13px; height: 13px; margin-top: 5px; stroke-width: 1.75; fill: none; }
+.u-gp-t.sm .u-gp-i { width: 12px; height: 12px; margin: 0; }
+.u-gp-t .u-gp-u { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; stroke-width: 2.5; fill: none; }
 .u-gp-t.u-gp-100, .u-gp-sw.u-gp-100 { background: #f5c518; }
 .u-gp-t.u-gp-1g, .u-gp-sw.u-gp-1g { background: #3ecf6e; }
-.u-gp-t.u-gp-2g5, .u-gp-sw.u-gp-2g5 { background: #2457c5; color: #fff; }
+.u-gp-t.u-gp-2g5, .u-gp-sw.u-gp-2g5 { background: #7cc4f4; }
 .u-gp-t.u-gp-5g, .u-gp-sw.u-gp-5g { background: #f28c28; }
 .u-gp-t.u-gp-10g, .u-gp-sw.u-gp-10g { background: #f4f4f5; }
 .u-gp-t.u-gp-xg, .u-gp-sw.u-gp-xg { background: #9b5de5; color: #fff; }
@@ -535,15 +535,15 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-leg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 12px; font-size: 12px; color: var(--u-t2); }
 .u-gp-leg > span { display: inline-flex; align-items: center; gap: 6px; }
 .u-gp-sw { display: inline-block; width: 8px; height: 8px; border-radius: 1px; }
-.u-gp-lu { width: 12px; height: 12px; stroke-width: 2.5; }
+.u-gp-leg .u-gp-lu { width: 12px; height: 12px; stroke-width: 2.5; fill: none; }
 .u-gp-pn { display: inline-flex; align-items: center; gap: 10px; }
 .u-gp-s.u-gp-100 { color: #f5c518; }
 .u-gp-s.u-gp-1g { color: #3ecf6e; }
-.u-gp-s.u-gp-2g5 { color: #5b8ef0; }
+.u-gp-s.u-gp-2g5 { color: #7cc4f4; }
 .u-gp-s.u-gp-5g { color: #f28c28; }
 .u-gp-s.u-gp-10g { color: var(--u-t1); }
 .u-gp-s.u-gp-xg { color: #b388f5; }
 .u-gp-s.u-gp-off, .u-gp-s.u-gp-auto { color: var(--u-t3); }
-.u-gp-sel { min-width: 140px; height: 28px; padding: 0 6px; }
+.u-stbl .u-gp-sel { width: auto; min-width: 0; max-width: 180px; height: 26px; padding: 0 24px 0 6px; }
 .u-vpnrun { margin-bottom: 16px; }
 .u-vpnrun > * + * { margin-top: 8px; }
