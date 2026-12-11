@@ -563,6 +563,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* Networks: an icon before each network's name */
 .u-nw-name { display: inline-flex; align-items: center; gap: 10px; }
 .u-nw-name .u-nw-ic { width: 20px; height: 20px; flex: none; }
+/* the VPN badges are solid: a little larger to match the outline icons */
+.u-nw-name .u-vlogo.u-nw-ic { width: 22px; height: 22px; margin: -1px; }
 
 /* table cells with an icon and text (ISP, Networks, Gateway Ports): an
    inline-flex box on the text baseline sat ~2 px high. Every cell's line
