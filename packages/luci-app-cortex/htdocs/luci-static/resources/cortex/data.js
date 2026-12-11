@@ -33,6 +33,8 @@ const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevic
 const callWirelessNetifd = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
+/* the same answer from cortex.extra in ~20 ms (luci-rpc takes ~250) */
+const callHintsFast = rpc.declare({ object: 'cortex.extra', method: 'hints', expect: { '': {} } });
 let hintsP = null, hintsAt = 0;
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
@@ -767,14 +769,14 @@ return baseclass.extend({
 
 	/* "Device icons from ui.com": on unless turned off; asked once per
 	   session (cortex-clientid missing: off) */
-	/* luci-rpc getHostHints (about 250 ms on the Beryl 7, and rpcd answers
-	   one call at a time): asked once per page and shared for 5 s by every
-	   module that wants it */
+	/* the device names and addresses (cortex.extra hints, else luci-rpc
+	   getHostHints): rpcd answers one call at a time, so this is asked once
+	   per page and shared for 5 s by every module that wants it */
 	hints() {
 		const now = Date.now();
 		if (!hintsP || now - hintsAt > 5000) {
 			hintsAt = now;
-			hintsP = quiet(callHints(), {});
+			hintsP = Promise.resolve(callHintsFast()).then((h) => h && Object.keys(h).length ? h : callHints()).catch(() => callHints()).catch(() => ({}));
 		}
 		return hintsP;
 	},

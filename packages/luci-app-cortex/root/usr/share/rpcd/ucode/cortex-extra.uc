@@ -74,7 +74,64 @@ function led_state() {
 	}));
 }
 
+/* hints: what luci-rpc getHostHints returns ({ MAC: { ipaddrs, ip6addrs,
+   name } }), from the neighbour table, this router's own addresses, the
+   DHCP leases (v4 and v6) and the static hosts and /etc/ethers, in about
+   10 ms instead of 250 (rpcd answers one call at a time, so every page
+   waited for it) */
+function hints() {
+	const h = {};
+	const at = (mac) => {
+		mac = uc(mac ?? '');
+		if (!match(mac, /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/) || mac == '00:00:00:00:00:00') return null;
+		return h[mac] ??= { ipaddrs: [], ip6addrs: [] };
+	};
+	const add = (mac, ip) => {
+		const e = at(mac);
+		if (!e || !ip) return;
+		const l = index(ip, ':') >= 0 ? e.ip6addrs : e.ipaddrs;
+		if (index(l, ip) < 0) push(l, ip);
+	};
+	const name = (mac, n) => { const e = at(mac); if (e && n && n != '*' && !e.name) e.name = n; };
+
+	const sh = (cmd) => { const f = popen(`${cmd} 2>/dev/null`, 'r'); const o = f?.read('all') ?? ''; f?.close(); return o; };
+	for (let l in split(sh('ip neigh show'), '\n')) {
+		const m = match(l, /^(\S+) dev \S+ lladdr (\S+)/);
+		if (m && !match(l, / FAILED$/)) add(m[2], m[1]);
+	}
+	/* this router's own interfaces */
+	for (let l in split(sh('ip -o addr show'), '\n')) {
+		const m = match(l, /^\d+: (\S+)\s+inet6? (\S+)\//);
+		if (m && m[1] != 'lo') add(trim(readfile(`/sys/class/net/${split(m[1], '@')[0]}/address`) ?? ''), m[2]);
+	}
+	/* names: static hosts first, then the leases, then /etc/ethers */
+	const c = cursor();
+	c.load('dhcp');
+	c.foreach('dhcp', 'host', (x) => { for (let mac in type(x.mac) == 'array' ? x.mac : split(x.mac ?? '', ' ')) name(mac, x.name); });
+	for (let l in split(readfile('/tmp/dhcp.leases') ?? '', '\n')) {
+		const f = split(l, ' ');
+		if (length(f) >= 4) { add(f[1], f[2]); name(f[1], f[3]); }
+	}
+	const v6 = json(sh('ubus call dhcp ipv6leases') || '{}') ?? {};
+	for (let dev, d in v6.device ?? {})
+		for (let x in d.leases ?? []) {
+			const mac = length(x.duid ?? '') >= 12 ? join(':', match(substr(x.duid, -12), /../g)) : null;
+			if (!mac || !h[uc(mac)]) continue;
+			for (let a in x['ipv6-addr'] ?? []) add(mac, a.address);
+			name(mac, x.hostname);
+		}
+	for (let l in split(readfile('/etc/ethers') ?? '', '\n')) {
+		const f = match(l, /^\s*(\S+)\s+(\S+)/);
+		if (f) name(f[1], f[2]);
+	}
+	return h;
+}
+
 const methods = {
+	hints: {
+		call: hints
+	},
+
 	mtu_probe: {
 		args: { iface: '' },
 		call: function(req) {
