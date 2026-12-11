@@ -117,6 +117,8 @@ return view.extend({
 			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
 			L.resolveDefault(uci.load('sqm'), null),
+			/* WAN Priority's order, for the connection rows under the chart */
+			L.resolveDefault(uci.load('neophoenix'), null),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
@@ -863,15 +865,27 @@ return view.extend({
 		const isp = this.isp?.enabled && this.isp.name ? this.isp.name : null;
 
 		this.healthEl.hidden = false;
-		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => x.localeCompare(y)).map(([ wan, list ]) => {
+		/* by WAN Priority: the Primary on top (the default order as Settings ›
+		   Internet: Ethernet WANs, USB tethering, mobile, others, the repeater last) */
+		const order = L.toArray(uci.get('neophoenix', 'multiwan', 'order'));
+		const rank = (n) => order.indexOf(n) >= 0 ? order.indexOf(n) :
+			100 + (/^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3);
+
+		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
 			const by = {};
 			list.forEach(([ t, ms ]) => by[t] = ms);
-			const ownName = this.isp?.enabled ? this.isp.wans?.[wan]?.name : null;
+			const own = this.isp?.enabled ? this.isp.wans?.[wan] : null;
+			const ownName = own?.name;
+			const asn = +(own?.asn || (wan == cur && isp ? this.isp.asn : 0));
 			const label = data.connName(wan);
 			const name = ownName ? `${ownName} (${label})` : wan == cur && isp ? `${isp} (${label})` : label;
+			/* the ISP's logo before the connection's name (no logo: the name alone) */
+			const logo = asn ? E('img', { 'class': 'u-dhlogo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 14, 'height': 14,
+				'src': `https://static.ui.com/asn/${asn}_101x101.png` }) : '';
+			if (logo) logo.addEventListener('error', () => logo.remove());
 
 			return E('div', { 'class': 'u-dhrow' }, [
-				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ label ]),
+				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ logo, E('span', {}, [ label ]) ]),
 				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
 					const has = t in by, ms = by[t];
 					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';

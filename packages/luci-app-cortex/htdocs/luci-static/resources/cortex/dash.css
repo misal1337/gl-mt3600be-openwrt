@@ -85,8 +85,16 @@
 /* health line: a row per WAN under the chart, a cell per hour */
 .u-dhealth-box { margin: 10px 64px 0 0; }
 .u-dhealth-box[hidden] { display: none; }
-.u-dhrow { display: flex; align-items: center; height: 14px; margin-top: 4px; }
-.u-dhlbl { flex: none; width: 44px; padding-right: 8px; overflow: hidden; color: var(--u-t3); font-size: 10px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.u-dhrow { display: flex; align-items: center; height: 16px; margin-top: 4px; }
+/* the ISP's logo and the connection's name, right-aligned up to the bars */
+.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 4px; width: 88px; padding-right: 8px; overflow: hidden; color: var(--u-t3); font-size: 10px; white-space: nowrap; }
+/* the chart's left gutter as wide as those labels (88 + 8 px), so the
+   connection bars line up with the grid above */
+.u-dash .u-chart-card .u-chart { left: 96px; width: calc(100% - 96px); }
+.u-dash .u-chart-card .u-chart-y { width: 92px; }
+.u-dash .u-chart-card .u-chart-x { left: 96px; }
+.u-dhlbl > span { overflow: hidden; text-overflow: ellipsis; }
+.u-dhlogo { flex: none; width: 14px; height: 14px; object-fit: contain; }
 .u-dhealth { display: flex; flex: 1; gap: 1px; height: 6px; overflow: hidden; border-radius: 1px; }
 .u-dhealth > i { flex: 1; min-width: 0; background: var(--u-green); }
 .u-dhealth > i.warn { background: #e5b400; }
@@ -96,7 +104,7 @@
 /* Top APs | Top Clients | Top Apps */
 .u-dtop { display: flex; flex-wrap: wrap; gap: 12px 32px; min-width: 0; padding: 12px; grid-column: 1 / -1; }
 .u-dtop-c { min-width: 0; }
-.u-dtop-c.clients { flex: 1 1 auto; }
+.u-dtop-c.clients { flex: 0 1 auto; }
 .u-dtop-h { margin-bottom: 8px; color: var(--u-t1); font-size: 11px; line-height: 16px; }
 .u-dtop .u-tiles { gap: 8px 16px; }
 .u-dtop .u-tile-i { width: 40px; }
@@ -192,7 +200,7 @@
 	.u-cx-dual .u-chart-y { width: 56px; }
 	.u-cx-dual .u-chart-y2 { width: 32px; }
 	.u-dhealth-box { margin: 10px 56px 0 0; }
-	.u-dhlbl { width: 36px; }
+
 }
 
 /* Traffic Prioritization card: one tile per kind of traffic cake serves first */
