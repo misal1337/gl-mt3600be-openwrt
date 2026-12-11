@@ -141,6 +141,10 @@ const methods = {
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
 				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
 				backend: run ? backend() : null, prefs: run ? prefs() : null,
+				/* bytes through tailscale0 (the Traffic column, as for the other VPNs) */
+				traffic: run && access('/sys/class/net/tailscale0') ? {
+					rx: +trim(readfile('/sys/class/net/tailscale0/statistics/rx_bytes') ?? '0'),
+					tx: +trim(readfile('/sys/class/net/tailscale0/statistics/tx_bytes') ?? '0') } : null,
 				/* Taildrop only onto a USB drive (NeoPhoenix): { drive, folder, receiving, files } */
 				taildrop: access('/usr/sbin/neophoenix-taildrop') ? (() => {
 					try { return json(sh('/usr/sbin/neophoenix-taildrop status').out); } catch (e) { return null; }

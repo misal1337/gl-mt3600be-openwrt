@@ -121,23 +121,28 @@ return baseclass.extend({
 	statusBox() {
 		const s = this.s, b = s.backend || {}, self = b.self || {};
 		const up = s.running && b.state == 'Running';
-		const rows = [
-			[ _('Status'), set.status(up, !s.running ? (s.enabled ? _('Not running') : _('Turned off')) :
-				{ Running: _('Connected'), Stopped: _('Disconnected'), NeedsLogin: _('Not bound to an account'),
-					NeedsMachineAuth: _('Waiting for approval in the admin console'), Starting: _('Starting') }[b.state] || b.state || '-') ],
-			[ _('Version'), E('span', {}, [ s.version || '-', s.latest && s.version && s.latest != s.version.split('-')[0] ?
-				E('span', {}, [ ' · ', set.chip(_('%s available').format(s.latest), 'warn'), ' ',
-					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callJob('install'), _('Updating Tailscale…')) }, [ _('Update') ]) ]) : '' ]) ],
-			self.ips?.length ? [ _('Tailscale IP'), self.ips.join(', ') ] : null,
-			self.dns ? [ _('Name'), self.dns ] : null,
-			b.tailnet ? [ _('Tailnet'), b.tailnet ] : null,
-			/* received files go onto a USB drive only (the flash is too small) */
-			s.taildrop ? [ _('Taildrop'), s.taildrop.drive ?
-				E('span', { 'data-tip': _('Files sent to this router with Taildrop are stored in this folder on the USB drive.') }, [
-					set.status(s.taildrop.receiving, _('Receiving into %s').format(s.taildrop.folder)),
-					s.taildrop.files ? ` · ${_('%d files').format(s.taildrop.files)}` : '' ]) :
-				E('span', { 'class': 'u-muted' }, [ _('Off: plug in a USB drive to receive files (they are stored in its Taildrop folder). Your other devices still list this router as a target; sending to it fails until a drive is plugged in.') ]) ] : null
-		].filter(Boolean);
+		/* the same table as AmneziaWG and WireGuard: Name (with the state),
+		   Server (the exit node, if one is used), Address, Tailnet, Traffic */
+		const state = !s.running ? (s.enabled ? _('Not running') : _('Turned off')) :
+			{ Running: null, Stopped: _('Disconnected'), NeedsLogin: _('Not bound to an account'),
+				NeedsMachineAuth: _('Waiting for approval in the admin console'), Starting: _('Starting') }[b.state] ?? b.state;
+		const exit = (b.peers || []).filter((p) => p.exit_node)[0];
+		const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
+		const table = set.table([
+			[ _('Name'), () => set.status(up, state ? `${self.name || this.s.prefs?.hostname || 'beryl7'} (${state})` : self.name || '-') ],
+			[ _('Server'), () => exit ? E('span', { 'data-tip': _('Exit node: all traffic of the networks behind this router leaves through it.') }, [ exit.name ]) : _('Direct (no exit node)') ],
+			[ _('Address'), () => (self.ips || []).join(', ') || '-' ],
+			[ _('Tailnet'), () => b.tailnet || '-' ],
+			[ _('Traffic'), () => s.traffic ? `↓ ${bytes(s.traffic.rx)} ↑ ${bytes(s.traffic.tx)}` : '-' ]
+		], [ {} ], null, '');
+		/* received files go onto a USB drive only (the flash is too small) */
+		const taildrop = !s.taildrop ? '' : s.taildrop.drive ?
+			set.info(_('Taildrop: files sent to this router are stored in %s%s.').format(s.taildrop.folder,
+				s.taildrop.files ? ` (${_('%d files').format(s.taildrop.files)})` : '')) :
+			set.info(_('Taildrop is off: plug in a USB drive to receive files (they are stored in its Taildrop folder). Your other devices still list this router as a target; sending to it fails until a drive is plugged in.'));
+		const version = E('p', { 'class': 'u-muted' }, [ `Tailscale ${s.version || '-'}`, s.latest && s.version && s.latest != s.version.split('-')[0] ?
+			E('span', {}, [ ' · ', set.chip(_('%s available').format(s.latest), 'warn'), ' ',
+				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callJob('install'), _('Updating Tailscale…')) }, [ _('Update') ]) ]) : '' ]);
 		const health = (b.health || []).map((h) => set.info(h));
 
 		const links = [
@@ -153,8 +158,8 @@ return baseclass.extend({
 		];
 
 		return set.box(_('Tailscale'), 'waypoints', [
-			E('table', { 'class': 'u-kv' }, rows.map(([ k, v ]) => E('tr', {}, [ E('th', {}, [ k ]), E('td', {}, [ v ]) ]))),
-			...health
+			E('p', { 'class': 'u-muted' }, [ _('Connects this router to your tailnet: reach your LAN from anywhere, use another device as an exit node, or offer this router as one.') ]),
+			table, ...health, taildrop, version
 		], links);
 	},
 

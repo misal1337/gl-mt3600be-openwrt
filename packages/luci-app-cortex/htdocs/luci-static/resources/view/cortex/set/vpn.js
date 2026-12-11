@@ -118,7 +118,6 @@ return view.extend({
 				E('p', { 'class': 'u-muted' }, [ _('Accept connections from remote clients.') ]),
 				set.table([
 					[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
-					[ _('VPN Type'), () => 'WireGuard' ],
 					[ _('Subnet'), (s) => wg.net(wg.v4(s)) || '-' ],
 					[ _('IPv6 Subnet'), (s) => s.cortex_ip6share == '1' ? (this.pfx6 ? `${this.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')) : (wg.v6(s) || '-') ],
 					[ _('Port'), (s) => s.listen_port ],
@@ -141,14 +140,21 @@ return view.extend({
 	tunnelTab(client) {
 		const rows = wg.tunnels().filter((s) => wg.peers(s['.name']).some(full) == client);
 		const peer = (s) => wg.peers(s['.name'])[0] || {};
+		/* live: the peer as the kernel sees it (endpoint, handshake, bytes) */
+		const lp = (s) => (this.live[s['.name']]?.peers || []).filter((x) => x.public_key == peer(s).public_key)[0] || (this.live[s['.name']]?.peers || [])[0];
+		const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 
 		return [ set.box(client ? _('VPN Client') : _('Site-to-Site VPN'), client ? 'globe' : 'waypoints', [
 			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
 			set.table([
+				/* the same columns as AmneziaWG */
 				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
-				[ _('VPN Type'), () => 'WireGuard' ],
-				[ _('Server'), (s) => peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-' ],
+				[ _('Server'), (s) => (lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
+					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-') ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
+				[ _('Last Handshake'), (s) => { const t = +(lp(s)?.latest_handshake || 0);
+					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
+				[ _('Traffic'), (s) => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-' ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
 			rows.length ? set.info(client ?
