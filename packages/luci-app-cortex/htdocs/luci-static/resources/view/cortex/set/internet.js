@@ -405,21 +405,25 @@ return view.extend({
 		const wans = this.wans().filter((s) => !gone(s['.name']));
 		const reps = this.repeaters();
 		const isRep = (s) => /^trm_/.test(s['.name']);
-		/* Multi-WAN's order: a column only while it is on */
-		const mw = this.mwOn();
-		const allNames = wans.concat(reps).map((s) => s['.name']);
 		const gw = this.snap?.uplink;
 		const lat = (s) => {
 			const t = this.lat?.targets?.filter((x) => x.enabled !== false && x.current != null)[0];
 
 			return this.live[s['.name']]?.up && t ? `${Math.round(t.current)} ms` : null;
 		};
+		/* the VLAN a WAN is tagged with: "eth0.744", or a VLAN device (8021q/8021ad) */
+		const vlanOf = (s) => {
+			const dev = String(s.device || '');
+			const d = uci.sections('network', 'device').filter((x) => x.name == dev && /^8021(q|ad)$/.test(x.type || ''))[0];
+
+			return d?.vid || (/\.(\d+)$/.exec(dev) || [])[1] || null;
+		};
+		const anyVlan = wans.concat(reps).some(vlanOf);
 		const cols = [
 			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])) ],
 			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, this.connLabel(s['.name'])) ],
-			/* Multi-WAN on: its role here, the order in the WAN Priority list below */
-			...(mw ? [ [ _('Role'), (s) => E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => { ev.stopPropagation(); this.mwEdit(s['.name'], allNames); } },
-				[ this.mwRole(s['.name']) ]) ] ] : []),
+			/* the roles are set in WAN Priority below; VLAN only when a WAN uses one */
+			...(anyVlan ? [ [ _('VLAN'), (s) => vlanOf(s) || '-' ] ] : []),
 			[ _('Interface'), (s) => typeOf(s) ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
@@ -435,7 +439,8 @@ return view.extend({
 
 					return ssid ? `${_('WiFi Repeater')} · ${ssid}` : _('WiFi Repeater');
 				}
-				const [ dev, vid ] = String(s.device || '').split('.'); return dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null; } ],
+				const dev = uci.sections('network', 'device').filter((x) => x.name == s.device && x.ifname)[0]?.ifname || String(s.device || '').split('.')[0];
+				return dev ? wanform.portLabel(dev) : null; } ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
