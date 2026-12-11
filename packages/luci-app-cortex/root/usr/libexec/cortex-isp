@@ -95,24 +95,41 @@ function ask(cmd) {
  * number) gets its own name this way, e.g. Microscan on AS55352. Only the
  * public address is sent, nothing is stored but the name chosen.
  */
-const BOOT = (v6) => `${DIR}/rdap-${v6 ? 'v6' : 'v4'}.json`;
+const BOOT = (kind) => `${DIR}/rdap-${kind}.json`;
 const FETCH = (url) => `uclient-fetch -q -T 10 -U 'cortex-isp' -O - '${url}' 2>/dev/null`;
 
-function rir_base(ip) {
-	const a = iptoarr(ip);
-	if (!a) return null;
-	const v6 = length(a) == 16, f = BOOT(v6);
-	const st = stat(f);
+/* an IANA bootstrap list (ipv4, ipv6, asn), fetched once a week */
+function bootstrap(kind) {
+	const f = BOOT(kind), st = stat(f);
 	let boot = null;
 
-	/* the IANA list, fetched once a week */
 	if (!st || time() - st.mtime > 7 * 86400) {
-		const body = ask_text(FETCH(`https://data.iana.org/rdap/${v6 ? 'ipv6' : 'ipv4'}.json`));
+		const body = ask_text(FETCH(`https://data.iana.org/rdap/${kind}.json`));
 		try { boot = json(body); } catch (e) { boot = null; }
 		if (boot?.services) writefile(f, body);
 	}
 	if (!boot?.services)
 		try { boot = json(readfile(f) ?? 'null'); } catch (e) { boot = null; }
+
+	return boot;
+}
+
+/* the registry for an AS number: ranges like "55296-56319" */
+function rir_base_asn(asn) {
+	for (let svc in bootstrap('asn')?.services ?? [])
+		for (let r in svc[0] ?? []) {
+			const m = match(r, /^([0-9]+)(-([0-9]+))?$/);
+			if (m && asn >= +m[1] && asn <= +(m[3] || m[1]) && length(svc[1]))
+				return svc[1][0];
+		}
+
+	return null;
+}
+
+function rir_base(ip) {
+	const a = iptoarr(ip);
+	if (!a) return null;
+	const boot = bootstrap(length(a) == 16 ? 'ipv6' : 'ipv4');
 
 	let best = null, blen = -1;
 	for (let svc in boot?.services ?? [])
@@ -132,12 +149,11 @@ function rir_base(ip) {
 
 /* the holder's name in an RDAP answer: the registrant, else the first
    description line up to its first comma (APNIC keeps the company there) */
-function rdap_holder(ip) {
-	const base = rir_base(ip);
-	if (!base || !match(ip, /^[0-9a-fA-F:.]+$/)) return null;
+function rdap_name(base, path) {
+	if (!base) return null;
 
 	let r = null;
-	try { r = json(ask_text(FETCH(`${replace(base, /\/$/, '')}/ip/${ip}`))); } catch (e) { r = null; }
+	try { r = json(ask_text(FETCH(`${replace(base, /\/$/, '')}/${path}`))); } catch (e) { r = null; }
 	if (!r) return null;
 
 	for (let e in r.entities ?? [])
@@ -152,27 +168,56 @@ function rdap_holder(ip) {
 	return null;
 }
 
+function rdap_holder(ip) {
+	return match(ip, /^[0-9a-fA-F:.]+$/) ? rdap_name(rir_base(ip), `ip/${ip}`) : null;
+}
+
+/* the AS number's current owner: the built-in brands come from AS names,
+   which keep a provider's old name after it is renamed or sold (AS55352
+   is still FIVENET-IN, owned by Microscan Internet since) */
+function rdap_as_owner(asn) {
+	return asn > 0 ? rdap_name(rir_base_asn(asn), `autnum/${asn}`) : null;
+}
+
 /* the significant words of a name, to see whether two names are one company */
 function words(s) {
 	return filter(split(lc(replace(s ?? '', /[^A-Za-z0-9 ]/g, ' ')), /\s+/),
 		(w) => length(w) >= 3 && !match(w, GENERIC) && !match(w, SUFFIX));
 }
 
+/* one company: a shared significant word, or the brand is the initials of
+   the other name (BSNL = Bharat Sanchar Nigam Limited, ACT Fibernet =
+   Atria Convergence Technologies) */
+function same_company(brand, other) {
+	const ow = words(other);
+
+	for (let w in words(brand))
+		if (index(ow, w) >= 0)
+			return true;
+
+	const ini = join('', map(filter(split(lc(replace(other ?? '', /[^A-Za-z0-9 ]/g, ' ')), /\s+/), length), (w) => substr(w, 0, 1)));
+	/* any word of the brand: "ACT Fibernet" */
+	for (let w in words(brand))
+		if (index(ini, w) >= 0)
+			return true;
+
+	return false;
+}
+
 /* the name to show: the AS's brand, unless the address block belongs to
    another company (then that company, shortened) */
-function pick_name(asn, org, holder) {
-	const brand = known_name(asn) ?? short_name(org);
+function pick_name(asn, org, holder, owner) {
+	let brand = known_name(asn) ?? short_name(org);
+
+	/* a brand that has nothing in common with the AS's current owner is an
+	   old name: the owner's instead */
+	if (length(owner) && length(words(brand)) && !same_company(brand, `${owner} ${org}`))
+		brand = short_name(owner);
 
 	if (!length(holder))
 		return brand;
 
-	const hw = words(holder), aw = words(`${org} ${brand}`);
-
-	for (let w in hw)
-		if (index(aw, w) >= 0)
-			return brand;
-
-	return short_name(holder);
+	return same_company(short_name(holder), `${org} ${brand}`) || same_company(brand, holder) ? brand : short_name(holder);
 }
 
 function lookup(iface, dev, multi) {
@@ -196,9 +241,10 @@ function lookup(iface, dev, multi) {
 
 	/* the address is used for the registry question only, never stored */
 	const holder = asn > 0 && d.clientIp ? rdap_holder(d.clientIp) : null;
+	const owner = rdap_as_owner(asn);
 
 	return asn > 0
-		? { asn, name: pick_name(asn, d.asOrganization, holder), org: d.asOrganization ?? null, holder, country: d.country ?? null, error: null }
+		? { asn, name: pick_name(asn, d.asOrganization, holder, owner), org: d.asOrganization ?? null, holder, country: d.country ?? null, error: null }
 		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
 }
 
