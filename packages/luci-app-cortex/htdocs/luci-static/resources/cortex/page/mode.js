@@ -18,11 +18,10 @@
 
 const callStatus = rpc.declare({ object: 'cortex.tools', method: 'status', expect: { '': {} } });
 const callMode = rpc.declare({ object: 'cortex.tools', method: 'mode_set', params: [ 'mode' ], expect: { '': {} } });
-const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 
 return baseclass.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), uci.load('network'), uci.load('system'), set.quiet(callStatus(), {}), set.quiet(callHints(), {}) ]);
+		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), uci.load('network'), uci.load('system'), set.quiet(callStatus(), {}), data.hints() ]);
 	},
 
 	render([ , , , , st, hints ]) {

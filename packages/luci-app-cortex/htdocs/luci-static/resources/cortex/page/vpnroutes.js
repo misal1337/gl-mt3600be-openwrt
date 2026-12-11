@@ -18,14 +18,13 @@
  */
 
 const callStatus = rpc.declare({ object: 'cortex.tools', method: 'status', expect: { '': {} } });
-const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 
 const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 const DEST = /^(([0-9]{1,3}\.){3}[0-9]{1,3}(\/\d{1,2})?|[0-9a-fA-F:]+:[0-9a-fA-F:]*(\/\d{1,3})?|([A-Za-z0-9-]+\.)+[A-Za-z]{2,})$/;
 
 return baseclass.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(uci.load('pbr'), null), uci.load('network'), uci.load('firewall'), set.quiet(callStatus(), {}), set.quiet(callHints(), {}) ]);
+		return Promise.all([ set.useStyles(), set.quiet(uci.load('pbr'), null), uci.load('network'), uci.load('firewall'), set.quiet(callStatus(), {}), data.hints() ]);
 	},
 
 	render([ , pbr, , , st, hints ]) {

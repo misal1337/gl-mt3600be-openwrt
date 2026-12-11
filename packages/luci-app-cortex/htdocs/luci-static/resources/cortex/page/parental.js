@@ -19,7 +19,6 @@
  */
 
 const callStatus = rpc.declare({ object: 'cortex.tools', method: 'status', expect: { '': {} } });
-const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 
 const DAYS = [ [ '1', _('Mon') ], [ '2', _('Tue') ], [ '3', _('Wed') ], [ '4', _('Thu') ], [ '5', _('Fri') ], [ '6', _('Sat') ], [ '0', _('Sun') ] ];
 const MAC = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
@@ -27,7 +26,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 return baseclass.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), set.quiet(callStatus(), {}), set.quiet(callHints(), {}) ]);
+		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), set.quiet(callStatus(), {}), data.hints() ]);
 	},
 
 	render([ , , st, hints ]) {

@@ -33,6 +33,7 @@ const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevic
 const callWirelessNetifd = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
+let hintsP = null, hintsAt = 0;
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
 /* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10) */
@@ -437,7 +438,7 @@ return baseclass.extend({
 			quiet(callIfaces(), []),
 			quiet(callDevices(), {}),
 			this.wireless(),
-			quiet(callHints(), {}),
+			this.hints(),
 			quiet(callLeases(), {}),
 			snapshotField('ports', callPorts, polling, []),
 			quiet(callUci('network'), {}),
@@ -766,6 +767,18 @@ return baseclass.extend({
 
 	/* "Device icons from ui.com": on unless turned off; asked once per
 	   session (cortex-clientid missing: off) */
+	/* luci-rpc getHostHints (about 250 ms on the Beryl 7, and rpcd answers
+	   one call at a time): asked once per page and shared for 5 s by every
+	   module that wants it */
+	hints() {
+		const now = Date.now();
+		if (!hintsP || now - hintsAt > 5000) {
+			hintsAt = now;
+			hintsP = quiet(callHints(), {});
+		}
+		return hintsP;
+	},
+
 	deviceIcons() {
 		if (devIcons == null)
 			devIcons = memo('devIcons');
