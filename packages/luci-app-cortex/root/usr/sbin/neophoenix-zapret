@@ -27,12 +27,102 @@
 # On/off: uci neophoenix.zapret.enabled; /etc/init.d/neophoenix-zapret runs
 # nfqws and calls this script.
 #
-#   neophoenix-zapret rules | flush | fastpath | status | vpn | vpnoff
+# Strategies: the list below, best first. "find" (Find What Works on
+# Settings › Internet) tries them against sites the provider blocks and
+# keeps the one that opens the most (uci neophoenix.zapret.opts); none set
+# means the first.
+#
+#   neophoenix-zapret rules | flush | fastpath | status | vpn | vpnoff |
+#                     opts | find | findstatus
 
 T=neophoenix_zapret
 Q=201
 TAG='Zapret: keep off the fast path'
 log() { logger -t zapret "$*"; }
+FIND=/tmp/neophoenix-zapret-find.json
+
+# name|nfqws options, best first (the first measured best on Jio, 2026-12-10)
+strategies() {
+	cat <<'S'
+Decoy and split at the site name|--dpi-desync=fake,multisplit --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld
+Decoy with a wrong sequence, then split|--dpi-desync=fake,multisplit --dpi-desync-fooling=badseq --dpi-desync-split-pos=midsld
+Decoy and split, sent out of order|--dpi-desync=fake,multidisorder --dpi-desync-fooling=md5sig --dpi-desync-split-pos=1,midsld
+Decoys between the split parts|--dpi-desync=fakedsplit --dpi-desync-fooling=md5sig --dpi-desync-split-pos=midsld
+Short-lived decoy and split|--dpi-desync=fake,multisplit --dpi-desync-ttl=4 --dpi-desync-split-pos=midsld
+Site name split with decoys|--dpi-desync=hostfakesplit --dpi-desync-fooling=md5sig
+Split only|--dpi-desync=multisplit --dpi-desync-split-pos=1,midsld
+Split only, out of order|--dpi-desync=multidisorder --dpi-desync-split-pos=1,midsld
+S
+}
+
+# the sites the test opens: uci neophoenix.zapret.test (list), else these
+# (blocked by name by many providers)
+TEST_DEFAULT='thepiratebay.org 1337x.to rutracker.org'
+
+# the options in use: the saved ones, else the first strategy
+opts() {
+	local o
+	o=$(uci -q get neophoenix.zapret.opts)
+	[ -n "$o" ] && echo "$o" || strategies | head -n1 | cut -d'|' -f2
+}
+
+# how many of the test sites open (an HTTPS answer of any kind), 2 tries each
+score() {
+	local h n=0 i c
+	for h in $HOSTS; do
+		for i in 1 2; do
+			c=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "https://$h/" 2>/dev/null)
+			[ -n "$c" ] && [ "$c" != 000 ] && n=$((n + 1))
+		done
+	done
+	echo $n
+}
+
+# progress and results for the page, as JSON
+fstate() {
+	# state step total name baseline best_name best_score results
+	printf '{"state":"%s","step":%d,"total":%d,"name":"%s","max":%d,"baseline":%s,"best":"%s","score":%s,"results":[%s],"time":%d}\n' \
+		"$1" "$2" "$3" "$4" "$MAX" "${5:-null}" "$6" "${7:-null}" "$8" "$(date +%s)" > $FIND.tmp && mv $FIND.tmp $FIND
+}
+
+find_run() {
+	local was total step=0 base best="" bscore=-1 bopts="" res="" name o pid sc
+	HOSTS=$(uci -q get neophoenix.zapret.test); HOSTS=${HOSTS:-$TEST_DEFAULT}
+	MAX=$(( $(echo $HOSTS | wc -w) * 2 ))
+	total=$(strategies | wc -l)
+	if [ -n "$(vpn)" ]; then fstate failed 0 "$total" "" "" "" "" ""; log "find: a VPN carries all traffic, not tested"; return 1; fi
+	was=$(uci -q get neophoenix.zapret.enabled)
+	/etc/init.d/neophoenix-zapret stop >/dev/null 2>&1
+	killall nfqws 2>/dev/null
+	fstate running 0 "$total" "" "" "" "" ""
+	base=$(score)
+	log "find: without Zapret $base of $MAX"
+	while IFS='|' read -r name o; do
+		step=$((step + 1))
+		fstate running "$step" "$total" "$name" "$base" "$best" "$bscore" "$res"
+		/usr/bin/nfqws --qnum=$Q $o >/dev/null 2>&1 &
+		pid=$!
+		sleep 1
+		if kill -0 $pid 2>/dev/null && rules; then sc=$(score); else sc=0; fi
+		kill $pid 2>/dev/null; wait $pid 2>/dev/null
+		flush
+		log "find: $name $sc of $MAX"
+		res="$res${res:+,}{\"name\":\"$name\",\"score\":$sc}"
+		[ "$sc" -gt "$bscore" ] && { bscore=$sc; best=$name; bopts=$o; }
+		[ "$sc" -ge "$MAX" ] && break
+	done <<EOS
+$(strategies)
+EOS
+	if [ "$bscore" -gt "$base" ]; then
+		uci -q get neophoenix.zapret >/dev/null || uci set neophoenix.zapret=zapret
+		uci set neophoenix.zapret.opts="$bopts"
+		uci set neophoenix.zapret.strategy="$best"
+		uci commit neophoenix
+		log "find: keeping $best ($bscore of $MAX)"
+	fi
+	[ "$was" = 1 ] && /etc/init.d/neophoenix-zapret start >/dev/null 2>&1
+	fstate done "$step" "$total" "" "$base" "$best" "$bscore" "$res"
+}
 
 # the WAN zone's devices, as an nft set body: "eth0", "phy0.1-sta0"
 wandevs() {
@@ -112,10 +202,19 @@ flush) flush ;;
 fastpath) fastpath ;;
 vpn) vpn ;;
 vpnoff) vpnoff ;;
+opts) opts ;;
+find)
+	# one at a time; in the background, the page reads findstatus
+	exec 9>/var/lock/neophoenix-zapret-find
+	flock -n 9 || { echo busy; exit 1; }
+	find_run
+	;;
+findstatus) cat $FIND 2>/dev/null || echo '{"state":"none"}' ;;
 status)
 	on=false; nft list table inet $T >/dev/null 2>&1 && pidof nfqws >/dev/null && on=true
-	printf '{"enabled":%s,"running":%s,"vpn":"%s"}\n' \
-		"$([ "$(uci -q get neophoenix.zapret.enabled)" = 1 ] && echo true || echo false)" "$on" "$(vpn)"
+	printf '{"enabled":%s,"running":%s,"vpn":"%s","strategy":"%s"}\n' \
+		"$([ "$(uci -q get neophoenix.zapret.enabled)" = 1 ] && echo true || echo false)" "$on" "$(vpn)" \
+		"$(n=$(uci -q get neophoenix.zapret.strategy); [ -n "$n" ] && echo "$n" || strategies | head -n1 | cut -d'|' -f1)"
 	;;
-*) echo "usage: $0 rules|flush|status|vpn|vpnoff" >&2; exit 1 ;;
+*) echo "usage: $0 rules|flush|fastpath|status|vpn|vpnoff|opts|find|findstatus" >&2; exit 1 ;;
 esac
