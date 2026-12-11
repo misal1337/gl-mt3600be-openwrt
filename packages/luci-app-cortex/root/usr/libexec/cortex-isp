@@ -23,7 +23,12 @@
 // connection alone takes the normal route. Written per interface under
 // "wans", and the one with the lowest-metric default route at the top level.
 //
-// usage: cortex-isp <key> <iface>=<device> ...   (key: see cortex-isp.uc)
+// usage: cortex-isp <uplinks> <iface>=<device>=<gateway> ...
+//   <uplinks>: how many connections are up (more than one: ask through
+//   each); the connections listed are the ones to look up now. Their
+//   answers are merged into the cache: a failed lookup keeps the last good
+//   answer of that connection. Good answers also go to
+//   /etc/cortex/isp-known.json (written only when one changes).
 //
 // Licensed to the public under the Apache License 2.0.
 
@@ -31,7 +36,7 @@
 
 import { popen, open, writefile, readfile, rename, mkdir, unlink, access, stat } from 'fs';
 
-const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`;
+const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`, KNOWN = '/etc/cortex/isp-known.json';
 const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-names.tsv';
 /* Ubiquiti's own lookup, the one UniFi gateways use for each WAN (geo_info:
    isp_name, isp_organization, asn): the caller's address, named from
@@ -274,16 +279,44 @@ function lookup(iface, dev, multi) {
 		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
 }
 
-const list = filter(map(slice(ARGV, 1), (a) => split(a, '=')), (x) => length(x) == 2 && match(x[0], SAFE) && match(x[1], SAFE));
-const wans = {};
+const list = filter(map(slice(ARGV, 1), (a) => split(a, '=')), (x) => length(x) >= 2 && match(x[0], SAFE) && match(x[1], SAFE) && (x[2] == null || match(x[2], SAFE)));
+const multi = +(ARGV[0] ?? 1) > 1;
+const good = (e) => e != null && +(e.asn ?? 0) > 0 && length(e.name ?? '') > 0;
+let old = null;
+try { old = json(readfile(OUT) ?? 'null'); } catch (e) { old = null; }
+const wans = old?.wans ?? {};
+let kn = null;
+try { kn = json(readfile(KNOWN) ?? 'null'); } catch (e) { kn = null; }
+kn ??= {};
+let knChanged = false;
 
-for (let x in list)
-	wans[x[0]] = lookup(x[0], x[1], length(list) > 1);
+for (let x in list) {
+	const id = `${x[0]}/${x[1]}/${x[2] ?? ''}`;
+	const r = lookup(x[0], x[1], multi);
 
-/* the top level: the first connection given (the one with the default route) */
-const top = length(list) ? wans[list[0][0]] : lookup(null, null, false);
-const res = { asn: top.asn, name: top.name, org: top.org, country: top.country, error: top.error, wans, time: time(), key: ARGV[0] ?? null };
+	if (good(r)) {
+		wans[x[0]] = { ...r, id, time: time() };
+		const k = kn[x[0]];
+		if (!k || k.asn != r.asn || k.name != r.name || k.id != id) {
+			kn[x[0]] = { asn: r.asn, name: r.name, org: r.org ?? null, country: r.country ?? null, source: r.source ?? null, id };
+			knChanged = true;
+		}
+	}
+	/* failed: the last good answer stays (marked with the error), so a
+	   timeout never blanks a known name */
+	else if (good(wans[x[0]]))
+		wans[x[0]].last_error = r.error;
+	else
+		wans[x[0]] = { ...r, id, time: time() };
+}
 
+const res = { wans, time: time() };
+
+if (knChanged) {
+	mkdir('/etc/cortex');
+	writefile(`${KNOWN}.tmp`, sprintf('%J\n', kn));
+	rename(`${KNOWN}.tmp`, KNOWN);
+}
 writefile(`${OUT}.tmp`, sprintf('%J\n', res));
 rename(`${OUT}.tmp`, OUT);
 unlink(`${DIR}/isp.running`);
