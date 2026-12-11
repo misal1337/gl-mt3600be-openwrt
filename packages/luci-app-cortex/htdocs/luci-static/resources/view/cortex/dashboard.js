@@ -210,7 +210,10 @@ return view.extend({
 		this.console = E('div', { 'class': 'u-dcol' });
 
 		/* a speed test borrows the throughput row and its sparkline */
-		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; } });
+		/* the speed test runs on the connection picked in "Internet 1 | Internet 2"
+		   (each live connection can be tested; none picked: the primary) */
+		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; },
+			iface: () => wanPicked(this.snap, this.wanSel)?.interface || null });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });

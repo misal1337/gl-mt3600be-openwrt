@@ -23,7 +23,7 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const callStart = rpc.declare({ object: 'cortex.speedtest', method: 'start', params: [ 'server' ], expect: { '': {} } });
+const callStart = rpc.declare({ object: 'cortex.speedtest', method: 'start', params: [ 'server', 'iface' ], expect: { '': {} } });
 const callStatus = rpc.declare({ object: 'cortex.speedtest', method: 'status', expect: { '': {} } });
 const callCancel = rpc.declare({ object: 'cortex.speedtest', method: 'cancel', expect: { '': {} } });
 const callHistory = rpc.declare({ object: 'cortex.speedtest', method: 'history', params: [ 'limit' ], expect: { 'results': [] } });
@@ -121,7 +121,8 @@ const Widget = baseclass.extend({
 		this.st = { state: 'start', phase: 'start', live: {} };
 		this.enter(false);
 
-		return callStart().then((r) => {
+		/* o.iface(): the connection to test (null: the one carrying the traffic) */
+		return callStart(null, this.o.iface?.() || null).then((r) => {
 			if (!r?.ok && r?.error != 'running')
 				this.st = { state: 'failed', error: r?.error || _('Could not start the test.') };
 

@@ -112,6 +112,20 @@ function shq(s) {
 
 /* ------------------------------------------------------------------ */
 
+/* the device of an Internet connection that is up with a default route */
+function iface_dev(ifc) {
+	const p = fs.popen(`ubus call network.interface.${ifc} status 2>/dev/null`);
+	let s = null;
+
+	try { s = json(p?.read('all') ?? 'null'); } catch (e) { s = null; }
+	p?.close();
+
+	if (!s?.up || !length(filter(s.route ?? [], (r) => r.target == '0.0.0.0' || r.target == '::')))
+		return null;
+
+	return s.l3_device ?? s.device ?? null;
+}
+
 function cmd_start(o) {
 	const lock = `${RUN}/lock`;
 
@@ -145,14 +159,33 @@ function cmd_start(o) {
 	if (o.server && match(o.server, /^[0-9]+$/))
 		args += ` --server ${o.server}`;
 
-	system(`nice -n 10 setsid /usr/sbin/cortex-speedtest ${args} </dev/null >/dev/null 2>&1 &`);
+	/* one connection: the worker runs inside "mwan3 use <iface>", whose
+	   wrapper binds every socket to that interface's device (it works for a
+	   connection Multi-WAN does not manage too); its default route there
+	   carries the test even when another connection is the primary */
+	let pre = '';
+	if (o.iface && match(o.iface, /^[A-Za-z0-9_.-]{1,32}$/)) {
+		const dev = iface_dev(o.iface);
+		const err = !dev ? `${o.iface} is not connected` : !fs.access('/usr/sbin/mwan3') ? 'testing one connection needs mwan3' : null;
+
+		if (err) {
+			write_status({ job: job, state: 'failed', phase: 'start', error: err, trigger: trigger, started: time(), finished: time() });
+			fs.rmdir(lock);
+			return { ok: false, error: err };
+		}
+		args += ` --iface ${o.iface} --dev ${shq(dev)}`;
+		pre = `/usr/sbin/mwan3 use ${o.iface} `;
+	}
+
+	system(`nice -n 10 setsid ${pre}/usr/sbin/cortex-speedtest ${args} </dev/null >/dev/null 2>&1 &`);
 
 	return { ok: true, job: job };
 }
 
-/* egress for a destination address: { iface, gateway, src } */
-function route(addr) {
-	const p = fs.popen(`ip ${index(addr, ':') >= 0 ? '-6' : '-4'} route get ${shq(addr)} 2>/dev/null`);
+/* egress for a destination address: { iface, gateway, src } (dev: the
+   device a one-connection test is bound to) */
+function route(addr, dev) {
+	const p = fs.popen(`ip ${index(addr, ':') >= 0 ? '-6' : '-4'} route get ${shq(addr)}${dev ? ` oif ${shq(dev)}` : ''} 2>/dev/null`);
 	const l = p ? p.read('all') : '';
 
 	p?.close();
@@ -206,7 +239,7 @@ function cmd_run(o) {
 			st.history_append(HISTORY, {
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
-				server: S.server, iface: S.iface, gateway: S.gateway, src: S.src,
+				server: S.server, iface: S.iface, conn: S.conn, gateway: S.gateway, src: S.src,
 				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, error: err
 			}, 100);
 		}
@@ -260,7 +293,10 @@ function cmd_run(o) {
 	S.server = { id: best.s.id, name: best.s.name, sponsor: best.s.sponsor, country: best.s.country, cc: best.s.cc, distance: best.s.distance };
 
 	const peer = sock.peername();
-	const r = peer?.address ? route(peer.address) : {};
+	const r = peer?.address ? route(peer.address, o.dev) : {};
+
+	/* which Internet connection (network interface) was tested */
+	S.conn = o.iface ?? null;
 
 	S.iface = r.iface;
 	S.gateway = r.gateway;

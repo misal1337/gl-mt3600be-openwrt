@@ -64,14 +64,18 @@ function schedule(c) {
 
 const methods = {
 	start: {
-		args: { server: '' },
+		args: { server: '', iface: '' },
 		call: function(req) {
-			const sv = req.args?.server;
+			const sv = req.args?.server, ifc = req.args?.iface;
 
 			if (sv != null && sv != '' && !match('' + sv, /^[0-9]+$/))
 				return { ok: false, error: 'server must be a speedtest.net server id' };
+			/* one Internet connection (network interface), e.g. the repeater
+			   while the Ethernet WAN carries the traffic */
+			if (ifc != null && ifc != '' && !match('' + ifc, /^[A-Za-z0-9_.-]{1,32}$/))
+				return { ok: false, error: 'iface must be a network interface name' };
 
-			const p = popen(`/usr/sbin/cortex-speedtest start --trigger manual${sv ? ` --server ${sv}` : ''}`);
+			const p = popen(`/usr/sbin/cortex-speedtest start --trigger manual${sv ? ` --server ${sv}` : ''}${ifc ? ` --iface ${ifc}` : ''}`);
 			const out = p ? p.read('all') : '';
 
 			p?.close();
