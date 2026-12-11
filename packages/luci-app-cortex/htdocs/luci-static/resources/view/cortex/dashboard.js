@@ -969,8 +969,9 @@ return view.extend({
 				E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
-					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (isAct) { ev.preventDefault(); this.ispPanel(); } },
-						'data-tip': wIsp ? `${isAct && s.uplink.kind == 'fibre' ? _('Fibre (GPON)') : wname(ui)} · AS${+wIsp.asn}` : null },
+					/* not a link: the tip names the network's holder and its AS number */
+					[ E('span', { 'class': 'u-dwan', 'style': 'cursor:default',
+						'data-tip': wIsp ? [ wIsp.org || wIsp.name, +wIsp.asn ? `AS${+wIsp.asn}` : null ].filter(Boolean).join(' · ') : null },
 						wIsp ? [ this.ispTag(wIsp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
