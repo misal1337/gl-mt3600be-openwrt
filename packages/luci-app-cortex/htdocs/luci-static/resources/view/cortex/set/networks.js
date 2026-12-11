@@ -8,6 +8,7 @@
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 'require cortex.ui as cui';
+'require cortex.vpnlogos as vpnlogos';
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the
@@ -25,6 +26,14 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
 const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard' };
+const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard' };
+
+/* the VPNs' own logos (in colour), a generic network icon for the rest */
+function netIcon(n) {
+	const logo = /^tailscale/.test(n) ? 'tailscale' : VPN_LOGO[uci.get('network', n, 'proto')];
+
+	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
+}
 
 function label(n) {
 	/* the repeater's uplink (travelmate's trm_wwan) and the WANs: names for people */
@@ -157,7 +166,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			set.box(null, null, set.table([
-				[ _('Name'), (s) => E('span', {}, [ set.status(this.live[s['.name']]?.up, label(s['.name'])) ]), 'u-nwc-n' ],
+				[ _('Name'), (s) => E('span', { 'class': 'u-nw-name' }, [ netIcon(s['.name']), set.status(this.live[s['.name']]?.up, label(s['.name'])) ]), 'u-nwc-n' ],
 				/* UniFi shows the VLAN ID column once a second VLAN exists */
 				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; }, 'u-nwc-v' ] : null,
 				[ _('Router'), () => host, 'u-nwc-r' ],

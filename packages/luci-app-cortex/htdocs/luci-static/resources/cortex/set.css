@@ -559,3 +559,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 @media (max-width: 768px) { .u-frow.u-gp-frow { grid-template-columns: minmax(0, 1fr); } }
 .u-vpnrun { margin-bottom: 16px; }
 .u-vpnrun > * + * { margin-top: 8px; }
+
+/* Networks: an icon before each network's name */
+.u-nw-name { display: inline-flex; align-items: center; gap: 10px; }
+.u-nw-name .u-nw-ic { width: 18px; height: 18px; flex: none; }
