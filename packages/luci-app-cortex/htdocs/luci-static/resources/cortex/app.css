@@ -389,20 +389,21 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-console .u-tile .u-glyph { width: 32px; height: 32px; }
 .u-console-kv { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--u-div); }
 .u-console-kv .u-kv { min-height: 28px; }
-.u-dwan { display: inline-flex; align-items: center; gap: 4px; }
+.u-dwan { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
 .u-dwan .cx-icon { width: 20px; height: 20px; stroke-width: 1.25; }
-/* UniFi's "Internet 1 | Internet 2": which connection the rows below show */
-.u-dwsw { display: flex; margin: 4px 0; border: 1px solid var(--u-div); border-radius: 6px; }
-.u-dwsw-b { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 0; background: none; box-shadow: none; outline: 0; color: var(--u-t1); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: color .15s, background-color .15s; }
+/* the ISP's name is a link to its panel, in link blue as UniFi shows it */
+.u-dwan .u-disp-n { color: var(--u-blue, #4797ff); line-height: 20px; }
+/* UniFi's "Internet 1 | Internet 2": which connection the rows below show.
+   As UniFi's selector: a filled box without an outline, white text; the
+   one shown has a lighter fill, the other grey text */
+.u-dwsw { display: flex; gap: 2px; margin: 4px 0; padding: 2px; border: 0; border-radius: 6px; background: var(--u-n02); }
+.u-dwsw-b { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 5px; background: none; box-shadow: none; outline: 0; color: var(--u-t2); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: color .15s, background-color .15s; }
 /* no theme press or focus shade (it flashed grey); keyboard focus keeps a ring */
 .u-dwsw-b:hover, .u-dwsw-b:active, .u-dwsw-b:focus { background: none; box-shadow: none; outline: 0; }
 .u-dwsw-b:focus-visible { box-shadow: inset 0 0 0 1px var(--u-blue, #4797ff); }
-.u-dwsw-b:first-child { border-radius: 5px 0 0 5px; }
-.u-dwsw-b:last-child { border-radius: 0 5px 5px 0; }
-.u-dwsw-b + .u-dwsw-b { border-left: 1px solid var(--u-div); }
-.u-dwsw-b.on { color: var(--u-blue, #4797ff); }
+.u-dwsw-b.on, .u-dwsw-b.on:hover, .u-dwsw-b.on:active, .u-dwsw-b.on:focus { color: var(--u-t1); background: var(--u-n04); }
 /* hover is the .hov class (set from JS, kept across redraws) */
-.u-dwsw-b.hov { background: var(--u-n02); }
+.u-dwsw-b.hov:not(.on) { color: var(--u-t1); background: var(--u-n03); }
 .u-dwsw-d { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--u-red, #f25858); }
 .u-dwsw-d.up { background: var(--u-green, #38cc65); }
 .u-dspark { display: block; width: 100%; height: 48px; }
