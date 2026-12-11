@@ -587,11 +587,12 @@ return view.extend({
 		/* the IPv6 companions (wan6, usb6) share their device: listed once */
 		const wired = wanList(this.snap).filter((w) => !this.activeOnly || there(w)).map((w) => ({ name: w.device || w.l3_device || w.interface,
 			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${there(w) ? _('not connected') : _('gone')})`, facing: false }));
-		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('LAN'), facing: true };
 		if (this.activeBtn) this.activeBtn.hidden = this.chartView == 'wifi';
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
 			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
-		})) : up.concat(wired, lan ? [ lan ] : []);
+		/* Internet connections only (no LAN bridge); in Access Point mode the
+		   LAN uplink comes in as the connection carrying the traffic (up) */
+		})) : up.concat(wired);
 		this.sources = new Map();
 		sources.forEach((s) => { if (s.name && !this.sources.has(s.name)) this.sources.set(s.name, s); });
 		const preferred = cui.store(`cortex.dash.source.${this.chartView}`);
