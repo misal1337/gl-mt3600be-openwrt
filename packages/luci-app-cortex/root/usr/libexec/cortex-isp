@@ -7,7 +7,7 @@
 // the brand from /usr/share/cortex/asn-names.tsv (every Indian AS, built by
 // tools/asn/gen-asn-names.py from APNIC Labs' list), or else the AS
 // organisation shortened here. Only the AS number, that name, the
-// organisation and the country code are written
+// organisation, the address block's holder and the country code are written
 // to /tmp/cortex/isp.json; the address and location in the answer are
 // dropped here and never stored. Started in the background by the rpcd
 // object cortex.isp, never more than once at a time.
@@ -24,7 +24,7 @@
 
 'use strict';
 
-import { popen, open, writefile, rename, mkdir, unlink, access } from 'fs';
+import { popen, open, writefile, readfile, rename, mkdir, unlink, access, stat } from 'fs';
 
 const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`;
 const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-names.tsv';
@@ -32,7 +32,7 @@ const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-
 /* trailing words that describe the business, not the brand:
    "HATHWAY CABLE AND DATACOM LIMITED" -> "Hathway",
    "Reliance Jio Infocomm Limited" -> "Reliance Jio" */
-const GENERIC = /^(and|&|of|the|cable|cables|datacom|data|broadband|internet|infocomm|infocom|communications?|telecom|telecommunications?|telecoms|networks?|net|services?|solutions?|technologies|technology|tech|systems?|online|digital|fiber|fibre|isp|india|holdings?|group|enterprises?|ventures?|infotech|infra|infrastructure|wireless|mobile)$/;
+const GENERIC = /^(and|&|of|the|cable|cables|datacom|data|broadband|internet|infocomm|infocom|infocommtech|computers?|communications?|telecom|telecommunications?|telecoms|networks?|net|services?|solutions?|technologies|technology|tech|systems?|online|digital|fiber|fibre|isp|india|holdings?|group|enterprises?|ventures?|infotech|infra|infrastructure|wireless|mobile)$/;
 
 const SUFFIX = /^(limited|ltd|pvt|private|inc|incorporated|llc|corp|corporation|co|company|plc|gmbh|ag|sa|bv|srl|pte|pty|as|ab|oy|spa|kk|jsc|ojsc|pjsc)$/;
 function short_name(org) {
@@ -86,6 +86,95 @@ function ask(cmd) {
 	catch (e) { return null; }
 }
 
+/*
+ * The company that holds the connection's address block, from the regional
+ * internet registry (RDAP: APNIC, RIPE, ARIN, LACNIC, AFRINIC; the IANA
+ * list says which one). UniFi names ISPs from MaxMind's paid ISP database,
+ * which is built from these records: a smaller ISP that reaches the
+ * Internet through a bigger network (its own block, the other's AS
+ * number) gets its own name this way, e.g. Microscan on AS55352. Only the
+ * public address is sent, nothing is stored but the name chosen.
+ */
+const BOOT = (v6) => `${DIR}/rdap-${v6 ? 'v6' : 'v4'}.json`;
+const FETCH = (url) => `uclient-fetch -q -T 10 -U 'cortex-isp' -O - '${url}' 2>/dev/null`;
+
+function rir_base(ip) {
+	const a = iptoarr(ip);
+	if (!a) return null;
+	const v6 = length(a) == 16, f = BOOT(v6);
+	const st = stat(f);
+	let boot = null;
+
+	/* the IANA list, fetched once a week */
+	if (!st || time() - st.mtime > 7 * 86400) {
+		const body = ask_text(FETCH(`https://data.iana.org/rdap/${v6 ? 'ipv6' : 'ipv4'}.json`));
+		try { boot = json(body); } catch (e) { boot = null; }
+		if (boot?.services) writefile(f, body);
+	}
+	if (!boot?.services)
+		try { boot = json(readfile(f) ?? 'null'); } catch (e) { boot = null; }
+
+	let best = null, blen = -1;
+	for (let svc in boot?.services ?? [])
+		for (let cidr in svc[0] ?? []) {
+			const m = match(cidr, /^([^\/]+)\/(\d+)$/), n = iptoarr(m?.[1]), len = +(m?.[2] ?? -1);
+			if (!n || length(n) != length(a) || len <= blen) continue;
+			let ok = true;
+			for (let i = 0; ok && i < length(a) && i * 8 < len; i++) {
+				const bits = min(8, len - i * 8), mask = (0xff << (8 - bits)) & 0xff;
+				ok = (a[i] & mask) == (n[i] & mask);
+			}
+			if (ok && length(svc[1])) { best = svc[1][0]; blen = len; }
+		}
+
+	return best;
+}
+
+/* the holder's name in an RDAP answer: the registrant, else the first
+   description line up to its first comma (APNIC keeps the company there) */
+function rdap_holder(ip) {
+	const base = rir_base(ip);
+	if (!base || !match(ip, /^[0-9a-fA-F:.]+$/)) return null;
+
+	let r = null;
+	try { r = json(ask_text(FETCH(`${replace(base, /\/$/, '')}/ip/${ip}`))); } catch (e) { r = null; }
+	if (!r) return null;
+
+	for (let e in r.entities ?? [])
+		if (index(e.roles ?? [], 'registrant') >= 0)
+			for (let v in e.vcardArray?.[1] ?? [])
+				if (v[0] == 'fn' && length(v[3])) return trim(v[3]);
+
+	for (let x in r.remarks ?? [])
+		if (x.title == 'description' && length(x.description?.[0] ?? ''))
+			return trim(split(x.description[0], ',')[0]);
+
+	return null;
+}
+
+/* the significant words of a name, to see whether two names are one company */
+function words(s) {
+	return filter(split(lc(replace(s ?? '', /[^A-Za-z0-9 ]/g, ' ')), /\s+/),
+		(w) => length(w) >= 3 && !match(w, GENERIC) && !match(w, SUFFIX));
+}
+
+/* the name to show: the AS's brand, unless the address block belongs to
+   another company (then that company, shortened) */
+function pick_name(asn, org, holder) {
+	const brand = known_name(asn) ?? short_name(org);
+
+	if (!length(holder))
+		return brand;
+
+	const hw = words(holder), aw = words(`${org} ${brand}`);
+
+	for (let w in hw)
+		if (index(aw, w) >= 0)
+			return brand;
+
+	return short_name(holder);
+}
+
 function lookup(iface, dev, multi) {
 	const cmds = [];
 	let d = null;
@@ -105,8 +194,11 @@ function lookup(iface, dev, multi) {
 
 	const asn = +(d?.asn ?? 0);
 
+	/* the address is used for the registry question only, never stored */
+	const holder = asn > 0 && d.clientIp ? rdap_holder(d.clientIp) : null;
+
 	return asn > 0
-		? { asn, name: known_name(asn) ?? short_name(d.asOrganization), org: d.asOrganization ?? null, country: d.country ?? null, error: null }
+		? { asn, name: pick_name(asn, d.asOrganization, holder), org: d.asOrganization ?? null, holder, country: d.country ?? null, error: null }
 		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
 }
 
