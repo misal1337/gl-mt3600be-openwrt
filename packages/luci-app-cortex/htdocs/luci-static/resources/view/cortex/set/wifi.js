@@ -229,8 +229,9 @@ return view.extend({
 					return c;
 				})), 'u-wfc-b' ],
 				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
-				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
-			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url('admin/network/wireless'),
+				/* the repeater's uplink (client mode): the security of the network it joined */
+				[ _('Security'), (g) => g.mode == 'ap' || g.mode == 'sta' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
+			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url(g.mode == 'sta' ? 'admin/settings/repeater' : 'admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
 			devs.length ? this.plan(devs) : '',
 			devs.length ? this.globals(devs) : '',
