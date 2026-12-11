@@ -24,9 +24,18 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 /* the first value of DHCP option n in a dhcp section, its arguments joined with j */
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
+const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard' };
+
 function label(n) {
 	/* the repeater's uplink (travelmate's trm_wwan) and the WANs: names for people */
 	if (/^(trm_|wan\d*_?6?$|usb6?$|mobile$)/.test(n)) return data.connName(n);
+	if (/^tailscale/.test(n)) return 'Tailscale';
+	/* a VPN tunnel: the service's name; with several of one kind, its own name too */
+	const proto = uci.get('network', n, 'proto');
+	if (VPN_NAME[proto]) {
+		const same = uci.sections('network', 'interface').filter((x) => x.proto == proto).length;
+		return same > 1 ? `${VPN_NAME[proto]} · ${uci.get('network', n, 'cortex_label') || n}` : VPN_NAME[proto];
+	}
 	return n.length <= 4 ? n.toUpperCase() : n;
 }
 

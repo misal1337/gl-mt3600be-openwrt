@@ -80,7 +80,9 @@ return baseclass.extend({
 		const rows = tunnels();
 		const peer = (n) => live[n]?.peers?.[0];
 
-		dom.content(this.root, [ set.box(_('AmneziaWG'), 'shield', [
+		/* "amneziawg-tools v3.1.20260812 - …": the heading says AmneziaWG 3.1 */
+		const ver = (/v(\d+\.\d+)/.exec(st.version || '') || [])[1];
+		dom.content(this.root, [ set.box(ver ? `AmneziaWG ${ver}` : _('AmneziaWG'), 'shield', [
 			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider.') ]),
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
