@@ -312,6 +312,8 @@ mw_lb() {
 	local v
 	v=$(uci -q get neophoenix.multiwan.lb_"$1")
 	[ -n "$v" ] || { [ "$(uci -q get neophoenix.multiwan.mode)" = balance ] && v=weighted || v=failover; }
+	# "Not used" is gone (Multi-WAN is always on): an old "off" is Failover Only
+	[ "$v" = off ] && v=failover
 	echo "$v"
 }
 
@@ -370,15 +372,22 @@ mwan_apply() {
 	# nothing ordered yet: the default, Ethernet WANs first (wan = Primary),
 	# then USB tethering, a mobile modem and the Wi-Fi repeater, all Failover
 	# Only (per-connection choices without an order are ignored)
-	local deflt=0
+	local deflt=0 all
+	all=$(for n in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=interface$/\1/p"); do
+		case "$n" in
+		wan|wan[0-9]*) case "$n" in *6) continue ;; esac; echo "0 $n" ;;
+		usb) echo "1 $n" ;; mobile) echo "2 $n" ;; trm_wwan) echo "4 $n" ;;
+		esac
+	done | sort -n -k1,1 -k2 | cut -d' ' -f2 | tr '\n' ' ')
 	if [ -z "$order" ]; then
 		deflt=1
-		order=$(for n in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=interface$/\1/p"); do
-			case "$n" in
-			wan|wan[0-9]*) case "$n" in *6) continue ;; esac; echo "0 $n" ;;
-			usb) echo "1 $n" ;; mobile) echo "2 $n" ;; trm_wwan) echo "4 $n" ;;
-			esac
-		done | sort -n -k1,1 -k2 | cut -d' ' -f2 | tr '\n' ' ')
+		order=$all
+	else
+		# every connection takes part: one missing from the saved order (a
+		# phone plugged in later, an old "Not used") joins at the end
+		for n in $all; do
+			case " $order " in *" $n "*) ;; *) order="$order $n" ;; esac
+		done
 	fi
 	track=$(uci -q get neophoenix.multiwan.track_ip)
 	[ -n "$track" ] || track="1.1.1.1 8.8.8.8 9.9.9.9"

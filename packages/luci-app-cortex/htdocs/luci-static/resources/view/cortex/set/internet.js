@@ -114,8 +114,11 @@ return view.extend({
 		/* nothing ordered yet: the default, every connection Failover Only
 		   (Ethernet WAN Primary, the repeater its backup: mwOrder) */
 		if (!L.toArray(mw.order).length) return 'failover';
-		if (v) return v;
-		if (L.toArray(mw.order).indexOf(n) < 0) return 'off';
+		/* Multi-WAN is always on: every connection takes part. An old "off"
+		   (Not used) or one not in the order yet (the router adds it at the
+		   end) counts as Failover Only */
+		if (v && v != 'off') return v;
+		if (v == 'off' || L.toArray(mw.order).indexOf(n) < 0) return 'failover';
 		return mw.mode == 'balance' ? 'weighted' : 'failover';
 	},
 
@@ -184,8 +187,8 @@ return view.extend({
 	/*
 	 * UniFi's WAN Mode list: the connections in priority order, each row
 	 * dragged by its grip (or moved with the arrow keys on it) to change
-	 * the order; Role (Primary, First Failover…, Weighted, Not used) opens
-	 * the connection's load balancing. Not used ones stay at the bottom.
+	 * the order; Role (Primary, First Failover…, Weighted) opens the
+	 * connection's load balancing.
 	 * The new order is staged; Save & Apply writes it.
 	 */
 	mwList(all) {
@@ -283,8 +286,8 @@ return view.extend({
 		const cur = this.mwLb(n) == 'failover' && !anyW && first == n ? 'primary' : this.mwLb(n);
 
 		f.select('mwlb', _('Role'), cur, [
-			[ 'primary', _('Primary') ], [ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ], [ 'off', _('Not used by Multi-WAN') ] ],
-			{ help: _('Primary: carries the traffic while it works. Failover Only: takes over, in the order of WAN Priority, when the ones above it fail. Weighted: shares the traffic with the other weighted connections. Not used: Multi-WAN leaves it alone.') });
+			[ 'primary', _('Primary') ], [ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ] ],
+			{ help: _('Primary: carries the traffic while it works. Failover Only: takes over, in the order of WAN Priority, when the ones above it fail. Weighted: shares the traffic with the other weighted connections.') });
 		f.input('mwweight', _('Weight'), String(this.mwWeight(n)), { show: (v) => v.mwlb == 'weighted',
 			help: _('1-99: its share of new connections against the other weighted ones.'),
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 99 ? null : _('Enter a number from %d to %d.').format(1, 99) });
@@ -887,7 +890,7 @@ return view.extend({
 		/* Multi-WAN: this connection's load balancing (UniFi's per-WAN setting) */
 		if (this.mwOn()) {
 			f.select('mwlb', _('Load Balancing'), n ? this.mwLb(n) : 'failover', [
-				[ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ], [ 'off', _('Not used by Multi-WAN') ] ],
+				[ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ] ],
 				{ help: _('Failover Only: used when the connections above it in priority fail. Weighted: shares the traffic with the other weighted connections.') });
 			f.input('mwweight', _('Weight'), String(n ? this.mwWeight(n) : 50), { show: (v) => v.mwlb == 'weighted',
 				help: _('1-99: its share of new connections against the other weighted ones.'),
