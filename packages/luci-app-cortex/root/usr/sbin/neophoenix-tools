@@ -331,9 +331,23 @@ mwan_apply() {
 	fi
 	mode=$(uci -q get neophoenix.multiwan.mode)
 	order=$(uci -q get neophoenix.multiwan.order)
+	# nothing ordered yet: the default, Ethernet WANs first (wan = Primary),
+	# then USB tethering, a mobile modem and the Wi-Fi repeater, all Failover
+	# Only (per-connection choices without an order are ignored)
+	local deflt=0
+	if [ -z "$order" ]; then
+		deflt=1
+		order=$(for n in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=interface$/\1/p"); do
+			case "$n" in
+			wan|wan[0-9]*) case "$n" in *6) continue ;; esac; echo "0 $n" ;;
+			usb) echo "1 $n" ;; mobile) echo "2 $n" ;; trm_wwan) echo "4 $n" ;;
+			esac
+		done | sort -n -k1,1 -k2 | cut -d' ' -f2 | tr '\n' ' ')
+	fi
 	track=$(uci -q get neophoenix.multiwan.track_ip)
 	[ -n "$track" ] || track="1.1.1.1 8.8.8.8 9.9.9.9"
 	for n in $order; do
+		[ $deflt = 1 ] && break
 		uci -q get network."$n" >/dev/null && [ "$(mw_lb "$n")" = weighted ] && nw=$((nw + 1))
 	done
 	{
@@ -360,7 +374,7 @@ mwan_apply() {
 			echo "	option interface '$n'"
 			# weighted: all on metric 1, shared by weight; failover-only: after
 			# them, one metric per priority
-			lb=$(mw_lb "$n")
+			lb=$(mw_lb "$n"); [ $deflt = 1 ] && lb=failover
 			w=$(uci -q get neophoenix.multiwan.weight_"$n")
 			case "$w" in ''|*[!0-9]*) w=50 ;; esac
 			[ "$w" -ge 1 ] && [ "$w" -le 99 ] || w=50

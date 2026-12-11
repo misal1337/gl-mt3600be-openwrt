@@ -110,6 +110,9 @@ return view.extend({
 		const mw = uci.get('neophoenix', 'multiwan') || {};
 		const v = mw[`lb_${n}`];
 
+		/* nothing ordered yet: the default, every connection Failover Only
+		   (Ethernet WAN Primary, the repeater its backup: mwOrder) */
+		if (!L.toArray(mw.order).length) return 'failover';
 		if (v) return v;
 		if (L.toArray(mw.order).indexOf(n) < 0) return 'off';
 		return mw.mode == 'balance' ? 'weighted' : 'failover';
@@ -129,8 +132,12 @@ return view.extend({
 	/* the order with every connection in it: used ones by priority, then the rest */
 	mwOrder(all) {
 		const o = L.toArray(uci.get('neophoenix', 'multiwan', 'order')).filter((n) => all.indexOf(n) >= 0);
+		/* the default order: Ethernet WANs first, then USB tethering, a
+		   mobile modem, and the Wi-Fi repeater last (as neophoenix-tools) */
+		const rank = (n) => /^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3;
+		const rest = all.filter((n) => o.indexOf(n) < 0).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
 
-		return o.concat(all.filter((n) => o.indexOf(n) < 0));
+		return o.concat(rest);
 	},
 
 	mwStage(all, list) {
@@ -320,9 +327,13 @@ return view.extend({
 					this.mwSection();
 					set.put('neophoenix', 'multiwan', 'enabled', v.enabled ? '1' : '0');
 					set.put('neophoenix', 'multiwan', 'track_ip', v.track.split(/\s+/).filter(Boolean));
-					/* the first time: every connection, Failover Only, in the list's order */
-					if (v.enabled && !L.toArray(uci.get('neophoenix', 'multiwan', 'order')).length)
+					/* the first time: every connection Failover Only in the default
+					   order (Ethernet WAN Primary, repeater last); old per-connection
+					   choices from before an order existed are dropped */
+					if (v.enabled && !L.toArray(uci.get('neophoenix', 'multiwan', 'order')).length) {
+						all.forEach((n) => { set.put('neophoenix', 'multiwan', `lb_${n}`, null); set.put('neophoenix', 'multiwan', `weight_${n}`, null); });
 						this.mwStage(all, this.mwOrder(all));
+					}
 				}
 			}),
 			/* the order, once Multi-WAN is on (saved) */
