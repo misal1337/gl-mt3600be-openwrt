@@ -30,6 +30,8 @@ span.u-dpick-logo { display: none; }
 .u-dpick-l[hidden] { display: none; }
 .u-dpick-o { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 12px 0 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--u-t1); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 .u-dpick-o:hover { background: var(--u-hover); }
+/* the theme centres button content; the list reads from the left */
+.u-dpick-l .u-dpick-o { justify-content: flex-start; }
 .u-dpick-ck { display: inline-flex; flex: none; width: 16px; }
 .u-dpick-ck .cx-icon { width: 14px; height: 14px; }
 /* Internet 1 | 2: the connection's details fade out and in */
