@@ -21,7 +21,12 @@ const callMode = rpc.declare({ object: 'cortex.tools', method: 'mode_set', param
 
 return baseclass.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.quiet(uci.load('neophoenix'), null), uci.load('network'), uci.load('system'), set.quiet(callStatus(), {}), data.hints() ]);
+		/* the mode is in /etc/config/neophoenix; cortex.tools status (~100 ms,
+		   it runs neophoenix-tools and scans the drives) only for the address
+		   an Access Point got from the router in front */
+		const st = set.quiet(uci.load('neophoenix'), null).then(() => uci.get('neophoenix', 'mode', 'mode') == 'ap'
+			? set.quiet(callStatus(), {}) : { mode: 'router' });
+		return Promise.all([ set.useStyles(), null, uci.load('network'), uci.load('system'), st, data.hints() ]);
 	},
 
 	render([ , , , , st, hints ]) {
