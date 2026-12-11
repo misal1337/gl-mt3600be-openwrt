@@ -563,3 +563,10 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* Networks: an icon before each network's name */
 .u-nw-name { display: inline-flex; align-items: center; gap: 10px; }
 .u-nw-name .u-nw-ic { width: 20px; height: 20px; flex: none; }
+
+/* table cells with an icon and text (ISP, Networks, Gateway Ports): an
+   inline-flex box on the text baseline sat ~2 px high. Every cell's line
+   is 20 px (the icons' height) and the box fills it from the top, so its
+   text lands where the plain cells' text does, at every display scaling */
+.u-stbl td { line-height: 20px; }
+.u-stbl td > .u-isp, .u-stbl td > .u-nw-name, .u-stbl td > .u-gp-pn { vertical-align: top; min-height: 20px; }
