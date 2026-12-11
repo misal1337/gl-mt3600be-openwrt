@@ -99,7 +99,11 @@ return baseclass.extend({
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
-			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
+				/* one window only (Import): a tunnel is renamed by its country
+				   and replaced by importing again, so a row only offers Remove */
+				[ '', (s) => E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s, live[s['.name']]?.where)),
+					'data-tip': _('Remove'), 'click': () => this.remove(s) }, [ data.icon('trash-2') ]) ]
+			], rows, null, _('No AmneziaWG tunnels yet.')),
 			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
@@ -121,6 +125,31 @@ return baseclass.extend({
 		return null;
 	},
 
+	remove(s) {
+		const name = s['.name'], what = label(s, this.st?.tunnels?.[name]?.where);
+
+		ui.showModal(_('Remove %s').format(what), [
+			E('p', {}, [ _('Remove this AmneziaWG tunnel (%s)? Save & Apply removes it from the router.').format(what) ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': async () => {
+					ui.hideModal();
+					await callRemove(name);
+					uci.remove('network', name);
+					const z = zoneOf(name);
+					if (z) {
+						uci.sections('firewall', 'forwarding').filter((x) => x.dest == z.name || x.src == z.name)
+							.forEach((x) => uci.remove('firewall', x['.name']));
+						uci.remove('firewall', z['.name']);
+					}
+					await uci.save();
+					ui.changes.init();
+					this.draw();
+				} }, [ _('Remove') ])
+			])
+		]);
+	},
+
 	freeName() {
 		for (let i = 0; ; i++)
 			if (!uci.get('network', `awg${i}`)) return `awg${i}`;
@@ -137,10 +166,7 @@ return baseclass.extend({
 		/* a name people read (the interface gets awg0, awg1…) */
 		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('The server\'s country'),
 			help: _('Empty: the country where this VPN exits, found once it connects. Each Amnezia configuration is one server: import one per country, then turn Route All on for the one to use.') });
-		/* Enabled, Route All and Kill Switch are the switches in the table;
-		   asked here only when importing */
-		if (!s)
-			f.check('enabled', _('Enabled'), true);
+		/* Enabled, Route All and Kill Switch are the switches in the table */
 
 		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 10, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
 			'placeholder': s ? _('Unchanged. Paste a new configuration to replace it.') : '[Interface]\nPrivateKey = …\nAddress = …\nJc = …\n\n[Peer]\n…\n\nvpn://…',
@@ -149,12 +175,6 @@ return baseclass.extend({
 			get: () => ta.value.trim(), set: (v) => { ta.value = v ?? ''; },
 			help: _('A .conf file or its text (with Jc, Jmin, S1, H1… from the Amnezia app or server), or a vpn:// key.'),
 			validate: (v) => !s && !v ? _('Paste or load a configuration.') : null }, _('Configuration'));
-		if (!s) {
-			f.check('all', _('Route All'), true, _('Send all Internet traffic through this tunnel'),
-				{ help: _('Off: only the networks in the configuration\'s AllowedIPs use it (Site-to-Site).') });
-			f.check('ks', _('Kill Switch'), false, _('Block instead of leaking when the tunnel is down'),
-				{ help: _('While the tunnel is enabled, what it carries never uses the plain Internet connection, even when it drops.') });
-		}
 
 		const done = (close) => () => { close(); this.refresh(); };
 
@@ -171,10 +191,10 @@ return baseclass.extend({
 				let text = v.conf;
 
 				/* one VPN at a time: a tunnel that carries all traffic may not start next to another VPN */
-				if (!s && v.enabled && v.all) {
-					const busy = await this.host?.vpnBusy?.('amneziawg', sid);
-					if (busy) throw new Error(busy);
-				}
+				/* imported enabled, carrying all traffic, unless another VPN
+				   already does (then only its own networks; Route All in the
+				   table switches over later) */
+				const busy = !s ? await this.host?.vpnBusy?.('amneziawg', sid) : null;
 
 				let keyName = '';
 				if (/^vpn:\/\//.test(text)) { const k = await fromVpnKey(text); text = k.text; keyName = k.name; }
@@ -206,9 +226,9 @@ return baseclass.extend({
 
 				set.put('network', sid, 'cortex_label', (v.label || '').trim() || (!s && keyName) || null);
 				if (!s) {
-					set.put('network', sid, 'route_allowed_ips', v.all ? null : '0');
-					set.put('network', sid, 'cortex_killswitch', v.ks ? '1' : null);
-					set.put('network', sid, 'disabled', v.enabled ? null : '1');
+					set.put('network', sid, 'route_allowed_ips', busy ? '0' : null);
+					if (busy)
+						ui.addNotification(null, E('p', {}, [ _('Imported with Route All off: %s').format(busy) ]), 'info');
 				}
 			},
 			remove: s ? async () => {
