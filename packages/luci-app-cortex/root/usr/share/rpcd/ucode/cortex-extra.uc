@@ -270,9 +270,11 @@ const methods = {
 			c.set('acme', sid, 'cortex_web', a.web ? '1' : '0');
 			c.commit('acme');
 
-			if (a.web) system('ACTION=issued /bin/sh /etc/hotplug.d/acme/50-neophoenix-web >/dev/null 2>&1');
+			/* the web page takes it a moment after this answer: restarting uhttpd
+			   at once cut the answer off (the page said the router did not answer) */
+			if (a.web) system('(sleep 3; ACTION=issued /bin/sh /etc/hotplug.d/acme/50-neophoenix-web) >/dev/null 2>&1 &');
 
-			return { ok: true };
+			return { ok: true, web: !!a.web };
 		}
 	},
 

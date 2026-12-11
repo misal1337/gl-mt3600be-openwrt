@@ -10,7 +10,8 @@
 #     the peer roams to the new address (WireGuard does that by itself).
 #   - DDNS: services that take their address from a network (ip_source
 #     network) on one of the uplinks are pointed at the Primary (its IPv6
-#     companion for IPv6 services) and updated at once.
+#     companion for IPv6 services) and updated at once; never at a Wi-Fi
+#     repeater uplink (DDNS then stays on the last wired one).
 #   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
 # Tailscale needs nothing here: it finds its own way (neophoenix-tools only
 # guards its routes).
@@ -123,9 +124,27 @@ vpn_follow() {
 	done
 }
 
+# a Wi-Fi repeater uplink (travelmate trm_*, or the network of any Wi-Fi
+# station, or its IPv6 half): its address is on someone else's network, so
+# a DDNS name never points at it
+is_repeater() {
+	local n i w
+	for n in "$1" "${1%6}" "${1%_6}"; do
+		case "$n" in trm_*) return 0 ;; esac
+		for i in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='sta'$/\1/p"); do
+			for w in $(uci -q get "wireless.$i.network"); do
+				[ "$w" = "$n" ] && return 0
+			done
+		done
+	done
+	return 1
+}
+
 ddns_follow() {
 	local p=$1 p6 s v6 net want changed=0
 	[ -f /etc/config/ddns ] || return 0
+	# the repeater carries the traffic: DDNS stays on the last wired uplink
+	is_repeater "$p" && return 0
 	p6=$(v6of "$p")
 	for s in $(uci show ddns 2>/dev/null | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
 		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] || continue

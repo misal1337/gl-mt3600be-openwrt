@@ -346,7 +346,17 @@ return baseclass.extend({
 					const r = await L.resolveDefault(callCertImport(it.host, cert, key, webU.checked), { ok: false, error: _('The router did not answer.') });
 					up.disabled = false;
 					um.style.color = r?.ok ? '' : 'var(--u-red)';
-					dom.content(um, [ r?.ok ? _('Installed. The padlock shows on the Dashboard; automatic renewal is off for this name, so upload the next one before it expires.') : (r?.error || _('Upload failed.')) ]);
+					if (r?.ok && r.web) {
+						/* the web server restarts with the new certificate in 3 s: this
+						   session ends, sign in again (by the name, for a valid padlock) */
+						const name = /^\*\./.test(it.host) ? null : it.host;
+						dom.content(um, [ E('strong', {}, [ _('Certificate installed.') ]), ' ',
+							_('The router\'s web page now restarts with it, so you will be signed out. Sign in again in a few seconds%s.').format(name ? _(' at https://%s').format(name) : '') ]);
+						up.disabled = true;
+						window.setTimeout(() => location.reload(), 8000);
+						return;
+					}
+					dom.content(um, [ r?.ok ? _('Certificate installed. The padlock shows on the Dashboard; automatic renewal is off for this name, so upload the next one before it expires.') : (r?.error || _('Upload failed.')) ]);
 				} }, [ _('Upload') ]);
 
 				m.text(_('Own Certificate'), E('div', { 'style': 'display:grid;gap:6px' }, [

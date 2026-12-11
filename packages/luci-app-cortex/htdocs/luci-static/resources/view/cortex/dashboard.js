@@ -131,10 +131,16 @@ return view.extend({
 	},
 
 	/* DDNS names with an issued SSL certificate (Settings › Internet ›
-	   Dynamic DNS), per address family: v4 = A records, v6 = AAAA */
-	sslNames(fam) {
+	   Dynamic DNS), per address family (v4 = A records, v6 = AAAA), of the
+	   connection shown only (its IPv6 half included: wan and wan6). A
+	   Wi-Fi repeater uplink never has one: DDNS does not follow it */
+	sslNames(fam, iface) {
+		const base = (n) => String(n || '').replace(/_?6$/, '');
+		const b = base(iface);
+		if (!b || /^trm_/.test(b) || (uci.sections('wireless', 'wifi-iface') || []).some((w) => w.mode == 'sta' && L.toArray(w.network).indexOf(b) >= 0))
+			return [];
 		const have = new Set(this.certs.filter((c) => c.exists && (c.enabled || c.manual)).map((c) => c.domain));
-		return uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (fam == 6) == (d.use_ipv6 == '1'))
+		return uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (fam == 6) == (d.use_ipv6 == '1') && base(d.ip_network || d.interface) == b)
 			.map((d) => d.lookup_host).filter((h) => h && have.has(h))
 			.filter((h, i, a) => a.indexOf(h) == i);
 	},
@@ -168,8 +174,8 @@ return view.extend({
 	},
 
 	/* an address with the padlock before it when a certificate covers it */
-	addr(text, fam, long) {
-		const names = text ? this.sslNames(fam) : [];
+	addr(text, fam, long, iface) {
+		const names = text ? this.sslNames(fam, iface) : [];
 		if (!text) return '-';
 		/* the full address in the tooltip (on the outer element: the inner one
 		   clips its overflow, and the tooltip with it); a click copies it */
@@ -1240,8 +1246,8 @@ return view.extend({
 						wIsp ? [ this.ispTag(wIsp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('IPv4 Address'), this.addr(ip4, 4) ],
-					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
+					[ _('IPv4 Address'), this.addr(ip4, 4, false, ui?.interface) ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						haveNlbw ? data.fmtBytes(usage) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
@@ -1336,8 +1342,8 @@ return view.extend({
 					[ _('Interface'), data.connName(ui.interface) ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
-					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4) ],
-					[ _('IPv6 Address'), this.addr(ip6, 6, true) ]
+					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4, false, ui.interface) ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui.interface) ]
 				])),
 				cui.section(_('Connection'), cui.kv([
 					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],
