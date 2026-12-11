@@ -90,16 +90,20 @@ function parse(text) {
 	return out;
 }
 
-/* "awg show all dump": interface lines have 5 fields, peer lines 9 */
+/* "awg show all dump": each interface's first line is the interface
+   (5 fields in AWG 1.x, 30 with the AWG 2.0 obfuscation settings), the
+   lines after it its peers (9 fields): go by order, not by field count */
 function live() {
 	const t = {};
 
 	for (let l in split(sh(`${AWG} show all dump 2>/dev/null`), '\n')) {
 		const f = split(l, '\t');
 
-		if (length(f) == 5)
+		if (length(f) < 5)
+			continue;
+		if (!t[f[0]])
 			t[f[0]] = { public_key: f[2], listen_port: +f[3] || null, peers: [] };
-		else if (length(f) >= 9 && t[f[0]])
+		else if (length(f) >= 9)
 			push(t[f[0]].peers, { public_key: f[1], endpoint: f[3] == '(none)' ? null : f[3],
 				allowed_ips: f[4] == '(none)' ? [] : split(f[4], ','), latest_handshake: +f[5],
 				rx: +f[6], tx: +f[7] });
