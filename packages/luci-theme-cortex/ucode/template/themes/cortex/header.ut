@@ -366,8 +366,14 @@
 					dispatcher.lookup("admin/system/admin") ? url("admin/system/admin") : null;
 				if (pwurl): %}
 			<a class="u-iconbtn u-setpw" href="{{ pwurl }}"
-				title="{{ _('There is no password set on this router. Set a root password to protect the web interface.') }}"
-				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set password') }}</a>
+				title="{{ _('There is no password set on this router. Set a root password to protect the web interface and SSH.') }}"
+				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set root password') }}</a>
+			{% endif %}
+			{#- and the Wi-Fi password next to it: one for the 2.4 and 5 GHz networks -#}
+			{% if (dispatcher.lookup("admin/settings/wifi")): %}
+			<a class="u-iconbtn u-setwifipw" href="{{ url('admin/settings/wifi') }}#password"
+				title="{{ _('Set one password for the 2.4 GHz and 5 GHz WiFi networks.') }}"
+				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set WiFi password') }}</a>
 			{% endif %}{% endif %}
 			{#- like GL.iNet's "Advanced Settings": the full LuCI interface -#}
 			<a class="u-iconbtn u-luci" href="{{ url('admin/status/overview') }}" title="{{ _('Open LuCI (advanced settings)') }}"

@@ -122,7 +122,9 @@ return view.extend({
 
 		/* the editors open in the drawer over the list (deep links too) */
 		this.list();
-		if (m) this.editRadio(m[1]); else if (hash == '#new') this.edit(null);
+		if (m) this.editRadio(m[1]); else if (hash == '#new') this.edit(null); else if (hash == '#password') this.wifiPassword();
+		/* the top bar's button while this page is open: only the hash changes */
+		window.addEventListener('hashchange', () => { if (location.hash == '#password') this.wifiPassword(); });
 
 		if (hash == '#plan')
 			requestAnimationFrame(() => document.getElementById('u-plan')?.scrollIntoView());
@@ -724,6 +726,59 @@ return view.extend({
 			remove: g ? () => g.ifaces.forEach((s) => uci.remove('wireless', s['.name'])) : null,
 			removeLabel: _('Remove WiFi'),
 			removeText: _('Remove the WiFi network %s from every radio?').format(g?.ssid)
+		}));
+	},
+
+	/*
+	 * Set Wi-Fi Password (the top bar's button, #password): one password for
+	 * the main Wi-Fi networks (access points on the LAN) of every band, 2.4
+	 * and 5 GHz alike. An open network becomes WPA2/WPA3; one already with a
+	 * password keeps its security. Guest and other networks are left alone.
+	 */
+	wifiPassword() {
+		const aps = uci.sections('wireless', 'wifi-iface').filter((s) => s.mode == 'ap' && L.toArray(s.network).indexOf('lan') >= 0);
+		const bands = Array.from(new Set(aps.map((s) => BAND[this.devices().find((d) => d['.name'] == s.device)?.band]).filter(Boolean)));
+		const f = new set.Form();
+		const meter = set.pwMeter();
+
+		if (!aps.length)
+			f.text('', set.info(_('There is no WiFi network on the LAN yet. Create one first.')));
+		else
+			f.text('', E('p', { 'class': 'u-muted', 'style': 'margin:0' }, [
+				_('One password for %s: %s.').format(bands.join(' + ') || _('every band'),
+					Array.from(new Set(aps.map((s) => s.ssid))).join(', ')) ]));
+		f.input('key', _('WiFi Password'), '', { password: true, trim: false,
+			help: _('Devices already connected must join again with the new password.'),
+			validate: (v) => {
+				const size = new TextEncoder().encode(v).length;
+				return size >= 8 && size <= 63 ? null : _('Enter a password of 8–63 bytes.');
+			} });
+		f.text(_('Strength'), meter.node);
+		f.input('key2', _('Confirm Password'), '', { password: true, trim: false,
+			validate: (v, a) => v == a.key ? null : _('The passwords do not match.') });
+		/* blank: an empty bar (the root password's "no password" note is not meant here) */
+		const draw = () => {
+			const k = f.values().key || '';
+			meter.draw(k);
+			if (!k) dom.content(meter.node.lastChild, '');
+		};
+		f.node.addEventListener('cortex-form-change', draw);
+		draw();
+
+		cui.drawer(_('Set WiFi Password'), (close) => set.editor({
+			form: f,
+			untilDirty: true,
+			back: () => { close(); this.list(); },
+			saved: () => { close(); history.replaceState(null, '', location.pathname); this.list(); },
+			save: (v) => {
+				aps.forEach((s) => {
+					const put = (k, val) => set.put('wireless', s['.name'], k, val);
+
+					if (!personal(enc(s)) && enc(s) != 'psk' && enc(s) != 'psk-mixed')
+						[ [ 'encryption', 'sae-mixed' ], [ 'ieee80211w', PMF['sae-mixed'] ] ].forEach(([ k, x ]) => put(k, x));
+					put('key', v.key);
+				});
+			}
 		}));
 	},
 

@@ -677,7 +677,7 @@ return view.extend({
 	wanAccess() {
 		const rid = { 4: 'np_wan_web4', 6: 'np_wan_web6' };
 		const on = (v) => { const r = uci.get('firewall', rid[v]); return !!r && r.enabled != '0'; };
-		const nopw = !!document.querySelector('#maincontent .u-banner');
+		const nopw = !!document.querySelector('.u-setpw');
 		const f = new set.Form();
 		const msg = E('span', { 'class': 'u-ebar-msg' });
 		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
