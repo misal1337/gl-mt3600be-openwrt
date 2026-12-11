@@ -395,7 +395,11 @@ return view.extend({
 	 */
 	list() {
 		history.replaceState(null, '', location.pathname);
-		const wans = this.wans();
+		/* a plug-in connection (USB tethering, a USB modem) is listed while its
+		   device is there; unplugged it is left out (its settings stay and it
+		   comes back when plugged in). The Ethernet WAN is always listed. */
+		const gone = (n) => /^(usb|mobile)\d*$/.test(n) && !this.live[n]?.up && this.live[n]?.available !== true;
+		const wans = this.wans().filter((s) => !gone(s['.name']));
 		const reps = this.repeaters();
 		const isRep = (s) => /^trm_/.test(s['.name']);
 		/* Multi-WAN's order: a column only while it is on */
