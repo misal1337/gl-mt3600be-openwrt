@@ -189,10 +189,13 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 	position: fixed; top: var(--u-head-h); right: 0; bottom: 0; z-index: 380;
 	display: flex; flex-direction: column; width: 400px; max-width: 100vw;
 	background: var(--u-panel); box-shadow: var(--u-sh-panel);
-	transform: translateX(105%); visibility: hidden;
-	transition: transform var(--u-motion-normal, 200ms) var(--u-ease-out, ease-out), visibility var(--u-motion-normal, 200ms);
+	/* opens with a short slide from the right and a fade */
+	transform: translateX(48px); opacity: 0; visibility: hidden;
+	transition: transform 240ms var(--u-ease-out, ease-out), opacity 200ms ease-out, visibility 0s linear 240ms;
 }
-.u-pnl[aria-hidden="false"] { transform: none; visibility: visible; }
+.u-pnl[aria-hidden="false"] { transform: none; opacity: 1; visibility: visible; transition: transform 240ms var(--u-ease-out, ease-out), opacity 200ms ease-out, visibility 0s; }
+.u-pnl-body.u-pnl-in { animation: u-pnl-in 180ms ease-out; }
+@keyframes u-pnl-in { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
 .u-pnl-head { position: relative; display: grid; place-items: center; flex: none; height: 52px; padding: 0 48px; }
 .u-pnl-title { overflow: hidden; color: var(--u-t1); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 .u-pnl-x { position: absolute; top: 6px; right: 6px; }
@@ -342,7 +345,8 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.u-fgrp-collapse, .u-fgrp-head .cx-icon, .u-pnl { transition: none; }
+	.u-fgrp-collapse, .u-fgrp-head .cx-icon, .u-pnl, .u-pnl[aria-hidden="false"] { transition: none; }
+	.u-pnl-body.u-pnl-in { animation: none; }
 }
 
 /* port tiles (devices panel, ports list) */

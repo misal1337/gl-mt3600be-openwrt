@@ -324,6 +324,15 @@ const Panel = baseclass.extend({
 		this.active = (tabs.filter((t) => t.id == active)[0] || tabs[0]).id;
 		dom.content(this.title, [ title ]);
 		this.draw();
+		/* already open (another row clicked): the new contents fade in */
+		if (this.isOpen) {
+			this.body.classList.remove('u-pnl-in');
+			void this.body.offsetWidth;
+			this.body.classList.add('u-pnl-in');
+		}
+		/* a panel made just now: laid out closed first, so it slides and
+		   fades in rather than appearing at once */
+		void this.node.offsetWidth;
 		this.isOpen = true;
 		this.node.setAttribute('aria-hidden', 'false');
 		document.body.classList.add('u-pnl-open');
