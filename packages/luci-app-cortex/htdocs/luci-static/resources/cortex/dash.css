@@ -266,3 +266,21 @@ span.u-dpick-logo { display: none; }
 .u-dact.on { color: var(--u-t1); }
 .u-dact-d { width: 8px; height: 8px; border-radius: 50%; background: var(--u-t4, #666); }
 .u-dact.on .u-dact-d { background: var(--u-green, #38cc65); }
+
+/* All ISPs: a colour per ISP (line, legend, dot, tooltip) */
+.u-sw.isp0, .u-line.isp0, .u-area.isp0 { --c: #4f9cf9; }
+.u-sw.isp1, .u-line.isp1, .u-area.isp1 { --c: #f2a33a; }
+.u-sw.isp2, .u-line.isp2, .u-area.isp2 { --c: #b57cf2; }
+.u-sw.isp3, .u-line.isp3, .u-area.isp3 { --c: #3fc9b0; }
+.u-cx-dot.isp0, .u-dash-tip .u-cx-sw.isp0 { background: #4f9cf9; }
+.u-cx-dot.isp1, .u-dash-tip .u-cx-sw.isp1 { background: #f2a33a; }
+.u-cx-dot.isp2, .u-dash-tip .u-cx-sw.isp2 { background: #b57cf2; }
+.u-cx-dot.isp3, .u-dash-tip .u-cx-sw.isp3 { background: #3fc9b0; }
+.u-dash-tip .u-cx-v.isp0 { color: #4f9cf9; }
+.u-dash-tip .u-cx-v.isp1 { color: #f2a33a; }
+.u-dash-tip .u-cx-v.isp2 { color: #b57cf2; }
+.u-dash-tip .u-cx-v.isp3 { color: #3fc9b0; }
+.u-dlegend { display: contents; }
+/* under the All ISPs chart (one scale): its grid starts at 56 px and runs to the edge */
+.u-dhealth-box.all { margin-right: 0; }
+.u-dhealth-box.all .u-dhlbl { width: 56px; }

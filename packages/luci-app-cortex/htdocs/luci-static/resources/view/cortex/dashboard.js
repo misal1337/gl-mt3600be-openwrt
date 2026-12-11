@@ -42,6 +42,8 @@ const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', p
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 /* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
+/* the chart list's "All ISPs": every Internet connection's download, a line each */
+const ALL = '__all';
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretSet = rpc.declare({ object: 'cortex.tools', method: 'zapret_set', params: [ 'on', 'force' ], expect: { '': {} } });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
@@ -224,7 +226,7 @@ return view.extend({
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
-			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
+			cui.store(`cortex.dash.src2.${this.chartView}`, this.sourceMenu.value);
 			this.tail = [];
 			this.drawPick();
 			this.history();
@@ -294,7 +296,7 @@ return view.extend({
 						this.sourcePick,
 						this.activeBtn,
 						this.metricMenu,
-						this.chart.legend,
+						this.legendBox = E('span', { 'class': 'u-dlegend' }, [ this.chart.legend ]),
 						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
 							this.range = r;
 							cui.store('cortex.dash.range', r);
@@ -627,17 +629,20 @@ return view.extend({
 			const w = !s.iface && s.facing === false ? wired.find((x) => x.name == s.name) : null;
 			this.sources.set(s.name, w ? Object.assign({}, s, { iface: w.iface, isp: w.isp }) : s);
 		});
-		const preferred = cui.store(`cortex.dash.source.${this.chartView}`);
+		const preferred = cui.store(`cortex.dash.src2.${this.chartView}`);
 		const catalog = JSON.stringify(Array.from(this.sources.values()));
 		if (catalog === this.sourceCatalog)
 			return false;
 		this.sourceCatalog = catalog;
 		/* "WAN · eth0"; the repeater's radio device (phy0.1-sta0) means nothing to people */
 		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ /-sta\d*$/.test(name) ? `${label} · ${_('Wi-Fi')}` : `${label} · ${name}` ]));
+		/* All ISPs (UniFi): first, and the default, when there is more than one */
+		const many = this.allSources().length > 1;
+		if (many) options.unshift(E('option', { 'value': ALL }, [ _('All ISPs') ]));
 		this.sourceMenu.disabled = !options.length;
 		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
-		if (this.sources.has(preferred))
-			this.sourceMenu.value = preferred;
+		if (this.sources.has(preferred) || (many && (preferred == ALL || preferred == null)))
+			this.sourceMenu.value = preferred ?? ALL;
 		this.drawPick();
 		return true;
 	},
@@ -652,7 +657,13 @@ return view.extend({
 	},
 
 	/* one entry of the source list: ISP logo and name, else the connection's name */
+	/* the Internet connections the All ISPs chart draws */
+	allSources() {
+		return this.chartView == 'wifi' ? [] : Array.from(this.sources?.values() || []).filter((x) => x.facing === false);
+	},
+
 	pickItem(src) {
+		if (src?.name == ALL) return [ E('span', { 'class': 'u-dpick-n' }, [ _('All ISPs') ]) ];
 		if (!src) return [ _('No source available') ];
 		const logo = src.isp?.asn ? E('img', { 'class': 'u-dpick-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
 			'src': `https://static.ui.com/asn/${src.isp.asn}_101x101.png` }) : E('span', { 'class': 'u-dpick-logo' });
@@ -664,10 +675,12 @@ return view.extend({
 
 	drawPick() {
 		if (!this.pickBtn) return;
-		const cur = this.sources?.get(this.sourceMenu.value);
+		const cur = this.sourceMenu.value == ALL ? { name: ALL } : this.sources?.get(this.sourceMenu.value);
 		this.pickBtn.disabled = this.sourceMenu.disabled;
 		dom.content(this.pickBtn, [ ...this.pickItem(cur), cui.icon('chevron-down') ]);
-		dom.content(this.pickList, Array.from(this.sources?.values() || [], (src) => E('button', {
+		const list = Array.from(this.sources?.values() || []);
+		if (this.allSources().length > 1) list.unshift({ name: ALL });
+		dom.content(this.pickList, list.map((src) => E('button', {
 			'type': 'button', 'role': 'option', 'aria-selected': String(src.name == this.sourceMenu.value),
 			'class': `u-dpick-o${src.name == this.sourceMenu.value ? ' on' : ''}`,
 			'click': () => {
@@ -799,6 +812,11 @@ return view.extend({
 
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
+		const allMode = this.sourceMenu.value == ALL && this.chartView != 'wifi';
+		this.showLegend(allMode);
+		/* the rows under the chart follow its grid (All ISPs has no second scale) */
+		this.healthEl.classList.toggle('all', allMode);
+		if (allMode) return this.historyAll();
 		const host = this.snap.board?.hostname;
 		const range = this.range, R = chart.RANGES[range] ?? {};
 		const source = this.chartDev();
@@ -859,6 +877,78 @@ return view.extend({
 				if (this.chart.fitH)
 					this.chart.node.style.height = `${this.chart.fitH}px`;
 				dom.content(this.chartBody, this.chart.node);
+			}
+		});
+	},
+
+	/* the legend in the chart bar: the single chart's, or All ISPs' */
+	showLegend(all) {
+		if (!this.legendBox) return;
+		const want = all ? this.allChart?.legend : this.chart.legend;
+		if (want && this.legendBox.firstChild !== want) dom.content(this.legendBox, [ want ]);
+	},
+
+	/*
+	 * All ISPs: each Internet connection's download (average or peak), a
+	 * line per ISP in its own colour; the chart is made again when the set of
+	 * connections changes. No live point (the stream follows one device).
+	 */
+	historyAll() {
+		const host = this.snap.board?.hostname;
+		const range = this.range, R = chart.RANGES[range] ?? {};
+		const metric = this.metricMenu.value;
+		const request = ++this.historyRequest;
+		const srcs = this.allSources();
+
+		this.hist = null;
+		if (!host || !srcs.length) return Promise.resolve();
+
+		const key = srcs.map((x) => `${x.name}=${x.isp?.name || x.label}`).join(',');
+		if (this.allKey != key) {
+			this.allKey = key;
+			this.allChart = chart.create({
+				title: _('Throughput'),
+				height: 430,
+				grid: { cols: 20, rows: 8 },
+				series: srcs.map((x, k) => ({ label: x.isp?.name || x.label, cls: `isp${k % 4}`, arrow: '↓' })),
+				fmt: (v) => data.fmtRate(v)
+			});
+			this.allChart.tip.classList.add('u-dash-tip');
+			this.showLegend(true);
+		}
+		const c = this.allChart;
+
+		return Promise.all(srcs.map((x) => chart.rrd(`/tmp/rrd/${host}/interface-${x.name}/if_octets.rrd`, range, metric == 'peak' ? 'MAX' : undefined))).then((rs) => {
+			if (request !== this.historyRequest)
+				return;
+			/* the longest history sets the times; the others are matched to it */
+			const base = rs.reduce((a, r) => (r?.times?.length || 0) > (a?.times?.length || 0) ? r : a, null);
+			const times = base?.times || [];
+			const values = rs.map((r) => {
+				const at = new Map((r?.times || []).map((t, i) => [ t, i ]));
+				return times.map((t) => { const v = r?.cols[0]?.[at.get(t)]; return v == null ? null : v * 8; });
+			});
+
+			L.resolveDefault(callHealth(), null).then((h) => {
+				if (request === this.historyRequest)
+					this.drawHealth(times, h);
+			});
+
+			if (!values.some((v) => v.filter((x) => x != null).length >= 5)) {
+				c.hide();
+				dom.content(this.chartBody, chartEmpty(c, _('Needs More Data'),
+					_('The statistics service keeps available history in RAM and starts again after each reboot.')));
+				return;
+			}
+
+			const fkey = `${range}/${ALL}/${metric}/${key}`;
+			c.update({ fade: fkey != this.histKey, times, values, labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
+			this.histKey = fkey;
+
+			if (this.chartBody.firstChild !== c.node) {
+				if (this.chart.fitH)
+					c.node.style.height = `${this.chart.fitH}px`;
+				dom.content(this.chartBody, c.node);
 			}
 		});
 	},

@@ -16,6 +16,23 @@ uci -q get luci_statistics.collectd >/dev/null || exit 0
 # pattern yet), so a fibre uplink gets its history after an upgrade too.
 UPLINKS='/^(pppoe-|pon[0-9]|wg)/'
 
+# Beryl 7 and other single-chip routers: the Wi-Fi repeater uplink and
+# multi-SSID radios are phyN.M-sta0 / phyN.M-ap0 (not phyN-), the LAN port
+# eth1 and USB tethering eth2 or usb0. Added once (marker cortex_more), so
+# the dashboard's All ISPs chart has the repeater and USB history too.
+MORE='/^phy[0-9]+\./ /^(eth|usb)[0-9]/'
+more() {
+	[ -f /usr/lib/collectd/interface.so ] || return 0
+	[ "$(uci -q get luci_statistics.collectd_interface.IgnoreSelected)" = 1 ] && return 0
+	[ "$(uci -q get luci_statistics.collectd.cortex_more)" = 1 ] && return 0
+	local ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) " i
+	for i in $MORE; do
+		case "$ifs" in *" $i "*) ;; *) uci add_list luci_statistics.collectd_interface.Interfaces="$i" ;; esac
+	done
+	uci set luci_statistics.collectd.cortex_more=1
+	uci commit luci_statistics
+}
+
 # MIN/MAX archives next to AVERAGE: the dashboard's "Peak throughput"
 # reads MAX, which RRASingle=1 (the OpenWrt default) never writes. About
 # 3x the RRD size in RAM (a few MB). Existing files keep their layout until
@@ -28,6 +45,7 @@ if [ "$(uci -q get luci_statistics.collectd_rrdtool.RRASingle)" = 1 ] &&
 fi
 
 if [ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ]; then
+	more
 	ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) "
 	case "$ifs" in
 	*" $UPLINKS "*) ;;
@@ -73,4 +91,5 @@ done
 
 uci set luci_statistics.collectd.cortex_defaults=1
 uci commit luci_statistics
+more
 exit 0
