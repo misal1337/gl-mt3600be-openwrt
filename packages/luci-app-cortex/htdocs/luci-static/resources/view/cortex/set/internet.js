@@ -905,14 +905,15 @@ return view.extend({
 			return;
 		}
 
-		dom.content(this.root, set.editor({
-			title: _('Set Up Internet'),
+		/* a new connection: the same right-hand pane as editing one */
+		cui.drawer(_('New Internet Connection'), (close) => set.editor({
 			creating: true,
 			setup: true,
 			applyLabel: _('Create Connection'),
 			note: _('If applying this connection cuts off access to the router, it rolls the changes back.'),
 			form: f,
-			back: () => this.list(),
+			back: close,
+			saved: () => { close(); this.list(); },
 			save: (v) => this.save(null, v, before)
 		}));
 	},
