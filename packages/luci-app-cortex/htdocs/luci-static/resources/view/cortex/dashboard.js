@@ -966,6 +966,49 @@ return view.extend({
 		}));
 	},
 
+	/* Internet 1 | 2 | 3: kept between redraws (only their state changes),
+	   so a click shows no flash of a rebuilt button */
+	wanSwitch(wl, ui, act) {
+		this.wswAct = act?.interface;
+		const key = wl.map((i) => i.interface).join(' ');
+		if (this.wswEl?.dataset.key != key) {
+			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i, k) =>
+				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget) },
+					[ E('i', { 'class': 'u-dwsw-d' }), _('Internet %d').format(k + 1) ])));
+		}
+		wl.forEach((i) => {
+			const btn = this.wswEl.querySelector(`[data-iface="${CSS.escape(i.interface)}"]`);
+			const on = i.interface == ui?.interface;
+			btn.classList.toggle('on', on);
+			btn.setAttribute('aria-pressed', String(on));
+			btn.firstElementChild.classList.toggle('up', !!i.up);
+		});
+		return this.wswEl;
+	},
+
+	wanPick(iface, btn) {
+		/* the active one means "follow the traffic" (after a failover too) */
+		const sel = iface == this.wswAct ? null : iface;
+		if (sel == this.wanSel || this.wanFading) return;
+		/* the pressed button lights at once; the details fade out, then in */
+		this.wswEl.querySelectorAll('.u-dwsw-b').forEach((b) => { b.classList.toggle('on', b == btn); b.setAttribute('aria-pressed', String(b == btn)); });
+		const kv = btn.closest('.u-console')?.querySelector('.u-dwan-kv');
+		const swap = () => {
+			this.wanFading = false;
+			this.wanSel = sel;
+			cui.store('cortex.dash.wan', this.wanSel);
+			this.dev = uplinkDev(this.snap, this.wanSel);
+			this.samples = [];
+			this.last = {};
+			this.wanFadeIn = true;
+			this.draw();
+		};
+		if (!kv || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return swap();
+		this.wanFading = true;
+		kv.classList.add('out');
+		window.setTimeout(swap, 120);
+	},
+
 	/* Zapret Unblocking: a square button in the router card's corner, a
 	   small green dot while on */
 	zapBtn() {
@@ -1088,29 +1131,7 @@ return view.extend({
 					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
 					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
-				wl.length > 1 ? E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection') }, wl.map((i, k) =>
-					E('button', { 'type': 'button', 'class': `u-dwsw-b${i.interface == ui?.interface ? ' on' : ''}`, 'aria-pressed': String(i.interface == ui?.interface),
-						'click': (ev) => {
-							/* the active one means "follow the traffic" (after a failover too) */
-							const sel = i.interface == act?.interface ? null : i.interface;
-							if (sel == this.wanSel || this.wanFading) return;
-							/* a quick fade: the connection's details out, the other's in */
-							const kv = ev.currentTarget.closest('.u-console')?.querySelector('.u-dwan-kv');
-							const swap = () => {
-								this.wanFading = false;
-								this.wanSel = sel;
-								cui.store('cortex.dash.wan', this.wanSel);
-								this.dev = uplinkDev(this.snap, this.wanSel);
-								this.samples = [];
-								this.last = {};
-								this.wanFadeIn = true;
-								this.draw();
-							};
-							if (!kv || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return swap();
-							this.wanFading = true;
-							kv.classList.add('out');
-							window.setTimeout(swap, 120);
-						} }, [ E('i', { 'class': `u-dwsw-d${i.up ? ' up' : ''}` }), _('Internet %d').format(k + 1) ]))) : E('div', { 'class': 'u-dsep' }),
+				wl.length > 1 ? this.wanSwitch(wl, ui, act) : E('div', { 'class': 'u-dsep' }),
 				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
