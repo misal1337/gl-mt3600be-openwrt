@@ -226,7 +226,7 @@ return view.extend({
 		   the connections that are up now, not every one that has history */
 		this.activeOnly = cui.store('cortex.dash.activeOnly') !== false;
 		this.activeBtn = E('button', { 'type': 'button', 'class': `u-dact${this.activeOnly ? ' on' : ''}`, 'aria-pressed': String(this.activeOnly),
-			'data-tip': _('Only the connections that are active now (off: also the ones that are down or gone)'), 'click': () => {
+			'data-tip': _('Only the connections whose port or device is there now, with or without Internet (off: also unplugged ones such as a disconnected phone)'), 'click': () => {
 				this.activeOnly = !this.activeOnly;
 				cui.store('cortex.dash.activeOnly', this.activeOnly);
 				this.activeBtn.classList.toggle('on', this.activeOnly);
@@ -578,12 +578,15 @@ return view.extend({
 	},
 
 	updateSources() {
+		/* there: its device exists (netifd "available"), Internet or not; gone:
+		   unplugged (USB tethering, a USB modem) or never brought up */
+		const there = (w) => w.up || w.available === true;
 		const on = (w) => w.up && (w['ipv4-address'] || []).length + (w['ipv6-address'] || []).length > 0;
-		const isUp = (dev) => this.snap.wans.some((w) => (w.device == dev || w.l3_device == dev) && on(w));
+		const isUp = (dev) => this.snap.wans.some((w) => (w.device == dev || w.l3_device == dev) && there(w));
 		const up = this.dev && !this.dev.facing && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
 		/* the IPv6 companions (wan6, usb6) share their device: listed once */
-		const wired = wanList(this.snap).filter((w) => !this.activeOnly ? true : on(w)).map((w) => ({ name: w.device || w.l3_device,
-			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${_('offline')})`, facing: false }));
+		const wired = wanList(this.snap).filter((w) => !this.activeOnly || there(w)).map((w) => ({ name: w.device || w.l3_device || w.interface,
+			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${there(w) ? _('not connected') : _('gone')})`, facing: false }));
 		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('LAN'), facing: true };
 		if (this.activeBtn) this.activeBtn.hidden = this.chartView == 'wifi';
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
@@ -843,7 +846,7 @@ return view.extend({
 	 * was off (no check ran). Kept on flash for 31 days.
 	 */
 	drawHealth(times, h) {
-		const live = new Set((this.snap?.wans || []).filter((w) => w.up).map((w) => w.interface.replace(/_?6$/, '')));
+		const live = new Set((this.snap?.wans || []).filter((w) => w.up || w.available === true).map((w) => w.interface.replace(/_?6$/, '')));
 		const wans = Object.entries(h?.wans || {}).filter(([ w, l ]) => l.length && (!this.activeOnly || live.has(w)));
 
 		if (!times.length || !wans.length) {
