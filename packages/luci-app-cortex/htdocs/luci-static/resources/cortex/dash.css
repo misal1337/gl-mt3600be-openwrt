@@ -15,8 +15,10 @@
 .u-dident .u-dphoto { flex: none; width: 56px; height: 46px; margin: 0; object-fit: contain; }
 /* the chart's connection list: ISP logos and names (UniFi style) */
 .u-dpick { position: relative; flex: 1 1 160px; min-width: 0; max-width: 260px; }
-.u-dpick-b { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--u-n06); border-radius: 6px; background: transparent; color: var(--u-t1); font: inherit; text-align: left; cursor: pointer; }
-.u-dpick-b:hover, .u-dpick.open .u-dpick-b { border-color: var(--u-accent, var(--u-t3)); }
+.u-dpick-b { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 4px; background: var(--u-tint); box-shadow: none; color: var(--u-t1); font: inherit; text-align: left; cursor: pointer; }
+/* the theme's input look: a tint, no outline; a quiet line on hover or open */
+.u-dpick-b:hover, .u-dpick-b:focus, .u-dpick.open .u-dpick-b { border-color: var(--u-div); background: var(--u-tint); }
+.u-dpick-b:focus-visible { border-color: var(--u-blue, #4797ff); }
 .u-dpick-b:disabled { cursor: default; opacity: .6; }
 .u-dpick-b > .cx-icon:last-child { flex: none; width: 14px; height: 14px; margin-left: auto; color: var(--u-t3); transition: transform .15s; }
 .u-dpick.open .u-dpick-b > .cx-icon:last-child { transform: rotate(180deg); }
@@ -24,9 +26,9 @@
 span.u-dpick-logo { display: none; }
 .u-dpick-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-dpick-s { flex: none; color: var(--u-t3); font-size: 11px; white-space: nowrap; }
-.u-dpick-l { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 100%; padding: 4px 0; border: 1px solid var(--u-n06); border-radius: 6px; background: var(--u-card); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); animation: u-fadein .12s ease-out; }
+.u-dpick-l { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 100%; padding: 4px 0; border: 1px solid var(--u-div); border-radius: 6px; background: var(--u-card); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); animation: u-fadein .12s ease-out; }
 .u-dpick-l[hidden] { display: none; }
-.u-dpick-o { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 12px 0 8px; border: 0; background: transparent; color: var(--u-t1); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.u-dpick-o { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 12px 0 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--u-t1); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 .u-dpick-o:hover { background: var(--u-hover); }
 .u-dpick-ck { display: inline-flex; flex: none; width: 16px; }
 .u-dpick-ck .cx-icon { width: 14px; height: 14px; }
@@ -36,7 +38,7 @@ span.u-dpick-logo { display: none; }
 .u-dwan-kv.in { animation: u-fadein .18s ease-out; }
 @keyframes u-fadein { from { opacity: 0; } to { opacity: 1; } }
 /* Zapret Unblocking: square button at the card's right, a dot while on */
-.u-dzap { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0 0 0 auto; padding: 0; border: 1px solid var(--u-n06); border-radius: 8px; background: transparent; color: var(--u-t2); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.u-dzap { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0 0 0 auto; padding: 0; border: 1px solid var(--u-div); border-radius: 8px; background: transparent; color: var(--u-t2); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
 .u-dzap:hover { background: var(--u-hover); color: var(--u-t1); }
 .u-dzap.on { color: var(--u-t1); }
 .u-dzap.busy { cursor: progress; opacity: .6; }

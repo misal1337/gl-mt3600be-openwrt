@@ -620,7 +620,13 @@ return view.extend({
 		   LAN uplink comes in as the connection carrying the traffic (up) */
 		})) : up.concat(wired);
 		this.sources = new Map();
-		sources.forEach((s) => { if (s.name && !this.sources.has(s.name)) this.sources.set(s.name, s); });
+		/* the connection carrying traffic comes first, without its WAN: it gets
+		   its ISP from the same device's entry in the WAN list */
+		sources.forEach((s) => {
+			if (!s.name || this.sources.has(s.name)) return;
+			const w = !s.iface && s.facing === false ? wired.find((x) => x.name == s.name) : null;
+			this.sources.set(s.name, w ? Object.assign({}, s, { iface: w.iface, isp: w.isp }) : s);
+		});
 		const preferred = cui.store(`cortex.dash.source.${this.chartView}`);
 		const catalog = JSON.stringify(Array.from(this.sources.values()));
 		if (catalog === this.sourceCatalog)
