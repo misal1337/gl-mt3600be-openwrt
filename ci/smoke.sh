@@ -312,7 +312,8 @@ grep -q "config interface 'wan'" "$W/mw.txt" || bad "Multi-WAN: mwan3 config has
 grep -q "option use_policy 'np_policy'" "$W/mw.txt" || bad "Multi-WAN: no default rule"
 grep -q "config rule 'np_tailscale'" "$W/mw.txt" || bad "Multi-WAN: Tailscale (100.64.0.0/10) is not kept out of mwan3's routing"
 grep -q MWAN_ENABLED "$W/mw.txt" || bad "Multi-WAN: mwan3 not enabled"
-grep -q "option weight '99'" "$W/mw.txt" || bad "Multi-WAN: the Weighted connection's weight is not in mwan3's member"
+# Weighted was removed (failover only, 2026-12-11): an old lb_=weighted is ignored
+grep -q "option weight '99'" "$W/mw.txt" && bad "Multi-WAN: an old Weighted setting still reached mwan3 (failover only now)"
 grep -q '^1$' "$W/mw.txt" || bad "Multi-WAN: the wan metric was not set"
 # tailscaled (nftables mode) puts these two rules into mwan3's iptables-nft
 # mangle table (seen on the Beryl): iptables can no longer read it, so every

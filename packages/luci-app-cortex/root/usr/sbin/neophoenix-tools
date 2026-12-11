@@ -299,11 +299,8 @@ switch_do() {
 # ---- Multi-WAN (mwan3) ------------------------------------------------------
 #
 # multiwan 'multiwan': enabled, order (interfaces, first = priority 1),
-# track_ip (list) and per connection, as UniFi's WAN Load Balancing:
-# lb_<iface> failover|weighted and weight_<iface> (1-99). Weighted
-# connections share the traffic by weight; failover-only ones take over in
-# priority order when no weighted one works. (mode balance|failover, from
-# before: the default type of a connection without lb_<iface>.) /etc/config/mwan3 is written from it
+# track_ip (list). Failover only (UniFi's WAN failover): the first working
+# connection in the order carries the traffic. /etc/config/mwan3 is written from it
 # (NeoPhoenix owns that file while Multi-WAN is on): one IPv4 interface,
 # member and policy per connection; IPv6 keeps its normal routes.
 
