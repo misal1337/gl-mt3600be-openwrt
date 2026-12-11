@@ -1234,9 +1234,9 @@ return view.extend({
 				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
-					/* not a link: the tip names the network's holder and its AS number */
+					/* not a link: the tip is the AS number only (the name is already shown) */
 					[ E('span', { 'class': 'u-dwan', 'style': 'cursor:default',
-						'data-tip': wIsp ? [ wIsp.org || wIsp.name, +wIsp.asn ? `AS${+wIsp.asn}` : null ].filter(Boolean).join(' · ') : null },
+						'data-tip': +wIsp?.asn ? `ASN: ${+wIsp.asn}` : null },
 						wIsp ? [ this.ispTag(wIsp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],

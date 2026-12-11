@@ -251,7 +251,7 @@ return view.extend({
 			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
 
 		img.addEventListener('error', () => img.remove());
-		return E('span', { 'class': 'u-isp', 'data-tip': isp.asn ? `AS${+isp.asn}` : null }, [ isp.asn ? img : '', isp.name ]);
+		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ isp.asn ? img : '', isp.name ]);
 	},
 
 	connLabel(n) {
