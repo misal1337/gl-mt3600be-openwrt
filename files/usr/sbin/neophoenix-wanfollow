@@ -1,0 +1,175 @@
+#!/bin/sh
+# neophoenix-wanfollow: when the connection carrying the traffic (the
+# Primary) changes, whatever the router itself keeps open to the Internet
+# follows it:
+#   - WireGuard / AmneziaWG tunnels: their UDP flow is pinned by conntrack
+#     (mwan3's mark) to the connection it started on, and the keepalives
+#     keep that entry alive for ever, so a tunnel stays on a connection that
+#     is gone, or is no longer the Primary. The router's own entries for
+#     each tunnel's port are dropped: the next packet takes the Primary and
+#     the peer roams to the new address (WireGuard does that by itself).
+#   - DDNS: services that take their address from a network (ip_source
+#     network) on one of the uplinks are pointed at the Primary (its IPv6
+#     companion for IPv6 services) and updated at once.
+#   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
+# Tailscale needs nothing here: it finds its own way (neophoenix-tools only
+# guards its routes).
+#
+# Called from hotplug.d/iface (up/down, mwan3 connected/disconnected) and
+# after every Multi-WAN change. Tunnels move only when the Primary changed.
+
+RUN=/var/run/neophoenix
+mkdir -p "$RUN"
+log() { logger -t neophoenix "$*"; }
+
+# an interface the router reaches the Internet through (not the LAN, not a
+# tunnel); proto from uci
+is_uplink() {
+	case "$1" in lan|lan*|loopback|tailscale*|"") return 1 ;; esac
+	case "$(uci -q get "network.$1.proto")" in wireguard|amneziawg|none|"") return 1 ;; esac
+	return 0
+}
+
+# mwan3 tracks it and found no Internet behind it
+offline() {
+	[ "$(cat "/var/run/mwan3track/$1/STATUS" 2>/dev/null)" = offline ]
+}
+
+# the Primary: the up uplink with the lowest-metric IPv4 default route that
+# mwan3 does not call offline
+primary() {
+	ubus -S call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[@.up=true]' 2>/dev/null |
+	while read -r s; do
+		i=$(echo "$s" | jsonfilter -e '@.interface')
+		[ -n "$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].target' | head -n1)" ] || continue
+		is_uplink "$i" || continue
+		offline "$i" && continue
+		m=$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].metric' | head -n1)
+		[ -n "$m" ] || m=$(echo "$s" | jsonfilter -e '@.metric')
+		echo "${m:-0} $i"
+	done | sort -n | head -n1 | cut -d' ' -f2
+}
+
+# the DHCPv6 companion of an IPv4 uplink (wan -> wan6, usb -> usb6), if any
+v6of() {
+	local c
+	for c in "${1}6" "${1}_6"; do
+		[ "$(uci -q get "network.$c.proto")" = dhcpv6 ] && { echo "$c"; return; }
+	done
+}
+
+has_v6() {
+	[ -n "$(ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)" ]
+}
+
+# enabled WireGuard / AmneziaWG interfaces: "name tool"
+vpn_list() {
+	local s proto
+	for s in $(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
+		proto=$(uci -q get "network.$s.proto")
+		[ "$proto" = amneziawg ] && echo "$s awg" || echo "$s wg"
+	done
+}
+
+# Tailscale drops everything from 100.64.0.0/10 that does not come in on
+# tailscale0 (its ts-input chain), but VPN providers use that range too
+# (Amnezia's DNS is 100.64.0.1): their replies were dropped, so DNS and
+# anything in that range died while Tailscale ran. Let replies on the
+# tunnels through. tailscaled rebuilds the chain when it restarts: checked
+# again on every run and every minute (neophoenix-tools tick).
+vpn_fw() {
+	local i t
+	iptables -S ts-input >/dev/null 2>&1 || return 0
+	vpn_list | while read -r i t; do
+		iptables -C ts-input -i "$i" -s 100.64.0.0/10 -j RETURN 2>/dev/null ||
+			iptables -I ts-input 1 -i "$i" -s 100.64.0.0/10 -j RETURN 2>/dev/null
+	done
+}
+
+dev_of() {
+	ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null
+}
+
+# A tunnel reaches its server through a host route netifd adds when the
+# tunnel comes up, via the connection netifd picks then (often not the
+# Primary, and never moved afterwards): the tunnel stayed on an old or lost
+# connection. Point every tunnel server's host route at the Primary's
+# gateway in place: no restart, the tunnel carries on (the server sees the
+# new address at the next packet; WireGuard roams). Runs on every call, so
+# a route netifd puts back is corrected at the next event.
+# moved=1: also drop the router's conntrack entries from the tunnels' ports.
+vpn_follow() {
+	local p=$1 moved=$2 pdev gw gw6 pm i t ep cur port
+	pdev=$(dev_of "$p")
+	[ -n "$pdev" ] || return 0
+	gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+	pm=$(ip route show default dev "$pdev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
+	vpn_list | while read -r i t; do
+		if [ "$moved" = 1 ]; then
+			port=$($t show "$i" listen-port 2>/dev/null)
+			[ -n "$port" ] && [ "$port" != 0 ] && conntrack -D -p udp --orig-port-src "$port" >/dev/null 2>&1
+		fi
+		[ "$(uci -q get "network.$i.nohostroute")" = 1 ] && continue
+		for ep in $($t show "$i" endpoints 2>/dev/null | awk '{print $2}' | sed -E 's/^\[?([^]]*)\]?:[0-9]+$/\1/'); do
+			case "$ep" in *:*|"(none)"|"") continue ;; esac	# IPv4 servers (IPv6 ones keep netifd's route)
+			cur=$(ip route show "$ep/32" 2>/dev/null)
+			[ -n "$cur" ] || continue	# no host route: the tunnel does not route everything
+			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] && continue
+			while ip route del "$ep/32" 2>/dev/null; do :; done
+			ip route add "$ep/32" ${gw:+via "$gw"} dev "$pdev" proto static ${pm:+metric "$pm"} 2>/dev/null
+			log "VPN $i: server $ep now through $p ($pdev)"
+		done
+	done
+}
+
+ddns_follow() {
+	local p=$1 p6 s v6 net want changed=0
+	[ -f /etc/config/ddns ] || return 0
+	p6=$(v6of "$p")
+	for s in $(uci show ddns 2>/dev/null | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
+		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] || continue
+		[ "$(uci -q get "ddns.$s.ip_source")" = network ] || continue
+		net=$(uci -q get "ddns.$s.ip_network")
+		v6=$(uci -q get "ddns.$s.use_ipv6")
+		# only services on an uplink (not ones the user put on the LAN or a tunnel)
+		case "$net" in *6) is_uplink "${net%6}" || is_uplink "${net%_6}" || continue ;; *) is_uplink "$net" || continue ;; esac
+		if [ "$v6" = 1 ]; then
+			[ -n "$p6" ] && has_v6 "$p6" || continue
+			want=$p6
+		else
+			want=$p
+		fi
+		[ "$net" = "$want" ] && continue
+		uci set "ddns.$s.ip_network=$want"
+		uci set "ddns.$s.interface=$want"
+		changed=1
+		log "DDNS $s now from $want"
+	done
+	[ $changed = 1 ] || return 0
+	uci commit ddns
+	/etc/init.d/ddns restart >/dev/null 2>&1
+}
+
+if [ "$1" = vpnfw ]; then
+	vpn_fw
+	exit 0
+fi
+
+(
+	flock -x 9
+	vpn_fw
+	p=$(primary)
+	[ -n "$p" ] || exit 0
+	# IPv6 Passthrough every time (it is cheap and checks its own state)
+	[ -x /usr/sbin/beryl7-ip6mode ] && /usr/sbin/beryl7-ip6mode sync
+	# DDNS every time too: an IPv6 address often arrives seconds after the
+	# switch (it changes nothing when the service is already right)
+	ddns_follow "$p"
+	vpn_follow "$p" 0
+	last=$(cat "$RUN/primary" 2>/dev/null)
+	[ "$p" = "$last" ] && [ "$1" != force ] && exit 0
+	echo "$p" > "$RUN/primary"
+	[ -n "$last" ] && log "Primary connection: $last -> $p"
+	vpn_follow "$p" 1
+) 9>/tmp/neophoenix-wanfollow.lock

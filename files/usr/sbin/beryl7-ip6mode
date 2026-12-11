@@ -8,15 +8,17 @@
 #   default   first boot: WAN IPv6 Passthrough, once (dhcp.lan.cortex_v6default)
 #   sync      while the LAN relays: relay from ONE uplink, the one whose IPv4
 #             carries the traffic (lowest-metric default route) among wan6,
-#             usb6 and the repeater (trm_wwan6), which appear later. Called
-#             from hotplug.d/iface when an uplink goes up or down.
+#             usb6, the repeater (trm_wwan6) and any other DHCPv6 uplink.
+#             Called by neophoenix-wanfollow when the Primary may have changed.
 #
 # Only one master: odhcpd relays neighbour discovery between ALL masters and
 # the LAN, so with the WAN and the repeater both on it proxied each upstream
 # network's hosts onto the other (two foreign /64s), moving their /128 routes
 # between eth0, br-lan and the repeater link several times a second.
 
-CANDS="wan6 usb6 trm_wwan6"
+# every DHCPv6 uplink (wan6, wanN6, usb6, mobile6, trm_wwan6, ...); not the LAN's
+CANDS=$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='dhcpv6'$/\1/p" | grep -v '^lan')
+[ -n "$CANDS" ] || CANDS=wan6
 
 master() {
 	local m=$1
@@ -54,6 +56,8 @@ v4of() {
 # metric of the interface's IPv4 default route, empty when it has none / is down
 v4metric() {
 	local s m
+	# mwan3 tracks it and found no Internet behind it: not the one carrying traffic
+	[ "$(cat "/var/run/mwan3track/$1/STATUS" 2>/dev/null)" = offline ] && return 0
 	s=$(ubus -S call "network.interface.$1" status 2>/dev/null) || return 0
 	[ "$(echo "$s" | jsonfilter -e '@.up' 2>/dev/null)" = true ] || return 0
 	[ -n "$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].target' 2>/dev/null)" ] || return 0

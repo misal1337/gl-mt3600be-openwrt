@@ -1,0 +1,14 @@
+# The connection carrying the traffic (the Primary) may have changed: an
+# uplink came or went, or mwan3 found one without (or again with) Internet.
+# neophoenix-wanfollow moves the IPv6 relay, VPN tunnels and DDNS onto it.
+case "$ACTION" in ifup|ifdown|connected|disconnected) ;; *) exit 0 ;; esac
+case "$INTERFACE" in lan|lan*|loopback|tailscale*|"") exit 0 ;; esac
+case "$(uci -q get "network.$INTERFACE.proto")" in
+	none) exit 0 ;;
+	# a tunnel came up: only its Tailscale exception (see neophoenix-wanfollow)
+	wireguard|amneziawg) [ "$ACTION" = ifup ] && ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw ) >/dev/null 2>&1 &
+		exit 0 ;;
+esac
+[ -x /usr/sbin/neophoenix-wanfollow ] || exit 0
+# after netifd (and mwan3) have settled the routes
+( sleep 3; /usr/sbin/neophoenix-wanfollow ) >/dev/null 2>&1 &

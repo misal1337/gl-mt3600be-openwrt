@@ -32,7 +32,9 @@ function sh(cmd) {
 }
 
 function words(v) {
-	return filter(map(split(v ?? '', /[ \t]*,[ \t]*|[ \t]+/), trim), (x) => length(x));
+	/* not map(..., trim): map passes the index too, which trim takes as the
+	   characters to strip, and every address came back empty */
+	return filter(map(split(v ?? '', /[ \t]*,[ \t]*|[ \t]+/), (x) => trim(x)), (x) => length(x));
 }
 
 function parse(text) {

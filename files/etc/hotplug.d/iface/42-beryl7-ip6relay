@@ -1,7 +1,0 @@
-# IPv6 Passthrough relays from ONE uplink (beryl7-ip6mode sync picks the one
-# whose IPv4 carries the traffic): choose again when an uplink comes or goes.
-case "$ACTION" in ifup|ifdown) ;; *) exit 0 ;; esac
-case "$INTERFACE" in wan|wan6|usb|usb6|trm_wwan|trm_wwan6) ;; *) exit 0 ;; esac
-[ -x /usr/sbin/beryl7-ip6mode ] || exit 0
-# after netifd has settled the routes; one run at a time
-( sleep 3; flock -x /tmp/beryl7-ip6mode.lock /usr/sbin/beryl7-ip6mode sync ) >/dev/null 2>&1 &

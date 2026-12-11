@@ -338,6 +338,11 @@ mw_mask_reset() {
 # them back by itself, the tailnet stops answering (only its own pings
 # work). Restart it: a short pause, then it connects through whichever
 # connection is up. At most once a minute.
+# the Primary may have changed: VPN tunnels, DDNS and the IPv6 relay follow it
+wan_follow() {
+	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow
+}
+
 ts_heal() {
 	# (busybox pgrep -x compares the full path; pidof the name)
 	pidof tailscaled >/dev/null || return 0
@@ -363,7 +368,7 @@ mwan_apply() {
 			/etc/init.d/mwan3 disable
 			rm -f "$RUN/mwan.sig"
 			log "Multi-WAN off"
-			sleep 2; ts_heal
+			sleep 2; ts_heal; wan_follow
 		fi
 		return 0
 	fi
@@ -474,7 +479,7 @@ mwan_apply() {
 		log "Multi-WAN: $order ($nw weighted)"
 	fi
 	tsmark
-	sleep 2; ts_heal
+	sleep 2; ts_heal; wan_follow
 }
 
 # tailscaled (nftables mode) adds two conntrack-mark rules (mask 0x00ff0000)
@@ -623,6 +628,7 @@ tick() {
 	pc_tick
 	[ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] && tsmark
 	ts_heal
+	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow vpnfw
 }
 
 # apply/boot one at a time: share_user applies in the background, and an
