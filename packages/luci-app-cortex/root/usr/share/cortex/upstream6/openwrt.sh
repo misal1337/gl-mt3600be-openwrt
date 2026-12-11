@@ -16,6 +16,15 @@ case "$ACT" in
 status)
 	if uci -q get "firewall.${SET}_fwd" >/dev/null; then
 		echo "installed=1"
+		# saved is not loaded: the rule in the running firewall, and the
+		# cron job that keeps the set filled
+		if ! nft list ruleset 2>/dev/null | grep -q "@$SET"; then
+			echo "active=0"; echo "issue=the rule is saved but not loaded in the firewall (reload the firewall on that router)"
+		elif ! grep -q "$BIN" /etc/crontabs/root 2>/dev/null; then
+			echo "active=0"; echo "issue=the job that keeps the allowed addresses up to date is missing"
+		else
+			echo "active=1"
+		fi
 		echo "allowed=$(nft -j list set inet fw4 "$SET" 2>/dev/null | tr ',{}[]"' '\n\n\n\n\n\n' | grep -E '^[0-9a-f]+:[0-9a-f:]+$' | tr '\n' ' ')"
 	else
 		echo "installed=0"

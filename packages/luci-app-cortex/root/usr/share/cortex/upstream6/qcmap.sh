@@ -19,12 +19,28 @@ echo "kind=qcmap"
 echo "model=Quectel $(sed -n 's/^Project Name: *\([A-Za-z0-9]*\).*/\1/p' /etc/quectel-project-version 2>/dev/null | sed 's/GL$/-GL/' | head -n1)"
 echo "zone=cellular (rmnet) to LAN (bridge0)"
 
-allowed() { [ -x "$BIN" ] && echo "allowed=$("$BIN" list 2>/dev/null | tr '\n' ' ')"; }
+# what is in force now: the live chain's addresses (not the remembered list)
+allowed() { echo "allowed=$(ip6tables -w 5 -S NP_V6ALLOW 2>/dev/null | awk '$1 == "-A" { for (i = 1; i < NF; i++) if ($i == "-d") { sub(/\/128$/, "", $(i + 1)); print $(i + 1) } }' | tr '\n' ' ')"; }
+
+# the saved setup is only half of it: is the service running and the
+# chain first in FORWARD (QManager or QCMAP may have pushed it down)?
+live() {
+	if ! systemctl is-active -q np-v6allow.service 2>/dev/null; then
+		echo "active=0"; echo "issue=the np-v6allow service is not running on the modem"
+	elif [ "$(ip6tables -w 5 -S FORWARD 2>/dev/null | sed -n 2p)" != "-A FORWARD -i rmnet+ -o bridge0 -j NP_V6ALLOW" ]; then
+		echo "active=0"; echo "issue=the rule is not first in the modem's IPv6 firewall"
+	elif [ -z "$(ip6tables -w 5 -S NP_V6ALLOW 2>/dev/null | grep -- '-A ')" ]; then
+		echo "active=0"; echo "issue=no address of this router is allowed yet"
+	else
+		echo "active=1"
+	fi
+}
 
 case "$ACT" in
 status)
 	if [ -f "$CONF" ] && grep -q "^$ID " "$CONF"; then
 		echo "installed=1"
+		live
 		allowed
 	else
 		echo "installed=0"
@@ -63,6 +79,7 @@ EOF
 	"$BIN" once
 	systemctl is-active -q np-v6allow.service || { echo "error=the np-v6allow service did not start"; exit 0; }
 	echo "installed=1"
+	live
 	allowed
 	;;
 remove)

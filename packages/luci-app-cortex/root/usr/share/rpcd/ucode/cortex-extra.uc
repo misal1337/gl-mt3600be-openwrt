@@ -26,7 +26,7 @@
 //       an External Account Binding (Google Cloud: Public CA › EAB key)
 //   acme_renew           -> { ok }   issue/renew now (/etc/init.d/acme renew)
 //   upstream6 { action: status|install|remove, host, user, password }
-//       -> { ok, kind, installed, allowed: [..], fingerprint, iaid, zone } | { ok: false, error }
+//       -> { ok, kind, installed, active, issue, allowed: [..], fingerprint, iaid, zone } | { ok: false, error }
 //       lets Internet IPv6 through the router in front (an OpenWrt modem)
 //       to this router only, over SSH (/usr/libexec/cortex-upstream6); the
 //       password is used for this call and never stored
@@ -338,6 +338,8 @@ const methods = {
 			return {
 				ok: true, kind: r.kind, model: r.model || null, fingerprint: r.fingerprint || null,
 				installed: r.installed == '1', iaid: r.iaid || null, zone: r.zone || null,
+				/* the live state, not only the saved setup (null: not reported) */
+				active: r.active == null ? null : r.active == '1', issue: r.issue || null,
 				allowed: filter(split(trim(r.allowed ?? ''), ' '), (x) => length(x) > 0)
 			};
 		}

@@ -638,8 +638,10 @@ return view.extend({
 			const fp = r.fingerprint ? E('div', { 'class': 'u-muted' }, [ _('SSH key of the device: %s').format(r.fingerprint) ]) : '';
 			const who = r.model ? E('div', { 'class': 'u-muted' }, [ _('Device: %s').format(r.model) ]) : '';
 			if (!r.installed) return say([ _('Not set up yet.'), who, fp ]);
-			say([ r.kind == 'qcmap' ? _('Done. IPv6 from the Internet now reaches this router. After a firmware flash of the modem, press Set Up again.') :
-				_('Done. IPv6 from the Internet now reaches this router (firewall zone %s).').format(r.zone || '-'), who,
+			if (r.active === false) return say([ _('Set up, but not working now: %s. Press Set Up again to repair it.').format(r.issue || _('unknown reason')), who,
+				(r.allowed || []).length ? E('div', {}, [ _('Allowed now: %s').format(r.allowed.join(', ')) ]) : '', fp ], true);
+			say([ r.kind == 'qcmap' ? _('Working. IPv6 from the Internet reaches this router. After a firmware flash of the modem, press Set Up again.') :
+				_('Working. IPv6 from the Internet reaches this router (firewall zone %s).').format(r.zone || '-'), who,
 				(r.allowed || []).length ? E('div', {}, [ _('Allowed now: %s').format(r.allowed.join(', ')) ]) : '', fp ]);
 		};
 		const run = (action) => async (ev) => {
