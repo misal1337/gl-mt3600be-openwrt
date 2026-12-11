@@ -505,11 +505,11 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wssl-fail span { overflow-wrap: anywhere; }
 /* Internet: Multi-WAN priority list like UniFi's WAN Mode (grip, ID, ISP, Role, Status);
    rows are dragged by the grip (.u-wgrip, app.css) */
-/* UniFi's WAN Priority: 40 px rows, fixed column widths (ID, Role, Status) */
+/* UniFi's WAN Priority: rows as tall as the tables' (32 px), fixed column widths (ID, Role, Status) */
 .u-mw-wl { display: grid; grid-template-columns: 24px 112px 158px minmax(64px, 194px); column-gap: 0; align-self: start; min-width: 0; }
 .u-mw-wrow > span { padding: 0 8px; }
 .u-mw-wrow { display: contents; }
-.u-mw-wrow > span { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
+.u-mw-wrow > span { display: flex; align-items: center; height: 32px; box-sizing: border-box; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
 .u-mw-whead > span { font-weight: 600; }
 .u-mw-wrow.drag > span { opacity: .6; background: rgba(127, 127, 127, .08); }
 .u-frow.u-mw-wmode { grid-template-columns: 256px minmax(0, 1fr); margin-top: 8px; }
