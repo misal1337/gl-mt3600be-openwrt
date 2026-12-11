@@ -112,6 +112,14 @@ return baseclass.extend({
 		return vd ? String(vd.ifname || '') : dev.split('.')[0];
 	},
 
+	/* p is the LAN's only wired port (Beryl 7, Beryl AX and other routers
+	   with one LAN port): it never becomes a WAN port */
+	lastLan(p) {
+		const br = L.toArray(this.bridge()?.ports);
+
+		return br.length == 1 && br[0] == p;
+	},
+
 	/* connection n onto port p (Gateway Ports): its VLAN tag goes with it, its
 	   IPv6 companion follows; a connection already on p swaps onto n's old
 	   port; p leaves the LAN bridge and a port nothing uses any more goes
@@ -119,7 +127,7 @@ return baseclass.extend({
 	movePort(n, p, ports) {
 		const from = this.portOf(n);
 
-		if (!p || from == p)
+		if (!p || from == p || this.lastLan(p))
 			return;
 
 		const other = this.wans().filter((w) => w['.name'] != n && this.portOf(w['.name']) == p)[0];

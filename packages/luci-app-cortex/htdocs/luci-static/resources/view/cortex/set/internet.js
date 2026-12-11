@@ -227,6 +227,9 @@ return view.extend({
 				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ]))
 			]);
 
+			/* the LAN's only wired port stays LAN */
+			if (!cur && wan.lastLan(p.device))
+				return E('span', { 'class': 'u-muted', 'data-tip': _('The only LAN port: it cannot be used as a WAN.') }, [ _('LAN only') ]);
 			return eth.length ? sel : _('Unassigned');
 		};
 		const conn = (p) => {
@@ -936,7 +939,8 @@ return view.extend({
 
 		const port = String(s?.device || '').split('.')[0];
 		const br = L.toArray(this.bridge()?.ports);
-		const ports = new Set(this.ports);
+		/* the LAN's only wired port is not offered */
+		const ports = new Set(this.ports.filter((p) => p == port || !wan.lastLan(p)));
 		if (port) ports.add(port);
 
 		const { form: f, before } = wanform.build(s, {
