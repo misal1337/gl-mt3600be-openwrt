@@ -137,6 +137,7 @@ const SETUP_SEEN = 'cortex.setup.checked';
 return baseclass.extend({
 	__init__() {
 		this.bindChrome();
+		this.quietLinks();
 		this.quietApply();
 		ui.menu.load().then((tree) => { this.render(tree); return this.setupGate(tree); })
 			/* firmware update popup (luci-app-cortex + cortex-update), after the
@@ -297,6 +298,54 @@ return baseclass.extend({
 				closeMenu();
 				body.classList.remove('u-side-open');
 			}
+		});
+	},
+
+	/*
+	 * No link address in the browser's status bubble: it covered the
+	 * bottom of the page (the rail's lower icons, a panel's last rows)
+	 * whenever the pointer rested on a link. A page cannot hide it while
+	 * the link has an href, so a link of this interface gives its href up
+	 * when the pointer (or the keyboard) reaches it and is followed here:
+	 * a click goes there, Ctrl/Cmd/Shift-click and a middle click open a
+	 * new tab, Enter follows it. A link whose own handler cancels the click
+	 * keeps doing what it did; downloads, new-window links and links to
+	 * other sites are left alone.
+	 */
+	quietLinks() {
+		const quiet = (a) => {
+			if (!a || a.dataset.cxHref != null || !a.hasAttribute('href') || a.hasAttribute('download') || a.target == '_blank')
+				return;
+			const h = a.getAttribute('href');
+			if (!h || /^(javascript|mailto|tel):/i.test(h)) return;
+			let u;
+			try { u = new URL(h, location.href); } catch (e) { return; }
+			if (u.origin != location.origin) return;
+			a.dataset.cxHref = u.href;
+			a.removeAttribute('href');
+			a.setAttribute('role', a.getAttribute('role') || 'link');
+			if (!a.hasAttribute('tabindex')) a.tabIndex = 0;
+		};
+		const go = (a, ev, tab) => {
+			if (ev.defaultPrevented) return;
+			ev.preventDefault();
+			if (tab) window.open(a.dataset.cxHref, '_blank', 'noopener');
+			else location.href = a.dataset.cxHref;
+		};
+
+		document.addEventListener('pointerover', (ev) => quiet(ev.target.closest?.('a')), true);
+		document.addEventListener('focusin', (ev) => quiet(ev.target.closest?.('a')), true);
+		document.addEventListener('click', (ev) => {
+			const a = ev.target.closest?.('a[data-cx-href]');
+			if (a && ev.button == 0) go(a, ev, ev.ctrlKey || ev.metaKey || ev.shiftKey);
+		});
+		document.addEventListener('auxclick', (ev) => {
+			const a = ev.target.closest?.('a[data-cx-href]');
+			if (a && ev.button == 1) go(a, ev, true);
+		});
+		document.addEventListener('keydown', (ev) => {
+			const a = ev.key == 'Enter' && ev.target.closest?.('a[data-cx-href]');
+			if (a) go(a, ev, ev.ctrlKey || ev.metaKey);
 		});
 	},
 
