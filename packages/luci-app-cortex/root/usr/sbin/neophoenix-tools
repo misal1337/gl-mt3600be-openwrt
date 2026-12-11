@@ -633,6 +633,8 @@ tick() {
 	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow vpnfw
 	# one VPN at a time (a Tailscale exit node set elsewhere is caught here)
 	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard
+	# Taildrop only onto a USB drive: the drive came or went unnoticed
+	[ -x /usr/sbin/neophoenix-taildrop ] && /usr/sbin/neophoenix-taildrop check
 }
 
 # apply/boot one at a time: share_user applies in the background, and an

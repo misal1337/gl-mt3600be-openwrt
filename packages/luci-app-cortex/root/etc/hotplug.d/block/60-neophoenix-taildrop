@@ -1,0 +1,5 @@
+# A USB drive came or went: Taildrop receives onto it, or is refused
+# (neophoenix-taildrop). After block-mount has mounted / unmounted it.
+case "$ACTION" in add|remove) ;; *) exit 0 ;; esac
+[ -x /etc/init.d/neophoenix-taildrop ] || exit 0
+( sleep 5; /etc/init.d/neophoenix-taildrop enabled && /etc/init.d/neophoenix-taildrop restart ) >/dev/null 2>&1 &

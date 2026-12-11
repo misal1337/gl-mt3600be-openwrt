@@ -1,0 +1,106 @@
+#!/bin/sh
+# neophoenix-taildrop: Taildrop (files sent with Tailscale) only onto a USB drive.
+#
+# The router's flash is small: received files must never land there. On
+# OpenWrt tailscaled always stages incoming files in <statedir>/files
+# (/etc/tailscale/files, on flash; only NAS systems get a direct folder).
+# That path is made a link:
+#   - a USB drive is mounted (writable, 64 MB free or more): to the hidden
+#     folder .taildrop-inbox on the drive; the service neophoenix-taildrop
+#     moves each finished file into the folder Taildrop at the drive's root
+#     ("tailscale file get --loop", same-named files get a number);
+#   - no drive: to a plain file, so tailscaled cannot create its folder and
+#     refuses every incoming file at once (the sender sees the send fail).
+# Other devices still list the router as a send target: Tailscale decides
+# that on the sending device (every device of the same user), the router
+# cannot hide itself.
+#
+#   neophoenix-taildrop drive    prints the mount point of the drive used, or nothing
+#   neophoenix-taildrop sync     points the inbox at the drive (or nowhere); prints the drive
+#   neophoenix-taildrop status   JSON for the Tailscale tab
+#   neophoenix-taildrop check    (minute tick) restarts the service when the drive came or went
+
+INBOX=/etc/tailscale/files
+OFF=/etc/tailscale/.taildrop-off
+STATE=/var/run/neophoenix/taildrop.drive
+MIN_KB=65536
+log() { logger -t neophoenix "$*"; }
+
+# the first writable USB/SD file system under /mnt with room to spare
+drive() {
+	local dev mp fs opts free
+	while read -r dev mp fs opts _; do
+		case "$dev" in /dev/sd*|/dev/mmcblk*) ;; *) continue ;; esac
+		case "$mp" in /mnt/*) ;; *) continue ;; esac
+		case ",$opts," in *,ro,*) continue ;; esac
+		case "$fs" in ext2|ext3|ext4|exfat|ntfs|ntfs3|vfat|f2fs|btrfs|hfsplus|xfs) ;; *) continue ;; esac
+		free=$(df -k "$mp" 2>/dev/null | awk 'NR==2 {print $4}')
+		[ -n "$free" ] && [ "$free" -ge $MIN_KB ] || continue
+		# really writable (a drive with errors is often remounted read-only later)
+		touch "$mp/.np-taildrop-test" 2>/dev/null && rm -f "$mp/.np-taildrop-test" || continue
+		printf '%s\n' "$mp" | sed 's/\\040/ /g'
+		return 0
+	done < /proc/mounts
+	return 1
+}
+
+point() {
+	local want=$1 cur
+	cur=$(readlink "$INBOX" 2>/dev/null)
+	[ "$cur" = "$want" ] && return 0
+	# a real folder (first run): files still in it move along, then it goes
+	if [ -d "$INBOX" ] && [ ! -L "$INBOX" ]; then
+		[ -d "$want" ] && cp -a "$INBOX"/. "$want"/ 2>/dev/null
+		rm -rf "$INBOX"
+	fi
+	ln -sfn "$want" "$INBOX"
+}
+
+sync_inbox() {
+	local m
+	mkdir -p /var/run/neophoenix /etc/tailscale
+	[ -f "$OFF" ] || : > "$OFF"
+	if m=$(drive); then
+		mkdir -p "$m/Taildrop" "$m/.taildrop-inbox"
+		point "$m/.taildrop-inbox"
+		echo "$m"
+	else
+		point "$OFF"
+	fi
+}
+
+case "$1" in
+drive)
+	drive
+	;;
+sync)
+	m=$(sync_inbox)
+	old=$(cat "$STATE" 2>/dev/null)
+	if [ "$m" != "$old" ]; then
+		echo "$m" > "$STATE"
+		[ -n "$m" ] && log "Taildrop: receiving onto $m/Taildrop" || log "Taildrop: off (no USB drive), incoming files are refused"
+	fi
+	echo "$m"
+	;;
+check)
+	m=$(drive)
+	[ "$m" = "$(cat "$STATE" 2>/dev/null)" ] && [ "$(readlink "$INBOX" 2>/dev/null)" = "${m:+$m/.taildrop-inbox}${m:-$OFF}" ] && exit 0
+	[ -x /etc/init.d/neophoenix-taildrop ] && /etc/init.d/neophoenix-taildrop restart
+	;;
+status)
+	m=$(cat "$STATE" 2>/dev/null)
+	run=false
+	pgrep -f "tailscale file get" >/dev/null && run=true
+	n=0
+	[ -n "$m" ] && [ -d "$m/Taildrop" ] && n=$(ls -1A "$m/Taildrop" 2>/dev/null | wc -l)
+	printf '{"drive":%s,"folder":%s,"receiving":%s,"files":%s}\n' \
+		"$([ -n "$m" ] && printf '"%s"' "$m" || echo null)" \
+		"$([ -n "$m" ] && printf '"%s/Taildrop"' "$m" || echo null)" \
+		"$([ -n "$m" ] && echo "$run" || echo false)" "$n"
+	;;
+*)
+	echo "usage: $0 drive|sync|check|status" >&2
+	exit 1
+	;;
+esac
+exit 0

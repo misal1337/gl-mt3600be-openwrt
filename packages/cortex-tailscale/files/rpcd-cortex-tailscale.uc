@@ -140,7 +140,11 @@ const methods = {
 				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
 				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
-				backend: run ? backend() : null, prefs: run ? prefs() : null
+				backend: run ? backend() : null, prefs: run ? prefs() : null,
+				/* Taildrop only onto a USB drive (NeoPhoenix): { drive, folder, receiving, files } */
+				taildrop: access('/usr/sbin/neophoenix-taildrop') ? (() => {
+					try { return json(sh('/usr/sbin/neophoenix-taildrop status').out); } catch (e) { return null; }
+				})() : null
 			};
 		}
 	},

@@ -130,7 +130,13 @@ return baseclass.extend({
 					E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callJob('install'), _('Updating Tailscale…')) }, [ _('Update') ]) ]) : '' ]) ],
 			self.ips?.length ? [ _('Tailscale IP'), self.ips.join(', ') ] : null,
 			self.dns ? [ _('Name'), self.dns ] : null,
-			b.tailnet ? [ _('Tailnet'), b.tailnet ] : null
+			b.tailnet ? [ _('Tailnet'), b.tailnet ] : null,
+			/* received files go onto a USB drive only (the flash is too small) */
+			s.taildrop ? [ _('Taildrop'), s.taildrop.drive ?
+				E('span', { 'data-tip': _('Files sent to this router with Taildrop are stored in this folder on the USB drive.') }, [
+					set.status(s.taildrop.receiving, _('Receiving into %s').format(s.taildrop.folder)),
+					s.taildrop.files ? ` · ${_('%d files').format(s.taildrop.files)}` : '' ]) :
+				E('span', { 'class': 'u-muted' }, [ _('Off: plug in a USB drive to receive files (they are stored in its Taildrop folder). Your other devices still list this router as a target; sending to it fails until a drive is plugged in.') ]) ] : null
 		].filter(Boolean);
 		const health = (b.health || []).map((h) => set.info(h));
 

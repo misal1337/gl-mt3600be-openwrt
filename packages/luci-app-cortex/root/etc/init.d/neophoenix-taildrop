@@ -1,0 +1,24 @@
+#!/bin/sh /etc/rc.common
+# Taildrop onto a USB drive only (see /usr/sbin/neophoenix-taildrop): points
+# Tailscale's inbox at the drive, or nowhere without one, and while a drive
+# is there moves each received file into <drive>/Taildrop. Restarted when a
+# drive comes or goes (hotplug.d/block, and the minute tick).
+START=99
+USE_PROCD=1
+
+start_service() {
+	local m
+	[ -x /usr/sbin/tailscale ] || return 0
+	m=$(/usr/sbin/neophoenix-taildrop sync)
+	[ -n "$m" ] || return 0
+	procd_open_instance
+	procd_set_param command /usr/sbin/tailscale file get --wait --loop --conflict=rename "$m/Taildrop"
+	# tailscaled not up yet / restarting: try again
+	procd_set_param respawn 3600 10 0
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger tailscale
+}

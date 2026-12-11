@@ -29,4 +29,6 @@ uci -q get neophoenix.dmz >/dev/null || {
 }
 uci commit neophoenix
 /etc/init.d/neophoenix-tools enable
+# Taildrop only onto a USB drive (neophoenix-taildrop)
+[ -x /etc/init.d/neophoenix-taildrop ] && /etc/init.d/neophoenix-taildrop enable
 exit 0
