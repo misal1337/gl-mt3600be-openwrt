@@ -103,7 +103,8 @@ return view.extend({
 	},
 
 	mwOn() {
-		return this.mwHave() && uci.get('neophoenix', 'multiwan', 'enabled') == '1';
+		/* always on, like UniFi: the connections work by their order */
+		return this.mwHave();
 	},
 
 	mwLb(n) {
@@ -303,21 +304,18 @@ return view.extend({
 		}));
 	},
 
-	/* Multi-WAN on or off and the addresses that tell whether a connection works */
+	/* the connections' order (WAN Priority) and the addresses that tell whether one works */
 	mwBox() {
 		const mw = uci.get('neophoenix', 'multiwan') || {};
 		const all = this.wans().concat(this.repeaters()).map((s) => s['.name']);
 		const f = new set.Form();
 
-		f.check('enabled', _('Multi-WAN'), mw.enabled == '1', _('Use more than one Internet connection'), { toggle: true,
-			help: _('Drag the connections in WAN Priority into order and pick each one\'s role (Failover Only or Weighted). IPv6 keeps its normal connection.') });
 		f.input('track', _('Check Addresses'), L.toArray(mw.track_ip).join(' ') || '1.1.1.1 8.8.8.8 9.9.9.9', {
-			show: (v) => v.enabled,
 			help: _('A connection counts as working while one of these answers pings through it (every 5 seconds; 3 misses = down).'),
 			validate: (v) => v.split(/\s+/).filter(Boolean).every((a) => set.IP4.test(a)) && v.trim() ? null : _('Enter IPv4 addresses.') });
 
-		return set.box(_('Multi-WAN'), 'split', [
-			E('p', { 'class': 'u-muted' }, [ _('Keeps you online when one connection fails, e.g. hotel Wi-Fi first and phone tethering as the backup. Weighted connections share the traffic by weight; Failover Only ones take over in priority order.') ]),
+		return set.box(_('WAN Priority'), 'split', [
+			E('p', { 'class': 'u-muted' }, [ _('Every connection is used by its place in this list: the Primary carries the traffic, the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag to reorder; Weighted connections share the traffic by weight. Tailscale, VPN tunnels and DDNS follow the Primary.') ]),
 			set.editor({
 				flat: true,
 				form: f,
@@ -325,18 +323,17 @@ return view.extend({
 				saved: () => this.list(),
 				save: (v) => {
 					this.mwSection();
-					set.put('neophoenix', 'multiwan', 'enabled', v.enabled ? '1' : '0');
+					set.put('neophoenix', 'multiwan', 'enabled', '1');
 					set.put('neophoenix', 'multiwan', 'track_ip', v.track.split(/\s+/).filter(Boolean));
 					/* the first time: every connection Failover Only in the default
 					   order (Ethernet WAN Primary, repeater last); old per-connection
 					   choices from before an order existed are dropped */
-					if (v.enabled && !L.toArray(uci.get('neophoenix', 'multiwan', 'order')).length) {
+					if (!L.toArray(uci.get('neophoenix', 'multiwan', 'order')).length) {
 						all.forEach((n) => { set.put('neophoenix', 'multiwan', `lb_${n}`, null); set.put('neophoenix', 'multiwan', `weight_${n}`, null); });
 						this.mwStage(all, this.mwOrder(all));
 					}
 				}
 			}),
-			/* the order, once Multi-WAN is on (saved) */
 			this.mwOn() ? this.mwList(all) : ''
 		], null, 'internet-multiwan');
 	},

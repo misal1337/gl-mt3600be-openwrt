@@ -533,7 +533,7 @@ return baseclass.extend({
 			'aria-pressed': String(it.id == active),
 			'aria-label': it.label,
 			'click': () => { active = it.id; draw(); onchange(it.id); }
-		}, [ it.icon ? data.icon(it.icon) : '', it.text === false ? '' : it.label ])));
+		}, [ it.icon ? data.icon(it.icon) : it.logo ? it.logo() : '', it.text === false ? '' : it.label ])));
 
 		draw();
 

@@ -209,6 +209,13 @@ const methods = {
 			if (exists(a, 'exit_node')) {
 				if (length(a.exit_node) && !match(a.exit_node, IP4) && !match(a.exit_node, HOST) && !match(a.exit_node, /^[0-9a-fA-F:]+$/))
 					return { ok: false, error: 'Pick an exit node from the list.' };
+				/* one VPN at a time (neophoenix-vpnguard): an exit node carries all traffic */
+				if (length(a.exit_node) && access('/usr/sbin/neophoenix-vpnguard')) {
+					const b = split(trim(sh('/usr/sbin/neophoenix-vpnguard busy tailscale exit-node').out ?? ''), ' ');
+					const kinds = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' };
+					if (length(b[0]))
+						return { ok: false, error: `Only one VPN can run at a time: ${kinds[b[0]] ?? b[0]} "${b[1]}" is running. Turn it off first, then pick an exit node.` };
+				}
 				push(f, `--exit-node=${q(a.exit_node ?? '')}`);
 			}
 			if (exists(a, 'exit_node_allow_lan')) push(f, `--exit-node-allow-lan-access=${B(a.exit_node_allow_lan)}`);

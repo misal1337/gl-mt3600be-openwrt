@@ -360,18 +360,9 @@ ts_heal() {
 
 mwan_apply() {
 	local en mode order track i=0 n m lb w nw=0
-	en=$(uci -q get neophoenix.multiwan.enabled)
+	# always on, like UniFi (the enabled option is no longer read)
+	en=1
 	[ -x /etc/init.d/mwan3 ] || return 0
-	if [ "$en" != 1 ]; then
-		if [ -f "$RUN/mwan.sig" ] || /etc/init.d/mwan3 enabled; then
-			/etc/init.d/mwan3 stop >/dev/null 2>&1
-			/etc/init.d/mwan3 disable
-			rm -f "$RUN/mwan.sig"
-			log "Multi-WAN off"
-			sleep 2; ts_heal; wan_follow
-		fi
-		return 0
-	fi
 	mw_mask_reset
 	mode=$(uci -q get neophoenix.multiwan.mode)
 	order=$(uci -q get neophoenix.multiwan.order)
@@ -607,8 +598,9 @@ cron_apply() {
 	fi
 	[ "$(uci -q get neophoenix.leds.enabled)" = 1 ] && need=1
 	[ -n "$(uci -q show neophoenix | grep '=parental$')" ] && need=1
-	# Multi-WAN: keep mwan3's mangle table readable (tsmark)
-	[ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] && need=1
+	# Multi-WAN (always on): mwan3's mangle table readable (tsmark), Tailscale's
+	# routes and the VPN tunnels' Tailscale exception kept (ts_heal, vpnfw)
+	need=1
 	[ "$need" = 1 ] && lines="$lines${lines:+
 }* * * * * /usr/sbin/neophoenix-tools tick $TAG"
 
@@ -626,9 +618,11 @@ tick() {
 	config_load neophoenix
 	leds_tick
 	pc_tick
-	[ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] && tsmark
+	tsmark
 	ts_heal
 	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow vpnfw
+	# one VPN at a time (a Tailscale exit node set elsewhere is caught here)
+	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard
 }
 
 # apply/boot one at a time: share_user applies in the background, and an

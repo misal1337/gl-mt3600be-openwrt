@@ -6,7 +6,9 @@ case "$INTERFACE" in lan|lan*|loopback|tailscale*|"") exit 0 ;; esac
 case "$(uci -q get "network.$INTERFACE.proto")" in
 	none) exit 0 ;;
 	# a tunnel came up: only its Tailscale exception (see neophoenix-wanfollow)
-	wireguard|amneziawg) [ "$ACTION" = ifup ] && ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw ) >/dev/null 2>&1 &
+	# and one VPN at a time (neophoenix-vpnguard)
+	wireguard|amneziawg) [ "$ACTION" = ifup ] && ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw
+		[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ) >/dev/null 2>&1 &
 		exit 0 ;;
 esac
 [ -x /usr/sbin/neophoenix-wanfollow ] || exit 0

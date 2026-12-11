@@ -511,3 +511,5 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mw-wrow:not([data-used]):not(.u-mw-whead) > span { color: var(--u-t3); }
 @media (max-width: 768px) { .u-frow.u-mw-wmode { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .u-mw-wl { grid-template-columns: 20px auto 1fr auto; } .u-mw-wrow > span:nth-child(5) { display: none; } }
+.u-vpnrun { margin-bottom: 16px; }
+.u-vpnrun > * + * { margin-top: 8px; }

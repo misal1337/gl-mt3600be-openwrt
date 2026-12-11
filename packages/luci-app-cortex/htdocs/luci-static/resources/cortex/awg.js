@@ -139,6 +139,12 @@ return baseclass.extend({
 				const sid = name || v.name;
 				let text = v.conf;
 
+				/* one VPN at a time: a tunnel that carries all traffic may not start next to another VPN */
+				if (v.enabled && v.all && (!s || s.disabled == '1' || s.route_allowed_ips == '0')) {
+					const busy = await this.host?.vpnBusy?.('amneziawg', sid);
+					if (busy) throw new Error(busy);
+				}
+
 				if (/^vpn:\/\//.test(text)) text = (await fromVpnKey(text)).text;
 
 				if (text) {

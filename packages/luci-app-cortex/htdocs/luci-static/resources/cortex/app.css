@@ -1042,3 +1042,17 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-mtudet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
 /* client list: IPv6 column, long addresses cut at the end */
 .u-c-ip6 { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Horizontal scrollers (wide tables): a thin rounded bar in the theme's
+   divider colour with room above it, not the system's grey bar with arrows
+   right under the last row */
+.u-stbl-wrap, .u-zm-scroll, .u-list .u-tbl-viewport, .u-ins-page, .u-cp {
+	scrollbar-width: thin;
+	scrollbar-color: var(--u-div) transparent;
+}
+.u-stbl-wrap { padding-bottom: 12px; }
+.u-stbl-wrap::-webkit-scrollbar, .u-zm-scroll::-webkit-scrollbar, .u-tbl-viewport::-webkit-scrollbar, .u-ins-page::-webkit-scrollbar, .u-cp::-webkit-scrollbar { height: 6px; }
+.u-stbl-wrap::-webkit-scrollbar-button, .u-zm-scroll::-webkit-scrollbar-button, .u-tbl-viewport::-webkit-scrollbar-button, .u-ins-page::-webkit-scrollbar-button, .u-cp::-webkit-scrollbar-button { display: none; }
+.u-stbl-wrap::-webkit-scrollbar-track, .u-zm-scroll::-webkit-scrollbar-track, .u-tbl-viewport::-webkit-scrollbar-track, .u-ins-page::-webkit-scrollbar-track, .u-cp::-webkit-scrollbar-track { background: transparent; }
+.u-stbl-wrap::-webkit-scrollbar-thumb, .u-zm-scroll::-webkit-scrollbar-thumb, .u-tbl-viewport::-webkit-scrollbar-thumb, .u-ins-page::-webkit-scrollbar-thumb, .u-cp::-webkit-scrollbar-thumb { background: var(--u-div); border-radius: 3px; }
+.u-stbl-wrap::-webkit-scrollbar-thumb:hover, .u-zm-scroll::-webkit-scrollbar-thumb:hover, .u-tbl-viewport::-webkit-scrollbar-thumb:hover, .u-ins-page::-webkit-scrollbar-thumb:hover, .u-cp::-webkit-scrollbar-thumb:hover { background: var(--u-t3, #888); }

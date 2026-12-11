@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require rpc';
 'require dom';
 'require uci';
 'require cortex.set as set';
@@ -8,6 +9,7 @@
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
 'require cortex.page.vpnroutes as vpnroutes';
+'require cortex.vpnlogos as vpnlogos';
 
 /*
  * Settings > VPN (UniFi Network 11.1): VPN Server (WireGuard servers on
@@ -19,16 +21,22 @@
  */
 
 const RULE = (n) => `Allow-WireGuard-${n}`;
+const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
+/* "AmneziaWG awgin", "Tailscale exit node" */
+const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
+	`${{ wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : null) : '1';
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load() ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load(),
+			L.resolveDefault(callVpn(), null) ]);
 	},
 
-	render([ , , live, ifaces, routes ]) {
+	render([ , , live, ifaces, routes, vpn ]) {
 		this.routes = routes;
+		this.vpn = vpn;
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
@@ -50,15 +58,48 @@ return view.extend({
 	},
 
 	draw() {
-		const tabs = [ { id: 'server', label: _('VPN Server') }, { id: 'client', label: _('VPN Client') }, { id: 's2s', label: _('Site-to-Site VPN') },
-			{ id: 'tailscale', label: _('Tailscale') }, { id: 'amnezia', label: _('AmneziaWG') }, { id: 'routes', label: _('VPN Routes') } ];
+		/* each VPN's own logo (the WireGuard tabs: these are WireGuard tunnels) */
+		const lg = (n) => () => vpnlogos.logo(n);
+		const tabs = [ { id: 'server', label: _('VPN Server'), logo: lg('wireguard') }, { id: 'client', label: _('VPN Client'), logo: lg('wireguard') },
+			{ id: 's2s', label: _('Site-to-Site VPN'), logo: lg('wireguard') },
+			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
+			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs'),
+			this.vpnLine(),
 			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
 				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] : this.tunnelTab(this.tab == 'client'))
 		]);
+	},
+
+	/*
+	 * One VPN at a time (neophoenix-vpnguard on the router): which one carries
+	 * the traffic now, and the ones turned off because another was running.
+	 */
+	vpnLine() {
+		const v = this.vpn;
+		if (!v) return '';
+		const r = v.running;
+		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+		const recent = (v.blocked || []).filter((b) => Date.now() / 1000 - b.time < 86400).reverse();
+
+		return E('div', { 'class': 'u-vpnrun' }, [
+			set.info(r ? _('Running VPN: %s. Only one VPN can run at a time: turn it off before you turn on another one.').format(vpnName(r.kind, r.name)) :
+				_('No VPN is running. Only one VPN can run at a time (Tailscale itself, VPN servers and Site-to-Site tunnels are not counted).')),
+			...recent.map((b) => set.info(_('%s: %s was turned off, because %s was already running. Turn %s off first, then turn %s on again.')
+				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name), vpnName(b.by_kind, b.by_name), vpnName(b.kind, b.name))))
+		]);
+	},
+
+	/* the error to show when kind/name may not start now (another VPN runs), else null */
+	async vpnBusy(kind, name) {
+		this.vpn = await L.resolveDefault(callVpn(), this.vpn);
+		const r = this.vpn?.running;
+
+		return r && !(r.kind == kind && r.name == name) ?
+			_('Only one VPN can run at a time: %s is running. Turn it off first, then turn this one on.').format(vpnName(r.kind, r.name)) : null;
 	},
 
 	handshake(iface, key) {

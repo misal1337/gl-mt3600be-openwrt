@@ -1,0 +1,103 @@
+#!/bin/sh
+# neophoenix-vpnguard: one VPN at a time.
+#
+# Every VPN can be set up, but only one may carry the Internet traffic: a
+# WireGuard or AmneziaWG tunnel that routes everything (0.0.0.0/0 or ::/0
+# with Route All Traffic on), or a Tailscale exit node. Two of them fight
+# over the default route and the DNS. The one that was running first keeps
+# running; one started after it is turned off (tunnels: disabled in the
+# configuration, so it stays off after a restart too; Tailscale: the exit
+# node cleared) and noted, so the VPN page can say what happened.
+# Tailscale itself, VPN servers and Site-to-Site tunnels (only some
+# subnets) are not VPNs in this sense and keep running.
+#
+#   neophoenix-vpnguard          check (hotplug: a tunnel came up; every minute)
+#   neophoenix-vpnguard status   JSON for the VPN page: { running, blocked }
+#   neophoenix-vpnguard busy <kind> <name>
+#                                prints the running VPN ("kind name") when it
+#                                is another one; nothing when <name> may start
+
+RUN=/var/run/neophoenix
+mkdir -p "$RUN"
+CUR=$RUN/vpn.running
+BLK=$RUN/vpn.blocked
+log() { logger -t neophoenix "$*"; }
+
+# the VPNs carrying all traffic now: "kind name" (kind: wireguard, amneziawg, tailscale)
+active() {
+	local s proto t
+	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
+		[ "$(uci -q get "network.$s.route_allowed_ips")" = 0 ] && continue
+		proto=$(uci -q get "network.$s.proto")
+		t=wg; [ "$proto" = amneziawg ] && t=awg
+		[ "$(ubus -S call "network.interface.$s" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ] || continue
+		$t show "$s" allowed-ips 2>/dev/null | grep -qE '(^|[[:space:]])(0\.0\.0\.0/0|::/0)([[:space:]]|$)' || continue
+		echo "$proto $s"
+	done
+	if command -v tailscale >/dev/null && pidof tailscaled >/dev/null; then
+		[ -n "$(tailscale debug prefs 2>/dev/null | jsonfilter -e '@.ExitNodeID' -e '@.ExitNodeIP' 2>/dev/null | grep -v '^$' | head -n1)" ] &&
+			echo "tailscale exit-node"
+	fi
+}
+
+stop_vpn() {
+	local k=$1 n=$2 rk=$3 rn=$4
+	case "$k" in
+	wireguard|amneziawg)
+		uci set "network.$n.disabled=1"
+		uci commit network
+		ifdown "$n"
+		;;
+	tailscale)
+		tailscale set --exit-node= >/dev/null 2>&1
+		;;
+	esac
+	echo "$(date +%s) $k $n $rk $rn" >> "$BLK"
+	tail -n 5 "$BLK" > "$BLK.n" && mv "$BLK.n" "$BLK"
+	log "VPN: $k $n turned off, only one VPN can run at a time and $rk $rn is running"
+}
+
+check() {
+	local list run k n
+	list=$(active)
+	run=$(cat "$CUR" 2>/dev/null)
+	[ -n "$run" ] && ! echo "$list" | grep -qxF "$run" && run=""
+	[ -n "$run" ] || run=$(echo "$list" | head -n1)
+	if [ -n "$run" ]; then echo "$run" > "$CUR"; else rm -f "$CUR"; fi
+	echo "$list" | while read -r k n; do
+		[ -n "$k" ] && [ "$k $n" != "$run" ] || continue
+		stop_vpn "$k" "$n" ${run% *} ${run#* }
+	done
+}
+
+case "$1" in
+status)
+	(
+		flock -x 9
+		check
+	) 9>/tmp/neophoenix-vpnguard.lock
+	run=$(cat "$CUR" 2>/dev/null)
+	printf '{"running":'
+	[ -n "$run" ] && printf '{"kind":"%s","name":"%s"}' "${run% *}" "${run#* }" || printf 'null'
+	printf ',"blocked":['
+	sep=""
+	[ -f "$BLK" ] && while read -r t k n rk rn; do
+		printf '%s{"time":%s,"kind":"%s","name":"%s","by_kind":"%s","by_name":"%s"}' "$sep" "$t" "$k" "$n" "$rk" "$rn"
+		sep=","
+	done < "$BLK"
+	printf ']}\n'
+	;;
+busy)
+	run=$(active | head -n1)
+	[ -f "$CUR" ] && active | grep -qxF "$(cat "$CUR")" && run=$(cat "$CUR")
+	[ -n "$run" ] && [ "$run" != "$2 $3" ] && echo "$run"
+	;;
+*)
+	(
+		flock -x 9
+		check
+	) 9>/tmp/neophoenix-vpnguard.lock
+	;;
+esac
+exit 0

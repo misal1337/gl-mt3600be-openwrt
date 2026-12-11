@@ -352,6 +352,17 @@ const methods = {
 
 	/* the dashboard's health line: /etc/cortex/health.log (see
 	   /usr/libexec/cortex-health), per WAN [ [ hour, ms | null (down) ] ] */
+	/* one VPN at a time: the one running and the ones turned off for it (neophoenix-vpnguard) */
+	vpn: {
+		call: function() {
+			const p = popen('/usr/sbin/neophoenix-vpnguard status 2>/dev/null', 'r');
+			let r = null;
+			try { r = json(p?.read('all') ?? 'null'); } catch (e) { r = null; }
+			p?.close();
+			return r ?? { running: null, blocked: [] };
+		}
+	},
+
 	health: {
 		call: function() {
 			const wans = {};
