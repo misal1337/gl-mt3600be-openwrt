@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require uci';
+'require ui';
 'require rpc';
 'require cortex.set as set';
 'require cortex.data as data';
@@ -188,28 +189,37 @@ return view.extend({
 	},
 
 	/*
-	 * NW02: the page-wide switch settings under the list, as the LAN bridge
-	 * has them, each linking to where it is changed. UniFi's other rows
-	 * (security posture, mDNS proxy, IGMP snooping, network lists, RADIUS,
-	 * rogue DHCP detection, 802.1X) are left out: this router has no
-	 * service behind them, or they are set in another editor.
+	 * NW02: the page-wide switch settings under the list. Spanning Tree is
+	 * the LAN bridge's stp option (the Linux bridge does STP; RSTP needs
+	 * mstpd, not installed), staged for Save & Apply. Jumbo frames and port
+	 * profiles are left out for now (v1.0), like UniFi's rows this router
+	 * has no service for (security posture, mDNS proxy, IGMP snooping,
+	 * RADIUS, rogue DHCP detection, 802.1X).
 	 */
 	globals() {
-		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == 'br-lan')[0] || {};
-		const stp = br.stp == '1' ? 'stp' : 'off';
-		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
-			E('label', Object.assign({ 'class': 'u-fcheck u-fdis' }, tip ? { 'data-tip': tip } : {}), [
-				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
-		const check = (on, tip, text) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-			E('input', { 'type': 'checkbox', 'disabled': '', 'checked': on ? '' : null }), text ? E('span', { 'class': 'u-muted' }, [ text ]) : '' ]);
+		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == 'br-lan')[0];
+		if (!br) return '';
 		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const pick = (on) => {
+			set.put('network', br['.name'], 'stp', on ? '1' : null);
+			uci.save().then(() => ui.changes.init()).then(() => {
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+			}, (e) => {
+				console.warn('stp', e);
+				dom.content(msg, _('The router did not answer. Reload this page to try again.'));
+				msg.className = 'u-ebar-msg u-bad';
+			});
+		};
+		const cur = uci.get('network', br['.name'], 'stp') == '1';
+		const radios = E('div', { 'class': 'u-fradios' }, [ [ true, _('STP') ], [ false, _('Disabled') ] ].map(([ v, t ]) =>
+			E('label', { 'class': 'u-fcheck' }, [
+				E('input', { 'type': 'radio', 'name': 'nw-stp', 'checked': v == cur ? '' : null, 'change': () => pick(v) }), E('span', {}, [ t ]) ])));
 
 		return E('div', { 'class': 'u-form u-nw-glob' }, [
 			E('div', { 'class': 'u-fhead' }, [ _('Global Switch Settings') ]),
-			row(_('Spanning Tree Protocol'), radio('nw-stp', [ [ 'stp', _('STP') ], [ 'rstp', _('RSTP') ], [ 'off', _('Disabled') ] ], stp,
-				_('Spanning tree is a property of the LAN bridge device; change it in Advanced (LuCI) › Interfaces › Devices.'))),
-			row(_('Jumbo Frames'), check(+(br.mtu || 1500) > 1500, _('Set the LAN bridge MTU on Devices › Settings.'), br.mtu ? `MTU ${br.mtu}` : 'MTU 1500')),
-			row(_('Port Profiles'), E('a', { 'href': L.url('admin/ports') + '#tab=settings' }, [ _('Create New') ]))
+			row(_('Spanning Tree Protocol'), E('div', {}, [ radios, msg ]))
 		]);
 	},
 
@@ -304,8 +314,8 @@ return view.extend({
 		f.node.addEventListener('input', drawSummary);
 
 		const vlanHelp = !vm ? _('Device br-lan.ID. Leave empty for a WiFi-only network.') : allow.length
-			? _('Carried tagged on the ports set to Allow All (%s); change ports under Port Profiles. Leave empty for a WiFi-only network.').format(allow.join(', '))
-			: _('No port is set to Allow All; add it to ports under Port Profiles. Leave empty for a WiFi-only network.');
+			? _('Carried tagged on the ports set to Allow All (%s); change them on the Ports page. Leave empty for a WiFi-only network.').format(allow.join(', '))
+			: _('No port is set to Allow All; set ports to it on the Ports page. Leave empty for a WiFi-only network.');
 
 		if (!n || vidNow != null || (vm && !s.device)) {
 			const fv = f.input('vlan', _('VLAN ID'), vidNow != null ? String(vidNow) : '', { type: 'number', placeholder: _('none'), validate: vVlan, help: vlanHelp });

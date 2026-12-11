@@ -286,7 +286,7 @@ return view.extend({
 	},
 
 	/*
-	 * Settings (PT04/PT05 hierarchy): Name and Port State, Port Profile,
+	 * Settings (PT04/PT05 hierarchy): Name and Port State,
 	 * Core Settings (the VLAN form, cortex/vlanui.js), Advanced, Services.
 	 * Name, state, PoE, link speed and services have no per-port setting
 	 * here, so they show the live value, disabled, with the reason.
@@ -303,7 +303,6 @@ return view.extend({
 					'data-tip': _('Port names come from the hardware and cannot be changed here.') })),
 				field(_('Port State'), E('div', { 'class': 'u-fradios' }, [ off(_('Active'), true, noState), off(_('Disabled'), false, noState) ]))
 			], { cls: 'u-psec-form' }),
-			cui.section(null, [ cui.toggle(_('Port Profile'), false, null, _('Port profiles are not available; set the networks of this port under Core Settings.')) ]),
 			this.portManager(p),
 			cui.section(null, [
 				field(_('PoE'), E('div', { 'class': 'u-fradios' }, [ off(_('Off'), true, _('This router has no PoE ports.')) ])),
@@ -469,7 +468,7 @@ return view.extend({
 				E('a', { 'class': 'u-kv u-row-link', 'href': L.url('admin/clients') + `#client=${c.mac}` }, [
 					E('span', { 'class': 'u-name' }, [ cui.client(c, 16), c.display ]), E('span', {}, [ c.ip || c.mac ])
 				])) : [ cui.note(p.up ? _('No clients seen behind this port.') : _('Nothing is connected to this port.')) ]),
-			cui.section(_('Port Profile'), cui.kv([
+			cui.section(_('VLANs'), cui.kv([
 				[ _('Native VLAN'), p.vlan?.native || '-' ],
 				[ _('Tagged VLANs'), p.vlan?.tagged || '-' ]
 			])),
