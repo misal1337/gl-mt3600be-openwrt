@@ -14,10 +14,11 @@
 //                        endpoint, allowed_ips, obfuscation: [keys] }
 //   save   { name, text } -> { ok, error? }   writes /etc/amneziawg/<name>.conf
 //   get    { name } -> { text }               the stored setconf file
-//   remove { name } -> { ok }
+//   remove { name } -> { ok }   marks it; the file goes once the removal is applied
 'use strict';
 
 import { readfile, writefile, unlink, mkdir, chmod, popen, access, rename } from 'fs';
+import { cursor } from 'uci';
 
 const DIR = '/etc/amneziawg';
 const AWG = '/usr/bin/awg';
@@ -141,9 +142,37 @@ function where(name, endpoint) {
 	return g?.country_name ? { country: g.country_name, cc: g.country_code, city: g.city || null, isp: g.isp || g.organization || null } : null;
 }
 
+/* Removing a tunnel is staged (Save & Apply). Its configuration file goes
+   only once the removal is applied: remove marks it, and a marked file
+   whose interface is gone from the committed network config is deleted
+   here. Discarded changes keep the tunnel working; a new import under the
+   same name clears the mark. */
+const MARKS = `${DIR}/.removed`;
+
+function marks() {
+	return filter(split(trim(readfile(MARKS) ?? ''), '\n'), (x) => match(x, NAME));
+}
+
+function set_marks(list) {
+	if (length(list)) writefile(MARKS, join('\n', list) + '\n');
+	else unlink(MARKS);
+}
+
+function prune() {
+	const m = marks();
+	if (!length(m)) return;
+	const c = cursor();
+	c.load('network');
+	const keep = filter(m, (n) => c.get('network', n, 'proto') == 'amneziawg');
+	for (let n in m)
+		if (index(keep, n) < 0) unlink(`${DIR}/${n}.conf`);
+	set_marks(keep);
+}
+
 const methods = {
 	status: {
 		call: function() {
+			prune();
 			const t = live();
 			for (let n, v in t)
 				if (match(n, NAME))
@@ -187,6 +216,7 @@ const methods = {
 				unlink(tmp);
 				return { ok: false, error: 'Could not store the configuration.' };
 			}
+			set_marks(filter(marks(), (x) => x != name));
 
 			return { ok: true };
 		}
@@ -209,7 +239,10 @@ const methods = {
 			if (!match(name ?? '', NAME))
 				return { ok: false };
 
-			unlink(`${DIR}/${name}.conf`);
+			/* only marked: deleted once the removal is applied (prune) */
+			const m = marks();
+			if (index(m, name) < 0) push(m, name);
+			set_marks(m);
 			return { ok: true };
 		}
 	}

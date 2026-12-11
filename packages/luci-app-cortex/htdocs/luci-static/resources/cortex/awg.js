@@ -98,7 +98,7 @@ return baseclass.extend({
 				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
-				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
+				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
 				/* one window only (Import): a tunnel is renamed by its country
 				   and replaced by importing again, so a row only offers Remove */
 				[ '', (s) => E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s, live[s['.name']]?.where)),
