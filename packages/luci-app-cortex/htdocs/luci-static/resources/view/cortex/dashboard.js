@@ -1324,7 +1324,7 @@ return view.extend({
 		const own = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
 		const isp = own?.name ? own : isAct && this.isp?.enabled && this.isp.name ? this.isp : null;
 		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.connName(ui.interface)})`;
-		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
+		const body = E('div');
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};
 		const lower = s.devices?.[ui.device] || {};
 		const ok = (t) => E('span', { 'class': 'u-dok' }, [ t ]);
@@ -1340,8 +1340,13 @@ return view.extend({
 		/* SLA Monitor: Cloudflare 1.1.1.1 and Google 8.8.8.8, pinged through
 		   this connection itself (cortex.tools sla), so each WAN has its own */
 		const sta = rep ? (ui.l3_device || ui.device) : null;
-		Promise.all([ fibre ? hw.gponStatus() : null, L.resolveDefault(callSla(ui.interface), null),
-			sta ? L.resolveDefault(callWifiInfo(sta), null) : null, sta ? L.resolveDefault(callWifiAssoc(sta), []) : null ]).then(([ g, sla, wi, wa ]) => {
+		/* drawn at once from what the dashboard already has (the last SLA
+		   result of this connection, if under a minute old), then again
+		   when the measurements are in */
+		this.slaLast ??= {};
+		const prev = this.slaLast[ui.interface];
+		const fresh = prev && Date.now() - prev.t < 60000 ? prev : null;
+		const paint = (g, sla, wi, wa, pending) => {
 			if (!this.ipanel?.isOpen || this.ipanel.key !== title) return;
 			const srv = sla?.ok ? sla.servers || [] : [];
 			const cur = srv.map((t) => t.latency).filter((v) => v != null);
@@ -1349,8 +1354,9 @@ return view.extend({
 			const lat = cur.length ? Math.min(...cur) : null;
 			const lossNow = loss.length ? Math.min(...loss) : null;
 			const passing = srv.length && srv.every((t) => t.up && (t.loss ?? 100) < 10);
+			const wait = (v) => pending && v == null ? E('span', { 'class': 'u-muted' }, [ '…' ]) : v;
 			const level = lat == null ? null : lat <= 50 && (lossNow ?? 0) < 2 ? 'good' : lat <= 150 && (lossNow ?? 0) < 10 ? 'fair' : 'poor';
-			const gt = fibre ? hw.gponText(g) : null;
+			const gt = fibre && g ? hw.gponText(g) : null;
 			const q = (uci.sections('sqm', 'queue') || []).filter((x) => x.enabled == '1' && (x.interface == ui.l3_device || x.interface == ui.device || x.interface == ui.interface))[0];
 			const mbit = (k) => `${Math.round(+k / 1000)} Mbps`;
 
@@ -1367,17 +1373,17 @@ return view.extend({
 				])),
 				cui.section(_('Connection'), cui.kv([
 					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],
-					[ _('Latency'), ms(lat) ],
-					[ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ],
+					[ _('Latency'), wait(lat == null ? null : ms(lat)) ?? '-' ],
+					[ _('Packet Loss'), wait(lossNow == null ? null : `${+lossNow.toFixed(1)}%`) ?? '-' ],
 					[ _('Connected For'), ui.uptime ? data.fmtDuration(ui.uptime) : '-' ]
 				]), { extra: level ? E('span', { 'class': level == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[level] ]) : null }),
-				fibre ? cui.section(_('Physical & Link Details'), cui.kv([
+				fibre && !gt ? '' : fibre ? cui.section(_('Physical & Link Details'), cui.kv([
 					[ _('Registration'), gt.registered ? ok(gt.short) : warn(gt.short || '-') ],
 					[ _('Received Power'), gt.rx ],
 					[ _('Transmit Power'), gt.txpower ],
 					[ _('Optics Temperature'), gt.temp ],
 					[ _('ONU-ID'), gt.onuId ]
-				])) : rep ? this.wifiLink(wi, (wa || [])[0]) : cui.section(_('Physical & Link Details'), cui.kv([
+				])) : rep ? (wi || wa ? this.wifiLink(wi, (wa || [])[0]) : '') : cui.section(_('Physical & Link Details'), cui.kv([
 					/* the port's negotiated link (netifd: link.speed in Mbit/s, link.duplex) */
 					[ _('Speed'), +lower.link?.speed > 0 ? ok(+lower.link.speed >= 1000 ? `${+lower.link.speed / 1000} GbE` : `${+lower.link.speed} Mbps`) : '-' ],
 					[ _('Duplex'), { full: _('Full Duplex'), half: _('Half Duplex') }[lower.link?.duplex] || '-' ]
@@ -1386,12 +1392,19 @@ return view.extend({
 					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.up ? '' : ' off'}` }), ' ', `${t.name} (${t.ip})` ]) ],
 					[ _('Latency'), ms(t.latency) ],
 					[ _('Packet Loss'), t.loss == null ? '-' : `${t.loss}%` ]
-				]))), { extra: passing ? ok(_('Passing')) : warn(_('Degraded')) }) : cui.section(_('SLA Monitor'), [ E('span', { 'class': 'u-muted' }, [ _('No answer from the verification servers.') ]) ]),
+				]))), { extra: passing ? ok(_('Passing')) : warn(_('Degraded')) }) : cui.section(_('SLA Monitor'), [ E('span', { 'class': 'u-muted' }, [ pending ? _('Measuring…') : _('No answer from the verification servers.') ]) ]),
 				q ? cui.section(_('Capacity'), cui.kv([
 					[ _('ISP Download Capacity'), +q.download ? mbit(q.download) : '-' ],
 					[ _('ISP Upload Capacity'), +q.upload ? mbit(q.upload) : '-' ]
 				])) : ''
 			]);
+		};
+
+		paint(null, fresh?.r, null, null, !fresh);
+		Promise.all([ fibre ? hw.gponStatus() : null, L.resolveDefault(callSla(ui.interface), null),
+			sta ? L.resolveDefault(callWifiInfo(sta), null) : null, sta ? L.resolveDefault(callWifiAssoc(sta), []) : null ]).then(([ g, sla, wi, wa ]) => {
+			if (sla?.ok) this.slaLast[ui.interface] = { t: Date.now(), r: sla };
+			paint(g, sla, wi, wa, false);
 		});
 	},
 

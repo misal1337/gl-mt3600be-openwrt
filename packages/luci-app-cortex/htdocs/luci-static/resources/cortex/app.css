@@ -216,6 +216,9 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-card > .u-kv:last-child { margin-bottom: -6px; }
 .u-pnl .u-kv > :first-child { color: var(--u-t2); }
 .u-pnl .u-kv > :last-child { color: var(--u-t3); }
+/* detail rows as condensed as UniFi's side panel (24 px, not the page's 32) */
+.u-pnl .u-psec-b .u-kv { min-height: 24px; }
+.u-pnl .u-psec-t { margin-bottom: 8px; }
 .u-addrs > span { display: block; white-space: nowrap; font-size: 12px; line-height: 18px; letter-spacing: -.01em; }
 
 /* G10 drawer sections (cui.section / ident / quick / danger) */

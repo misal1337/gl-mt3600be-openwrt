@@ -359,7 +359,8 @@ const methods = {
 	},
 
 	/* SLA Monitor of one Internet connection: Cloudflare (1.1.1.1) and Google
-	   (8.8.8.8), three pings each through that connection (mwan3 use binds
+	   (8.8.8.8), three pings each (-A: the next as soon as a reply is in, about 0.1 s in all)
+	   through that connection (mwan3 use binds
 	   them to it, so each WAN is measured on its own), both at once */
 	sla: {
 		args: { iface: '' },
@@ -370,7 +371,7 @@ const methods = {
 			const tmp = `/var/run/np-sla.${replace(i, /[^A-Za-z0-9_]/g, '_')}`;
 			const SRV = [ [ 'Cloudflare', '1.1.1.1' ], [ 'Google', '8.8.8.8' ] ];
 
-			sh(join(' & ', map(SRV, (s, n) => `${via}ping -q -c 3 -W 1 ${s[1]} > ${tmp}.${n} 2>/dev/null`)) + '; wait');
+			sh(join(' & ', map(SRV, (s, n) => `${via}ping -A -q -c 3 -W 1 -w 2 ${s[1]} > ${tmp}.${n} 2>/dev/null`)) + '; wait');
 
 			const out = map(SRV, (s, n) => {
 				const t = readfile(`${tmp}.${n}`) ?? '';
