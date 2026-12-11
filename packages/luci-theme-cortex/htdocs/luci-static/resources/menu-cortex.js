@@ -3,6 +3,18 @@
 'require ui';
 'require rpc';
 'require poll';
+'require uci';
+
+/* LuCI re-reads the unsaved changes (uci changes) after every uci.load,
+ * through its 'uci-loaded' listener: a page loading 12 configs asked 12
+ * times in one batch. Calls made while one is running share its answer. */
+{
+	const changes = uci.changes;
+	let running = null;
+	uci.changes = function() {
+		return running ??= Promise.resolve(changes.apply(this, arguments)).finally(() => { running = null; });
+	};
+}
 
 /*
  * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),

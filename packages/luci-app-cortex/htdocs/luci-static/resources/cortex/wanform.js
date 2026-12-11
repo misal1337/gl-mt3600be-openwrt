@@ -95,8 +95,8 @@ return baseclass.extend({
 
 		return Promise.all([ opt('sqm'), opt('upnpd'), opt('ddns'),
 			L.resolveDefault(fs.list('/usr/share/ddns/default'), []), L.resolveDefault(fs.list('/usr/share/ddns/custom'), []),
-			opt('acme'), opt('uhttpd'), opt('ttyd'), L.resolveDefault(callDump(), []), L.resolveDefault(callCerts(), []) ])
-			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; this.certs = r[9] || []; });
+			opt('acme'), opt('uhttpd'), opt('ttyd'), L.resolveDefault(callDump(), []) ])
+			.then((r) => { this.providers = Array.from(new Set(names(r[3]).concat(names(r[4])))).sort(); this.ifs = r[8] || []; this.certs = null; });
 	},
 
 	PON: PON,
@@ -277,6 +277,12 @@ return baseclass.extend({
 					L.resolveDefault(callCerts(), null).then((c) => { if (c) this.certs = c; if (wrap.isConnected) draw(); });
 				}, 5000);
 		};
+		/* the certificates (~50 ms) only when the editing pane opens, not
+		   with the Internet page */
+		if (!this.certs) {
+			this.certs = [];
+			L.resolveDefault(callCerts(), []).then((c) => { this.certs = c || []; draw(); });
+		}
 		const edit = (it) => {
 			const m = new set.Form();
 			const provs = [ CF ].concat(this.providers.filter((p) => p != CF)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF ? [ it.service ] : []);
