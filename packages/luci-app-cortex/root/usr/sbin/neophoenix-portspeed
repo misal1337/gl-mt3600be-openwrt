@@ -10,10 +10,8 @@
 # agrees on it by itself (forcing one end only would drop to 100 Mbps).
 # The modes are taken from what netifd reports the port supports.
 #
-# The Beryl 7's LAN port (eth1, the MT7987's own 2.5 GbE PHY) loses frames
-# at 2.5 GbE with some network cards (millions of FCS errors, 10-30 %
-# packet loss; clean at 1 GbE): it starts at 1 GbE (uci-defaults
-# 88_neophoenix-portspeed), and can be set back to auto on the Ports page.
+# A port that loses packets at 2.5 GbE (millions of FCS errors: usually
+# the cable) can be held at 1 GbE on the Ports page.
 #
 #   neophoenix-portspeed [apply [dev]]   only changes a port whose
 #                                        advertised modes differ (each change

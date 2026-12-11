@@ -360,9 +360,9 @@ return view.extend({
 					E('label', { 'class': 'u-check' }, [ box, E('span', {}, [ _('Auto Negotiate Link Speed') ]) ]),
 					auto ? E('div', { 'class': 'u-muted u-lspeed-n' }, [ best ? _('Up to %s.').format(NAMES[best]) : '' ])
 						: E('div', { 'class': 'u-lspeed-r' }, [ E('span', {}, [ _('Up to') ]), sel ]),
-					/* why the Beryl 7's LAN port starts at 1 GbE */
-					dev == 'eth1' && /MT3600BE/.test(this.snap?.board?.model || '') ? E('div', { 'class': 'u-muted u-lspeed-n' }, [
-						_('Set to 1 GbE at first: at 2.5 GbE this port loses packets with some network cards.') ]) : ''
+					/* what to try when a 2.5 GbE link loses packets */
+					best >= 2500 ? E('div', { 'class': 'u-muted u-lspeed-n' }, [
+						_('If this port loses packets at 2.5 GbE, try a better cable or limit it to 1 GbE.') ]) : ''
 				]);
 			};
 			if (!speeds.length) {

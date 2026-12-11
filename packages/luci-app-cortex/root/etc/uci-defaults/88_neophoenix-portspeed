@@ -1,18 +1,14 @@
 #!/bin/sh
-# Beryl 7: the LAN port (eth1, the MT7987's 2.5 GbE PHY) starts at 1 GbE,
-# as it loses frames at 2.5 GbE with some network cards. Once: a choice made
-# on the Ports page afterwards (auto) is kept.
-[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = glinet,gl-mt3600be ] || exit 0
-[ "$(uci -q get neophoenix.ports.lan_1g)" = 1 ] && exit 0
-s=$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='eth1'$/\1/p" | while read -r x; do
-	[ "$(uci -q get network.$x)" = device ] && [ -z "$(uci -q get network.$x.type)" ] && echo "$x"; done | head -n1)
-if [ -z "$s" ]; then
-	s=$(uci add network device)
-	uci set network.$s.name=eth1
-fi
-[ -n "$(uci -q get network.$s.cortex_speed)" ] || uci set network.$s.cortex_speed=1000
+# Beryl 7: the LAN port (eth1) negotiates up to 2.5 GbE by default.
+# v0.9 started it at 1 GbE (marker neophoenix.ports.lan_1g): that default
+# is taken back once, so the port returns to auto. The packet loss seen at
+# 2.5 GbE was a cable; a port can still be held at 1 GbE on the Ports page.
+[ "$(uci -q get neophoenix.ports.lan_1g)" = 1 ] || exit 0
+for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='eth1'$/\1/p"); do
+	[ "$(uci -q get network.$s)" = device ] || continue
+	[ "$(uci -q get network.$s.cortex_speed)" = 1000 ] && uci delete network.$s.cortex_speed
+done
 uci commit network
-uci -q get neophoenix.ports >/dev/null || uci set neophoenix.ports=ports
-uci set neophoenix.ports.lan_1g=1
+uci delete neophoenix.ports.lan_1g
 uci commit neophoenix
 exit 0
