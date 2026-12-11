@@ -5,7 +5,11 @@
 //
 //   status          -> { installed, version, tunnels: { name: { public_key,
 //                        listen_port, peers: [ { public_key, endpoint,
-//                        allowed_ips, latest_handshake, rx, tx } ] } } }
+//                        allowed_ips, latest_handshake, rx, tx } ],
+//                        where: { country, cc, city, isp } | null } } }
+//                        where: the exit location, asked through the tunnel
+//                        itself (curl --interface), cached per server for an
+//                        hour, looked up in the background
 //   parse  { text } -> { ok, error?, name?, addresses, dns, mtu, setconf,
 //                        endpoint, allowed_ips, obfuscation: [keys] }
 //   save   { name, text } -> { ok, error? }   writes /etc/amneziawg/<name>.conf
@@ -112,13 +116,42 @@ function live() {
 	return t;
 }
 
+/* the exit location of each tunnel: the same lookup as the WAN's ISP name
+   (geo.svc.ui.com), but through the tunnel, so it names the VPN's exit.
+   One file per tunnel, refreshed in the background when older than an
+   hour or when the server changed */
+const GEO = '/tmp/cortex-awg-geo';
+
+function where(name, endpoint) {
+	const f = `${GEO}/${name}.json`;
+	let c = null;
+	try { c = json(readfile(f) ?? ''); } catch (e) {}
+	const now = time();
+	const fresh = c && c.endpoint == endpoint && now - (c.time ?? 0) < (c.geo?.country_name ? 3600 : 120);
+	if (!fresh && endpoint && !access(`${f}.busy`)) {
+		mkdir(GEO);
+		writefile(`${f}.busy`, '');
+		system(`(r=$(curl -s -m 8 --interface '${name}' https://geo.svc.ui.com/geo 2>/dev/null); ` +
+			`case "$r" in {*}) ;; *) r=null ;; esac; ` +
+			`printf '{"endpoint":"%s","time":%s,"geo":%s}' '${endpoint}' "$(date +%s)" "$r" > '${f}.n' && ` +
+			`mv '${f}.n' '${f}'; rm -f '${f}.busy') >/dev/null 2>&1 &`);
+	}
+	const g = c?.geo;
+
+	return g?.country_name ? { country: g.country_name, cc: g.country_code, city: g.city || null, isp: g.isp || g.organization || null } : null;
+}
+
 const methods = {
 	status: {
 		call: function() {
+			const t = live();
+			for (let n, v in t)
+				if (match(n, NAME))
+					v.where = where(n, v.peers?.[0]?.endpoint ?? '');
 			return {
 				installed: !!access(AWG) && !!access('/lib/netifd/proto/amneziawg.sh'),
 				version: trim(sh(`${AWG} --version 2>/dev/null`)) || null,
-				tunnels: live()
+				tunnels: t
 			};
 		}
 	},

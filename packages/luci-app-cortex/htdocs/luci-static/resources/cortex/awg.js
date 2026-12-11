@@ -26,6 +26,8 @@ const callRemove = rpc.declare({ object: 'cortex.awg', method: 'remove', params:
 
 const tunnels = () => uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg');
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
+/* the name shown: the one given, else the exit location, else the interface */
+const label = (s, w) => s.cortex_label || (w ? [ w.country, w.city ].filter(Boolean).join(' · ') : '') || s['.name'];
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 
 /* vpn://... from the Amnezia app -> the wg-quick text of its AmneziaWG container */
@@ -82,19 +84,39 @@ return baseclass.extend({
 			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider.') ]),
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!live[s['.name']], s['.name']) ],
-				[ _('Server'), (s) => peer(s['.name'])?.endpoint || '-' ],
+				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
+					set.status(s.disabled != '1' && !!live[s['.name']], label(s, live[s['.name']]?.where)) ]) ],
+				/* where the VPN exits (looked up through the tunnel), with its address */
+				[ _('Server'), (s) => { const w = live[s['.name']]?.where, ep = peer(s['.name'])?.endpoint;
+					return w ? E('span', { 'data-tip': w.isp ? _('Provider: %s').format(w.isp) : null }, [
+						[ w.country, w.city ].filter(Boolean).join(' · '), ep ? E('div', { 'class': 'u-muted' }, [ ep ]) : '' ]) : ep || '-'; } ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
 				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ],
-				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.host?.vpnBusy?.('amneziawg', s['.name'])) ],
-				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.host?.vpnBusy?.('amneziawg', s['.name'])) ],
+				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
+				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
 			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All Traffic is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
+	},
+
+	/* Another Amnezia server (country) carrying all traffic: switch to this
+	   one (the other is turned off). Any other VPN running: refused. */
+	async switchTo(s) {
+		const sid = s['.name'];
+		const busy = await this.host?.vpnBusy?.('amneziawg', sid);
+		const r = this.host?.vpn?.running;
+
+		if (!busy || r?.kind != 'amneziawg' || !uci.get('network', r.name)) return busy;
+		const live = this.st?.tunnels || {};
+		set.put('network', r.name, 'disabled', '1');
+		ui.addNotification(null, E('p', {}, [ _('Switching from %s to %s: Save & Apply to connect.')
+			.format(label(uci.get('network', r.name), live[r.name]?.where), label(s, live[sid]?.where)) ]), 'info');
+		window.setTimeout(() => this.draw(), 0);
+		return null;
 	},
 
 	freeName() {
@@ -110,10 +132,9 @@ return baseclass.extend({
 			if (fl) fl.text().then((t) => { f.rows.filter((r) => r.key == 'conf')[0].set(t.trim()); f.changed(); });
 		} });
 
-		if (!s)
-			f.input('name', _('Name'), this.freeName(), { help: _('Also the name of the network interface.'),
-				validate: (v) => set.vName(v) || (!/^[a-z]/.test(v) ? _('Start with a lowercase letter.') : null) ||
-					(uci.get('network', v) ? _('This name is already in use.') : null) });
+		/* a name people read (the interface gets awg0, awg1…) */
+		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('The server\'s country and city'),
+			help: _('Empty: the country and city where this VPN exits, found once it connects. Each Amnezia configuration is one server: import one per country, then turn Route All on for the one to use.') });
 		/* Enabled, Route All and Kill Switch are the switches in the table;
 		   asked here only when importing */
 		if (!s)
@@ -135,15 +156,16 @@ return baseclass.extend({
 
 		const done = (close) => () => { close(); this.refresh(); };
 
-		cui.drawer(s ? name : _('Import AmneziaWG Tunnel'), (close) => set.editor({
-			title: s ? name : _('Import AmneziaWG Tunnel'),
+		const title = s ? label(s, this.st?.tunnels?.[name]?.where) : _('Import AmneziaWG Tunnel');
+		cui.drawer(title, (close) => set.editor({
+			title,
 			creating: !s,
 			applyLabel: s ? null : _('Import'),
 			form: f,
 			back: done(close),
 			saved: done(close),
 			save: async (v) => {
-				const sid = name || v.name;
+				const sid = name || this.freeName();
 				let text = v.conf;
 
 				/* one VPN at a time: a tunnel that carries all traffic may not start next to another VPN */
@@ -152,7 +174,8 @@ return baseclass.extend({
 					if (busy) throw new Error(busy);
 				}
 
-				if (/^vpn:\/\//.test(text)) text = (await fromVpnKey(text)).text;
+				let keyName = '';
+				if (/^vpn:\/\//.test(text)) { const k = await fromVpnKey(text); text = k.text; keyName = k.name; }
 
 				if (text) {
 					const p = await callParse(text);
@@ -179,6 +202,7 @@ return baseclass.extend({
 				else if (!s)
 					throw new Error(_('Paste or load a configuration.'));
 
+				set.put('network', sid, 'cortex_label', (v.label || '').trim() || (!s && keyName) || null);
 				if (!s) {
 					set.put('network', sid, 'route_allowed_ips', v.all ? null : '0');
 					set.put('network', sid, 'cortex_killswitch', v.ks ? '1' : null);

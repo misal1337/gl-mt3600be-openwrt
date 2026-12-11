@@ -23,8 +23,9 @@
 const RULE = (n) => `Allow-WireGuard-${n}`;
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
+/* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
-	`${{ wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${n}"`;
+	`${{ wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : null) : '1';
 
