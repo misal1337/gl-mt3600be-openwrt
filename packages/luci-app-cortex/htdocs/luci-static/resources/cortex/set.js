@@ -418,6 +418,7 @@ return baseclass.extend({
 
 	/* cols: [[title, fn(row) -> node|string, cls]], onclick(row) */
 	table(cols, rows, onclick, empty) {
+		cols = cols.filter(Boolean);	/* a column left out: null */
 		if (!rows.length && empty)
 			return E('div', { 'class': 'u-sempty' }, [ empty ]);
 
@@ -615,19 +616,49 @@ return baseclass.extend({
 	 * /usr/sbin/neophoenix-killswitch): a switch for a table cell. A click
 	 * stages it (Save & Apply, with rollback) and does not open the row.
 	 */
-	killSwitch(sid) {
-		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': _('Kill Switch'),
-			'checked': uci.get('network', sid, 'cortex_killswitch') == '1' ? '' : null,
-			'data-tip': _('Block the Internet for the networks behind this router when this VPN is down, instead of using the plain connection'),
+	/* a switch in a VPN table row (Enabled, Route All, Kill Switch): stages
+	   the change like any other (Save & Apply). guard(on) may return an error
+	   text (another VPN runs): the switch goes back and the text shows */
+	vpnSwitch(label, tip, on, put, guard) {
+		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': label,
+			'checked': on ? '' : null, 'data-tip': tip,
 			'click': (ev) => ev.stopPropagation(),
 			'keydown': (ev) => ev.stopPropagation(),
-			'change': (ev) => {
-				this.put('network', sid, 'cortex_killswitch', ev.target.checked ? '1' : null);
-				ev.target.disabled = true;
-				uci.save().then(() => ui.changes.init()).finally(() => { ev.target.disabled = false; });
+			'change': async (ev) => {
+				const t = ev.target, v = t.checked;
+				t.disabled = true;
+				const err = guard ? await guard(v) : null;
+				if (err) {
+					t.checked = !v;
+					t.disabled = false;
+					ui.addNotification(null, E('p', {}, [ err ]), 'danger');
+					return;
+				}
+				put(v);
+				uci.save().then(() => ui.changes.init()).finally(() => { t.disabled = false; });
 			} });
 
 		return E('label', { 'class': 'u-ks', 'click': (ev) => ev.stopPropagation() }, [ c ]);
+	},
+
+	/* Enabled: the tunnel connects (network.<sid>.disabled) */
+	vpnEnabled(sid, guard) {
+		return this.vpnSwitch(_('Enabled'), _('Connect this tunnel'), uci.get('network', sid, 'disabled') != '1',
+			(v) => this.put('network', sid, 'disabled', v ? null : '1'),
+			guard ? (v) => v && uci.get('network', sid, 'route_allowed_ips') != '0' ? guard() : null : null);
+	},
+
+	/* Route All: all Internet traffic through it (network.<sid>.route_allowed_ips) */
+	vpnRouteAll(sid, guard) {
+		return this.vpnSwitch(_('Route All'), _('Send all Internet traffic of the networks behind this router through this tunnel. Only one VPN can do this at a time.'),
+			uci.get('network', sid, 'route_allowed_ips') != '0',
+			(v) => this.put('network', sid, 'route_allowed_ips', v ? null : '0'),
+			guard ? (v) => v && uci.get('network', sid, 'disabled') != '1' ? guard() : null : null);
+	},
+
+	killSwitch(sid) {
+		return this.vpnSwitch(_('Kill Switch'), _('Block the Internet for the networks behind this router when this VPN is down, instead of using the plain connection'),
+			uci.get('network', sid, 'cortex_killswitch') == '1', (v) => this.put('network', sid, 'cortex_killswitch', v ? '1' : null));
 	},
 
 	/* Pending UCI changes for these configs, as a count. */

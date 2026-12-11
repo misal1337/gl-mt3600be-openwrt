@@ -88,6 +88,7 @@ return view.extend({
 		return E('div', { 'class': 'u-vpnrun' }, [
 			set.info(r ? _('Running VPN: %s. Only one VPN can run at a time: turn it off before you turn on another one.').format(vpnName(r.kind, r.name)) :
 				_('No VPN is running. Only one VPN can run at a time (Tailscale itself, VPN servers and Site-to-Site tunnels are not counted).')),
+			v.ddns_paused ? set.info(_('Dynamic DNS is paused while %s carries all traffic, so the DNS name does not point at this router\'s real address. It resumes, and updates the address, when the VPN is turned off.').format(vpnName(r?.kind, r?.name))) : '',
 			...recent.map((b) => set.info(_('%s: %s was turned off, because %s was already running. Turn %s off first, then turn %s on again.')
 				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name), vpnName(b.by_kind, b.by_name), vpnName(b.kind, b.name))))
 		]);
@@ -155,6 +156,9 @@ return view.extend({
 				[ _('Last Handshake'), (s) => { const t = +(lp(s)?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
 				[ _('Traffic'), (s) => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-' ],
+				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], client ? () => this.vpnBusy('wireguard', s['.name']) : null) ],
+				/* a Site-to-Site tunnel routes only its subnets: no Route All */
+				client ? [ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.vpnBusy('wireguard', s['.name'])) ] : null,
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
 			rows.length ? set.info(client ?

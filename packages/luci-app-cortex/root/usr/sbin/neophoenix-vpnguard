@@ -11,6 +11,11 @@
 # Tailscale itself, VPN servers and Site-to-Site tunnels (only some
 # subnets) are not VPNs in this sense and keep running.
 #
+# DDNS pauses while a WireGuard or AmneziaWG VPN carries all traffic: the
+# DNS name would otherwise keep pointing at this router's real address
+# (and follow it), tying the VPN user to it. The services stay configured;
+# they stop, and start again (updating the record) once no such VPN runs.
+#
 #   neophoenix-vpnguard          check (hotplug: a tunnel came up; every minute)
 #   neophoenix-vpnguard status   JSON for the VPN page: { running, blocked }
 #   neophoenix-vpnguard busy <kind> <name>
@@ -21,6 +26,7 @@ RUN=/var/run/neophoenix
 mkdir -p "$RUN"
 CUR=$RUN/vpn.running
 BLK=$RUN/vpn.blocked
+DDNS_OFF=$RUN/ddns.paused
 log() { logger -t neophoenix "$*"; }
 
 # the VPNs carrying all traffic now: "kind name" (kind: wireguard, amneziawg, tailscale)
@@ -58,6 +64,51 @@ stop_vpn() {
 	log "VPN: $k $n turned off, only one VPN can run at a time and $rk $rn is running"
 }
 
+# DDNS off while a WireGuard/AmneziaWG VPN carries everything ($1 = "kind name" or empty)
+ddns_gate() {
+	[ -x /etc/init.d/ddns ] || return 0
+	case "$1" in
+	wireguard\ *|amneziawg\ *)
+		[ -f "$DDNS_OFF" ] && ! pgrep -f dynamic_dns_updater >/dev/null && return 0
+		/etc/init.d/ddns stop >/dev/null 2>&1
+		# hotplug can start an updater again (WAN up): stop it each time
+		for pid in $(pgrep -f dynamic_dns_updater); do kill "$pid" 2>/dev/null; done
+		[ -f "$DDNS_OFF" ] || log "DDNS paused: $1 carries all traffic"
+		echo "$1" > "$DDNS_OFF"
+		;;
+	*)
+		[ -f "$DDNS_OFF" ] || return 0
+		rm -f "$DDNS_OFF"
+		/etc/init.d/ddns enabled && /etc/init.d/ddns start >/dev/null 2>&1
+		log "DDNS resumed: no VPN carries all traffic"
+		;;
+	esac
+}
+
+# Route All really routes all: Multi-WAN's policy rules (pref 2001+, the
+# fwmark of the WAN it picked) come before the main table, where the
+# tunnel's default route is, so without these the traffic kept leaving by
+# the WAN. While a WireGuard/AmneziaWG VPN carries everything:
+#   990  Tailscale's routes (table 52) first, but not a default in it
+#   991  the main table: the tunnel's default, the VPN server's own route
+#        (kept on the Primary WAN by neophoenix-wanfollow), the LANs
+# Below 1000, so a Multi-WAN restart (it clears 1000-3999) leaves them.
+# IPv4 only: Multi-WAN does not steer IPv6 here.
+vpn_rules() {
+	case "$1" in
+	wireguard\ *|amneziawg\ *)
+		ip rule show pref 990 | grep -q . || ip rule add pref 990 lookup 52 suppress_prefixlength 0
+		ip rule show pref 991 | grep -q . || { ip rule add pref 991 lookup main; log "VPN: $1 carries all traffic (ahead of Multi-WAN)"; }
+		;;
+	*)
+		ip rule show pref 991 | grep -q . || return 0
+		while ip rule del pref 990 2>/dev/null; do :; done
+		while ip rule del pref 991 2>/dev/null; do :; done
+		log "VPN: no VPN carries all traffic, Multi-WAN routes it again"
+		;;
+	esac
+}
+
 check() {
 	local list run k n
 	list=$(active)
@@ -65,6 +116,8 @@ check() {
 	[ -n "$run" ] && ! echo "$list" | grep -qxF "$run" && run=""
 	[ -n "$run" ] || run=$(echo "$list" | head -n1)
 	if [ -n "$run" ]; then echo "$run" > "$CUR"; else rm -f "$CUR"; fi
+	vpn_rules "$run"
+	ddns_gate "$run"
 	echo "$list" | while read -r k n; do
 		[ -n "$k" ] && [ "$k $n" != "$run" ] || continue
 		stop_vpn "$k" "$n" ${run% *} ${run#* }
@@ -80,6 +133,7 @@ status)
 	run=$(cat "$CUR" 2>/dev/null)
 	printf '{"running":'
 	[ -n "$run" ] && printf '{"kind":"%s","name":"%s"}' "${run% *}" "${run#* }" || printf 'null'
+	printf ',"ddns_paused":%s' "$([ -f "$DDNS_OFF" ] && echo true || echo false)"
 	printf ',"blocked":['
 	sep=""
 	[ -f "$BLK" ] && while read -r t k n rk rn; do
@@ -92,6 +146,10 @@ busy)
 	run=$(active | head -n1)
 	[ -f "$CUR" ] && active | grep -qxF "$(cat "$CUR")" && run=$(cat "$CUR")
 	[ -n "$run" ] && [ "$run" != "$2 $3" ] && echo "$run"
+	;;
+ddns)
+	# 0 (true) when DDNS is paused for a VPN: neophoenix-wanfollow then leaves it stopped
+	[ -f "$DDNS_OFF" ] || exit 1
 	;;
 *)
 	(

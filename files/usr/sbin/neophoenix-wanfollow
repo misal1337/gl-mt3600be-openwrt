@@ -148,6 +148,9 @@ ddns_follow() {
 	done
 	[ $changed = 1 ] || return 0
 	uci commit ddns
+	# paused while a VPN carries all traffic (neophoenix-vpnguard): only the
+	# settings follow, the service stays stopped
+	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ddns && return 0
 	/etc/init.d/ddns restart >/dev/null 2>&1
 }
 
@@ -173,3 +176,5 @@ fi
 	[ -n "$last" ] && log "Primary connection: $last -> $p"
 	vpn_follow "$p" 1
 ) 9>/tmp/neophoenix-wanfollow.lock
+# a WAN coming up starts DDNS (its own hotplug): stopped again if a VPN carries all traffic
+[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ddns && /usr/sbin/neophoenix-vpnguard

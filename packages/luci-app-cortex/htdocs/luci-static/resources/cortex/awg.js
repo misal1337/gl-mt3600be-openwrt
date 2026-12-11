@@ -88,6 +88,8 @@ return baseclass.extend({
 				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
 				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ],
+				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.host?.vpnBusy?.('amneziawg', s['.name'])) ],
+				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.host?.vpnBusy?.('amneziawg', s['.name'])) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => this.edit(s), _('No AmneziaWG tunnels yet.')),
 			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All Traffic is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
@@ -112,7 +114,10 @@ return baseclass.extend({
 			f.input('name', _('Name'), this.freeName(), { help: _('Also the name of the network interface.'),
 				validate: (v) => set.vName(v) || (!/^[a-z]/.test(v) ? _('Start with a lowercase letter.') : null) ||
 					(uci.get('network', v) ? _('This name is already in use.') : null) });
-		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
+		/* Enabled, Route All and Kill Switch are the switches in the table;
+		   asked here only when importing */
+		if (!s)
+			f.check('enabled', _('Enabled'), true);
 
 		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 10, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
 			'placeholder': s ? _('Unchanged. Paste a new configuration to replace it.') : '[Interface]\nPrivateKey = …\nAddress = …\nJc = …\n\n[Peer]\n…\n\nvpn://…',
@@ -121,10 +126,12 @@ return baseclass.extend({
 			get: () => ta.value.trim(), set: (v) => { ta.value = v ?? ''; },
 			help: _('A .conf file or its text (with Jc, Jmin, S1, H1… from the Amnezia app or server), or a vpn:// key.'),
 			validate: (v) => !s && !v ? _('Paste or load a configuration.') : null }, _('Configuration'));
-		f.check('all', _('Route All Traffic'), s ? s.route_allowed_ips != '0' : true, _('Send all Internet traffic through this tunnel'),
-			{ help: _('Off: only the networks in the configuration\'s AllowedIPs use it (Site-to-Site).') });
-		f.check('ks', _('Kill Switch'), s ? s.cortex_killswitch == '1' : false, _('Block instead of leaking when the tunnel is down'),
-			{ help: _('While the tunnel is enabled, what it carries never uses the plain Internet connection, even when it drops.') });
+		if (!s) {
+			f.check('all', _('Route All'), true, _('Send all Internet traffic through this tunnel'),
+				{ help: _('Off: only the networks in the configuration\'s AllowedIPs use it (Site-to-Site).') });
+			f.check('ks', _('Kill Switch'), false, _('Block instead of leaking when the tunnel is down'),
+				{ help: _('While the tunnel is enabled, what it carries never uses the plain Internet connection, even when it drops.') });
+		}
 
 		const done = (close) => () => { close(); this.refresh(); };
 
@@ -140,7 +147,7 @@ return baseclass.extend({
 				let text = v.conf;
 
 				/* one VPN at a time: a tunnel that carries all traffic may not start next to another VPN */
-				if (v.enabled && v.all && (!s || s.disabled == '1' || s.route_allowed_ips == '0')) {
+				if (!s && v.enabled && v.all) {
 					const busy = await this.host?.vpnBusy?.('amneziawg', sid);
 					if (busy) throw new Error(busy);
 				}
@@ -172,9 +179,11 @@ return baseclass.extend({
 				else if (!s)
 					throw new Error(_('Paste or load a configuration.'));
 
-				set.put('network', sid, 'route_allowed_ips', v.all ? null : '0');
-				set.put('network', sid, 'cortex_killswitch', v.ks ? '1' : null);
-				set.put('network', sid, 'disabled', v.enabled ? null : '1');
+				if (!s) {
+					set.put('network', sid, 'route_allowed_ips', v.all ? null : '0');
+					set.put('network', sid, 'cortex_killswitch', v.ks ? '1' : null);
+					set.put('network', sid, 'disabled', v.enabled ? null : '1');
+				}
 			},
 			remove: s ? async () => {
 				await callRemove(name);
