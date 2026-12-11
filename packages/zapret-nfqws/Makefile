@@ -9,12 +9,16 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zapret-nfqws
 PKG_VERSION:=72.13
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=zapret-v$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/bol-van/zapret/releases/download/v$(PKG_VERSION)
 PKG_HASH:=25c74e6c5f48963fa244c2955e76694a07c39447245a0457e2efdc74b3317e68
 PKG_BUILD_DIR:=$(BUILD_DIR)/zapret-v$(PKG_VERSION)
+
+# sec.h includes <sys/capability.h> (libcap's header; capget/capset
+# themselves are in musl, so nothing links libcap at run time)
+PKG_BUILD_DEPENDS:=libcap
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=docs/LICENSE.txt
@@ -38,7 +42,8 @@ endef
 define Build/Compile
 	+$(MAKE) -C $(PKG_BUILD_DIR)/nfq nfqws \
 		CC="$(TARGET_CC)" OPTIMIZE="-Os" \
-		CFLAGS="$(TARGET_CFLAGS) $(TARGET_CPPFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)"
+		CFLAGS="-std=gnu99 $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) -I$(STAGING_DIR)/usr/include" \
+		LDFLAGS="$(TARGET_LDFLAGS) -L$(STAGING_DIR)/usr/lib"
 endef
 
 define Package/zapret-nfqws/install
