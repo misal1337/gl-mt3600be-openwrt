@@ -202,7 +202,7 @@ return view.extend({
 		};
 		const assign = (p) => {
 			const cur = wanOn(p.device) || '';
-			const sel = E('select', { 'class': 'cbi-input-select u-gp-sel', 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
+			const sel = E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
 				'change': (ev) => {
 					const to = ev.target.value;
 					const go = () => {
@@ -244,19 +244,21 @@ return view.extend({
 		const seen = [ ...new Set(ports.map(tier)) ];
 		const order = [ '100', '1g', '2g5', '5g', '10g', 'xg' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
 
-		return set.box(_('Gateway Ports'), 'ethernet-port', [
+		/* UniFi's layout: the label on the left, tiles, legend and table in
+		   the settings column */
+		return set.box(null, null, E('div', { 'class': 'u-frow u-gp-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Gateway Ports') ]), E('div', { 'class': 'u-gp-body' }, [
 			E('div', { 'class': 'u-gp-row' }, ports.map((p, i) => tile(p, i))),
 			E('div', { 'class': 'u-gp-leg' }, [
 				...order.map((t) => E('span', {}, [ E('i', { 'class': `u-gp-sw u-gp-${t}` }), TIER[t] ])),
 				eth.some((w) => live(w['.name'])) ? E('span', {}, [ data.icon('chevron-up', 'cx-icon u-gp-lu'), _('Uplink') ]) : ''
 			]),
 			set.table([
-				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), String(ports.indexOf(p) + 1) ]) ],
-				[ _('WAN Assignment'), assign ],
-				[ _('Speed'), (p) => E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ]) ],
+				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), String(ports.indexOf(p) + 1) ]), 'u-gp-c1' ],
+				[ _('WAN Assignment'), assign, 'u-gp-c2' ],
+				[ _('Speed'), (p) => E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ]), 'u-gp-c3' ],
 				[ _('Connection'), conn ]
 			], ports)
-		], null, 'internet-ports');
+		]) ]));
 	},
 
 	/* the ISP's logo (by AS number, from static.ui.com) and name */
