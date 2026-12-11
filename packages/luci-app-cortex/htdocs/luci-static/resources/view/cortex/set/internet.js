@@ -440,7 +440,6 @@ return view.extend({
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
-		const portRows = (this.snap?.ports || []);
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), null, 'internet-offload')),
@@ -460,32 +459,12 @@ return view.extend({
 			adv.hidden = !adv.hidden;
 			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
 		} }, [ _('Advanced'), data.icon('chevron-down') ]);
-		const fc = E('span', { 'class': 'u-it-fc' }, [ '…' ]);
-
-		/* Flow Control: Ethernet pause-frame negotiation, read from the WAN-capable ports */
-		Promise.all(portRows.map((p) => data.devStatus(p.device))).then((all) => {
-			const known = all.filter((d) => d?.['flow-control']);
-			const on = known.filter((d) => d['flow-control'].autoneg).length;
-
-			dom.content(fc, [ E('input', { 'type': 'checkbox', 'disabled': '', 'checked': known.length && on == known.length ? '' : null,
-				'aria-label': _('Flow Control') }), ' ', E('span', { 'class': 'u-muted' }, [ known.length ?
-				_('Pause frames are negotiated by the port hardware (%d of %d ports).').format(on, known.length) : _('Not reported by the ports.') ]) ]);
-		});
 
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
 			set.box(null, null, set.table(cols, wans.concat(reps), (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ] ]),
 			this.mwHave() ? this.mwBox() : '',
-			/* (the port table, Port / WAN Assignment / Speed / Connection, repeated
-			   the WAN list above: removed) */
-			E('div', { 'class': 'u-it-ports' }, [
-				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
-				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Automatic Speed Test') ]), E('span', { 'class': 'u-it-fc' }, [
-					E('input', { 'type': 'checkbox', 'disabled': '', 'checked': this.sched?.enabled ? '' : null, 'aria-label': _('Automatic Speed Test') }), ' ',
-					E('span', { 'class': 'u-muted' }, [ this.sched ? (this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.')) :
-						_('The speed test is not installed.') ]) ]) ])
-			]),
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),

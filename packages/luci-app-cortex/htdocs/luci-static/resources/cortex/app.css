@@ -922,14 +922,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 
 /* Settings › Internet (IT01/IT02): port table and checks under the WAN
    box, Advanced fold for the diagnostics */
-.u-it-ports { max-width: 560px; margin: 19px 0 8px 256px; }
-.u-it-ports > .u-frow { grid-template-columns: 256px minmax(0, 1fr); margin-left: -256px; }
-.u-it-fc { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; }
 .u-it-adv[hidden] { display: none; }
-@media (max-width: 768px) {
-	.u-it-ports { margin-left: 0; }
-	.u-it-ports > .u-frow { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
-}
 
 /* Settings › Networks (NW02/NW03): the computed IPv4 summary in the
    editor and the page-wide settings under the list */
