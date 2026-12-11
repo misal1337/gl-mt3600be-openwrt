@@ -116,9 +116,9 @@ return view.extend({
 			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null),
 			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
-			L.resolveDefault(uci.load('sqm'), null),
-			/* WAN Priority's order, for the connection rows under the chart */
-			L.resolveDefault(uci.load('neophoenix'), null),
+			/* and WAN Priority's order (neophoenix), for the rows under the chart:
+			   loaded in the same slot, as render() reads these by position */
+			L.resolveDefault(uci.load('sqm'), null).then((r) => L.resolveDefault(uci.load('neophoenix'), null).then(() => r)),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
