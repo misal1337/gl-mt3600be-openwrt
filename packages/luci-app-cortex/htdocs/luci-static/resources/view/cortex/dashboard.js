@@ -973,7 +973,10 @@ return view.extend({
 		const key = wl.map((i) => i.interface).join(' ');
 		if (this.wswEl?.dataset.key != key) {
 			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i, k) =>
-				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget) },
+				/* hover as a class: the redraw takes the button out and puts it back,
+				   and the browser forgets :hover until the mouse moves (a dark flash) */
+				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget),
+					'mouseenter': (ev) => ev.currentTarget.classList.add('hov'), 'mouseleave': (ev) => ev.currentTarget.classList.remove('hov') },
 					[ E('i', { 'class': 'u-dwsw-d' }), _('Internet %d').format(k + 1) ])));
 		}
 		wl.forEach((i) => {
