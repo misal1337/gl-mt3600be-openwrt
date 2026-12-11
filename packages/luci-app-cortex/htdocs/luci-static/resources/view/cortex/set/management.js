@@ -22,7 +22,7 @@
  */
 
 const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expect: { '': {} } });
-const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
+const callRootPassword = rpc.declare({ object: 'cortex.tools', method: 'root_password', params: [ 'old', 'new' ] });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 const callFactoryReset = rpc.declare({ object: 'cortex.update', method: 'factory_reset', params: [ 'mode' ] });
 const callInfo = rpc.declare({ object: 'system', method: 'info', expect: { '': {} } });
@@ -327,19 +327,46 @@ return view.extend({
 		const pf = new set.Form();
 		const pmsg = E('div', { 'class': 'u-acts-msg', 'role': 'status' });
 
-		pf.input('pw', _('New Password'), '', { password: true, validate: (v) => v.length >= 8 ? null : _('Use at least 8 characters.') });
-		pf.input('pw2', _('Confirm Password'), '', { password: true, validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
-		pf.text('', E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => {
+		/* the old password first (blank when none is set), then the new one:
+		   any length, blank removes it; the bar shows how strong it is */
+		const meter = set.pwMeter();
+
+		pf.input('old', _('Current Password'), '', { password: true, trim: false, autocomplete: 'current-password',
+			placeholder: nopw ? _('None set: leave blank') : '' });
+		pf.input('pw', _('New Password'), '', { password: true, trim: false,
+			help: _('A few unrelated words make a long password that is easy to remember. Leave blank for no password.') });
+		pf.text(_('Strength'), meter.node);
+		pf.input('pw2', _('Confirm Password'), '', { password: true, trim: false, validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
+		pf.node.addEventListener('cortex-form-change', () => meter.draw(pf.values().pw));
+		meter.draw('');
+
+		const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => {
 			if (!pf.validate()) return;
 
-			callSetPassword('root', pf.values().pw).then((ok) => {
-				dom.content(pmsg, ok ? _('Password set. Log in with it from now on.') : _('The password could not be set.'));
+			const v = pf.values();
+			btn.disabled = true;
+			dom.content(pmsg, '');
+			callRootPassword(v.old, v.pw).then((r) => {
+				const ok = !!r?.ok;
+
+				dom.content(pmsg, ok ? (r.blank ? _('Password removed. No password is needed to sign in now.') : _('Password changed. Use it to sign in here and for SSH (user root).'))
+					: (r?.error ? _(r.error) : _('The password could not be set.')));
 				pmsg.className = `u-acts-msg ${ok ? 'u-ok' : 'u-bad'}`;
-			});
-		} }, [ _('Set Password') ]));
+				if (ok) {
+					pf.node.querySelectorAll('.u-pw input').forEach((i) => { i.value = ''; });
+					meter.draw('');
+				}
+				else if (r?.wrong_old)
+					pf.node.querySelector('input')?.focus();
+			}).catch(() => {
+				dom.content(pmsg, _('The password could not be set.'));
+				pmsg.className = 'u-acts-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		} }, [ _('Change Password') ]);
+		pf.text('', btn);
 		pf.refresh();
 		this.pw = E('div', { 'class': 'u-mgmt-pw', 'data-sec': 'password', 'hidden': nopw ? null : '' }, [
-			E('p', { 'class': 'u-muted' }, [ _('The password of the root account, for this web interface and SSH.') ]), pf.node, pmsg ]);
+			E('p', { 'class': 'u-muted' }, [ _('One password for this web interface and SSH (user root).') ]), pf.node, pmsg ]);
 
 		const mode = document.documentElement.getAttribute('data-cx-mode') || 'auto';
 		const af = new set.Form(() => {

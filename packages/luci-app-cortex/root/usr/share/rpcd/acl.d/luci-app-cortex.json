@@ -57,7 +57,7 @@
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ],
 				"rc": [ "init" ],
-				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find" ]
+				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find", "root_password" ]
 			},
 			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab" ]
 		}

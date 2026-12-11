@@ -339,6 +339,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wiz-meter > span { height: 4px; border-radius: 2px; background: var(--u-n03); }
 .u-wiz-meter > em { grid-column: 1 / -1; color: var(--u-t2); font-size: 12px; font-style: normal; line-height: 16px; }
 .u-wiz-meter[data-s="0"] > span:first-child, .u-wiz-meter[data-s="1"] > span:first-child { background: var(--u-red); }
+.u-wiz-meter[data-s="none"] > em { color: var(--u-red); }
 .u-wiz-meter[data-s="2"] > span:nth-child(-n+2) { background: var(--u-orange); }
 .u-wiz-meter[data-s="3"] > span:nth-child(-n+3) { background: var(--u-green); }
 .u-wiz-meter[data-s="4"] > span { background: var(--u-green); }

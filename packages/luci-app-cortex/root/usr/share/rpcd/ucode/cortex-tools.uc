@@ -29,6 +29,12 @@
 //       the File Sharing account: Samba (ksmbd.adduser) and WebDAV (MD5
 //       crypt in /etc/neophoenix/webdav.htpasswd); the password is not kept
 //       anywhere else
+//   root_password { old, new } -> { ok, blank } | { ok: false, error, wrong_old }
+//       the administrator password (user root: this web interface and SSH,
+//       one password for both). The old password is checked first against
+//       /etc/shadow (blank when none is set); a blank new one removes the
+//       password. Neither is stored or logged; a wrong old password waits
+//       2 s before answering.
 'use strict';
 
 import { readfile, writefile, popen, access, lsdir, chmod, mkdir, stat } from 'fs';
@@ -299,6 +305,53 @@ const methods = {
 			/* the services pick up the account */
 			system('rm -f /var/run/neophoenix/share.sig; /usr/sbin/neophoenix-tools apply >/dev/null 2>&1 &');
 			return { ok: true };
+		}
+	},
+
+	root_password: {
+		args: { old: '', new: '' },
+		call: function(req) {
+			const o = req.args?.old ?? '', n = req.args?.new ?? '';
+			const bad = (p) => type(p) != 'string' || length(p) > 128 || match(p, /[\n\r]/) || index(p, "\u0000") >= 0;
+
+			if (bad(o) || bad(n))
+				return { ok: false, error: 'Use a password of at most 128 characters, on one line.' };
+
+			/* the current hash: '' = no password */
+			let h = null;
+			for (let l in split(readfile('/etc/shadow') ?? '', '\n')) {
+				const f = split(l, ':');
+				if (f[0] == 'root') { h = f[1] ?? ''; break; }
+			}
+			if (h == null)
+				return { ok: false, error: 'The root account was not found.' };
+
+			/* the old password, hashed with the same salt (openssl passwd) */
+			let right = false;
+			if (h == '')
+				right = (o == '');
+			else {
+				const m = match(h, /^\$([156])\$([^$]{1,16})\$/);
+				if (m && o != '') {
+					const t = '/var/run/np-rootpw.old';
+					writefile(t, ''); chmod(t, 0o600); writefile(t, o);
+					right = trim(sh(`openssl passwd -${m[1]} -salt ${q(m[2])} -stdin < ${t}; rm -f ${t}`)) == h;
+				}
+			}
+			if (!right) {
+				sleep(2000);
+				return { ok: false, wrong_old: true, error: 'The current password is not right.' };
+			}
+
+			if (n == '')
+				return system('passwd -d root >/dev/null 2>&1') == 0 ? { ok: true, blank: true } : { ok: false, error: 'The password could not be removed.' };
+
+			/* busybox passwd reads each line in one go: the second after a pause (as LuCI does) */
+			const t = '/var/run/np-rootpw.new';
+			writefile(t, ''); chmod(t, 0o600); writefile(t, `${n}\n`);
+			const rc = system(`(cat ${t}; sleep 1; cat ${t}) | passwd root >/dev/null 2>&1; r=$?; rm -f ${t}; exit $r`);
+
+			return rc == 0 ? { ok: true, blank: false } : { ok: false, error: 'The password could not be set.' };
 		}
 	}
 };

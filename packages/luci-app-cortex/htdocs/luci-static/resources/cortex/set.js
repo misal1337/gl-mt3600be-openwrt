@@ -89,6 +89,53 @@ function quiet(p, fb) {
 	return Promise.resolve(p).catch(() => fb);
 }
 
+/*
+ * How hard a password is to guess, 0 (too short) .. 4 (strong): length,
+ * kinds of characters, and the obvious ones. The same scale as the setup
+ * wizard's; a blank password is its own case (no password at all).
+ */
+const PW_LEVELS = [
+	[ _('Too short'), _('Use at least 8 characters.') ],
+	[ _('Weak'), _('Easy to guess. Use a longer password, or mix words, numbers and symbols.') ],
+	[ _('Fair'), _('A longer password, or one with more kinds of characters, is safer.') ],
+	[ _('Good'), _('Hard to guess.') ],
+	[ _('Strong'), _('Very hard to guess.') ]
+];
+
+function pwStrength(pw) {
+	pw = String(pw || '');
+
+	if (pw.length < 8)
+		return 0;
+
+	const kinds = [ /[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/ ].filter((r) => r.test(pw)).length;
+	const obvious = /^(.)\1*$/.test(pw) || /^(.{1,4})\1+$/.test(pw) ||
+		/^(password|passw0rd|admin|root|openwrt|nokia|qwerty|letmein|welcome|iloveyou|12345678|123456789|87654321|abcdefgh)/i.test(pw);
+	let s = 1 + (pw.length >= 12 ? 1 : 0) + (pw.length >= 16 ? 1 : 0) + (kinds >= 3 ? 1 : 0);
+
+	if (kinds == 1 && pw.length < 12 || obvious)
+		s = 1;
+
+	return Math.min(s, 4);
+}
+
+/* a strength bar (set.css .u-wiz-meter): { node, draw(pw) } */
+function pwMeter() {
+	const node = E('div', { 'class': 'u-wiz-meter', 'data-s': '', 'aria-live': 'polite' }, [
+		E('span'), E('span'), E('span'), E('span'), E('em', {}, [ '' ]) ]);
+
+	return {
+		node,
+		draw(pw) {
+			const s = pwStrength(pw);
+
+			node.setAttribute('data-s', pw ? String(s) : 'none');
+			dom.content(node.lastChild, pw ? `${PW_LEVELS[s][0]}. ${PW_LEVELS[s][1]}`
+				: _('No password: anyone on your network can sign in and change this router.'));
+		}
+	};
+}
+
 const Form = baseclass.extend({
 	__init__(onchange) {
 		this.rows = [];
@@ -138,7 +185,7 @@ const Form = baseclass.extend({
 
 		const i = E('input', { 'type': o.password ? 'password' : (o.type || 'text'), 'class': 'cbi-input-text', 'value': val ?? '',
 			'aria-label': typeof label == 'string' && label ? label : null, 'placeholder': o.placeholder || '',
-			'autocomplete': o.password ? 'new-password' : 'off', 'input': () => this.changed() });
+			'autocomplete': o.autocomplete || (o.password ? 'new-password' : 'off'), 'input': () => this.changed() });
 		const ctl = o.password ? E('div', { 'class': 'u-pw' }, [ i, E('button', {
 			'type': 'button', 'class': 'u-pw-reveal', 'aria-label': _('Show password'), 'aria-pressed': 'false',
 			'click': (ev) => {
@@ -337,6 +384,8 @@ return baseclass.extend({
 	v6expand: v6expand,
 	n2ip: n2ip,
 	quiet: quiet,
+	pwStrength: pwStrength,
+	pwMeter: pwMeter,
 
 	useStyles() {
 		if (!document.querySelector('link[data-cortex-set]'))
