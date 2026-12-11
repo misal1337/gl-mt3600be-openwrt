@@ -46,6 +46,9 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 const ALL = '__all';
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretSet = rpc.declare({ object: 'cortex.tools', method: 'zapret_set', params: [ 'on', 'force' ], expect: { '': {} } });
+/* the repeater's Wi-Fi link (its station interface) */
+const callWifiInfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
+const callWifiAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: [ 'device' ], expect: { results: [] } });
 const callSla = rpc.declare({ object: 'cortex.tools', method: 'sla', params: [ 'iface' ] });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
@@ -1336,7 +1339,9 @@ return view.extend({
 
 		/* SLA Monitor: Cloudflare 1.1.1.1 and Google 8.8.8.8, pinged through
 		   this connection itself (cortex.tools sla), so each WAN has its own */
-		Promise.all([ fibre ? hw.gponStatus() : null, L.resolveDefault(callSla(ui.interface), null) ]).then(([ g, sla ]) => {
+		const sta = rep ? (ui.l3_device || ui.device) : null;
+		Promise.all([ fibre ? hw.gponStatus() : null, L.resolveDefault(callSla(ui.interface), null),
+			sta ? L.resolveDefault(callWifiInfo(sta), null) : null, sta ? L.resolveDefault(callWifiAssoc(sta), []) : null ]).then(([ g, sla, wi, wa ]) => {
 			if (!this.ipanel?.isOpen || this.ipanel.key !== title) return;
 			const srv = sla?.ok ? sla.servers || [] : [];
 			const cur = srv.map((t) => t.latency).filter((v) => v != null);
@@ -1372,7 +1377,7 @@ return view.extend({
 					[ _('Transmit Power'), gt.txpower ],
 					[ _('Optics Temperature'), gt.temp ],
 					[ _('ONU-ID'), gt.onuId ]
-				])) : rep ? '' : cui.section(_('Physical & Link Details'), cui.kv([
+				])) : rep ? this.wifiLink(wi, (wa || [])[0]) : cui.section(_('Physical & Link Details'), cui.kv([
 					/* the port's negotiated link (netifd: link.speed in Mbit/s, link.duplex) */
 					[ _('Speed'), +lower.link?.speed > 0 ? ok(+lower.link.speed >= 1000 ? `${+lower.link.speed / 1000} GbE` : `${+lower.link.speed} Mbps`) : '-' ],
 					[ _('Duplex'), { full: _('Full Duplex'), half: _('Half Duplex') }[lower.link?.duplex] || '-' ]
@@ -1388,6 +1393,38 @@ return view.extend({
 				])) : ''
 			]);
 		});
+	},
+
+	/*
+	 * The repeater's Wi-Fi link (iwinfo of its station interface): the
+	 * network joined, band and channel, signal, and the rates of the last
+	 * frames each way (receive: from the upstream router; transmit: often a
+	 * low basic rate while the link is idle).
+	 */
+	wifiLink(wi, peer) {
+		if (!wi?.ssid && !peer)
+			return cui.section(_('WiFi Link Details'), [ E('span', { 'class': 'u-muted' }, [ _('Not connected.') ]) ]);
+
+		const band = wi?.frequency >= 5925 ? '6 GHz' : wi?.frequency >= 4900 ? '5 GHz' : wi?.frequency ? '2.4 GHz' : null;
+		const gen = (r) => r?.eht ? 'Wi-Fi 7' : r?.he ? 'Wi-Fi 6' : r?.vht ? 'Wi-Fi 5' : r?.ht ? 'Wi-Fi 4' : null;
+		const rate = (r) => {
+			if (!r?.rate) return '-';
+			const mbps = r.rate / 1000;
+			const v = mbps >= 1000 ? `${+(mbps / 1000).toFixed(2)} Gbps` : `${+mbps.toFixed(1)} Mbps`;
+			const det = [ gen(r), r.mhz ? `${r.mhz} MHz` : null, r.mcs != null ? `MCS ${r.mcs}` : null, r.nss ? `${r.nss}×${r.nss}` : null ].filter(Boolean);
+			return E('span', { 'data-tip': det.join(' · ') || null }, [ v, det.length ? E('span', { 'class': 'u-muted' }, [ ` (${det.slice(0, 2).join(', ')})` ]) : '' ]);
+		};
+		const sig = wi?.signal ?? peer?.signal;
+		const q = sig == null ? null : sig >= -55 ? 'good' : sig >= -70 ? 'fair' : 'poor';
+
+		return cui.section(_('WiFi Link Details'), cui.kv([
+			[ _('Network'), wi?.ssid || '-' ],
+			[ _('Band'), band ? (wi.channel ? _('%s · Channel %d').format(band, wi.channel) : band) : '-' ],
+			[ _('Signal'), sig == null ? '-' : E('span', { 'class': q == 'good' ? 'u-dok' : 'u-dwarn' }, [ `${sig} dBm` ]) ],
+			[ _('Receive Rate'), rate(peer?.rx) ],
+			[ _('Transmit Rate'), rate(peer?.tx) ],
+			[ _('Connected For'), peer?.connected_time ? data.fmtDuration(peer.connected_time) : '-' ]
+		]), { extra: q ? E('span', { 'class': q == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[q] ]) : null });
 	},
 
 	/* Smart Queues (sqm-scripts, cake): cake serves sparse, latency-sensitive
