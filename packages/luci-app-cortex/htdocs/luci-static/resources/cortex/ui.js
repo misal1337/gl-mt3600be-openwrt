@@ -322,10 +322,14 @@ const Panel = baseclass.extend({
 	open(title, tabs, active) {
 		this.tabs = tabs;
 		this.active = (tabs.filter((t) => t.id == active)[0] || tabs[0]).id;
+		const key = typeof title == 'string' ? title : title?.textContent;
+		const other = key !== this.key;
+		this.key = key;
 		dom.content(this.title, [ title ]);
 		this.draw();
-		/* already open (another row clicked): the new contents fade in */
-		if (this.isOpen) {
+		/* already open with another row: the new contents fade in (not on a
+		   refresh or a second click on the same row) */
+		if (this.isOpen && other) {
 			this.body.classList.remove('u-pnl-in');
 			void this.body.offsetWidth;
 			this.body.classList.add('u-pnl-in');
@@ -759,6 +763,10 @@ return baseclass.extend({
 	 */
 	drawer(title, build) {
 		const panel = this.formDrawer ??= new Panel({});
+
+		/* the same row clicked again: keep the open form as it is */
+		if (panel.isOpen && panel.key === title)
+			return panel;
 
 		const close = () => panel.close();
 		const body = build(close);

@@ -35,9 +35,10 @@ span.u-dpick-logo { display: none; }
 .u-dpick-ck { display: inline-flex; flex: none; width: 16px; }
 .u-dpick-ck .cx-icon { width: 14px; height: 14px; }
 /* Internet 1 | 2: the connection's details fade out and in */
-.u-dwan-kv { transition: opacity .12s ease-out; }
-.u-dwan-kv.out { opacity: 0; }
-.u-dwan-kv.in { animation: u-fadein .18s ease-out; }
+/* Internet 1/2/3: the ISP row and the values fade; the labels stay */
+.u-dwan-kv .u-kv > span { transition: opacity .12s ease-out; }
+.u-dwan-kv.out .u-kv:first-child > span, .u-dwan-kv.out .u-kv > span:last-child { opacity: 0; }
+.u-dwan-kv.in .u-kv:first-child > span, .u-dwan-kv.in .u-kv > span:last-child { animation: u-fadein .18s ease-out; }
 @keyframes u-fadein { from { opacity: 0; } to { opacity: 1; } }
 /* Zapret Unblocking: square button at the card's right, a dot while on */
 .u-dzap { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0 0 0 auto; padding: 0; border: 1px solid var(--u-div); border-radius: 8px; background: transparent; color: var(--u-t2); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
