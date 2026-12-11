@@ -112,6 +112,16 @@ return view.extend({
 	tail(s, fam) {
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
+		/* a WireGuard / AmneziaWG tunnel: its own address on the tunnel
+		   (option addresses, not ipaddr), live from netifd, else as set */
+		if (/^(wireguard|amneziawg)$/.test(s.proto || '')) {
+			const live = this.live[s['.name']]?.[fam == 4 ? 'ipv4-address' : 'ipv6-address'] || [];
+			const set6 = (x) => x.indexOf(':') >= 0;
+			const own = live.length ? live.map((x) => `${x.address}/${x.mask}`) :
+				L.toArray(s.addresses).filter((x) => fam == 4 ? !set6(x) : set6(x));
+
+			return own.length ? E('span', { 'data-tip': _('This router\'s address on the tunnel') }, [ own.join(', ') ]) : null;
+		}
 		if (!/^tailscale/.test(dev || '')) return null;
 		const a = ((this.devs[dev] || {})[fam == 4 ? 'ipaddrs' : 'ip6addrs'] || []).map((x) => x.address).filter((x) => !/^fe80:/i.test(x))[0];
 
