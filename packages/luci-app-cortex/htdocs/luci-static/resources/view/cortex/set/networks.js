@@ -25,6 +25,8 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
 function label(n) {
+	/* the repeater's uplink (travelmate's trm_wwan) and the WANs: names for people */
+	if (/^(trm_|wan\d*_?6?$|usb6?$|mobile$)/.test(n)) return data.connName(n);
 	return n.length <= 4 ? n.toUpperCase() : n;
 }
 
@@ -45,7 +47,7 @@ return view.extend({
 		return Object.values(this.live).filter((i) => (i['ipv6-prefix'] || []).length).map((i) => {
 			const p = i['ipv6-prefix'][0];
 
-			return { name: i.interface, label: `${i.interface.replace(/_6$/, '').toUpperCase()} (${p.address}/${p.mask})`, prefix: p.address, len: p.mask };
+			return { name: i.interface, label: `${data.connName(i.interface)} (${p.address}/${p.mask})`, prefix: p.address, len: p.mask };
 		});
 	},
 

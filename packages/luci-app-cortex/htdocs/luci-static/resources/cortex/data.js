@@ -880,12 +880,28 @@ return baseclass.extend({
 		return dev;
 	},
 
+	/* An Internet connection's name for people, not its OpenWrt id:
+	   trm_wwan (travelmate's repeater link) -> Repeater, wan/wan6 -> WAN,
+	   usb -> USB Tethering, mobile -> Mobile; short others in capitals */
+	connName(iface) {
+		const n = String(iface || '').replace(/_?6$/, '');
+
+		if (/^trm_/.test(n)) return _('Repeater');
+		if (n == 'wan') return _('WAN');
+		if (/^wan(\d+)$/.test(n)) return `${_('WAN')} ${n.slice(3)}`;
+		if (n == 'usb') return _('USB Tethering');
+		if (n == 'mobile') return _('Mobile');
+		if (n == 'lan') return _('LAN');
+
+		return n.length <= 4 ? n.toUpperCase() : n.charAt(0).toUpperCase() + n.slice(1);
+	},
+
 	/* The device whose counters represent "internet" traffic. */
 	trafficDevice(snap) {
 		const w = snap.uplink?.kind != 'lan' && snap.uplink?.iface || snap.wans.filter((i) => i.up)[0] || (snap.uplink && snap.uplink.iface);
 
 		if (w)
-			return { name: w.l3_device || w.device, label: w.interface.toUpperCase() };
+			return { name: w.l3_device || w.device, label: this.connName(w.interface) };
 
 		if (snap.lan)
 			return { name: snap.lan.l3_device || snap.lan.device, label: 'LAN' };

@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require cortex.data as data';
 'require dom';
 'require uci';
 'require ui';
@@ -49,7 +50,7 @@ return view.extend({
 	rows() {
 		const m = this.m;
 		const back = () => this.list();
-		const nets = (z) => m.nets(m.zone(z)).map((n) => n.toUpperCase()).join(', ');
+		const nets = (z) => m.nets(m.zone(z)).map((n) => data.connName(n)).join(', ');
 		const go = (path) => () => location.href = L.url(path);
 		const out = m.policies().map((p) => ({
 			type: p.kind == 'redirect' ? 'redirect' : 'rule', sub: p.kind == 'redirect' ? _('Port Forwarding') : _('Firewall'), builtin: p.kind == 'builtin',

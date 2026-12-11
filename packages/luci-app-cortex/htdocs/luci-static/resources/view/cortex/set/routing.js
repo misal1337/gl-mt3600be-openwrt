@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require cortex.data as data';
 'require dom';
 'require fs';
 'require uci';
@@ -111,12 +112,12 @@ return view.extend({
 
 			if (st) seen.add(st['.name']);
 
-			return { dest: r.dest, via: r.via || '', iface: ifc ? ifc.interface.toUpperCase() : r.dev, metric: r.metric || '', s: st, installed: true,
+			return { dest: r.dest, via: r.via || '', iface: ifc ? data.connName(ifc.interface) : r.dev, metric: r.metric || '', s: st, installed: true,
 				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : r.table && r.table != 'main' && r.table != '254' ? 'pbr' : 'connected',
 				desc: st?.name || (r.table && r.table != 'main' ? _('Table %s').format(r.table) : '') };
 		});
 
-		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: (s.interface || '').toUpperCase(),
+		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: s.interface ? data.connName(s.interface) : '',
 			metric: s.metric || '', s, installed: false, type: 'static', desc: s.disabled == '1' ? _('Disabled') : _('Interface down') }));
 
 		return rows;
@@ -187,7 +188,7 @@ return view.extend({
 		f.input('dest', _('Destination'), old || '', { placeholder: '10.20.0.0/16', validate: vDest });
 		f.input('via', _('Next Hop'), s?.gateway || '', { placeholder: _('none (on-link)'),
 			validate: (v, a) => !v || (v6(a.dest) ? v6(v) && /^[0-9a-fA-F:]+$/.test(v) : set.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
-		f.select('iface', _('Interface'), s?.interface || 'wan', ifs.map((n) => [ n, n.toUpperCase() ]));
+		f.select('iface', _('Interface'), s?.interface || 'wan', ifs.map((n) => [ n, data.connName(n) ]));
 		f.input('metric', _('Metric'), s?.metric || '', { placeholder: '0', validate: (v) => !v || /^\d{1,9}$/.test(v) ? null : _('A number.') });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
 

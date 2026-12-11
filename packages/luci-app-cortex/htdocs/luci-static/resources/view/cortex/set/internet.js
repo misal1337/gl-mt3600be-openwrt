@@ -170,7 +170,7 @@ return view.extend({
 	},
 
 	connLabel(n) {
-		return /^trm_/.test(n) ? _('REPEATER') : n.toUpperCase();
+		return data.connName(n);
 	},
 
 	/*
@@ -479,7 +479,7 @@ return view.extend({
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
 			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
-				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, String(gw.iface.interface).toUpperCase()) : '' ].filter(Boolean).join(' ')),
+				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.connName(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
 			adv

@@ -97,7 +97,7 @@ function uplinkDev(s, sel) {
 	if (!p && u?.kind == 'fibre')
 		return { name: u.device, label: _('Fibre (GPON)'), facing: false };
 	if (w)
-		return { name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false };
+		return { name: w.device || w.l3_device, label: data.connName(w.interface), facing: false };
 	if (s.lan && up.length == 1)
 		return { name: up[0].device, label: _('LAN uplink'), facing: false };
 	if (s.lan)
@@ -562,8 +562,8 @@ return view.extend({
 
 	updateSources() {
 		const up = this.dev && !this.dev.facing ? [ this.dev ] : [];
-		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: w.interface.toUpperCase(), facing: false }));
-		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('Local LAN bridge'), facing: true };
+		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: data.connName(w.interface), facing: false }));
+		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('LAN'), facing: true };
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
 			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
 		})) : up.concat(wired, lan ? [ lan ] : []);
@@ -574,7 +574,8 @@ return view.extend({
 		if (catalog === this.sourceCatalog)
 			return false;
 		this.sourceCatalog = catalog;
-		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ `${label} · ${name}` ]));
+		/* "WAN · eth0"; the repeater's radio device (phy0.1-sta0) means nothing to people */
+		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ /-sta\d*$/.test(name) ? `${label} · ${_('Wi-Fi')}` : `${label} · ${name}` ]));
 		this.sourceMenu.disabled = !options.length;
 		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
 		if (this.sources.has(preferred))
@@ -839,10 +840,11 @@ return view.extend({
 			const by = {};
 			list.forEach(([ t, ms ]) => by[t] = ms);
 			const ownName = this.isp?.enabled ? this.isp.wans?.[wan]?.name : null;
-			const name = ownName ? `${ownName} (${wan.toUpperCase()})` : wan == cur && isp ? `${isp} (${wan.toUpperCase()})` : wan.toUpperCase();
+			const label = data.connName(wan);
+			const name = ownName ? `${ownName} (${label})` : wan == cur && isp ? `${isp} (${label})` : label;
 
 			return E('div', { 'class': 'u-dhrow' }, [
-				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ wan.toUpperCase() ]),
+				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ label ]),
 				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
 					const has = t in by, ms = by[t];
 					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';
@@ -867,7 +869,7 @@ return view.extend({
 		const act = s.uplink?.iface;
 		const ui = wanPicked(s, this.wanSel) || act;
 		const isAct = !!ui && ui.interface == act?.interface;
-		const wname = (i) => /^trm_/.test(i.interface) ? _('Repeater') : i.interface.toUpperCase();
+		const wname = (i) => data.connName(i.interface);
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
 		const ip6 = this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
@@ -1000,7 +1002,7 @@ return view.extend({
 
 		const fibre = s.uplink.kind == 'fibre';
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
-		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : ui.interface.toUpperCase()})`;
+		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.connName(ui.interface)})`;
 		const body = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};
 		const lower = s.devices?.[ui.device] || {};
@@ -1038,7 +1040,7 @@ return view.extend({
 				cui.section(_('Wired Connectivity Details'), cui.kv([
 					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('Service Provider'), isp ? this.ispTag(isp) : '-' ],
-					[ _('Interface'), ui.interface.toUpperCase() ],
+					[ _('Interface'), data.connName(ui.interface) ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
 					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4) ],

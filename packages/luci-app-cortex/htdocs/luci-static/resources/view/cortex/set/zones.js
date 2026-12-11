@@ -55,7 +55,7 @@ return view.extend({
 			const z = m.zone(n);
 			const l = m.nets(z);
 
-			return l.length ? l.map((x) => node(m.isVpn(z) ? 'key-round' : 'network', x.toUpperCase())) : [ node('circle-dashed', _('No networks')) ];
+			return l.length ? l.map((x) => node(m.isVpn(z) ? 'key-round' : 'network', data.connName(x))) : [ node('circle-dashed', _('No networks')) ];
 		};
 		const main = [ 'wan', fw.GW, 'lan' ].filter((n) => n == fw.GW || m.zone(n));
 		const rest = m.order().filter((n) => main.indexOf(n) < 0);
@@ -89,7 +89,7 @@ return view.extend({
 				set.table([
 					[ _('Zone Name'), (z) => E('strong', {}, [ m.label(z.name), z.gw || m.builtin(z.name) ?
 						E('span', { 'class': 'u-lock', 'data-tip': z.gw ? _('The router itself; set by the global defaults') : _('Built-in zone') }, [ data.icon('lock') ]) : '' ]) ],
-					[ _('Networks / Interfaces'), (z) => z.gw ? '-' : (m.nets(z).length ? E('span', { 'class': 'u-chips-ro' }, m.nets(z).map((n) => set.chip(n.toUpperCase(), 'off'))) : '-') ]
+					[ _('Networks / Interfaces'), (z) => z.gw ? '-' : (m.nets(z).length ? E('span', { 'class': 'u-chips-ro' }, m.nets(z).map((n) => set.chip(data.connName(n), 'off'))) : '-') ]
 				], rows, (z) => z.gw ? null : fw.editZone(this.root, m, z, () => this.list())),
 				set.links([ [ _('Create Zone'), () => fw.editZone(this.root, m, null, () => this.list()) ] ]),
 				E('div', { 'class': 'u-zm-title' }, [ data.icon('grid-2x2'), E('span', {}, [ E('strong', {}, [ _('Zone Matrix') ]), ' ', E('span', { 'class': 'u-muted' }, [ _('(Click on any zone pair to filter the firewall policies below)') ]) ]) ]),

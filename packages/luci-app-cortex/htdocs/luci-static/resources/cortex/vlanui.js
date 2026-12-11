@@ -33,6 +33,8 @@ function snapIO(values) {
 }
 
 function label(n) {
+	/* the repeater's uplink (travelmate's trm_wwan) and the WANs: names for people */
+	if (/^(trm_|wan\d*_?6?$|usb6?$|mobile$)/.test(n)) return data.connName(n);
 	return n.length <= 4 ? n.toUpperCase() : n;
 }
 

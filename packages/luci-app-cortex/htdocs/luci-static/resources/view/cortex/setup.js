@@ -1246,7 +1246,7 @@ return view.extend({
 		const w = wan.wans()[0];
 		const live = w ? this.live[w['.name']] : null;
 		const gw = this.snap?.uplink;
-		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(w['.name'].toUpperCase(), (live['ipv4-address'] || [])[0]?.address || '-') :
+		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(data.connName(w['.name']), (live['ipv4-address'] || [])[0]?.address || '-') :
 			w ? _('Not connected yet: check the cable to your modem or fibre box, or the details from your provider.') :
 			gw ? _('Through %s').format(gw.gateway) : _('Not set up');
 		const kv = (k, v) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ];
