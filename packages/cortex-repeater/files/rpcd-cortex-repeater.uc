@@ -233,25 +233,34 @@ const methods = {
 			const status = rt?.travelmate_status ?? '';
 			const pm = match(status, /net cp '([^']+)'/);
 
-			let quality = null;
+			let quality = null, rates = null;
 			if (st.l3_device || st.device) {
 				/* the iwinfo program, not ubus: see scan_iwinfo() */
 				const m = match(sh(`iwinfo ${q(st.l3_device ?? st.device)} info`), /Link Quality: ([0-9]+)\/([0-9]+)/);
 				if (m && +m[2])
 					quality = int(+m[1] * 100 / +m[2]);
+				/* the link rates to the hotel's access point: download (rx) and upload (tx) */
+				const lk = sh(`iw dev ${q(st.l3_device ?? st.device)} link 2>/dev/null`);
+				const rx = match(lk, /rx bitrate: ([0-9.]+) MBit\/s/), tx = match(lk, /tx bitrate: ([0-9.]+) MBit\/s/);
+				if (rx || tx)
+					rates = { rx: rx ? +rx[1] : null, tx: tx ? +tx[1] : null };
 			}
+			/* Internet: travelmate's own check, or Multi-WAN's monitor (it pings
+			   through this uplink itself; travelmate's check can leave by the
+			   Primary and fail while this one works) */
+			const mw = trim(readfile(`/var/run/mwan3track/${IFACE}/STATUS`) ?? '');
 
 			return {
 				enabled: c.get('travelmate', 'global', 'trm_enabled') == '1',
 				running: !!length(trim(sh('pgrep -f travelmate-service'))),
 				state: status || null,
 				portal: pm ? pm[1] : null,
-				internet: !!match(status, /net ok/),
+				internet: !!match(status, /net ok/) || (!!st.up && mw == 'online'),
 				station: { radio: sid[0] != '-' ? sid[0] : null, ssid: length(sid) > 2 && sid[1] != '-' ? join('/', slice(sid, 1, -1)) : null,
 					bssid: sid[-1] != '-' ? sid[-1] : null },
 				mac: rt?.station_mac != '-' ? rt?.station_mac : null,
 				wwan: { up: !!st.up, ipv4: wan, gateway: gw, device: st.l3_device ?? st.device ?? null },
-				quality,
+				quality, rates,
 				lan: lancidr,
 				clash: !!(wan && lancidr && clash(wan, lancidr)),
 				uplinks: uplinks(c),

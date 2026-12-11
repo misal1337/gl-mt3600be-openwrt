@@ -31,6 +31,8 @@ const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
 const bandName = (b) => ({ '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' })[b] || b || '';
 const bars = (q) => q == null ? '-' : `${q}%`;
+/* link rate: 2882.3 -> "2.88 Gbps", 6 -> "6 Mbps" */
+const mbps = (r) => r == null ? "-" : r >= 1000 ? `${(r / 1000).toFixed(2)} Gbps` : `${Math.round(r)} Mbps`;
 
 return view.extend({
 	load() {
@@ -89,6 +91,9 @@ return view.extend({
 		const rows = [
 			[ _('Status'), set.status(on, text) ],
 			linked ? [ _('Signal'), bars(s.quality) ] : null,
+			/* the Wi-Fi link to the hotel's access point (not the Internet speed) */
+			linked && s.rates ? [ _('Link Rate'), E('span', { 'data-tip': _('Wi-Fi link rate to %s: download / upload. The upload rate drops when idle.').format(s.station.ssid) }, [
+				`↓ ${mbps(s.rates.rx)}  ↑ ${mbps(s.rates.tx)}` ]) ] : null,
 			w.ipv4 ? [ _('IP Address'), w.ipv4 ] : null,
 			w.gateway ? [ _('Gateway'), w.gateway ] : null,
 			s.mac ? [ _('MAC Address'), s.mac ] : null
