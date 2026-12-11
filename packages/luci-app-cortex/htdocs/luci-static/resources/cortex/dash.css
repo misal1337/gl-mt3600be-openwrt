@@ -220,3 +220,10 @@
 .u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }
 .u-sla-dot.off { background: var(--u-red); }
 .u-sla + .u-sla { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--u-div); }
+
+/* Active only (chart bar): a pill like the other bar controls */
+.u-dact { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--u-div); border-radius: 6px; background: none; color: var(--u-t2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.u-dact:hover { background: var(--u-n02); }
+.u-dact.on { color: var(--u-t1); }
+.u-dact-d { width: 8px; height: 8px; border-radius: 50%; background: var(--u-t4, #666); }
+.u-dact.on .u-dact-d { background: var(--u-green, #38cc65); }

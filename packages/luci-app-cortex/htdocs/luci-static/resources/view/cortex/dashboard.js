@@ -101,7 +101,7 @@ function uplinkDev(s, sel) {
 	if (s.lan && up.length == 1)
 		return { name: up[0].device, label: _('LAN uplink'), facing: false };
 	if (s.lan)
-		return { name: s.lan.l3_device || s.lan.device, label: _('Local LAN bridge'), facing: true };
+		return { name: s.lan.l3_device || s.lan.device, label: _('LAN'), facing: true };
 
 	return null;
 }
@@ -222,6 +222,19 @@ return view.extend({
 			this.tail = [];
 			this.history();
 		} });
+		/* Active only (default): the source menu and the health rows list only
+		   the connections that are up now, not every one that has history */
+		this.activeOnly = cui.store('cortex.dash.activeOnly') !== false;
+		this.activeBtn = E('button', { 'type': 'button', 'class': `u-dact${this.activeOnly ? ' on' : ''}`, 'aria-pressed': String(this.activeOnly),
+			'data-tip': _('Only the connections that are active now (off: also the ones that are down or gone)'), 'click': () => {
+				this.activeOnly = !this.activeOnly;
+				cui.store('cortex.dash.activeOnly', this.activeOnly);
+				this.activeBtn.classList.toggle('on', this.activeOnly);
+				this.activeBtn.setAttribute('aria-pressed', String(this.activeOnly));
+				this.sourceCatalog = null;
+				this.updateSources();
+				this.history();
+			} }, [ E('i', { 'class': 'u-dact-d' }), _('Active only') ]);
 		this.metricMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Chart metric'), 'change': () => this.history() }, [
 			E('option', { 'value': 'avg' }, [ _('Average throughput') ]),
 			E('option', { 'value': 'peak' }, [ _('Peak throughput') ])
@@ -264,6 +277,7 @@ return view.extend({
 							this.history();
 						}, 'u-cap-sm'),
 						this.sourceMenu,
+						this.activeBtn,
 						this.metricMenu,
 						this.chart.legend,
 						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
@@ -564,9 +578,14 @@ return view.extend({
 	},
 
 	updateSources() {
-		const up = this.dev && !this.dev.facing ? [ this.dev ] : [];
-		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: data.connName(w.interface), facing: false }));
+		const on = (w) => w.up && (w['ipv4-address'] || []).length + (w['ipv6-address'] || []).length > 0;
+		const isUp = (dev) => this.snap.wans.some((w) => (w.device == dev || w.l3_device == dev) && on(w));
+		const up = this.dev && !this.dev.facing && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
+		/* the IPv6 companions (wan6, usb6) share their device: listed once */
+		const wired = wanList(this.snap).filter((w) => !this.activeOnly ? true : on(w)).map((w) => ({ name: w.device || w.l3_device,
+			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${_('offline')})`, facing: false }));
 		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('LAN'), facing: true };
+		if (this.activeBtn) this.activeBtn.hidden = this.chartView == 'wifi';
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
 			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
 		})) : up.concat(wired, lan ? [ lan ] : []);
@@ -824,7 +843,8 @@ return view.extend({
 	 * was off (no check ran). Kept on flash for 31 days.
 	 */
 	drawHealth(times, h) {
-		const wans = Object.entries(h?.wans || {}).filter(([ , l ]) => l.length);
+		const live = new Set((this.snap?.wans || []).filter((w) => w.up).map((w) => w.interface.replace(/_?6$/, '')));
+		const wans = Object.entries(h?.wans || {}).filter(([ w, l ]) => l.length && (!this.activeOnly || live.has(w)));
 
 		if (!times.length || !wans.length) {
 			this.healthEl.hidden = true;
