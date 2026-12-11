@@ -189,20 +189,30 @@ const Form = baseclass.extend({
 	},
 
 	/* choice cards: choices [[v, title, description, icon, disabled]]; one
-	   radio group, so arrow keys and screen readers work as for radios */
+	   radio group, so arrow keys and screen readers work as for radios.
+	   Compact buttons (icon + title) in one row across the page; the chosen
+	   one's description below, full width (it wraps with the window) */
 	cards(key, label, val, choices, o) {
 		const name = `c${Math.random().toString(36).slice(2, 8)}`;
-		const rs = choices.map(([ v, title, desc, icon, dis ]) => {
+		const desc = E('div', { 'class': 'u-cards-desc', 'id': `${name}-d`, 'aria-live': 'polite' });
+		const show = () => {
+			const on = choices.find(([ v ]) => rs.some((r) => r[1].checked && r[0] == v));
+			desc.textContent = on?.[2] || '';
+			desc.hidden = !on?.[2];
+		};
+		const rs = choices.map(([ v, title, d, icon, dis ]) => {
 			const r = E('input', { 'type': 'radio', 'name': name, 'value': v, 'checked': String(v) == String(val) ? '' : null,
-				'disabled': dis ? '' : null, 'change': () => this.changed() });
+				'disabled': dis ? '' : null, 'aria-describedby': `${name}-d`, 'change': () => { show(); this.changed(); } });
 
-			return [ v, r, E('label', { 'class': `u-card${dis ? ' u-fdis' : ''}` }, [ r,
+			return [ v, r, E('label', { 'class': `u-card${dis ? ' u-fdis' : ''}`, 'title': d || null }, [ r,
 				icon ? E('span', { 'class': 'u-card-ic' }, [ data.icon(icon) ]) : '',
-				E('span', { 'class': 'u-card-txt' }, [ E('strong', {}, [ title ]), desc ? E('span', {}, [ desc ]) : '' ]),
+				E('span', { 'class': 'u-card-txt' }, [ E('strong', {}, [ title ]) ]),
 				E('span', { 'class': 'u-card-tick' }, [ data.icon('check') ]) ]) ];
 		});
+		show();
 
-		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-cards', 'role': 'radiogroup', 'aria-label': typeof label == 'string' ? label : null }, rs.map((r) => r[2])),
+		return this.add(Object.assign({ key, ctl: E('div', { 'class': 'u-cards-wrap' }, [
+			E('div', { 'class': 'u-cards', 'role': 'radiogroup', 'aria-label': typeof label == 'string' ? label : null }, rs.map((r) => r[2])), desc ]),
 			get: () => (rs.filter((r) => r[1].checked)[0] || [ '' ])[0] }, o), label);
 	},
 

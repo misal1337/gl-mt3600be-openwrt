@@ -144,7 +144,7 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 768px) {
 	.u-set { padding: 12px 12px 0 16px; }
 	.u-set .u-sbox { margin-inline: -16px 0; }
-	.u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 6px 0; }
+	.u-frow, .u-frow:has(.u-cards-wrap) { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 6px 0; }
 	.u-flabel { padding: 0 0 4px; }
 	.u-fctl { padding: 0; }
 	.u-frow-fold .u-flabel { display: none; }
@@ -390,8 +390,11 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-ftoggle > span { flex: 1; }
 
 /* choice cards (set.js Form.cards) */
-.u-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
-.u-card { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--u-n04); border-radius: 8px; background: var(--u-page); color: var(--u-t1); cursor: pointer; transition: border-color .1s linear, background-color .1s linear; }
+/* the row of choice cards uses the whole width, not the 345 px field column */
+.u-frow:has(.u-cards-wrap) { grid-template-columns: 256px minmax(0, 1fr); }
+.u-cards { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.u-cards-desc { max-width: 720px; margin-top: 8px; color: var(--u-t2); font-size: 12px; line-height: 18px; }
+.u-card { position: relative; display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 150px; padding: 8px 36px 8px 10px; border: 1px solid var(--u-n04); border-radius: 8px; background: var(--u-page); color: var(--u-t1); cursor: pointer; transition: border-color .1s linear, background-color .1s linear; }
 .u-card > input { position: absolute; opacity: 0; pointer-events: none; }
 .u-card:hover { border-color: var(--u-n06); }
 .u-card:has(> input:checked) { border-color: var(--u-blue); background: var(--u-blue-tint); }
@@ -402,13 +405,13 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-card-ic { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--u-n02); color: var(--u-t2); }
 .u-card-ic .cx-icon { width: 18px; height: 18px; }
 .u-card:has(> input:checked) .u-card-ic { background: var(--u-blue); color: #fff; }
-.u-card-txt { display: flex; flex-direction: column; gap: 2px; padding-right: 18px; font-size: 13px; line-height: 18px; }
+.u-card-txt { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 18px; white-space: nowrap; }
 .u-card-txt > strong { font-weight: 600; }
 .u-card-txt > span { color: var(--u-t2); font-size: 12px; }
-.u-card-tick { position: absolute; top: 10px; right: 10px; display: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--u-blue); color: #fff; }
+.u-card-tick { position: absolute; top: 50%; right: 10px; margin-top: -9px; display: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--u-blue); color: #fff; }
 .u-card-tick .cx-icon { width: 11px; height: 11px; stroke-width: 3; }
 .u-card:has(> input:checked) .u-card-tick { display: grid; }
-@media (max-width: 600px) { .u-cards { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .u-card { flex: 1 1 100%; } }
 
 /* WAN editor (cortex/wanform.js): string lists with an add line, Dynamic DNS */
 .u-wlist-items:not(:empty) { display: grid; gap: 4px; margin-bottom: 6px; }
