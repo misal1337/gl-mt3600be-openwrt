@@ -18,6 +18,12 @@
 //       PC plugged in directly. The router-mode settings are kept in
 //       /etc/neophoenix/router/ and put back by mode_set router. Applied
 //       2 s after the answer (the page loses this address).
+//   zapret            -> { have, enabled, running, vpn: 'kind name' | '' }
+//   zapret_set { on, force } -> { ok } | { ok: false, vpn } | { ok: false, error }
+//       Zapret Unblocking (/usr/sbin/neophoenix-zapret). Turning it on while
+//       a VPN carries all traffic answers { ok: false, vpn } unless force:
+//       with force that VPN is turned off first (Tailscale itself stays,
+//       only its exit node is cleared)
 //   share_user { user, password } -> { ok } | { ok: false, error }
 //       the File Sharing account: Samba (ksmbd.adduser) and WebDAV (MD5
 //       crypt in /etc/neophoenix/webdav.htpasswd); the password is not kept
@@ -205,6 +211,34 @@ const methods = {
 
 			system('(sleep 2; /etc/init.d/network restart; sleep 3; /etc/init.d/firewall reload; /etc/init.d/dnsmasq restart; /etc/init.d/odhcpd restart) >/dev/null 2>&1 &');
 			return { ok: true, address: mode == 'ap' ? '169.254.8.1' : null };
+		}
+	},
+
+	zapret: {
+		call: function() {
+			if (!access('/usr/bin/nfqws') || !access('/usr/sbin/neophoenix-zapret')) return { have: false };
+			const st = json(sh('/usr/sbin/neophoenix-zapret status') || '{}') ?? {};
+			return { have: true, enabled: !!st.enabled, running: !!st.running, vpn: trim(st.vpn ?? '') };
+		}
+	},
+
+	zapret_set: {
+		args: { on: false, force: false },
+		call: function(req) {
+			if (!access('/usr/bin/nfqws')) return { ok: false, error: 'Zapret is not installed.' };
+			const on = !!req.args?.on;
+			if (on) {
+				const vpn = trim(sh('/usr/sbin/neophoenix-zapret vpn'));
+				if (vpn && !req.args?.force) return { ok: false, vpn };
+				if (vpn) sh('/usr/sbin/neophoenix-zapret vpnoff');
+			}
+			const c = cursor();
+			c.load('neophoenix');
+			if (!c.get('neophoenix', 'zapret')) c.set('neophoenix', 'zapret', 'zapret');
+			c.set('neophoenix', 'zapret', 'enabled', on ? '1' : '0');
+			c.commit('neophoenix');
+			sh(`/etc/init.d/neophoenix-zapret ${on ? 'enable' : 'disable'}; /etc/init.d/neophoenix-zapret restart`);
+			return { ok: true };
 		}
 	},
 

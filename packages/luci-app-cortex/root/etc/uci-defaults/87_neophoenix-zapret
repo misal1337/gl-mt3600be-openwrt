@@ -1,0 +1,12 @@
+#!/bin/sh
+# Zapret Unblocking (Dashboard): off until turned on; fw4 runs
+# "neophoenix-zapret fastpath" after each firewall load
+uci -q get neophoenix.zapret >/dev/null || { uci set neophoenix.zapret=zapret; uci set neophoenix.zapret.enabled=0; uci commit neophoenix; }
+uci -q get firewall.neophoenix_zapret >/dev/null || {
+	uci set firewall.neophoenix_zapret=include
+	uci set firewall.neophoenix_zapret.type=script
+	uci set firewall.neophoenix_zapret.path=/usr/share/neophoenix/zapret-fw.sh
+	uci set firewall.neophoenix_zapret.fw4_compatible=1
+	uci commit firewall
+}
+exit 0

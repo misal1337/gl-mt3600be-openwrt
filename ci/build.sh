@@ -32,7 +32,7 @@ JOBS=$(nproc)
 # our packages, in the order they are compiled
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
-	cortex-latency cortex-speedtest cortex-update)
+	cortex-latency cortex-speedtest cortex-update zapret-nfqws)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -49,6 +49,8 @@ IMAGE_PACKAGES=(
 	# hotel / café Wi-Fi as uplink, captive portal login on the clients
 	cortex-repeater travelmate luci-app-travelmate
 	cortex-amneziawg amneziawg-tools kmod-amneziawg
+	# Zapret Unblocking (Dashboard): DPI circumvention, no tunnel
+	zapret-nfqws kmod-nft-queue
 	# USB Internet (files/etc/hotplug.d/net/30-beryl7-usbwan sets it up):
 	# Android tethering (RNDIS, NCM, ECM), iPhone (ipheth + usbmuxd pairing),
 	# hotspot-type 4G/5G dongles (RNDIS / ECM / NCM), and 4G/5G modems
@@ -316,7 +318,7 @@ fi
 log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
-	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' \
+	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then

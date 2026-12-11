@@ -1,0 +1,121 @@
+#!/bin/sh
+# neophoenix-zapret: Zapret Unblocking (the Dashboard's DPI button).
+#
+# Many providers (hotels, Jio and others) block sites by reading the site
+# name in the first packet of an HTTPS connection (the TLS hello) and then
+# forging a TCP reset. Changing DNS does not help. nfqws (zapret) changes
+# those first packets on the way out: a decoy hello the server ignores
+# (wrong MD5 signature option) and the real hello split at the site name,
+# so the DPI cannot read it. No tunnel: traffic still leaves through the
+# provider, unencrypted beyond HTTPS, at full speed.
+#
+#   - the first 6 packets of each LAN or router connection to port 80/443
+#     going out through a WAN go to nfqws (queue 201); nfqws's own packets
+#     carry mark 0x40000000 and are let through
+#   - forged resets are dropped: IPv6 resets with flow label 0, IPv4
+#     resets in the first packets of a connection's reply
+#   - QUIC (UDP 443) is refused while on, so browsers use TCP, which nfqws
+#     can change
+#   - the hardware fast path (flow offloading) takes a connection over after
+#     its handshake, before the site name is sent, past nfqws: the first 12
+#     packets of port 80/443 connections are kept out of it by a rule at the
+#     top of fw4's forward chain, above its offload rule (fw4 always puts
+#     that first, so a chain include cannot go above it; fw4 runs
+#     "neophoenix-zapret fastpath" after each firewall load: the firewall
+#     include neophoenix_zapret, type script)
+#
+# On/off: uci neophoenix.zapret.enabled; /etc/init.d/neophoenix-zapret runs
+# nfqws and calls this script.
+#
+#   neophoenix-zapret rules | flush | fastpath | status | vpn | vpnoff
+
+T=neophoenix_zapret
+Q=201
+TAG='Zapret: keep off the fast path'
+log() { logger -t zapret "$*"; }
+
+# the WAN zone's devices, as an nft set body: "eth0", "phy0.1-sta0"
+wandevs() {
+	fw4 -q zone wan 2>/dev/null | sort -u | awk 'NF { printf "%s\"%s\"", s, $0; s = ", " }'
+}
+
+rules() {
+	local d
+	d=$(wandevs)
+	[ -n "$d" ] || { log "no WAN device, rules not set"; return 1; }
+	nft delete table inet $T 2>/dev/null
+	nft -f - <<NFT || return 1
+table inet $T {
+	set wan { type ifname; elements = { $d } }
+	chain zpost {
+		type filter hook postrouting priority mangle; policy accept;
+		meta mark & 0x40000000 != 0 return
+		oifname @wan tcp dport { 80, 443 } ct original packets 1-6 queue num $Q bypass
+	}
+	chain zpre {
+		type filter hook prerouting priority -140; policy accept;
+		iifname @wan ip6 flowlabel 0 tcp sport { 80, 443 } tcp flags & rst == rst drop
+		iifname @wan meta nfproto ipv4 tcp sport { 80, 443 } tcp flags & rst == rst ct reply packets 2-4 drop
+	}
+	chain zfwd {
+		type filter hook forward priority filter - 1; policy accept;
+		oifname @wan udp dport 443 reject
+	}
+	chain zout {
+		type filter hook output priority filter - 1; policy accept;
+		oifname @wan udp dport 443 reject
+	}
+}
+NFT
+	fastpath
+}
+
+# the fast-path exemption: at the top of fw4's forward chain while on
+fastpath() {
+	local h
+	for h in $(nft -a list chain inet fw4 forward 2>/dev/null | sed -n "s/.*\"$TAG\" # handle \([0-9]*\)$/\1/p"); do
+		nft delete rule inet fw4 forward handle "$h"
+	done
+	nft list table inet $T >/dev/null 2>&1 || return 0
+	nft insert rule inet fw4 forward ct state established ct original proto-dst "{ 80, 443 }" ct original packets 1-12 accept comment "\"$TAG\""
+}
+
+flush() {
+	nft delete table inet $T 2>/dev/null
+	fastpath
+	return 0
+}
+
+# the VPN carrying all traffic now ("kind name"), if any: it would carry
+# the traffic past nfqws (inside the tunnel), so Zapret turns it off
+vpn() {
+	neophoenix-vpnguard busy zapret zapret
+}
+
+vpnoff() {
+	local k n
+	vpn | while read -r k n; do
+		case "$k" in
+		wireguard|amneziawg)
+			uci set "network.$n.disabled=1"; uci commit network; ifdown "$n"
+			log "VPN $n turned off for Zapret Unblocking" ;;
+		tailscale)
+			tailscale set --exit-node= >/dev/null 2>&1
+			log "Tailscale exit node turned off for Zapret Unblocking" ;;
+		esac
+	done
+}
+
+case "$1" in
+rules) rules ;;
+flush) flush ;;
+fastpath) fastpath ;;
+vpn) vpn ;;
+vpnoff) vpnoff ;;
+status)
+	on=false; nft list table inet $T >/dev/null 2>&1 && pidof nfqws >/dev/null && on=true
+	printf '{"enabled":%s,"running":%s,"vpn":"%s"}\n' \
+		"$([ "$(uci -q get neophoenix.zapret.enabled)" = 1 ] && echo true || echo false)" "$on" "$(vpn)"
+	;;
+*) echo "usage: $0 rules|flush|status|vpn|vpnoff" >&2; exit 1 ;;
+esac

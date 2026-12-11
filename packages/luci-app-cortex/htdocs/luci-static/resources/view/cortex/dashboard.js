@@ -5,6 +5,7 @@
 'require dom';
 'require fs';
 'require uci';
+'require ui';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.slot as slot';
@@ -40,6 +41,9 @@ const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expec
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+/* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
+const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
+const callZapretSet = rpc.declare({ object: 'cortex.tools', method: 'zapret_set', params: [ 'on', 'force' ], expect: { '': {} } });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
@@ -222,8 +226,17 @@ return view.extend({
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
 			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
 			this.tail = [];
+			this.drawPick();
 			this.history();
 		} });
+		/* what people see in its place (UniFi style): each connection as its
+		   ISP's logo and name in a drop-down list */
+		this.pickBtn = E('button', { 'type': 'button', 'class': 'u-dpick-b', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
+			'click': (ev) => { ev.stopPropagation(); this.pickOpen(this.pickList.hidden); } });
+		this.pickList = E('div', { 'class': 'u-dpick-l', 'role': 'listbox', 'hidden': '' });
+		this.sourcePick = E('div', { 'class': 'u-dpick' }, [ this.pickBtn, this.pickList ]);
+		document.addEventListener('click', (ev) => { if (!this.sourcePick.contains(ev.target)) this.pickOpen(false); });
+		document.addEventListener('keydown', (ev) => { if (ev.key == 'Escape') this.pickOpen(false); });
 		/* Active only (default): the source menu and the health rows list only
 		   the connections that are up now, not every one that has history */
 		this.activeOnly = cui.store('cortex.dash.activeOnly') !== false;
@@ -278,7 +291,7 @@ return view.extend({
 							this.updateSources();
 							this.history();
 						}, 'u-cap-sm'),
-						this.sourceMenu,
+						this.sourcePick,
 						this.activeBtn,
 						this.metricMenu,
 						this.chart.legend,
@@ -313,6 +326,15 @@ return view.extend({
 		if (st)
 			poll.add(() => slot.status().then(slotDraw), 60);
 
+		/* not in load(): render() reads its values by position */
+		const zap = () => L.resolveDefault(callZapret(), null).then((z) => {
+			const was = JSON.stringify(this.zap);
+			this.zap = z;
+			if (JSON.stringify(z) != was) this.draw();
+		});
+		zap();
+		poll.add(zap, 30);
+
 		this.draw();
 		this.history();
 		this.uptime();
@@ -334,6 +356,7 @@ return view.extend({
 		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
+			this.updateSources();
 			this.latSt = l || this.latSt;
 			this.uptime();
 			this.draw();
@@ -588,7 +611,8 @@ return view.extend({
 		const up = this.dev && !this.dev.facing && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
 		/* the IPv6 companions (wan6, usb6) share their device: listed once */
 		const wired = wanList(this.snap).filter((w) => !this.activeOnly || there(w)).map((w) => ({ name: w.device || w.l3_device || w.interface,
-			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${there(w) ? _('not connected') : _('gone')})`, facing: false }));
+			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${there(w) ? _('not connected') : _('gone')})`, facing: false,
+			iface: w.interface, isp: this.connIsp(w.interface) }));
 		if (this.activeBtn) this.activeBtn.hidden = this.chartView == 'wifi';
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
 			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
@@ -608,7 +632,51 @@ return view.extend({
 		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
 		if (this.sources.has(preferred))
 			this.sourceMenu.value = preferred;
+		this.drawPick();
 		return true;
+	},
+
+	/* a connection's ISP ({ name, asn }) when the provider lookup knows it */
+	connIsp(iface) {
+		if (!this.isp?.enabled || !iface) return null;
+		const own = this.isp.wans?.[iface];
+		if (own?.name) return { name: own.name, asn: +own.asn || 0 };
+		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
+		return iface == cur && this.isp.name ? { name: this.isp.name, asn: +this.isp.asn || 0 } : null;
+	},
+
+	/* one entry of the source list: ISP logo and name, else the connection's name */
+	pickItem(src) {
+		if (!src) return [ _('No source available') ];
+		const logo = src.isp?.asn ? E('img', { 'class': 'u-dpick-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
+			'src': `https://static.ui.com/asn/${src.isp.asn}_101x101.png` }) : E('span', { 'class': 'u-dpick-logo' });
+		if (logo.tagName == 'IMG') logo.addEventListener('error', () => logo.replaceWith(E('span', { 'class': 'u-dpick-logo' })));
+		const name = src.isp?.name || src.label;
+		const sub = src.isp?.name ? src.label : /-sta\d*$/.test(src.name) ? _('Wi-Fi') : src.facing === false && src.iface ? src.name : '';
+		return [ logo, E('span', { 'class': 'u-dpick-n' }, [ name ]), sub ? E('span', { 'class': 'u-dpick-s' }, [ sub ]) : '' ];
+	},
+
+	drawPick() {
+		if (!this.pickBtn) return;
+		const cur = this.sources?.get(this.sourceMenu.value);
+		this.pickBtn.disabled = this.sourceMenu.disabled;
+		dom.content(this.pickBtn, [ ...this.pickItem(cur), cui.icon('chevron-down') ]);
+		dom.content(this.pickList, Array.from(this.sources?.values() || [], (src) => E('button', {
+			'type': 'button', 'role': 'option', 'aria-selected': String(src.name == this.sourceMenu.value),
+			'class': `u-dpick-o${src.name == this.sourceMenu.value ? ' on' : ''}`,
+			'click': () => {
+				this.pickOpen(false);
+				if (src.name == this.sourceMenu.value) return;
+				this.sourceMenu.value = src.name;
+				this.sourceMenu.dispatchEvent(new Event('change'));
+			} }, [ E('span', { 'class': 'u-dpick-ck' }, [ src.name == this.sourceMenu.value ? cui.icon('check') : '' ]), ...this.pickItem(src) ])));
+	},
+
+	pickOpen(open) {
+		if (!this.pickList || this.pickList.hidden == !open) return;
+		this.pickList.hidden = !open;
+		this.pickBtn.setAttribute('aria-expanded', String(!!open));
+		this.sourcePick.classList.toggle('open', !!open);
 	},
 
 	/* latency history of the enabled targets (cortex-latency keeps 24 h) */
@@ -897,6 +965,55 @@ return view.extend({
 		}));
 	},
 
+	/* Zapret Unblocking: a square button in the router card's corner, a
+	   small green dot while on */
+	zapBtn() {
+		const z = this.zap;
+		if (!z?.have) return '';
+		const on = !!z.enabled, busy = this.zapBusy;
+		const tip = busy ? _('Zapret Unblocking: switching…')
+			: on ? _('Zapret Unblocking is on: sites your provider blocks by name open. Click to turn it off.')
+			: _('Zapret Unblocking: opens sites your provider blocks by name (DPI). Click to turn it on.');
+
+		return E('button', { 'type': 'button', 'class': `u-dzap${on ? ' on' : ''}${busy ? ' busy' : ''}`,
+			'aria-pressed': String(on), 'aria-label': _('Zapret Unblocking'), 'data-tip': tip, 'disabled': busy ? '' : null,
+			'click': () => this.zapSet(!on, false) }, [ data.icon('shield'), E('i', { 'class': 'u-dzap-dot' }) ]);
+	},
+
+	zapSet(on, force) {
+		this.zapBusy = true;
+		this.draw();
+		return callZapretSet(on, force).then((r) => {
+			if (r?.vpn && !r.ok) {
+				const [ kind, name ] = r.vpn.split(' ');
+				const what = kind == 'tailscale' ? _('the Tailscale exit node')
+					: `${kind == 'amneziawg' ? 'AmneziaWG' : 'WireGuard'} (${name})`;
+				this.zapBusy = false;
+				this.draw();
+				return ui.showModal(_('Turn on Zapret Unblocking?'), [
+					E('p', {}, [ _('All your traffic goes through %s now. Zapret works on traffic that leaves through your provider, so %s will be turned off.').format(what, what) ]),
+					kind == 'tailscale' ? E('p', { 'class': 'u-muted' }, [ _('Tailscale itself stays connected.') ]) : '',
+					E('div', { 'class': 'right' }, [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+						E('button', { 'class': 'btn cbi-button-action important', 'click': () => { ui.hideModal(); this.zapSet(true, true); } }, [ _('Turn Off and Continue') ])
+					])
+				]);
+			}
+			if (!r?.ok) throw new Error(r?.error || 'zapret_set failed');
+			/* nfqws starts a moment after the answer */
+			return new Promise((res) => window.setTimeout(res, 1500)).then(() => L.resolveDefault(callZapret(), this.zap)).then((z) => {
+				this.zap = z;
+				this.zapBusy = false;
+				this.draw();
+			});
+		}).catch((e) => {
+			console.warn('zapret', e);
+			this.zapBusy = false;
+			this.draw();
+			ui.addNotification(null, E('p', {}, [ _('The router did not switch Zapret Unblocking. Reload this page to try again.') ]), 'warning');
+		});
+	},
+
 	/* the 11.1 console: identity, gateway, uptime, firmware, uplink, usage, throughput */
 	draw() {
 		const s = this.snap;
@@ -946,11 +1063,13 @@ return view.extend({
 				five ? E('span', { 'class': `u-wspeed-w dfs${dfs ? '' : ' na'}`, 'data-tip': dfs ? _('DFS channels in use') : _('DFS channels are not available on this radio') }, [ 'DFS' ]) : '' ]);
 		};
 
+		const fadeIn = this.wanFadeIn;
+		this.wanFadeIn = false;
 		dom.content(this.console, [
 			E('section', { 'class': 'u-box u-console' }, [
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE/.test(b.model || '')
 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 46 })
-					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]) ]),
+					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]), this.zapBtn() ]),
 				E('div', { 'class': 'u-chain' }, [
 					chainItem('router', 1, _('Gateway')),
 					E('i', { 'class': 'u-chain-l' }),
@@ -970,17 +1089,28 @@ return view.extend({
 				])),
 				wl.length > 1 ? E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection') }, wl.map((i, k) =>
 					E('button', { 'type': 'button', 'class': `u-dwsw-b${i.interface == ui?.interface ? ' on' : ''}`, 'aria-pressed': String(i.interface == ui?.interface),
-						'data-tip': `${wname(i)}${i.interface == act?.interface ? ` · ${_('Carries the traffic now')}` : i.up ? ` · ${_('Connected')}` : ` · ${_('Offline')}`}`,
-						'click': () => {
+						'click': (ev) => {
 							/* the active one means "follow the traffic" (after a failover too) */
-							this.wanSel = i.interface == act?.interface ? null : i.interface;
-							cui.store('cortex.dash.wan', this.wanSel);
-							this.dev = uplinkDev(this.snap, this.wanSel);
-							this.samples = [];
-							this.last = {};
-							this.draw();
+							const sel = i.interface == act?.interface ? null : i.interface;
+							if (sel == this.wanSel || this.wanFading) return;
+							/* a quick fade: the connection's details out, the other's in */
+							const kv = ev.currentTarget.closest('.u-console')?.querySelector('.u-dwan-kv');
+							const swap = () => {
+								this.wanFading = false;
+								this.wanSel = sel;
+								cui.store('cortex.dash.wan', this.wanSel);
+								this.dev = uplinkDev(this.snap, this.wanSel);
+								this.samples = [];
+								this.last = {};
+								this.wanFadeIn = true;
+								this.draw();
+							};
+							if (!kv || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return swap();
+							this.wanFading = true;
+							kv.classList.add('out');
+							window.setTimeout(swap, 120);
 						} }, [ E('i', { 'class': `u-dwsw-d${i.up ? ' up' : ''}` }), _('Internet %d').format(k + 1) ]))) : E('div', { 'class': 'u-dsep' }),
-				E('div', {}, cui.kv([
+				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
 					/* not a link: the tip names the network's holder and its AS number */
@@ -992,9 +1122,9 @@ return view.extend({
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
-						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
+						haveNlbw ? data.fmtBytes(usage) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
-						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
+						[ _('Throughput'), this.liveEl ]
 				])),
 				this.dev || this.testing ? this.sparkEl : '',
 				this.testing ? this.speed.info : '',
