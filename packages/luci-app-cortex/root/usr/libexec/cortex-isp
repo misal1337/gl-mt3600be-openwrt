@@ -2,6 +2,11 @@
 // cortex-isp: look up the ISP of this router's Internet connection once,
 // for the dashboard's ISP row (name, and the AS number for its logo).
 //
+// First Ubiquiti's geo.svc.ui.com/geo, as UniFi gateways do: its isp,
+// organization, asn and country_code are kept (the address and location
+// in the answer are dropped). Only when it does not answer, the steps
+// below:
+//
 // Asks Cloudflare's speed test metadata endpoint, which answers with the
 // caller's public address, AS number and AS organisation. The name shown is
 // the brand from /usr/share/cortex/asn-names.tsv (every Indian AS, built by
@@ -28,6 +33,10 @@ import { popen, open, writefile, readfile, rename, mkdir, unlink, access, stat }
 
 const DIR = '/tmp/cortex', OUT = `${DIR}/isp.json`;
 const URL = 'https://speed.cloudflare.com/meta', NAMES = '/usr/share/cortex/asn-names.tsv';
+/* Ubiquiti's own lookup, the one UniFi gateways use for each WAN (geo_info:
+   isp_name, isp_organization, asn): the caller's address, named from
+   MaxMind's ISP database */
+const UI_URL = 'https://geo.svc.ui.com/geo';
 
 /* trailing words that describe the business, not the brand:
    "HATHWAY CABLE AND DATACOM LIMITED" -> "Hathway",
@@ -66,8 +75,9 @@ function known_name(asn) {
 mkdir(DIR);
 
 const SAFE = /^[A-Za-z0-9_.@-]{1,32}$/;
-const UF = `uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${URL}' 2>/dev/null`;
-const CURL = (dev) => `curl -s -m 10 --interface '${dev}' -A cortex-isp -e 'https://speed.cloudflare.com/' '${URL}' 2>/dev/null`;
+/* Cloudflare answers {} without its own page as the referrer */
+const UF = (url) => `uclient-fetch -q -T 10 -U 'cortex-isp' --header='Referer: https://speed.cloudflare.com/' -O - '${url}' 2>/dev/null`;
+const CURL = (dev, url) => `curl -s -m 10 --interface '${dev}' -A cortex-isp -e 'https://speed.cloudflare.com/' '${url}' 2>/dev/null`;
 
 function ask_text(cmd) {
 	const p = popen(cmd, 'r');
@@ -220,19 +230,35 @@ function pick_name(asn, org, holder, owner) {
 	return same_company(short_name(holder), `${org} ${brand}`) || same_company(brand, holder) ? brand : short_name(holder);
 }
 
-function lookup(iface, dev, multi) {
+/* the commands that fetch a URL through this connection */
+function via(iface, dev, multi, url) {
 	const cmds = [];
-	let d = null;
 
 	if (!multi)
-		push(cmds, UF);
+		push(cmds, UF(url));
 	else {
 		if (access('/usr/sbin/mwan3') && length(trim(ask_text(`uci -q get mwan3.'${iface}' 2>/dev/null`))))
-			push(cmds, `/usr/sbin/mwan3 use '${iface}' ${UF}`);
+			push(cmds, `/usr/sbin/mwan3 use '${iface}' ${UF(url)}`);
 		if (access('/usr/bin/curl') && dev)
-			push(cmds, CURL(dev));
+			push(cmds, CURL(dev, url));
 	}
-	for (let c in cmds) {
+	return cmds;
+}
+
+function lookup(iface, dev, multi) {
+	let d = null;
+
+	/* Ubiquiti's answer as it is: the name UniFi shows */
+	for (let c in via(iface, dev, multi, UI_URL)) {
+		d = ask(c);
+		if (+(d?.asn ?? 0) > 0 && length(d?.isp ?? ''))
+			return { asn: +d.asn, name: trim(d.isp), org: d.organization ?? null, country: d.country_code ?? null, source: 'ui', error: null };
+	}
+
+	/* Ubiquiti's service unreachable: Cloudflare's AS number, named from
+	   the registry and the built-in list */
+	d = null;
+	for (let c in via(iface, dev, multi, URL)) {
 		d = ask(c);
 		if (+(d?.asn ?? 0) > 0) break;
 	}
@@ -244,7 +270,7 @@ function lookup(iface, dev, multi) {
 	const owner = rdap_as_owner(asn);
 
 	return asn > 0
-		? { asn, name: pick_name(asn, d.asOrganization, holder, owner), org: d.asOrganization ?? null, holder, country: d.country ?? null, error: null }
+		? { asn, name: pick_name(asn, d.asOrganization, holder, owner), org: d.asOrganization ?? null, holder, country: d.country ?? null, source: 'cloudflare', error: null }
 		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
 }
 

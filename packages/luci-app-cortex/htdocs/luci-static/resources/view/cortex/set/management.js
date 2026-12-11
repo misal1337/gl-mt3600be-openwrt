@@ -360,7 +360,7 @@ return view.extend({
 			help: _('Client pictures are loaded by the browser from Ubiquiti\'s server (static.ui.com); the router downloads Ubiquiti\'s device list once a day to match clients. Off: the built-in icons only, nothing is fetched.')
 		});
 		af.check('ispOn', _('ISP lookup'), this.ispOn, _('Show the name and logo of your Internet provider'), {
-			help: _('The router asks Cloudflare (speed.cloudflare.com) once a day, and when the Internet connection changes, for the AS number of its public address, and the internet registry (APNIC, RIPE, ARIN, LACNIC or AFRINIC, by RDAP) who holds that address, so a provider on another provider\'s network gets its own name. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
+			help: _('The router asks Ubiquiti\'s service (geo.svc.ui.com, the one UniFi gateways use) through each Internet connection once a day, and when a connection changes, and shows the ISP name it gives, as UniFi does. If it does not answer: Cloudflare (speed.cloudflare.com) for the AS number and the internet registry (RDAP) for the name. The browser loads the logo from Ubiquiti\'s server (static.ui.com). Off: nothing is fetched.')
 		});
 		af.text(_('Custom Logo'), brand.control(), { help: _('Shown in the header and on the login page. SVG or PNG, up to 64 KB; SVGs with scripts or external links are refused. Kept over firmware upgrades.') });
 
