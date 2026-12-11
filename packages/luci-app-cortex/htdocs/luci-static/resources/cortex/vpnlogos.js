@@ -42,6 +42,9 @@ return baseclass.extend({
 		svg.setAttribute("class", cls || "cx-icon u-vlogo");
 		svg.setAttribute("viewBox", l.vb);
 		svg.setAttribute("aria-hidden", "true");
+		/* inline, so .cx-icon's stroke (outline icons) cannot outline the logo */
+		svg.style.stroke = "none";
+		svg.style.strokeWidth = "0";
 		/* in colour: its own shapes and fills (no stroke from .cx-icon) */
 		if (l.svg) {
 			svg.setAttribute("fill", "none");

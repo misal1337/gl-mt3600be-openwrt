@@ -471,7 +471,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 
 /* Internet: ISP cell of the WAN table */
 .u-isp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.u-isp-logo { flex: none; width: 16px; height: 16px; object-fit: contain; }
+.u-isp-logo { flex: none; width: 20px; height: 20px; object-fit: contain; }
 
 /* CyberSecure › DNS: the DoH server list under the switches */
 .u-doh-list { margin-top: 16px; }
@@ -562,4 +562,4 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 
 /* Networks: an icon before each network's name */
 .u-nw-name { display: inline-flex; align-items: center; gap: 10px; }
-.u-nw-name .u-nw-ic { width: 18px; height: 18px; flex: none; }
+.u-nw-name .u-nw-ic { width: 20px; height: 20px; flex: none; }

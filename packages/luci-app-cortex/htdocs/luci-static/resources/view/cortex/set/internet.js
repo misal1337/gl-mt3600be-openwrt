@@ -242,7 +242,7 @@ return view.extend({
 	ispTag(isp) {
 		if (!isp)
 			return null;
-		const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 16, 'height': 16,
+		const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
 			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
 
 		img.addEventListener('error', () => img.remove());
