@@ -426,6 +426,14 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-widget-h a { font-weight: 400; }
 .u-dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .u-dgrid .u-w-wide { grid-column: 1 / -1; }
+/* the folded rings (Application, WiFi Technology): a bar that opens them */
+.u-dfold { grid-column: 1 / -1; }
+.u-dfold-h { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 0 16px; border: 1px solid var(--u-div); border-radius: 8px; background: var(--u-card); box-shadow: none; color: var(--u-t1); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.u-dfold-h:hover, .u-dfold-h:focus, .u-dfold-h:active { background: var(--u-card); box-shadow: none; color: var(--u-t1); }
+.u-dfold-h .cx-icon { width: 16px; height: 16px; color: var(--u-t3); transition: transform .15s ease-out; }
+.u-dfold.shut .u-dfold-h .cx-icon { transform: rotate(-90deg); }
+.u-dfold-b { margin-top: 12px; }
+.u-dfold-b[hidden] { display: none; }
 
 .u-chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
 .u-chart-title { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }

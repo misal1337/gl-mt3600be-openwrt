@@ -14,9 +14,11 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const DEFAULT = [ 'aps', 'clients', 'apps', 'devices', 'traffic', 'tech', 'channels', 'retries', 'connectivity', 'signal' ];
-/* consecutive widgets of a group share one card, as in 11.1 */
-const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ];
+/* Application and WiFi Technology (the two rings) last, folded */
+const DEFAULT = [ 'aps', 'clients', 'apps', 'devices', 'channels', 'retries', 'connectivity', 'signal', 'traffic', 'tech' ];
+/* consecutive widgets of a group share one card, as in 11.1; the rings
+   share one fold */
+const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ], RINGS = [ 'traffic', 'tech' ];
 const RETRY = [ 35, 25, 20, 15, 10, 5, 0 ];
 const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
 	[ 4, 'WiFi 4', 'var(--u-orange)' ], [ 0, _('Legacy'), 'var(--u-t4)' ] ];
@@ -244,7 +246,7 @@ return baseclass.extend({
 		const keys = on.filter((k) => W[k] || TOP.includes(k) || WIFI.includes(k)), out = [];
 
 		for (let i = 0; i < keys.length;) {
-			const grp = TOP.includes(keys[i]) ? TOP : WIFI.includes(keys[i]) ? WIFI : null;
+			const grp = TOP.includes(keys[i]) ? TOP : WIFI.includes(keys[i]) ? WIFI : RINGS.includes(keys[i]) ? RINGS : null;
 			const run = [];
 
 			if (!grp) {
@@ -254,7 +256,7 @@ return baseclass.extend({
 
 			while (i < keys.length && grp.includes(keys[i]))
 				run.push(keys[i++]);
-			out.push(grp == TOP ? this.topCard(v, run, radios, N) : this.wifiCard(v, run, wclients, N));
+			out.push(grp == TOP ? this.topCard(v, run, radios, N) : grp == RINGS ? this.ringsFold(run.map((k) => W[k]()), N, run) : this.wifiCard(v, run, wclients, N));
 		}
 
 		dom.content(v.widgets, out);
@@ -354,9 +356,38 @@ return baseclass.extend({
 		]);
 	},
 
-	/* Stored widget order and visibility (this browser). */
+	/*
+	 * Application and WiFi Technology in one fold, closed unless opened in
+	 * this browser (its header names them; a click opens or closes it).
+	 * The chart above takes the height it gives up (the window's resize
+	 * fit runs again).
+	 */
+	ringsFold(cards, N, run) {
+		const open = cui.store('cortex.dash.rings') === true;
+		const body = E('div', { 'class': 'u-dgrid u-dfold-b', 'hidden': open ? null : '' }, cards);
+		const head = E('button', { 'type': 'button', 'class': 'u-dfold-h', 'aria-expanded': String(open), 'click': () => {
+			const on = body.hidden;
+			body.hidden = !on;
+			head.setAttribute('aria-expanded', String(on));
+			node.classList.toggle('shut', !on);
+			cui.store('cortex.dash.rings', on);
+			window.dispatchEvent(new Event('resize'));
+		} }, [ E('span', {}, [ run.map((k) => k == 'traffic' ? _('Application Traffic') : N[k]).join(' · ') ]), cui.icon('chevron-down') ]);
+		const node = E('section', { 'class': `u-dfold u-w-wide${open ? '' : ' shut'}` }, [ head, body ]);
+
+		return node;
+	},
+
+	/* Stored widget order and visibility (this browser). Layouts saved
+	   before the rings moved to the end get them moved there once. */
 	layout() {
-		const saved = cui.store('cortex.dash.widgets');
+		let saved = cui.store('cortex.dash.widgets');
+
+		if (Array.isArray(saved) && !cui.store('cortex.dash.rings-moved')) {
+			saved = saved.filter((k) => !RINGS.includes(k)).concat(RINGS.filter((k) => saved.includes(k)));
+			cui.store('cortex.dash.widgets', saved);
+			cui.store('cortex.dash.rings-moved', true);
+		}
 
 		return Array.isArray(saved) ? saved.filter((k) => this.names()[k]) : DEFAULT;
 	},
