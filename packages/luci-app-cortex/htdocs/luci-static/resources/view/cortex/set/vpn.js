@@ -74,7 +74,7 @@ return view.extend({
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
-			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs'),
+			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs u-cap-ol'),
 			this.vpnLine(),
 			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
 				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] : this.tunnelTab(this.tab == 'client'))

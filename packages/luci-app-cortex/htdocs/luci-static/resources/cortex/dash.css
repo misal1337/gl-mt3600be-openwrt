@@ -19,7 +19,8 @@
 .u-dpick { position: relative; flex: 1 1 160px; min-width: 0; max-width: 260px; }
 .u-dpick-b { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 4px; background: var(--u-tint); box-shadow: none; color: var(--u-t1); font: inherit; text-align: left; cursor: pointer; }
 /* the theme's input look: a tint, no outline; a quiet line on hover or open */
-.u-dpick-b:hover, .u-dpick-b:focus, .u-dpick.open .u-dpick-b { border-color: var(--u-div); background: var(--u-tint); }
+/* UniFi: the fill alone, no outline when hovered or open */
+.u-dpick-b:hover, .u-dpick-b:focus, .u-dpick.open .u-dpick-b { border-color: transparent; background: var(--u-tint); }
 .u-dpick-b:focus-visible { border-color: var(--u-blue, #4797ff); }
 .u-dpick-b:disabled { cursor: default; opacity: .6; }
 .u-dpick-b > .cx-icon:last-child { flex: none; width: 14px; height: 14px; margin-left: auto; color: var(--u-t3); transition: transform .15s; }
@@ -104,7 +105,7 @@ span.u-dpick-logo { display: none; }
 .u-dash .u-chart-card .u-chart-bar { gap: 8px; margin-bottom: 12px; }
 .u-dash .u-chart-card .u-chart-bar > select { flex: 1 1 120px; width: auto; min-width: 0; max-width: 240px; }
 .u-dash .u-chart-card .u-cx-chip { height: 32px; }
-.u-dash .u-chart-box { min-height: 430px; }
+.u-dash .u-chart-box { min-height: 0; }
 .u-dash .u-chart-card .u-area { display: none; }
 .u-dash .u-chart-card .u-line { stroke-width: 1; }
 .u-dash { --u-lat: #e79613; }
@@ -113,21 +114,28 @@ span.u-dpick-logo { display: none; }
 .u-dash .u-chart-bar .u-cx-chip .u-cx-box { display: none; }
 .u-dash .u-chart-bar .u-cx-chip .u-sw { width: 10px; height: 4px; }
 .u-dash .u-chart-bar .u-cx-chip[aria-pressed="false"] .u-sw { opacity: .3; }
-.u-cx-dual > svg.u-chart { left: 44px; width: calc(100% - 108px); }
-.u-cx-dual .u-chart-y { left: auto; right: 0; width: 60px; }
-.u-cx-dual .u-chart-y > span { left: 6px; right: auto; }
-.u-cx-dual .u-chart-y2 { left: 0; right: auto; width: 40px; }
-.u-cx-dual .u-chart-y2 > span { left: auto; right: 0; }
-.u-cx-dual .u-chart-x { left: 44px; right: 64px; }
+/* UniFi 11.1's chart (measured at 1080 p): the plot 26 px into the card's
+   content, its labels bare numbers ending 9 px before it, the unit on the
+   top line; with a second scale the plot ends 42 px before the right edge */
+.u-dash .u-chart-card svg.u-chart { left: 26px; width: calc(100% - 26px); }
+.u-dash .u-chart-card .u-chart-y { width: 17px; }
+.u-dash .u-chart-card .u-chart-x { left: 26px; }
+.u-dash .u-chart-card .u-cx-dual > svg.u-chart { left: 26px; width: calc(100% - 68px); }
+.u-dash .u-chart-card .u-cx-dual .u-chart-y { left: auto; right: 0; width: 34px; }
+.u-dash .u-chart-card .u-cx-dual .u-chart-y > span { left: 0; right: auto; }
+.u-dash .u-chart-card .u-cx-dual .u-chart-y2 { left: 0; right: auto; width: 17px; }
+.u-dash .u-chart-card .u-cx-dual .u-chart-y2 > span { left: auto; right: 0; }
+.u-dash .u-chart-card .u-cx-dual .u-chart-x { left: 26px; right: 42px; }
 /* health line: a row per WAN under the chart, a cell per hour */
-.u-dhealth-box { margin: 10px 64px 0 0; }
+.u-dhealth-box { margin: 10px 42px 0 0; }
 .u-dhealth-box[hidden] { display: none; }
 .u-dhrow { display: flex; align-items: center; height: 20px; margin-top: 6px; }
 /* UniFi style: the ISP's logo alone (its name in the tip), the size of the
    console's ISP logo; a globe when the ISP or its logo is unknown */
 /* as wide as the chart's left scale (44 px, its labels end at 40), so the
    logos line up with the ms labels and the bars start at the grid */
-.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-end; width: 44px; padding-right: 4px; box-sizing: border-box; color: var(--u-t3); }
+/* UniFi: the logo (17 px, ours 20 at the user's wish) 2 px into the card's content, the bar from the plot's edge (26 px) */
+.u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-start; width: 26px; padding-left: 2px; box-sizing: border-box; color: var(--u-t3); }
 .u-dhlbl .cx-icon { width: 16px; height: 16px; }
 .u-dhlogo { flex: none; width: 20px; height: 20px; object-fit: contain; }
 .u-dhealth { display: flex; flex: 1; gap: 1px; height: 8px; overflow: hidden; border-radius: 2px; }
@@ -230,12 +238,6 @@ span.u-dpick-logo { display: none; }
 	.u-dband { grid-template-columns: repeat(3, 1fr); }
 	.u-dband > button:last-child { grid-column: auto; }
 	.u-dtop { gap: 12px 16px; }
-	.u-cx-dual > svg.u-chart { left: 36px; width: calc(100% - 92px); }
-	.u-cx-dual .u-chart-x { left: 36px; right: 56px; }
-	.u-cx-dual .u-chart-y { width: 56px; }
-	.u-cx-dual .u-chart-y2 { width: 32px; }
-	.u-dhealth-box { margin: 10px 56px 0 0; }
-	.u-dhlbl { width: 36px; padding-right: 4px; }
 
 }
 
@@ -267,7 +269,7 @@ span.u-dpick-logo { display: none; }
 
 /* Active only (chart bar): a pill like the other bar controls */
 .u-dact { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--u-div); border-radius: 6px; background: none; color: var(--u-t2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
-.u-dact:hover { background: var(--u-n02); }
+.u-dact:hover { background: none; color: var(--u-t1); }
 .u-dact.on { color: var(--u-t1); }
 .u-dact-d { width: 8px; height: 8px; border-radius: 50%; background: var(--u-t4, #666); }
 .u-dact.on .u-dact-d { background: var(--u-green, #38cc65); }
@@ -288,4 +290,4 @@ span.u-dpick-logo { display: none; }
 .u-dlegend { display: contents; }
 /* under the All ISPs chart (one scale): its grid starts at 56 px and runs to the edge */
 .u-dhealth-box.all { margin-right: 0; }
-.u-dhealth-box.all .u-dhlbl { width: 56px; }
+.u-dhealth-box.all .u-dhlbl { width: 26px; }

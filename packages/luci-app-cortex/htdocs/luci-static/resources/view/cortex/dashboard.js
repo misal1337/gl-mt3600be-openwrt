@@ -54,7 +54,20 @@ const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect:
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
 /* the dashboard chart: smallest and largest height, and the room left under the cards */
-const CHART_MIN = 160, CHART_MAX = 430, FIT_MARGIN = 24;
+/* the chart card's outer height, UniFi 11.1's at 1080 p (its card measured
+   from a screenshot: 1557 x 447 px beside a 280 px column) */
+const CARD_H = 447;
+
+/* a rate scale as UniFi labels it: bare numbers, the unit (of its top) on
+   the top line */
+const rateAxis = (top) => {
+	const u = [ 'bps', 'Kbps', 'Mbps', 'Gbps' ];
+	let i = 0, d = 1;
+
+	while (top / d >= 1000 && i < u.length - 1) { d *= 1000; i++; }
+
+	return { unit: u[i], fmt: (v) => { v /= d; return !v ? '0' : v >= 10 ? v.toFixed(0) : v.toFixed(1); } };
+};
 
 /* "no data yet": chart c's own grid at its size (the old CSS-grid lines
    fell between pixels at 125 % scaling), the message on top */
@@ -290,6 +303,8 @@ return view.extend({
 				{ label: _('Latency'), cls: 'lat', axis: 'y2' } ],
 			fmt: (v) => data.fmtRate(v),
 			y2fmt: (v) => `${Math.round(v)} ms`,
+			yaxis: rateAxis,
+			y2axis: () => ({ unit: 'ms', fmt: (v) => String(Math.round(v)) }),
 			tooltip: (d, i, hidden) => dashw.tooltip(this.historyTime, d, i, hidden),
 			hidden: cui.store('cortex.dash.hidden') || [],
 			onToggle: (h) => cui.store('cortex.dash.hidden', h)
@@ -307,7 +322,7 @@ return view.extend({
 							this.tail = [];
 							this.updateSources();
 							this.history();
-						}, 'u-cap-sm'),
+						}, 'u-cap-sm u-cap-ol'),
 						this.sourcePick,
 						this.activeBtn,
 						this.metricMenu,
@@ -316,7 +331,7 @@ return view.extend({
 							this.range = r;
 							cui.store('cortex.dash.range', r);
 							this.history();
-						}, 'u-cap-sm')
+						}, 'u-cap-sm u-cap-ol')
 					]),
 					this.chartBody,
 					this.healthEl
@@ -325,10 +340,8 @@ return view.extend({
 			])
 		]);
 
-		/* the chart takes the height the rest of the right column leaves on
-		   the screen, so the whole dashboard fits one screen (1080 p at
-		   100 %, 1440 p at 125 %, 2160 p at 200 %): re-fitted when the window
-		   or any card changes size */
+		/* the chart takes the height that makes its card CARD_H tall: kept
+		   so when the window or any card changes size */
 		const main = root.lastElementChild;
 		let fitRaf = 0;
 		const fit = () => { window.cancelAnimationFrame(fitRaf); fitRaf = window.requestAnimationFrame(() => this.fitChart(main)); };
@@ -929,7 +942,8 @@ return view.extend({
 				height: 430,
 				grid: { cols: 20, rows: 8 },
 				series: srcs.map((x, k) => ({ label: x.isp?.name || x.label, cls: `isp${k % 4}`, arrow: '↓' })),
-				fmt: (v) => data.fmtRate(v)
+				fmt: (v) => data.fmtRate(v),
+				yaxis: rateAxis
 			});
 			this.allChart.tip.classList.add('u-dash-tip');
 			this.showLegend(true);
@@ -989,9 +1003,9 @@ return view.extend({
 		if (window.matchMedia('(max-width: 1000px)').matches)
 			h = 260;
 		else {
-			const bottom = main.getBoundingClientRect().bottom + window.scrollY;
+			const card = el.closest('.u-chart-card');
 
-			h = Math.round(Math.min(CHART_MAX, Math.max(CHART_MIN, cur + window.innerHeight - FIT_MARGIN - bottom)));
+			h = Math.max(120, Math.round(cur + CARD_H - (card ? card.getBoundingClientRect().height : CARD_H)));
 		}
 
 		this.chart.fitH = h;
@@ -1087,10 +1101,8 @@ return view.extend({
 		const key = wl.map((i) => i.interface).join(' ');
 		if (this.wswEl?.dataset.key != key) {
 			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i, k) =>
-				/* hover as a class: the redraw takes the button out and puts it back,
-				   and the browser forgets :hover until the mouse moves (a dark flash) */
-				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget),
-					'mouseenter': (ev) => ev.currentTarget.classList.add('hov'), 'mouseleave': (ev) => ev.currentTarget.classList.remove('hov') },
+				/* UniFi: no box, the chosen one only turns blue */
+				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget) },
 					[ E('i', { 'class': 'u-dwsw-d' }), _('Internet %d').format(k + 1) ])));
 		}
 		wl.forEach((i) => {

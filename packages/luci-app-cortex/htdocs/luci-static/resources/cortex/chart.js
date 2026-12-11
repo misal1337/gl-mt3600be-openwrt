@@ -28,7 +28,10 @@
  * Apache License 2.0.
  *
  *   const c = chart.create({ series: [{ label, cls, arrow, axis }], fmt, height, pad,
- *                            hidden: [index...], onToggle(hidden), vgrid, grid, y2fmt });
+ *                            hidden: [index...], onToggle(hidden), vgrid, grid, y2fmt,
+ *                            yaxis, y2axis });
+ *   (yaxis / y2axis: (top) => ({ unit, fmt }): the scale's labels as bare
+ *   numbers, its unit on the top line, as UniFi labels its scales)
  *   (grid: { cols, rows }: an even grid of that many columns and rows over
  *   the plot, instead of lines at the scale's ticks and the time labels)
  *   (axis: 'y2' puts a series on a second scale, labelled on the left with
@@ -305,12 +308,17 @@ const Chart = baseclass.extend({
 		});
 
 		const levels = this.dual ? [ 4, 3, 2, 1, 0 ] : [ 4, 2, 0 ];
-		const marks = (fmt, fy, t) => levels.map((g) => E('span', { 'style': `top:${(fy(t * g / 4) / H * 100).toFixed(1)}%` }, [ fmt(t * g / 4) ]));
+		const marks = (fmt, fy, t, ax) => {
+			const a = ax?.(t);
+
+			return levels.map((g) => E('span', { 'class': a && g == 4 ? 'u-chart-unit' : null, 'style': `top:${(fy(t * g / 4) / H * 100).toFixed(1)}%` },
+				[ a ? (g == 4 ? a.unit : a.fmt(t * g / 4)) : fmt(t * g / 4) ]));
+		};
 		const second = S.findIndex((s) => s.axis == 'y2');
 
 		this.svg.replaceChildren(frag);
-		this.yax.replaceChildren(...marks(this.fmt, y, top));
-		this.yax2.replaceChildren(...(this.dual && !this.hidden.has(second) && vals(true).length ? marks(this.o.y2fmt || String, y2, top2) : []));
+		this.yax.replaceChildren(...marks(this.fmt, y, top, this.o.yaxis));
+		this.yax2.replaceChildren(...(this.dual && !this.hidden.has(second) && vals(true).length ? marks(this.o.y2fmt || String, y2, top2, this.o.y2axis) : []));
 		this.xax.replaceChildren(...this.d.labels.map(([ i, t ]) => E('span', { 'style': `left:${(x(i) / W * 100).toFixed(1)}%` }, [ t ])));
 	},
 
