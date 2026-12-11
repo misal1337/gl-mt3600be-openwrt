@@ -2,7 +2,7 @@
 	"cortex-tailscale": {
 		"description": "Tailscale (NeoPhoenix VPN page)",
 		"read": {
-			"ubus": { "cortex.tailscale": [ "status", "check" ] }
+			"ubus": { "cortex.tailscale": [ "status", "check", "netcheck" ] }
 		},
 		"write": {
 			"ubus": { "cortex.tailscale": [ "job", "login", "logout", "connect", "set", "set_ip", "api_key", "service", "keep" ] }

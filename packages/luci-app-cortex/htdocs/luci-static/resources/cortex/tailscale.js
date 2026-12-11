@@ -27,6 +27,7 @@ const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', 
 const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', params: [ 'ipv4' ] });
 const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
+const callNetcheck = rpc.declare({ object: 'cortex.tailscale', method: 'netcheck', expect: { '': {} } });
 
 const v4 = (ips) => (ips || []).filter((a) => a.indexOf(':') < 0)[0] || '';
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
@@ -90,6 +91,7 @@ return baseclass.extend({
 			if (s.running && (st == 'NeedsLogin' || st == 'NoState' || st == 'NeedsMachineAuth'))
 				nodes.push(this.bindBox());
 			if (s.running && s.prefs && (st == 'Running' || st == 'Stopped')) {
+				if (st == 'Running') nodes.push(this.netBox());
 				nodes.push(this.settingsBox());
 				nodes.push(this.ipBox());
 				if (this.s.keep_state) nodes.push(this.keepBox());
@@ -352,6 +354,73 @@ return baseclass.extend({
 						dom.content(msg, [ e.message || String(e) ]);
 					} finally { ev.target.disabled = false; }
 				}, 'cbi-button-positive important') ]), msg ], null, 'ts-keep');
+	},
+
+	/*
+	 * Network check (tailscale netcheck, about 5 s): the home relay, what
+	 * the connection allows for direct links, the router's public
+	 * addresses and endpoints, and the two nearest other relays. Run when
+	 * the tab opens and by Check Again, not on every status poll.
+	 */
+	netcheck() {
+		if (this.ncBusy) return;
+		this.ncBusy = true;
+		this.ncRedraw?.();
+		L.resolveDefault(callNetcheck(), { error: _('No answer from the router.') }).then((r) => {
+			this.nc = r;
+			this.ncTime = Date.now();
+		}).finally(() => {
+			this.ncBusy = false;
+			this.ncRedraw?.();
+		});
+	},
+
+	netBox() {
+		const body = E('div', {});
+		const yes = (on, txt) => set.status(on, txt || (on ? _('Yes') : _('No')));
+		const kv = (k, v, tip) => E('div', { 'class': 'u-kv' }, [ E('span', { 'data-tip': tip || null }, [ k ]), E('span', {}, [ v ]) ]);
+		const msF = (n) => n == null ? '-' : `${Math.round(n)} ms`;
+
+		this.ncRedraw = () => {
+			const n = this.nc;
+
+			if (!n) {
+				dom.content(body, [ E('div', { 'class': 'u-sempty' }, [ E('span', { 'class': 'spinning' }, [ _('Checking the connection… (about 5 seconds)') ]) ]) ]);
+				return;
+			}
+			if (n.error) {
+				dom.content(body, [ set.info(_('The network check failed: %s').format(n.error)) ]);
+				return;
+			}
+
+			const near = (n.relays || []).filter((r) => r.code != n.home?.code).slice(0, 2);
+			const maps = [ n.upnp && 'UPnP', n.pmp && 'NAT-PMP', n.pcp && 'PCP' ].filter(Boolean);
+
+			dom.content(body, [ E('div', { 'class': 'u-ts-nc' }, [
+				kv(_('Home Relay'), n.home ? `${n.home.name} (${n.home.code}) · ${msF(n.home.ms)}` : '-',
+					_('The relay (DERP server) this router is connected to, used when no direct connection is possible.')),
+				near.length ? kv(_('Nearest Other Relays'), E('span', { 'class': 'u-ts-ep' }, near.map((r) => E('span', {}, [ `${r.name} (${r.code}) · ${msF(r.ms)}` ]))),
+					_('The next fastest relays from this router.')) : '',
+				kv(_('UDP'), yes(n.udp), _('Direct connections need UDP.')),
+				kv(_('IPv4'), yes(n.ipv4, n.ipv4 ? (n.public_v4 || _('Yes')) : _('No'))),
+				kv(_('IPv6'), yes(n.ipv6, n.ipv6 ? (n.public_v6 || _('Yes')) : _('No'))),
+				kv(_('NAT'), n.varies == null ? '-' : n.varies ? _('Changes the port for each destination (harder NAT: some devices may go through a relay)') : _('Keeps the same port (easy NAT)'),
+					_('Whether the router in front gives a different public port for each destination.')),
+				kv(_('Port Mapping'), maps.length ? yes(true, maps.join(', ')) : yes(false, _('None (UPnP, NAT-PMP, PCP)')),
+					_('Port mapping on the router in front lets other devices reach this one directly.')),
+				n.captive ? kv(_('Captive Portal'), yes(false, _('Detected: log in to the network first'))) : '',
+				kv(_('Endpoints'), (n.endpoints || []).length ? E('span', { 'class': 'u-ts-ep' }, n.endpoints.map((e) => E('span', {}, [ e ]))) : '-',
+					_('The addresses and ports other devices try for a direct connection.'))
+			]), E('p', { 'class': 'u-muted' }, [ _('Checked at %s.').format(new Date(this.ncTime).toLocaleTimeString()) ]) ]);
+
+		};
+
+		this.ncRedraw();
+		if (!this.nc && !this.ncBusy) this.netcheck();
+
+		return set.box(_('Network Check'), 'activity', [ body ], [
+			[ this.ncBusy ? _('Checking…') : _('Check Again'), () => { this.nc = null; this.netcheck(); } ]
+		], 'ts-netcheck');
 	},
 
 	devicesBox() {

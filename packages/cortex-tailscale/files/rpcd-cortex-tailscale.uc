@@ -18,6 +18,11 @@
 //   keep     { on }                             keep the login through factory
 //                                               resets and flashes (a copy in
 //                                               the "log" flash partition)
+//   netcheck -> { udp, ipv4, ipv6, varies, upnp, pmp, pcp, captive,
+//                 public_v4, public_v6, home: { code, name, ms },
+//                 relays: [ { id, code, name, ms, v4, v6 } ] (fastest first),
+//                 endpoints: [ "ip:port" ] }   tailscale netcheck (~5 s) +
+//                                               the DERP map (cached a day)
 'use strict';
 
 import { readfile, writefile, popen, access, unlink } from 'fs';
@@ -128,7 +133,60 @@ function keep_state() {
 	return { saved: !!m, time: m && length(m[1]) ? +m[1] : null };
 }
 
+const DERPMAP = '/tmp/cortex-tailscale.derpmap';
+
+/* relay (DERP) region names, from tailscaled's own map; kept a day in RAM */
+function derp_regions() {
+	let t = null;
+	try { t = json(readfile(DERPMAP) ?? ''); } catch (e) {}
+	if (!t || time() - (t.time ?? 0) > 86400) {
+		let m = null;
+		try { m = json(sh(`${TS} debug derp-map`).out); } catch (e) {}
+		if (m?.Regions) {
+			t = { time: time(), regions: {} };
+			for (let id, r in m.Regions)
+				t.regions[id] = { code: r.RegionCode, name: r.RegionName };
+			writefile(DERPMAP, sprintf('%J', t));
+		}
+	}
+	return t?.regions ?? {};
+}
+
+const ms = (ns) => ns ? int(ns / 100000 + 0.5) / 10 : null;
+
 const methods = {
+	netcheck: {
+		call: function() {
+			if (!access(TS) || !running()) return { error: 'tailscaled is not running' };
+
+			const r = sh(`${TS} netcheck --format=json`);
+			let j = null;
+			/* a warning line comes before the JSON */
+			const at = index(r.out, '{');
+			try { j = at >= 0 ? json(substr(r.out, at)) : null; } catch (e) {}
+			if (!j) return { error: trim(r.out) || 'netcheck failed' };
+
+			const names = derp_regions(), relays = [];
+			for (let id, ns in j.RegionLatency ?? {})
+				push(relays, { id: +id, code: names[id]?.code ?? id, name: names[id]?.name ?? id, ms: ms(ns),
+					v4: ms(j.RegionV4Latency?.[id]), v6: ms(j.RegionV6Latency?.[id]) });
+			sort(relays, (a, b) => a.ms - b.ms);
+
+			let endpoints = [];
+			try { endpoints = json(sh(`${TS} status --json`).out)?.Self?.Addrs ?? []; } catch (e) {}
+
+			const pref = j.PreferredDERP ? `${j.PreferredDERP}` : null;
+
+			return {
+				udp: !!j.UDP, ipv4: !!j.IPv4, ipv6: !!j.IPv6, varies: j.MappingVariesByDestIP,
+				upnp: !!j.UPnP, pmp: !!j.PMP, pcp: !!j.PCP, captive: j.CaptivePortal ?? null,
+				public_v4: j.GlobalV4 || null, public_v6: j.GlobalV6 || null,
+				home: pref ? { code: names[pref]?.code ?? pref, name: names[pref]?.name ?? pref, ms: ms(j.RegionLatency?.[pref]) } : null,
+				relays, endpoints
+			};
+		}
+	},
+
 	status: {
 		call: function() {
 			const c = cursor();

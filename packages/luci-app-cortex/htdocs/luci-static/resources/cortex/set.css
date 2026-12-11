@@ -573,3 +573,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
    text lands where the plain cells' text does, at every display scaling */
 .u-stbl td { line-height: 20px; }
 .u-stbl td > .u-isp, .u-stbl td > .u-nw-name, .u-stbl td > .u-gp-pn { vertical-align: top; min-height: 20px; }
+
+/* Tailscale › Network Check */
+.u-ts-nc .u-kv { align-items: flex-start; gap: 16px; min-height: 28px; }
+.u-ts-nc .u-kv > :last-child { text-align: right; }
+.u-ts-ep { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
