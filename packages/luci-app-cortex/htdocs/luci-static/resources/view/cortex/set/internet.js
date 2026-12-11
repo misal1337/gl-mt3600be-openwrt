@@ -268,12 +268,18 @@ return view.extend({
 		const f = new set.Form();
 		const label = this.connLabel(n);
 
-		f.select('mwlb', _('Load Balancing'), this.mwLb(n), [
-			[ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ], [ 'off', _('Not used by Multi-WAN') ] ],
-			{ help: _('Failover Only: used when the connections above it in priority fail. Weighted: shares the traffic with the other weighted connections.') });
+		/* Primary: failover-only, first in the order (UniFi's Primary) */
+		const used = this.mwOrder(all).filter((x) => this.mwLb(x) != 'off');
+		const first = used.filter((x) => this.mwLb(x) != 'weighted')[0];
+		const anyW = used.some((x) => this.mwLb(x) == 'weighted');
+		const cur = this.mwLb(n) == 'failover' && !anyW && first == n ? 'primary' : this.mwLb(n);
+
+		f.select('mwlb', _('Role'), cur, [
+			[ 'primary', _('Primary') ], [ 'failover', _('Failover Only') ], [ 'weighted', _('Weighted') ], [ 'off', _('Not used by Multi-WAN') ] ],
+			{ help: _('Primary: carries the traffic while it works. Failover Only: takes over, in the order of WAN Priority, when the ones above it fail. Weighted: shares the traffic with the other weighted connections. Not used: Multi-WAN leaves it alone.') });
 		f.input('mwweight', _('Weight'), String(this.mwWeight(n)), { show: (v) => v.mwlb == 'weighted',
 			help: _('1-99: its share of new connections against the other weighted ones.'),
-			validate: (v) => /^d+$/.test(v) && +v >= 1 && +v <= 99 ? null : _('Enter a number from %d to %d.').format(1, 99) });
+			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 99 ? null : _('Enter a number from %d to %d.').format(1, 99) });
 
 		cui.drawer(label, (close) => set.editor({
 			form: f,
@@ -281,9 +287,11 @@ return view.extend({
 			saved: () => { close(); this.list(); },
 			save: (v) => {
 				this.mwSection();
-				set.put('neophoenix', 'multiwan', `lb_${n}`, v.mwlb);
+				set.put('neophoenix', 'multiwan', `lb_${n}`, v.mwlb == 'primary' ? 'failover' : v.mwlb);
 				set.put('neophoenix', 'multiwan', `weight_${n}`, v.mwlb == 'weighted' ? v.mwweight : null);
-				this.mwStage(all, this.mwOrder(all));
+				/* Primary goes to the top; the one that was Primary becomes the First Failover */
+				const order = this.mwOrder(all);
+				this.mwStage(all, v.mwlb == 'primary' ? [ n ].concat(order.filter((x) => x != n)) : order);
 			}
 		}));
 	},
