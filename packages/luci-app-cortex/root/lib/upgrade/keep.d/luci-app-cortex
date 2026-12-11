@@ -1,3 +1,5 @@
 /www/luci-static/cortex-custom/
 # setup wizard state (cortex.setup.done), so an upgrade never reopens it
 /etc/config/cortex
+# the ISP names already found, so the dashboard shows them at once after an upgrade
+/etc/cortex/isp-known.json

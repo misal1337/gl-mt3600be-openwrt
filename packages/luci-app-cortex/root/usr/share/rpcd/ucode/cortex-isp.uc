@@ -14,8 +14,8 @@
 //    shows its name at once);
 //  - starts /usr/libexec/cortex-isp in the background for the connections
 //    that need it (no good answer, another device/gateway, older than a
-//    day), one run at a time, retrying failures after 30 s, 1, 2, 5, then
-//    every 10 minutes.
+//    day), one run at a time, retrying failures after 15 s, 30 s, 1, 2, then
+//    every 5 minutes.
 // Off: nothing is fetched and both files are removed.
 //
 // Licensed to the public under the Apache License 2.0.
@@ -26,7 +26,7 @@ import { cursor } from 'uci';
 
 const DIR = '/tmp/cortex', CACHE = `${DIR}/isp.json`, RUN = `${DIR}/isp.running`, TRY = `${DIR}/isp.attempt`;
 const KNOWN = '/etc/cortex/isp-known.json';
-const MAX_AGE = 86400, BACKOFF = [ 30, 60, 120, 300, 600 ];
+const MAX_AGE = 86400, BACKOFF = [ 15, 30, 60, 120, 300 ];
 
 function enabled() {
 	const c = cursor();
@@ -102,7 +102,7 @@ const methods = {
 			let tries = null;
 			try { tries = json(readfile(TRY) ?? 'null'); } catch (e) { tries = null; }
 			const same = tries?.key == needKey;
-			/* after the n-th failed try for the same connections: 30 s, 1, 2, 5, 10 min */
+			/* after the n-th failed try for the same connections: 15 s, 30 s, 1, 2, 5 min */
 			const n = same ? +(tries.n ?? 1) : 1;
 			const wait = BACKOFF[n - 1 < length(BACKOFF) ? n - 1 : length(BACKOFF) - 1];
 

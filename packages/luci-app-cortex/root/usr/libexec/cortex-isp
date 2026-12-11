@@ -235,6 +235,23 @@ function pick_name(asn, org, holder, owner) {
 	return same_company(short_name(holder), `${org} ${brand}`) || same_company(brand, holder) ? brand : short_name(holder);
 }
 
+/*
+ * A host's IPv4 address, looked up the normal way. A lookup bound to one
+ * connection ("mwan3 use", curl --interface) sends its DNS question out
+ * that connection too, where the router's DNS server may not be reachable
+ * (Tailscale DNS, 100.100.100.100, is only reachable through Tailscale): it
+ * hung for 10 s and failed, and the connection's ISP stayed unknown. So the
+ * name is resolved here first and handed to curl with --resolve.
+ */
+const resolved = {};
+function addr4(host) {
+	if (!exists(resolved, host)) {
+		const a = trim(split(ask_text(`resolveip -4 -t 5 '${host}' 2>/dev/null`), '\n')[0] ?? '');
+		resolved[host] = match(a, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) ? a : null;
+	}
+	return resolved[host];
+}
+
 /* the commands that fetch a URL through this connection */
 function via(iface, dev, multi, url) {
 	const cmds = [];
@@ -242,10 +259,17 @@ function via(iface, dev, multi, url) {
 	if (!multi)
 		push(cmds, UF(url));
 	else {
-		if (access('/usr/sbin/mwan3') && length(trim(ask_text(`uci -q get mwan3.'${iface}' 2>/dev/null`))))
-			push(cmds, `/usr/sbin/mwan3 use '${iface}' ${UF(url)}`);
+		const host = match(url, /^https:\/\/([A-Za-z0-9.-]+)\//)?.[1];
+		const ip = (host && access('/usr/bin/curl')) ? addr4(host) : null;
+		const pin = ip ? `--resolve '${host}:443:${ip}' ` : '';
+		const mw = access('/usr/sbin/mwan3') && length(trim(ask_text(`uci -q get mwan3.'${iface}' 2>/dev/null`)));
+
+		if (mw && ip)
+			push(cmds, `/usr/sbin/mwan3 use '${iface}' ${replace(CURL(dev, url), `--interface '${dev}' `, pin)}`);
 		if (access('/usr/bin/curl') && dev)
-			push(cmds, CURL(dev, url));
+			push(cmds, replace(CURL(dev, url), '-A ', `${pin}-A `));
+		if (mw)
+			push(cmds, `/usr/sbin/mwan3 use '${iface}' ${UF(url)}`);
 	}
 	return cmds;
 }
