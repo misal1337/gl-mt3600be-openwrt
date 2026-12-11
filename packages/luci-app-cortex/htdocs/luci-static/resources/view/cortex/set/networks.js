@@ -155,6 +155,16 @@ return view.extend({
 		return /^(wireguard|amneziawg)$/.test(s.proto || '') || /^tailscale/.test(dev || '');
 	},
 
+	/* where a tunnel's own settings are: Tailscale's page, the VPN page's
+	   AmneziaWG tab, or the WireGuard tab that lists it (server, client or
+	   site-to-site: the VPN page works that out from #wg=) */
+	tunnelUrl(s) {
+		if (s.proto == 'amneziawg') return L.url('admin/settings/vpn') + '#amnezia';
+		if (s.proto == 'wireguard') return L.url('admin/settings/vpn') + `#wg=${encodeURIComponent(s['.name'])}`;
+
+		return L.url('admin/services/tailscale');
+	},
+
 	pool(s, d) {
 		const sb = this.sub(s);
 
@@ -184,7 +194,7 @@ return view.extend({
 				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
 				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
 				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
-			].filter(Boolean), this.nets(), (s) => this.isTunnel(s) ? location.assign(L.url('admin/settings/vpn')) : this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
+			].filter(Boolean), this.nets(), (s) => this.isTunnel(s) ? location.assign(this.tunnelUrl(s)) : this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			this.globals(),
 			set.links([

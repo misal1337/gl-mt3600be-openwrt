@@ -52,6 +52,12 @@ return view.extend({
 		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
 		this.cgnat = unreachable;
 		this.tab = [ 'client', 's2s', 'tailscale', 'amnezia', 'routes' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
+		/* #wg=<interface> (the Networks page): the tab that lists this WireGuard tunnel */
+		const wgn = /^#wg=([\w.-]+)$/.exec(location.hash)?.[1];
+		if (wgn) {
+			this.tab = wg.servers().some((x) => x['.name'] == wgn) ? 'server' : wg.peers(wgn).some(full) ? 'client' : 's2s';
+			history.replaceState(null, '', `#${this.tab}`);
+		}
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 
