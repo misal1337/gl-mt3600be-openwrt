@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+# Ethernet port link speeds (/usr/sbin/neophoenix-portspeed): at boot after
+# the network, and whenever the network settings are applied.
+START=21
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/neophoenix-portspeed apply
+}
+
+reload_service() {
+	/usr/sbin/neophoenix-portspeed apply
+}
+
+service_triggers() {
+	procd_add_reload_trigger "network"
+}

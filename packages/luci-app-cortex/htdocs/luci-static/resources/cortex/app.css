@@ -1059,3 +1059,9 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-stbl-wrap::-webkit-scrollbar-track, .u-zm-scroll::-webkit-scrollbar-track, .u-tbl-viewport::-webkit-scrollbar-track, .u-ins-page::-webkit-scrollbar-track, .u-cp::-webkit-scrollbar-track { background: transparent; }
 .u-stbl-wrap::-webkit-scrollbar-thumb, .u-zm-scroll::-webkit-scrollbar-thumb, .u-tbl-viewport::-webkit-scrollbar-thumb, .u-ins-page::-webkit-scrollbar-thumb, .u-cp::-webkit-scrollbar-thumb { background: var(--u-div); border-radius: 3px; }
 .u-stbl-wrap::-webkit-scrollbar-thumb:hover, .u-zm-scroll::-webkit-scrollbar-thumb:hover, .u-tbl-viewport::-webkit-scrollbar-thumb:hover, .u-ins-page::-webkit-scrollbar-thumb:hover, .u-cp::-webkit-scrollbar-thumb:hover { background: var(--u-t3, #888); }
+
+/* Ports › Settings: Auto Negotiate Link Speed, and the speed when it is off */
+.u-lspeed { display: grid; gap: 6px; }
+.u-lspeed-r { display: flex; align-items: center; gap: 8px; padding-left: 26px; }
+.u-lspeed-r select { width: auto; min-width: 140px; }
+.u-lspeed-n { padding-left: 26px; font-size: 12px; }

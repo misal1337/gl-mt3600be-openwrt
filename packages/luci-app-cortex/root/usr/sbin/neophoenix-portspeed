@@ -1,0 +1,77 @@
+#!/bin/sh
+# neophoenix-portspeed: the link speed of the Ethernet ports (Ports page:
+# Auto Negotiate Link Speed, off: a speed to stay at or below).
+#
+# A port's speed is option cortex_speed in its network device section
+# (config device / option name 'eth1' / option cortex_speed '1000'; not netifd's
+# own speed option, which can force the speed on this end only); none means
+# auto negotiation up to the port's best. Negotiation stays on: the port
+# advertises only the modes at or below that speed, so the other end
+# agrees on it by itself (forcing one end only would drop to 100 Mbps).
+# The modes are taken from what netifd reports the port supports.
+#
+# The Beryl 7's LAN port (eth1, the MT7987's own 2.5 GbE PHY) loses frames
+# at 2.5 GbE with some network cards (millions of FCS errors, 10-30 %
+# packet loss; clean at 1 GbE): it starts at 1 GbE (uci-defaults
+# 88_neophoenix-portspeed), and can be set back to auto on the Ports page.
+#
+#   neophoenix-portspeed [apply [dev]]   only changes a port whose
+#                                        advertised modes differ (each change
+#                                        renegotiates the link, ~3 s)
+
+log() { logger -t portspeed "$*"; }
+
+# ethtool's link mode bits, by netifd's names
+bit() {
+	case "$1" in
+	10baseT-H) echo 0x1 ;; 10baseT-F) echo 0x2 ;;
+	100baseT-H) echo 0x4 ;; 100baseT-F) echo 0x8 ;;
+	1000baseT-H) echo 0x10 ;; 1000baseT-F) echo 0x20 ;;
+	10000baseT-F) echo 0x1000 ;;
+	2500baseT-F) echo 0x800000000000 ;; 5000baseT-F) echo 0x1000000000000 ;;
+	esac
+}
+mbps() { echo "$1" | sed 's/base.*//'; }
+
+# the speed set for a device, if any
+speed_of() {
+	uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='$1'$/\1/p" | while read -r s; do
+		[ "$(uci -q get network.$s)" = device ] || continue
+		uci -q get network.$s.cortex_speed
+	done | head -n1
+}
+
+apply_dev() {
+	local dev=$1 limit st want have m b
+	[ -d /sys/class/net/$dev ] || return 0
+	st=$(ubus -S call network.device status "{\"name\":\"$dev\"}" 2>/dev/null) || return 0
+	limit=$(speed_of "$dev")
+	want=0; have=0
+	for m in $(echo "$st" | jsonfilter -e '@["link-supported"][*]' 2>/dev/null); do
+		b=$(bit "$m"); [ -n "$b" ] || continue
+		[ -z "$limit" ] || [ "$(mbps "$m")" -le "$limit" ] && want=$((want | b))
+	done
+	for m in $(echo "$st" | jsonfilter -e '@["link-advertising"][*]' 2>/dev/null); do
+		b=$(bit "$m"); [ -n "$b" ] && have=$((have | b))
+	done
+	[ "$want" -ne 0 ] || return 0
+	[ "$want" -eq "$have" ] && return 0
+	if ethtool -s "$dev" autoneg on advertise "$(printf '0x%x' "$want")" 2>/dev/null; then
+		if [ -n "$limit" ]; then log "$dev: up to $limit Mbps"; else log "$dev: auto negotiation"; fi
+	else
+		log "$dev: could not set the link speed"
+	fi
+}
+
+case "${1:-apply}" in
+apply)
+	if [ -n "$2" ]; then apply_dev "$2"; exit 0; fi
+	# the ports netifd knows of that report link modes (Ethernet)
+	for d in $(ls /sys/class/net); do
+		[ -e /sys/class/net/$d/device ] || continue
+		apply_dev "$d"
+	done
+	;;
+*) echo "usage: $0 [apply [dev]]" >&2; exit 1 ;;
+esac
+exit 0

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Beryl 7: the LAN port (eth1, the MT7987's 2.5 GbE PHY) starts at 1 GbE,
+# as it loses frames at 2.5 GbE with some network cards. Once: a choice made
+# on the Ports page afterwards (auto) is kept.
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = glinet,gl-mt3600be ] || exit 0
+[ "$(uci -q get neophoenix.ports.lan_1g)" = 1 ] && exit 0
+s=$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='eth1'$/\1/p" | while read -r x; do
+	[ "$(uci -q get network.$x)" = device ] && [ -z "$(uci -q get network.$x.type)" ] && echo "$x"; done | head -n1)
+if [ -z "$s" ]; then
+	s=$(uci add network device)
+	uci set network.$s.name=eth1
+fi
+[ -n "$(uci -q get network.$s.cortex_speed)" ] || uci set network.$s.cortex_speed=1000
+uci commit network
+uci -q get neophoenix.ports >/dev/null || uci set neophoenix.ports=ports
+uci set neophoenix.ports.lan_1g=1
+uci commit neophoenix
+exit 0

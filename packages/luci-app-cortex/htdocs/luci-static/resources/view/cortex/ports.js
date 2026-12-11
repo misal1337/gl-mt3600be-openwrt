@@ -5,6 +5,9 @@
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
+'require uci';
+'require ui';
+'require rpc';
 
 /*
  * Cortex port list: the router's Ethernet ports with link state, speed,
@@ -35,6 +38,8 @@ const GROUPS = [
 ];
 
 const NO_ANOMALY = _('Port anomaly scores need long-term link statistics, which this router does not record.');
+
+const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 
 return view.extend({
 	load() {
@@ -302,8 +307,7 @@ return view.extend({
 			this.portManager(p),
 			cui.section(null, [
 				field(_('PoE'), E('div', { 'class': 'u-fradios' }, [ off(_('Off'), true, _('This router has no PoE ports.')) ])),
-				E('label', { 'class': 'u-check u-fdis', 'data-tip': _('Link speed is always negotiated on this router.') }, [
-					E('input', { 'type': 'checkbox', 'disabled': '', 'checked': '' }), E('span', {}, [ _('Auto Negotiate Link Speed') ]) ])
+				this.linkSpeed(p)
 			], { cls: 'u-psec-form' }),
 			cui.section(_('Advanced'), [ cui.note(_('Interface and device options for this port are in Advanced (LuCI).')),
 				E('div', { 'class': 'u-actions' }, [
@@ -313,6 +317,66 @@ return view.extend({
 			cui.section(_('Services'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('SD-WAN is not available on this router.') }, [
 				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('SD-WAN Underlay Port') ]) ]) ])
 		];
+	},
+
+	/*
+	 * Auto Negotiate Link Speed: on, the port negotiates up to its best; off,
+	 * a speed to stay at or below (network device option cortex_speed, set
+	 * by /usr/sbin/neophoenix-portspeed when the change is applied).
+	 * Negotiation itself stays on, so the other end follows. Kept per port
+	 * across the 5 s refresh.
+	 */
+	linkSpeed(p) {
+		this.ls ??= {};
+		if (this.ls[p.device]) return this.ls[p.device];
+
+		const dev = p.device;
+		const NAMES = { 10: '10 Mbps', 100: '100 Mbps', 1000: '1 GbE', 2500: '2.5 GbE', 5000: '5 GbE', 10000: '10 GbE' };
+		const body = E('div', { 'class': 'u-lspeed' }, [ E('span', { 'class': 'spinning' }, [ _('Loading…') ]) ]);
+		const sid = () => uci.sections('network', 'device').filter((x) => x.name == dev && !x.type)[0]?.['.name'];
+
+		Promise.all([ L.resolveDefault(uci.load('network'), null), L.resolveDefault(callDevStatus(dev), {}) ]).then(([ , st ]) => {
+			/* the speeds this port supports, best first */
+			const speeds = Array.from(new Set((st['link-supported'] || []).map((m) => parseInt(m)).filter((n) => NAMES[n]))).sort((a, b) => b - a);
+			const best = speeds[0];
+			const draw = () => {
+				const set = sid() ? uci.get('network', sid(), 'cortex_speed') : null;
+				const auto = !set;
+				const stage = (v) => {
+					let s = sid();
+					if (v == null) {
+						if (s) uci.unset('network', s, 'cortex_speed');
+					}
+					else {
+						if (!s) { s = uci.add('network', 'device'); uci.set('network', s, 'name', dev); }
+						uci.set('network', s, 'cortex_speed', String(v));
+					}
+					return uci.save().then(() => ui.changes.init()).then(draw);
+				};
+				const box = E('input', { 'type': 'checkbox', 'checked': auto ? '' : null, 'change': (ev) => stage(ev.target.checked ? null : (speeds.find((n) => n < best) || best)) });
+				const sel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Link Speed'), 'change': (ev) => stage(+ev.target.value) },
+					speeds.map((n) => E('option', { 'value': n, 'selected': String(n) == set ? '' : null }, [ n == best ? _('%s (best)').format(NAMES[n]) : NAMES[n] ])));
+
+				dom.content(body, [
+					E('label', { 'class': 'u-check' }, [ box, E('span', {}, [ _('Auto Negotiate Link Speed') ]) ]),
+					auto ? E('div', { 'class': 'u-muted u-lspeed-n' }, [ best ? _('Up to %s.').format(NAMES[best]) : '' ])
+						: E('div', { 'class': 'u-lspeed-r' }, [ E('span', {}, [ _('Up to') ]), sel ]),
+					/* why the Beryl 7's LAN port starts at 1 GbE */
+					dev == 'eth1' && /MT3600BE/.test(this.snap?.board?.model || '') ? E('div', { 'class': 'u-muted u-lspeed-n' }, [
+						_('Set to 1 GbE at first: at 2.5 GbE this port loses packets with some network cards.') ]) : ''
+				]);
+			};
+			if (!speeds.length) {
+				dom.content(body, [ E('div', { 'class': 'u-muted' }, [ _('This port does not report its link speeds.') ]) ]);
+				return;
+			}
+			draw();
+		}).catch((e) => {
+			console.warn('link speed', e);
+			dom.content(body, [ E('div', { 'class': 'u-muted' }, [ _('The router did not answer. Reload this page to try again.') ]) ]);
+		});
+
+		return this.ls[dev] = body;
 	},
 
 	/* VLAN Port Manager form (cortex/vlanui.js), kept per port across the 5 s refresh */

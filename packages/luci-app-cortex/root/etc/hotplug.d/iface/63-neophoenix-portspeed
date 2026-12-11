@@ -1,0 +1,4 @@
+#!/bin/sh
+# a network coming up can mean its port was set up again: its link speed
+[ "$ACTION" = ifup ] || exit 0
+/usr/sbin/neophoenix-portspeed apply >/dev/null 2>&1 &
