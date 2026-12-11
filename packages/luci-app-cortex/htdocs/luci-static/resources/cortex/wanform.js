@@ -330,12 +330,15 @@ return baseclass.extend({
 			   name, when no automatic certificate is requested */
 			if (it?.host) {
 				const pick = (accept) => E('input', { 'type': 'file', 'accept': accept, 'style': 'max-width:100%' });
-				const fc = pick('.crt,.pem,.cer'), fk = pick('.key,.pem');
+				const fc = pick('.crt,.pem,.cer,.txt'), fk = pick('.key,.pem,.txt');
 				const webU = E('input', { 'type': 'checkbox', 'checked': it.manual ? (it.web ? '' : null) : '' });
 				const um = E('div', { 'class': 'u-fhelp', 'role': 'status' });
 				const read = (i) => i.files?.[0] ? i.files[0].text() : Promise.resolve('');
 				const up = E('button', { 'type': 'button', 'class': 'btn', 'click': async () => {
-					const [ cert, key ] = await Promise.all([ read(fc), read(fk) ]);
+					let [ cert, key ] = await Promise.all([ read(fc), read(fk) ]);
+					/* one file with both: the certificates, then the key */
+					const kre = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/;
+					if (kre.test(cert)) { key ||= cert.match(kre)[0]; cert = cert.replace(kre, '').trim() + '\n'; }
 					if (!cert || !key) { um.style.color = 'var(--u-red)'; return dom.content(um, [ _('Choose both files.') ]); }
 					up.disabled = true;
 					um.style.color = '';

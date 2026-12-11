@@ -220,14 +220,20 @@ const methods = {
 			const c = cursor();
 			let known = false;
 
+			/* Cloudflare's form is "host@zone" ("@zone": the zone itself), with
+			   or without lookup_host */
+			const cf = (x) => x ? replace(replace(x, /^@/, ''), '@', '.') : x;
 			c.load('ddns');
 			c.foreach('ddns', 'service', (s) => {
-				if (s.lookup_host == d || s.domain == d) known = true;
+				if (s.lookup_host == d || s.domain == d || cf(s.domain) == d) known = true;
 			});
 			if (!known || !match(d, /^[A-Za-z0-9*_.-]{1,253}$/) || index(d, '..') >= 0)
 				return { ok: false, error: 'This name is not a Dynamic DNS name of this router.' };
 			if (length(crt) > 65536 || length(key) > 16384 || !match(crt, /-----BEGIN CERTIFICATE-----/) || !match(key, /-----BEGIN [A-Z ]*PRIVATE KEY-----/))
 				return { ok: false, error: 'Choose the certificate (fullchain, PEM) and its private key (PEM).' };
+			/* the certificate file is world-readable: never a key in it */
+			if (match(crt, /PRIVATE KEY-----/))
+				return { ok: false, error: 'The certificate file also holds a private key. Choose the certificate alone.' };
 
 			/* checks with openssl: the name, the dates and the key pair */
 			const tc = '/var/run/cortex-certimp.crt', tk = '/var/run/cortex-certimp.key';
