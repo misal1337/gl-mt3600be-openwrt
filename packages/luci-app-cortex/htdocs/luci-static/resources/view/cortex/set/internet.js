@@ -246,7 +246,7 @@ return view.extend({
 
 		/* UniFi's layout: the label on the left, tiles, legend and table in
 		   the settings column */
-		return set.box(null, null, E('div', { 'class': 'u-frow u-gp-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Gateway Ports') ]), E('div', { 'class': 'u-gp-body' }, [
+		return E('div', { 'class': 'u-frow u-gp-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Gateway Ports') ]), E('div', { 'class': 'u-gp-body' }, [
 			E('div', { 'class': 'u-gp-row' }, ports.map((p, i) => tile(p, i))),
 			E('div', { 'class': 'u-gp-leg' }, [
 				...order.map((t) => E('span', {}, [ E('i', { 'class': `u-gp-sw u-gp-${t}` }), TIER[t] ])),
@@ -258,7 +258,7 @@ return view.extend({
 				[ _('Speed'), (p) => E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ]), 'u-gp-c3' ],
 				[ _('Connection'), conn ]
 			], ports)
-		]) ]));
+		]) ]);
 	},
 
 	/* the ISP's logo (by AS number, from static.ui.com) and name */
@@ -355,7 +355,7 @@ return view.extend({
 		};
 
 		return E('div', { 'class': 'u-frow u-mw-wmode' }, [
-			E('div', { 'class': 'u-flabel' }, [ _('WAN Priority') ]),
+			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag to reorder; Weighted connections share the traffic by weight. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
 			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
 				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
 				...used.map(row),
@@ -408,8 +408,8 @@ return view.extend({
 			help: _('A connection counts as working while one of these answers pings through it (every 5 seconds; 3 misses = down).'),
 			validate: (v) => v.split(/\s+/).filter(Boolean).every((a) => set.IP4.test(a)) && v.trim() ? null : _('Enter IPv4 addresses.') });
 
-		return set.box(_('WAN Priority'), 'split', [
-			E('p', { 'class': 'u-muted' }, [ _('Every connection is used by its place in this list: the Primary carries the traffic, the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag to reorder; Weighted connections share the traffic by weight. Tailscale, VPN tunnels and DDNS follow the Primary.') ]),
+		/* the connection check: under Advanced (the list itself sits with Gateway Ports) */
+		return set.box(_('Connection Check'), 'activity', [
 			set.editor({
 				flat: true,
 				form: f,
@@ -428,7 +428,6 @@ return view.extend({
 					}
 				}
 			}),
-			this.mwOn() ? this.mwList(all) : ''
 		], null, 'internet-multiwan');
 	},
 
@@ -538,6 +537,7 @@ return view.extend({
 		];
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
+			this.mwHave() ? this.mwBox() : '',
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), null, 'internet-offload')),
 			/* fibre (GPON) only on hardware that has it, not on the Beryl 7 */
 			this.gpon?.ri?.partition ? this.fibre() : '',
@@ -560,8 +560,10 @@ return view.extend({
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
 			set.box(null, null, set.table(cols, wans.concat(reps), (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ] ]),
-			this.portsBox(),
-			this.mwHave() ? this.mwBox() : '',
+			(() => {
+				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
+				return rows.length ? set.box(null, null, rows) : '';
+			})(),
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
