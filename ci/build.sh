@@ -30,7 +30,10 @@ beryl7) PROFILE=glinet_gl-mt3600be ;;
 berylax)
 	PROFILE=glinet_gl-mt3000
 	[ "$VER" != snapshot ] || { echo "the Beryl AX is built on OpenWrt releases only" >&2; exit 1; }
-	WIFI=stock ;;
+	WIFI=stock
+	# its own photo (login page, topology), never the Beryl 7's
+	[ -s "$TOP/devices/berylax/files/www/luci-static/cortex/router.png" ] ||
+		{ echo "devices/berylax: no Beryl AX photo (www/luci-static/cortex/router.png)" >&2; exit 1; } ;;
 *) echo "DEVICE=$DEVICE: beryl7 or berylax" >&2; exit 1 ;;
 esac
 # a fixed name: the in-UI updater (cortex-update, DEVICES) looks for it
