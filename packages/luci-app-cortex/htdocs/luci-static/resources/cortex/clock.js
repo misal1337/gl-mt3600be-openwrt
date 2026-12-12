@@ -116,6 +116,7 @@ const Clock = baseclass.extend({
 		this.shown = s;
 		this.node.setAttribute('aria-label', _('Router time %s').format(s));
 		this.node.title = _('Router time · time zone in Settings › Management');
+		this.drawn?.(t);
 	}
 });
 
@@ -124,7 +125,28 @@ return baseclass.extend({
 
 	/* the top bar's clock in el: the router's localtime, read again every 5 minutes */
 	header(el) {
+		/* the last clock drawn and the router's time offset, kept for this
+		   tab: the theme's header (header.ut) paints it again at once on the
+		   next page, before this script and the router's answer arrive, so it
+		   does not blank on every click */
+		const KEY = 'cortex.clock';
+		let keep = null;
+		try { keep = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) {}
 		let t = 0, at = 0;
+
+		if (keep && typeof keep.off == 'number') {
+			t = Date.now() / 1000 + keep.off;
+			at = Date.now();
+			opt.on = keep.on !== false;
+			opt.h24 = !!keep.h24;
+		}
+		const save = (now) => {
+			if (!t) return;
+			try {
+				sessionStorage.setItem(KEY, JSON.stringify({ off: t - at / 1000, on: opt.on, h24: opt.h24, mk: Math.floor(now / 60),
+					html: el.innerHTML.replace(/ class="u-dot-new"( style="[^"]*")?/g, ''), cls: el.className, l: el.style.left, tp: el.style.top }));
+			} catch (e) {}
+		};
 		const read = () => Promise.all([ L.resolveDefault(callInfo(), null), L.resolveDefault(callUci('cortex', 'ui'), null) ]).then(([ i, u ]) => {
 			if (u) {
 				opt.on = u.clock != '0';
@@ -132,8 +154,12 @@ return baseclass.extend({
 			}
 			if (i?.localtime) { t = i.localtime; at = Date.now(); }
 			c.tick();
+			save(t + (Date.now() - at) / 1000);
 		});
+		const pre = el.hasAttribute('data-pre');
 		const c = new Clock(() => t ? t + (Date.now() - at) / 1000 : 0, el);
+
+		c.drawn = save;
 		/* in one place on every page, right after the router's name (no
 		   moving between pages); shown once the fonts are in, as the name
 		   beside it changes width when they arrive (instant once cached) */
@@ -148,8 +174,10 @@ return baseclass.extend({
 			el.style.position = 'relative';
 			el.style.left = fx ? `${-fx}px` : '';
 			el.style.top = fy ? `${-fy}px` : '';
+			save(t ? t + (Date.now() - at) / 1000 : 0);
 		};
-		el.style.visibility = 'hidden';
+		/* painted already from the last page: stays visible; else shown once the fonts are in */
+		if (!pre) el.style.visibility = 'hidden';
 		(document.fonts?.ready ?? Promise.resolve()).then(() => { snap(); el.style.visibility = ''; });
 		window.addEventListener('resize', snap);
 

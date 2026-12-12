@@ -362,6 +362,8 @@
 			</span>
 			{#- the router's time, dot-matrix (luci-app-cortex cortex/clock.js, started by menu-cortex.js) -#}
 			<span id="u-clock" hidden></span>
+			{#- the clock as the last page drew it (cortex/clock.js keeps it for this tab), painted before any script loads, so it does not blank on every click; only within the same minute -#}
+			{% if (ctx.authsession): %}<script>(function(){try{var c=JSON.parse(sessionStorage.getItem('cortex.clock')),e=document.getElementById('u-clock');if(c&&c.on!==false&&c.html&&Math.floor((Date.now()/1000+c.off)/60)==c.mk){e.innerHTML=c.html;e.className=c.cls||'';e.style.position='relative';e.style.left=c.l||'';e.style.top=c.tp||'';e.hidden=false;e.setAttribute('data-pre','')}}catch(x){}})();</script>{% endif %}
 			{% endif %}
 			<div id="indicators"></div>
 			{#- no root password: a link in the top bar instead of a banner over
