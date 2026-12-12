@@ -132,7 +132,8 @@ function healthGradient(segs) {
    calls "available"). Up wins: a link that carries traffic is there. */
 function unplugged(s, w) {
 	if (w.up) return false;
-	if (w.available === false) return true;
+	/* a repeater (travelmate trm_*) down: not joined to a Wi-Fi network */
+	if (w.available === false || /^trm_/.test(w.interface)) return true;
 	const dn = w.l3_device || w.device || s.netcfg?.[w.interface]?.device;
 	const dev = dn ? s.devices?.[dn] : null;
 	return !!dn && (!dev || dev.link?.carrier === false);
