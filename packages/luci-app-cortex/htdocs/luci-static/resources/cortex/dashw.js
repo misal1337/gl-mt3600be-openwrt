@@ -3,6 +3,7 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.clock as clock';
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
@@ -458,6 +459,8 @@ return baseclass.extend({
 					E('button', { 'type': 'button', 'class': 'u-link u-wreorder', 'click': () => { v.reorder = !v.reorder; panel.draw(); } },
 						[ v.reorder ? _('Done') : _('Reorder') ])
 				]),
+				cui.section(null, [ E('label', { 'class': 'u-check' }, [ E('input', { 'type': 'checkbox', 'checked': clock.on() ? '' : null,
+					'change': (ev) => clock.set(ev.target.checked) }), E('span', {}, [ _('Clock in the top bar (router time)') ]) ]) ]),
 				cui.note(_('The chart stays at the top. Choices are kept in this browser.')),
 				E('div', { 'class': 'u-wfoot' }, [ E('button', { 'type': 'button', 'class': 'u-link u-wrestore',
 					'disabled': JSON.stringify(on) == JSON.stringify(DEFAULT) ? '' : null,

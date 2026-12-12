@@ -53,7 +53,7 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
 			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
-			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null) ]);
+			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null), set.quiet(uci.load('cortex'), null) ]);
 	},
 
 	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools ]) {
@@ -152,7 +152,14 @@ return view.extend({
 		if (sys.zonename && zn.indexOf(sys.zonename) < 0) zn.unshift(sys.zonename);
 
 		f.input('hostname', _('Name'), sys.hostname || '', { validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v) ? null : _('Letters, digits and hyphens; up to 63 characters.') });
-		f.select('zonename', _('Location / Time Zone'), sys.zonename || 'UTC', zn.map((z) => [ z, z.replace(/_/g, ' ') ]));
+		/* Automatic (cortex-tz): the region of the Internet connection, never a VPN's; a zone picked here is kept (tz_auto "0") */
+		const tzA = uci.get('cortex', 'ui', 'tz_auto');
+		const tzAuto = tzA == null ? (sys.zonename || 'UTC') == 'UTC' : tzA == '1';
+		const tzName = (z) => z.replace(/_/g, ' ');
+
+		f.select('zonename', _('Location / Time Zone'), tzAuto ? 'auto' : sys.zonename || 'UTC',
+			[ [ 'auto', tzAuto && sys.zonename && sys.zonename != 'UTC' ? _('Automatic (%s)').format(tzName(sys.zonename)) : _('Automatic') ] ].concat(zn.map((z) => [ z, tzName(z) ])),
+			{ help: _('Automatic follows the region of the Internet connection (from the ISP lookup), not a VPN. A zone picked here stays until Automatic is chosen again.') });
 		if (radios.length && cl.length)
 			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
 				cc && cc != '*' && !cl.some(([ k ]) => k == cc) ? [ [ cc, cc ] ] : [], cl),
@@ -185,7 +192,11 @@ return view.extend({
 				if (v.lang != null && v.lang != lang)
 					set.put('luci', 'main', 'lang', v.lang);
 
-				if (v.zonename != (sys.zonename || 'UTC')) {
+				if (!uci.get('cortex', 'ui'))
+					uci.add('cortex', 'ui', 'ui');
+				set.put('cortex', 'ui', 'tz_auto', v.zonename == 'auto' ? '1' : '0');
+
+				if (v.zonename != 'auto' && v.zonename != (sys.zonename || 'UTC')) {
 					set.put('system', sid, 'zonename', v.zonename);
 					set.put('system', sid, 'timezone', this.zones[v.zonename]?.tzstring || 'UTC0');
 				}

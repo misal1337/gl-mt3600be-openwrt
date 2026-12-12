@@ -357,6 +357,8 @@
 				{% endif %}
 				<span class="u-appname-t">{{ striptags(hostname) }}</span>
 			</span>
+			{#- the router's time, dot-matrix (luci-app-cortex cortex/clock.js, started by menu-cortex.js) -#}
+			<span id="u-clock" hidden></span>
 			{% endif %}
 			<div id="indicators"></div>
 			{#- no root password: a link in the top bar instead of a banner over

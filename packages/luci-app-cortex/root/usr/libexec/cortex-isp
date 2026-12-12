@@ -3,7 +3,7 @@
 // for the dashboard's ISP row (name, and the AS number for its logo).
 //
 // First Ubiquiti's geo.svc.ui.com/geo, as UniFi gateways do: its isp,
-// organization, asn and country_code are kept (the address and location
+// organization, asn, country_code and timezone are kept (the address and location
 // in the answer are dropped). Only when it does not answer, the steps
 // below:
 //
@@ -75,6 +75,11 @@ function known_name(asn) {
 
 	f?.close();
 	return length(name) ? name : null;
+}
+
+/* an IANA zone name from the answer ("Asia/Kolkata"), or null */
+function tzname(v) {
+	return type(v) == 'string' && match(v, /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/) && length(v) < 48 ? v : null;
 }
 
 mkdir(DIR);
@@ -281,7 +286,7 @@ function lookup(iface, dev, multi) {
 	for (let c in via(iface, dev, multi, UI_URL)) {
 		d = ask(c);
 		if (+(d?.asn ?? 0) > 0 && length(d?.isp ?? ''))
-			return { asn: +d.asn, name: trim(d.isp), org: d.organization ?? null, country: d.country_code ?? null, source: 'ui', error: null };
+			return { asn: +d.asn, name: trim(d.isp), org: d.organization ?? null, country: d.country_code ?? null, timezone: tzname(d.timezone), source: 'ui', error: null };
 	}
 
 	/* Ubiquiti's service unreachable: Cloudflare's AS number, named from
@@ -299,7 +304,7 @@ function lookup(iface, dev, multi) {
 	const owner = rdap_as_owner(asn);
 
 	return asn > 0
-		? { asn, name: pick_name(asn, d.asOrganization, holder, owner), org: d.asOrganization ?? null, holder, country: d.country ?? null, source: 'cloudflare', error: null }
+		? { asn, name: pick_name(asn, d.asOrganization, holder, owner), org: d.asOrganization ?? null, holder, country: d.country ?? null, timezone: tzname(d.timezone), source: 'cloudflare', error: null }
 		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
 }
 
@@ -321,8 +326,8 @@ for (let x in list) {
 	if (good(r)) {
 		wans[x[0]] = { ...r, id, time: time() };
 		const k = kn[x[0]];
-		if (!k || k.asn != r.asn || k.name != r.name || k.id != id) {
-			kn[x[0]] = { asn: r.asn, name: r.name, org: r.org ?? null, country: r.country ?? null, source: r.source ?? null, id };
+		if (!k || k.asn != r.asn || k.name != r.name || k.id != id || k.timezone != r.timezone) {
+			kn[x[0]] = { asn: r.asn, name: r.name, org: r.org ?? null, country: r.country ?? null, timezone: r.timezone ?? null, source: r.source ?? null, id };
 			knChanged = true;
 		}
 	}
@@ -344,3 +349,7 @@ if (knChanged) {
 writefile(`${OUT}.tmp`, sprintf('%J\n', res));
 rename(`${OUT}.tmp`, OUT);
 unlink(`${DIR}/isp.running`);
+
+/* Automatic time zone (cortex-tz): from these answers, never a VPN's */
+if (access('/usr/libexec/cortex-tz', 'x'))
+	system('/usr/libexec/cortex-tz >/dev/null 2>&1');

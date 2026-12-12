@@ -2809,3 +2809,8 @@ body.cx-blank {
 /* text-only badges in table cells (nftables actions, set lists) wrap instead of widening the page */
 .td .ifacebadge:not(:has(img)) { flex-wrap: wrap; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ifacebadge .nft-set, .ifacebadge .nft-set-items { max-width: 100%; white-space: normal; }
+
+/* top-bar dot-matrix clock beside the router's name (luci-app-cortex cortex/clock.js) */
+#u-clock { display: inline-flex; flex: none; align-items: center; margin: 0 8px 0 -4px; color: var(--u-t1); opacity: .9; }
+#u-clock[hidden] { display: none; }
+#u-clock svg { display: block; height: 22px; width: auto; }

@@ -139,6 +139,10 @@ return baseclass.extend({
 		this.bindChrome();
 		this.quietLinks();
 		this.quietApply();
+		/* the top bar's clock: the router's time (luci-app-cortex), logged in only */
+		const ck = document.getElementById('u-clock');
+		if (ck && L.env.sessionid)
+			L.require('cortex.clock').then((c) => c.header(ck)).catch(() => {});
 		ui.menu.load().then((tree) => { this.render(tree); return this.setupGate(tree); })
 			/* firmware update popup (luci-app-cortex + cortex-update), after the
 			   frame; never over the setup wizard or while moving to it */

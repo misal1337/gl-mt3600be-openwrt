@@ -15,7 +15,10 @@
 //  - starts /usr/libexec/cortex-isp in the background for the connections
 //    that need it (no good answer, another device/gateway, older than a
 //    day), one run at a time, retrying failures after 15 s, 30 s, 1, 2, then
-//    every 5 minutes.
+//    every 5 minutes; an answer from before the time zone was kept
+//    (1.1) is asked again once;
+//  - runs /usr/libexec/cortex-tz (the automatic time zone) when a known
+//    zone differs from the router's while the zone is automatic.
 // Off: nothing is fetched and both files are removed.
 //
 // Licensed to the public under the Apache License 2.0.
@@ -60,6 +63,22 @@ function uplinks() {
 	return sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
 }
 
+/* the router's zone, and whether it is automatic (cortex-tz: tz_auto "1",
+   or not set while the zone is still the default UTC) */
+function tz_zone() {
+	let z = null;
+
+	cursor().foreach('system', 'system', (s) => { if (z == null) z = s.zonename ?? 'UTC'; });
+
+	return z ?? 'UTC';
+}
+
+function tz_auto() {
+	const v = cursor().get('cortex', 'ui', 'tz_auto');
+
+	return v == null ? tz_zone() == 'UTC' : v == '1';
+}
+
 const safe = (s) => replace(s ?? '', /[^A-Za-z0-9._@\/-]/g, '');
 
 function cached() {
@@ -96,7 +115,7 @@ const methods = {
 			   device and gateway, or one older than a day */
 			const need = filter(ups, (u) => {
 				const e = c?.wans?.[u[0]];
-				return !good(e) || e.id != id(u) || now - (e.time ?? 0) > MAX_AGE;
+				return !good(e) || e.id != id(u) || now - (e.time ?? 0) > MAX_AGE || !('timezone' in e);
 			});
 			const needKey = join('@', sort(map(need, id)));
 			let tries = null;
@@ -120,7 +139,15 @@ const methods = {
 				const e = c?.wans?.[u[0]];
 				const r = good(e) ? e : good(k[u[0]]) ? k[u[0]] : e;
 				if (r) wans[u[0]] = { asn: r.asn ?? null, name: r.name ?? null, org: r.org ?? null, country: r.country ?? null,
-					source: r.source ?? null, error: good(r) ? null : (r.error ?? null) };
+					timezone: r.timezone ?? null, source: r.source ?? null, error: good(r) ? null : (r.error ?? null) };
+			}
+
+			/* automatic time zone: a known zone that is not the router's (cortex-tz picks the non-VPN one) */
+			if (!pending && tz_auto()) {
+				const zone = tz_zone();
+
+				if (length(filter(values(wans), (w) => w.timezone && w.timezone != zone)))
+					system('/usr/libexec/cortex-tz >/dev/null 2>&1 &');
 			}
 
 			/* the headline is the ISP of the connection carrying traffic now (lowest metric) */

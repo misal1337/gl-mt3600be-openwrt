@@ -1,0 +1,121 @@
+#!/usr/bin/ucode -S
+// cortex-tz: the automatic time zone. Sets the router's time zone to the
+// region of its Internet connection, from the time zone in the ISP
+// lookup's answers (/tmp/cortex/isp.json, else /etc/cortex/isp-known.json;
+// cortex-isp asks Ubiquiti's geo service through each WAN itself, never
+// through a VPN). No request of its own: nothing new leaves the router.
+//
+// The connection used: the WAN with the lowest-metric IPv4 default route
+// that is not a VPN (WireGuard, AmneziaWG, OpenVPN, Tailscale, ZeroTier,
+// L2TP/PPTP/IPsec tunnels...), so a VPN's region never changes the clock.
+// No answer with a time zone: nothing changes.
+//
+// uci cortex.ui.tz_auto: "1" automatic, "0" set by hand (Settings >
+// Management: picking a zone there sets "0", and the zone picked always
+// wins). Not set yet: automatic only while the zone is still the default
+// UTC, so a zone someone chose before this feature is kept.
+//
+// usage: cortex-tz [--dry-run]   prints what it did (or would do) as JSON
+// Run by cortex-isp after each lookup and by hotplug on a WAN's ifup.
+//
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { readfile, popen } from 'fs';
+import { cursor } from 'uci';
+import zoneinfo from 'luci.zoneinfo';
+
+const DRY = index(ARGV, '--dry-run') >= 0;
+const VPN_PROTO = /^(wireguard|amneziawg|openvpn|tailscale|zerotier|l2tp|pptp|sstp|openconnect|vpnc|xfrm|vti|gre|gretap|ipip|6in4|6to4|6rd)$/;
+const VPN_DEV = /^(wg|awg|tun|tap|tailscale|zt|ipsec|xfrm|vti|gre|l2tp|ppp-vpn)/;
+
+function out(v) {
+	print(sprintf('%J\n', v));
+	exit(0);
+}
+
+function readjson(p) {
+	try { return json(readfile(p) ?? 'null'); } catch (e) { return null; }
+}
+
+const c = cursor();
+let sid = null, zone = null;
+
+c.foreach('system', 'system', (s) => { if (sid == null) { sid = s['.name']; zone = s.zonename ?? 'UTC'; } });
+
+if (!sid)
+	out({ ok: false, error: 'no system section' });
+
+const auto = c.get('cortex', 'ui', 'tz_auto');
+const on = auto == null ? (zone == 'UTC' || zone == '') : auto == '1';
+
+if (!on)
+	out({ ok: true, auto: false, zone, note: 'set by hand' });
+
+/* the Internet connections now, lowest metric first, VPNs left out */
+const p = popen('ubus call network.interface dump 2>/dev/null', 'r');
+let d = null;
+
+try { d = json(p?.read('all') ?? 'null'); } catch (e) {}
+p?.close();
+
+const ups = [];
+
+for (let i in d?.interface ?? []) {
+	if (!i.up || !length(i['ipv4-address'] ?? []))
+		continue;
+	if (match(i.proto ?? '', VPN_PROTO) || match(i.l3_device ?? i.device ?? '', VPN_DEV))
+		continue;
+
+	const r = filter(i.route ?? [], (x) => x.target == '0.0.0.0' && x.mask == 0)[0];
+
+	if (r)
+		push(ups, [ i.interface, +(r.metric ?? i.metric ?? 0) ]);
+}
+
+sort(ups, (a, b) => (a[1] - b[1]) || (a[0] < b[0] ? -1 : 1));
+
+const now = readjson('/tmp/cortex/isp.json')?.wans ?? {};
+const known = readjson('/etc/cortex/isp-known.json') ?? {};
+let want = null, via = null;
+
+for (let u in ups) {
+	const tz = now[u[0]]?.timezone ?? known[u[0]]?.timezone;
+
+	if (tz) {
+		want = tz;
+		via = u[0];
+		break;
+	}
+}
+
+if (!want)
+	out({ ok: true, auto: true, zone, note: 'no time zone known for the connection yet' });
+
+/* the POSIX rule for the zone, from LuCI's table (as Settings saves it) */
+const rule = zoneinfo[want];
+
+if (!rule)
+	out({ ok: false, auto: true, zone, error: `unknown time zone ${want}` });
+
+if (want == zone && c.get('system', sid, 'timezone') == rule)
+	out({ ok: true, auto: true, zone, via, changed: false });
+
+if (!DRY) {
+	/* automatic from now on in so many words: the UTC rule above would
+	   read the zone set here as one picked by hand */
+	if (auto == null) {
+		if (!c.get('cortex', 'ui'))
+			c.set('cortex', 'ui', 'ui');
+		c.set('cortex', 'ui', 'tz_auto', '1');
+		c.commit('cortex');
+	}
+
+	c.set('system', sid, 'zonename', want);
+	c.set('system', sid, 'timezone', rule);
+	c.commit('system');
+	system('/etc/init.d/system reload >/dev/null 2>&1');
+	system(`logger -t cortex-tz "time zone ${want} (from the Internet connection ${via})"`);
+}
+
+out({ ok: true, auto: true, zone: want, was: zone, via, changed: !DRY, dry: DRY });

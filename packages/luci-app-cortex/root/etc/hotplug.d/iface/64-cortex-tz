@@ -1,0 +1,10 @@
+#!/bin/sh
+# Automatic time zone (/usr/libexec/cortex-tz): when an Internet connection
+# comes up, apply the zone already known for it, then let the ISP lookup
+# refresh (it runs cortex-tz again with its new answers). VPN interfaces
+# are left to cortex-tz, which never takes a VPN's region.
+[ "$ACTION" = ifup ] || exit 0
+case "$INTERFACE" in lan|loopback|*6) exit 0 ;; esac
+[ -x /usr/libexec/cortex-tz ] || exit 0
+( sleep 15; /usr/libexec/cortex-tz >/dev/null 2>&1; ubus call cortex.isp status >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+exit 0
