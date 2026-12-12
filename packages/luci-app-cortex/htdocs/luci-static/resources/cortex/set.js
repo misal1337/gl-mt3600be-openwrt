@@ -624,7 +624,7 @@ return baseclass.extend({
 	wans() {
 		const zn = L.toArray(uci.sections('firewall', 'zone').filter((z) => z.name == 'wan')[0]?.network);
 
-		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 &&
+		return uci.sections('network', 'interface').filter((s) => zn.indexOf(s['.name']) >= 0 && !s.cortex_onu &&
 			/^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/.test(s.proto || ''));
 	},
 

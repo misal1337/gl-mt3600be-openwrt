@@ -425,6 +425,17 @@ if [ "${SHOT:-}" = 1 ]; then
 	S '[ -x /usr/bin/awg ] || { printf "#!/bin/sh\\nexit 0\\n" > /usr/bin/awg; chmod +x /usr/bin/awg; rm -rf /tmp/luci-indexcache*; }'
 	S "printf 'shotpass1\nshotpass1\n' | passwd root >/dev/null 2>&1"
 	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) || bad "playwright install failed"
+	log "Access ONU/ONT in Bridge Mode (ci/onu-test.js): Set Up, Repair and Remove through the Internet page"
+	printf '#!/bin/sh\nexec ssh -q -i "%s" -p %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 "$@"\n' "$W/key" "$SSHP" > "$W/vm"; chmod +x "$W/vm"
+	# the WAN: PPPoE on the USB adapter (no server, no address); QEMU's 10.0.3.2 plays the ONU
+	UDEV=$(S 'ifstatus usb 2>/dev/null | jsonfilter -e "@.device"')
+	if [ -z "$UDEV" ]; then bad "ONU/ONT access: no USB adapter to test on"; else
+		S "cp /etc/config/network /tmp/onu-net.bak; cp /etc/config/firewall /tmp/onu-fw.bak; uci -q delete network.usb; uci set network.wan=interface; uci set network.wan.proto=pppoe; uci set network.wan.device=$UDEV; uci set network.wan.username=smoke; uci set network.wan.password=smoke; uci commit network; reload_config; /etc/init.d/rpcd reload"
+		S "uci show firewall | grep -q \"network=.*'wan'\"" || bad "ONU/ONT access: the VM's wan zone has no wan network"
+		mkdir -p "$TOP/out/shots/onu"
+		NODE_PATH="$W/node_modules" node "$TOP/ci/onu-test.js" "$U" shotpass1 "$W/vm" "$UDEV" "$TOP/out/shots/onu" || bad "ONU/ONT access"
+		S "cp /tmp/onu-net.bak /etc/config/network; cp /tmp/onu-fw.bak /etc/config/firewall; reload_config"
+	fi
 	S "uci set system.@system[0].hostname=Beryl7; uci commit system; /etc/init.d/system reload"
 	# the login page is drawn on the router: its model picks the photo
 	S "mkdir -p /tmp/sysinfo; echo 'GL.iNet GL-MT3600BE' > /tmp/sysinfo/model; echo glinet,gl-mt3600be > /tmp/sysinfo/board_name; /etc/init.d/rpcd reload"

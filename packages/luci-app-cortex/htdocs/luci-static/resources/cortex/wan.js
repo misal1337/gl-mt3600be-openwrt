@@ -85,7 +85,7 @@ return baseclass.extend({
 
 		/* the repeater's uplink (travelmate trm_wwan) belongs to Settings ›
 		   Repeater, not to this list */
-		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@' && !/^trm_/.test(s['.name']));
+		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@' && !/^trm_/.test(s['.name']) && !s.cortex_onu);
 	},
 
 	bridge() {
@@ -559,6 +559,8 @@ return baseclass.extend({
 			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, false, n));
 		if (this.companion(n)?.ours) this.drop(`${n}6`);
 		if (al) this.drop(al['.name']);
+		/* its ONU/ONT access (cortex/onu.js): the interface and its route */
+		uci.sections('network').filter((x) => x.cortex_onu == n).forEach((x) => x['.type'] == 'interface' ? this.drop(x['.name']) : uci.remove('network', x['.name']));
 		this.drop(n);
 
 		/* give the port back to the LAN when nothing else uses it */

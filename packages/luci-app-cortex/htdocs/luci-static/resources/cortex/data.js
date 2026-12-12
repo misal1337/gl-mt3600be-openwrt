@@ -921,6 +921,7 @@ return baseclass.extend({
 		const n = String(iface || '').replace(/_?6$/, '');
 
 		if (/^trm_/.test(n)) return _('Repeater');
+		if (/^onu_/.test(n)) return _('ONU/ONT');
 		if (n == 'wan') return _('WAN');
 		if (/^wan(\d+)$/.test(n)) return `${_('WAN')} ${n.slice(3)}`;
 		if (n == 'usb') return _('USB Tethering');

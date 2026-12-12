@@ -91,7 +91,7 @@ return view.extend({
 		uci.sections('network', 'route').concat(uci.sections('network', 'route6')).forEach((s) => {
 			const dst = s.target ? (s.netmask && s.target.indexOf('/') < 0 ? `${s.target}/${set.mask2bits(s.netmask)}` : s.target) : _('Any');
 
-			out.push({ type: 'route', sub: _('Static Route'), name: dst, enabled: s.disabled != '1', action: s.gateway ? _('Route via %s').format(s.gateway) : _('Route'),
+			out.push({ type: 'route', sub: _('Static Route'), name: s.name || dst, enabled: s.disabled != '1', action: s.gateway ? _('Route via %s').format(s.gateway) : _('Route'),
 				proto: _('All'), srcZone: '', src: [], dstZone: '', dst: [ dst ], dport: [], iface: (s.interface || '').toUpperCase(),
 				open: () => location.href = `${L.url('admin/settings/policy/routing')}#route=${encodeURIComponent(s['.name'])}` });
 		});

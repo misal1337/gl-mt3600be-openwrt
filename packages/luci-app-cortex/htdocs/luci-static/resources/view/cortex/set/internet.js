@@ -11,6 +11,7 @@
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
 'require cortex.page.mode as mode';
+'require cortex.onu as onu';
 'require cortex.chart as chart';
 'require cortex.ui as cui';
 'require ui';
@@ -576,6 +577,8 @@ return view.extend({
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
 			this.zapNode ??= this.zapret(),
 			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
+			/* the web page of an ONU/ONT in bridge mode in front of a PPPoE or DHCP WAN */
+			onu.render(this) || '',
 			wans.length ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.connName(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),

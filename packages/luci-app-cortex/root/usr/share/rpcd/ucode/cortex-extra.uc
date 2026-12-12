@@ -135,6 +135,34 @@ const methods = {
 		call: hints
 	},
 
+	/* ONU/ONT access (Settings › Internet, cortex/onu.js): the kernel's way
+	   to the ONU's address (ip route get: the port it leaves by and the
+	   source address), one ping, and the ONU's MAC once it has answered */
+	onu: {
+		args: { ip: '' },
+		call: function(req) {
+			const ip = req.args?.ip ?? '';
+			if (!match(ip, /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/)) return { ok: false, error: 'Not an IPv4 address.' };
+
+			const rt = trim(sh(`ip -4 route get ${ip}`).out);
+			const f = (k) => match(rt, regexp(` ${k} (\\S+)`))?.[1];
+			const reachable = sh(`ping -c 1 -W 1 ${ip}`).code == 0;
+			const mac = match(sh(`ip neigh show ${ip}`).out, /lladdr (\S+)/)?.[1];
+
+			return { ok: true, dev: f('dev'), src: f('src'), via: f('via'), reachable, mac: mac ? uc(mac) : null };
+		}
+	},
+
+	/* bring an ONU/ONT access interface (onu_<wan>) up again */
+	onu_up: {
+		args: { iface: '' },
+		call: function(req) {
+			const ifc = req.args?.iface ?? '';
+			if (!match(ifc, /^onu_[A-Za-z0-9_]{1,24}$/)) return { ok: false, error: 'Not an ONU/ONT access interface.' };
+			return { ok: sh(`ifup ${ifc}`).code == 0 };
+		}
+	},
+
 	mtu_probe: {
 		args: { iface: '' },
 		call: function(req) {
