@@ -35,7 +35,7 @@
    are the table's own children (no tbody), so they are the flex items */
 table.u-kv { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 24px; min-height: 0; width: 100%; }
 table.u-kv > tbody { display: contents; }
-table.u-kv tr { display: flex; align-items: baseline; gap: 12px; min-width: 0; max-width: 100%; padding: 6px 8px; border-top: 1px solid var(--u-div); }
+table.u-kv tr { display: flex; flex-shrink: 0; align-items: baseline; gap: 12px; min-width: 0; max-width: 100%; padding: 6px 8px; border-top: 1px solid var(--u-div); }
 table.u-kv th, table.u-kv td { display: block; padding: 0; border: 0; line-height: 20px; }
 table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-two { display: flex; flex-direction: column; line-height: 16px; }
