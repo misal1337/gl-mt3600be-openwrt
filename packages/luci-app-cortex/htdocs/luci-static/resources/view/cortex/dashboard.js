@@ -1628,17 +1628,18 @@ return view.extend({
 		const fresh = prev && Date.now() - prev.t < 60000 ? prev : null;
 		const paint = (g, sla, wi, wa, pending) => {
 			if (!this.ipanel?.isOpen || this.ipanel.key !== title) return;
-			const srv = sla?.ok ? sla.servers || [] : [];
 			this.slaRepaint = (ifc) => ifc == ui.interface && paint(g, sla, wi, wa, pending);
-			/* after the two servers: the three services shown above the speed
-			   test (Settings › Internet Latency), through this connection */
-			const svc = this.latency?.services(ui.interface) || [];
+			/* the verification servers: the three services shown above the speed
+			   test (Settings › Internet Latency), through this connection;
+			   Cloudflare and Google (cortex.tools sla) only without services */
+			const svc = (this.latency?.services(ui.interface) || []).map((t) => ({ name: t.name, ip: t.host,
+				latency: t.current, loss: t.loss, up: t.current != null, wait: t.wait }));
+			const srv = svc.length ? svc : sla?.ok ? sla.servers || [] : [];
 			const cur = srv.map((t) => t.latency).filter((v) => v != null);
 			const loss = srv.map((t) => t.loss).filter((v) => v != null);
 			const lat = cur.length ? Math.min(...cur) : null;
 			const lossNow = loss.length ? Math.min(...loss) : null;
-			const passing = srv.length && srv.every((t) => t.up && (t.loss ?? 100) < 10) &&
-				svc.every((t) => t.wait || (t.current != null && (t.loss ?? 0) < 10));
+			const passing = srv.length && srv.every((t) => t.wait || (t.up && (t.loss ?? 100) < 10));
 			const wait = (v) => pending && v == null ? E('span', { 'class': 'u-muted' }, [ '…' ]) : v;
 			const level = lat == null ? null : lat <= 50 && (lossNow ?? 0) < 2 ? 'good' : lat <= 150 && (lossNow ?? 0) < 10 ? 'fair' : 'poor';
 			const gt = fibre && g ? hw.gponText(g) : null;
@@ -1674,14 +1675,10 @@ return view.extend({
 					[ _('Duplex'), { full: _('Full Duplex'), half: _('Half Duplex') }[lower.link?.duplex] || '-' ]
 				])),
 				srv.length ? cui.section(_('SLA Monitor'), srv.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
-					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.up ? '' : ' off'}` }), ' ', `${t.name} (${t.ip})` ]) ],
-					[ _('Latency'), ms(t.latency) ],
-					[ _('Packet Loss'), t.loss == null ? '-' : `${t.loss}%` ]
-				]))).concat(svc.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
-					[ _('Verification Server %d').format(srv.length + i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.wait || t.current != null ? '' : ' off'}` }), ' ', `${t.name} (${t.host})` ]) ],
-					[ _('Latency'), t.wait ? E('span', { 'class': 'u-muted' }, [ '…' ]) : ms(t.current) ],
+					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.up || t.wait ? '' : ' off'}` }), ' ', `${t.name} (${t.ip})` ]) ],
+					[ _('Latency'), t.wait ? E('span', { 'class': 'u-muted' }, [ '…' ]) : ms(t.latency) ],
 					[ _('Packet Loss'), t.wait ? E('span', { 'class': 'u-muted' }, [ '…' ]) : t.loss == null ? '-' : `${+(+t.loss).toFixed(1)}%` ]
-				])))), { extra: passing ? ok(_('Passing')) : warn(_('Degraded')) }) : cui.section(_('SLA Monitor'), [ E('span', { 'class': 'u-muted' }, [ pending ? _('Measuring…') : _('No answer from the verification servers.') ]) ]),
+				]))), { extra: passing ? ok(_('Passing')) : warn(_('Degraded')) }) : cui.section(_('SLA Monitor'), [ E('span', { 'class': 'u-muted' }, [ pending ? _('Measuring…') : _('No answer from the verification servers.') ]) ]),
 				q ? cui.section(_('Capacity'), cui.kv([
 					[ _('ISP Download Capacity'), +q.download ? mbit(q.download) : '-' ],
 					[ _('ISP Upload Capacity'), +q.upload ? mbit(q.upload) : '-' ]
