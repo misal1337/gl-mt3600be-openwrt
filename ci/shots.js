@@ -488,7 +488,9 @@ const PAGES = [
 	[ '05-amneziawg', 'admin/settings/vpn#amnezia', '.u-sbox, .u-box', 6000 ],
 	[ '06-networks', 'admin/settings/networks', '.u-sbox, .u-box', 6000 ],
 	[ '07-wifi', 'admin/settings/wifi', '.u-sbox, .u-box', 6000 ],
-	[ '08-management', 'admin/settings/management', '.u-sbox, .u-box', 6000 ]
+	[ '08-management', 'admin/settings/management', '.u-sbox, .u-box', 6000 ],
+	/* review only (x-: not in the README): the route editor's Interface list open */
+	[ 'x1-route-editor', 'admin/settings/policy/routing#new', '.u-pick', 4000, (p) => p.click('.u-pick') ]
 ];
 
 (async () => {
@@ -530,14 +532,15 @@ const PAGES = [
 	await page.fill('input[name="luci_password"]', pw);
 	await Promise.all([ page.waitForNavigation(), page.press('input[name="luci_password"]', 'Enter') ]);
 
-	for (const [ name, path, sel, wait ] of PAGES) {
+	for (const [ name, path, sel, wait, act ] of PAGES) {
 		await page.goto(`${base}/${path}`);
 		/* a tab (#...) of the page just shown: only the hash changed, so load it again */
 		if (path.includes('#')) await page.reload();
 		await page.waitForSelector(sel, { timeout: 30000 }).catch(() => console.log(`shot ${name}: ${sel} not found`));
 		await page.waitForTimeout(wait);
-		await page.mouse.move(1919, 1079);
-		await page.waitForTimeout(400);
+		if (act) await act(page).catch((e) => console.log(`shot ${name}: ${e.message}`));
+		else await page.mouse.move(1919, 1079);
+		await page.waitForTimeout(act ? 1500 : 400);
 		await page.screenshot({ path: `${outDir}/${name}.png` });
 		console.log(`screenshot: ${outDir}/${name}.png`);
 	}

@@ -7,6 +7,7 @@
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+'require rpc';
 
 /*
  * Settings > Policy Engine > Routing Table (UniFi Network 11.1): the routes
@@ -23,6 +24,8 @@ const VPN = /^(wireguard|openvpn|l2tp|pptp|vpnc|openconnect|strongswan|gre|greta
 const SKIP = /^(local|broadcast|anycast|multicast|nat)$/;
 const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'static', _('Static') ], [ 'pbr', _('Policy Based') ], [ 'vpn', _('VPN') ] ];
 const TNAME = Object.fromEntries(TYPES);
+
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
 const v6 = (a) => String(a).indexOf(':') >= 0;
 const norm = (d) => d == 'default' ? null : d.indexOf('/') >= 0 ? d : `${d}/${v6(d) ? 128 : 32}`;
@@ -48,10 +51,12 @@ return view.extend({
 	load() {
 		const ip = (f) => L.resolveDefault(fs.exec('/sbin/ip', [ f, 'route', 'show', 'table', 'all' ]), null).then((r) => r?.code === 0 && r.stdout ? r.stdout : null);
 
-		return Promise.all([ set.useStyles(), uci.load('network'), set.ifaces(), ip('-4'), ip('-6') ]);
+		return Promise.all([ set.useStyles(), Promise.all([ uci.load('network'), set.quiet(uci.load('firewall'), null), set.quiet(uci.load('neophoenix'), null) ]),
+			set.ifaces(), ip('-4'), ip('-6'), L.resolveDefault(callIsp(), null) ]);
 	},
 
-	render([ , , ifaces, r4, r6 ]) {
+	render([ , , ifaces, r4, r6, isp ]) {
+		this.isp = isp;
 		this.ifaces = ifaces || [];
 		this.live = r4 != null || r6 != null ? this.parse(r4 || '', false).concat(this.parse(r6 || '', true)) : this.fromDump();
 		this.type = 'all';
@@ -69,6 +74,53 @@ return view.extend({
 		}
 
 		return this.root;
+	},
+
+	/* the connection a companion belongs to: wan6 / wan_6 (DHCPv6 on the
+	   WAN) and the repeater's trm_wwan6 are the same uplink as wan / trm_wwan */
+	base(n) {
+		const m = /^(.+?)_?6$/.exec(n || '');
+
+		return m && uci.get('network', m[1]) && (uci.get('network', n, 'proto') == 'dhcpv6' || /^trm_/.test(n)) ? m[1] : n;
+	},
+
+	/* its IPv6 half, for an IPv6 route */
+	companion6(n) {
+		return [ `${n}6`, `${n}_6` ].filter((c) => uci.get('network', c) && (uci.get('network', c, 'proto') == 'dhcpv6' || /^trm_/.test(c)))[0] || null;
+	},
+
+	/* the WANs in WAN Priority's order (Settings › Internet; the Primary
+	   first, as the dashboard numbers Internet 1, 2, 3), then the rest:
+	   Ethernet WANs, USB, mobile, the repeater last */
+	wanOrder() {
+		const all = set.wans().filter((s) => s.proto != 'dhcpv6').map((s) => s['.name']);
+		const o = L.toArray(uci.get('neophoenix', 'multiwan', 'order')).filter((n) => all.indexOf(n) >= 0);
+		const rank = (n) => /^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3;
+
+		return o.concat(all.filter((n) => o.indexOf(n) < 0).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1)));
+	},
+
+	/* an interface as the editor and the table name it: WAN 1, WAN 2 (by priority), a VPN by its kind and name */
+	ifLabel(n) {
+		const b = this.base(n);
+		const i = this.wanOrder().indexOf(b);
+		const s = uci.get('network', b) || {};
+
+		if (i >= 0) return `${_('WAN')} ${i + 1}`;
+		if (s.proto == 'amneziawg') return `AmneziaWG (${s.cortex_label || b})`;
+		if (s.proto == 'wireguard') return `WireGuard (${s.cortex_label || b})`;
+
+		return data.connName(b);
+	},
+
+	/* a WAN's ISP ({ name, asn }), when the ISP lookup is on */
+	ispOf(n) {
+		const isp = this.isp;
+
+		if (!isp?.enabled) return null;
+		if (isp.wans?.[n]?.name) return isp.wans[n];
+
+		return this.wanOrder().length == 1 && isp.name ? isp : null;
 	},
 
 	/* `ip route show table all` -> [{ dest, via, dev, table, metric, proto }] */
@@ -112,12 +164,12 @@ return view.extend({
 
 			if (st) seen.add(st['.name']);
 
-			return { dest: r.dest, via: r.via || '', iface: ifc ? data.connName(ifc.interface) : r.dev, metric: r.metric || '', s: st, installed: true,
+			return { dest: r.dest, via: r.via || '', iface: ifc ? this.ifLabel(ifc.interface) : r.dev, metric: r.metric || '', s: st, installed: true,
 				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : r.table && r.table != 'main' && r.table != '254' ? 'pbr' : 'connected',
 				desc: st?.name || (r.table && r.table != 'main' ? _('Table %s').format(r.table) : '') };
 		});
 
-		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: s.interface ? data.connName(s.interface) : '',
+		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: s.interface ? this.ifLabel(s.interface) : '',
 			metric: s.metric || '', s, installed: false, type: 'static', desc: s.disabled == '1' ? _('Disabled') : _('Interface down') }));
 
 		return rows;
@@ -174,7 +226,17 @@ return view.extend({
 	/* a static route (network route / route6) in the drawer */
 	edit(s) {
 		const f = new set.Form();
-		const ifs = uci.sections('network', 'interface').map((i) => i['.name']).filter((n) => n != 'loopback');
+		/* one entry per connection (its IPv6 half folded in), the WANs first by priority */
+		const order = this.wanOrder();
+		const ifs = [ ...new Set(uci.sections('network', 'interface').map((i) => this.base(i['.name'])).filter((n) => n != 'loopback' && !/^onu_/.test(n) || n == this.base(s?.interface))) ]
+			.sort((a, b) => ((order.indexOf(a) + 1) || 99) - ((order.indexOf(b) + 1) || 99) || this.ifLabel(a).localeCompare(this.ifLabel(b)));
+		const choice = (n) => {
+			const isp = order.indexOf(n) >= 0 ? this.ispOf(n) : null;
+			const own = data.connName(n);
+			const detail = [ isp?.name, /^WAN( \d+)?$/.test(own) ? null : own ].filter(Boolean).join(' · ');
+
+			return [ n, this.ifLabel(n), isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null, detail ];
+		};
 		const old = s ? target(s) : null;
 		const vDest = (v) => {
 			const m = /^([^/\s]+)\/(\d{1,3})$/.exec(v || '');
@@ -188,7 +250,8 @@ return view.extend({
 		f.input('dest', _('Destination'), old || '', { placeholder: '10.20.0.0/16', validate: vDest });
 		f.input('via', _('Next Hop'), s?.gateway || '', { placeholder: _('none (on-link)'),
 			validate: (v, a) => !v || (v6(a.dest) ? v6(v) && /^[0-9a-fA-F:]+$/.test(v) : set.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
-		f.select('iface', _('Interface'), s?.interface || 'wan', ifs.map((n) => [ n, data.connName(n) ]));
+		f.pick('iface', _('Interface'), s ? this.base(s.interface) : order[0] || 'wan', ifs.map(choice),
+			{ help: _('WANs are numbered by WAN Priority (Settings › Internet). An IPv6 route uses the connection\'s IPv6 side.') });
 		f.input('metric', _('Metric'), s?.metric || '', { placeholder: '0', validate: (v) => !v || /^\d{1,9}$/.test(v) ? null : _('A number.') });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
 
@@ -206,7 +269,7 @@ return view.extend({
 				}
 
 				put('gateway', v.via);
-				put('interface', v.iface);
+				put('interface', v6(v.dest) && this.companion6(v.iface) || v.iface);
 				put('metric', v.metric);
 				put('disabled', v.enabled ? (s?.disabled == '1' ? null : s?.disabled ?? null) : '1');
 			},

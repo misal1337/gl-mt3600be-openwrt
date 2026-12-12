@@ -61,7 +61,7 @@ qemu-system-x86_64 $KVM -m 1024 -smp 2 -nographic -no-reboot \
 	-drive file="$IMG",format=raw,if=virtio \
 	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:$SSHP-:22,hostfwd=tcp:127.0.0.1:$HTTPP-:80 \
 	-device virtio-net-pci,netdev=n0 \
-	-device qemu-xhci,id=xhci -netdev user,id=n1,net=10.0.3.0/24 -monitor unix:"$W/mon",server,nowait \
+	-device qemu-xhci,id=xhci -netdev user,id=n1,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:8088-:8080 -monitor unix:"$W/mon",server,nowait \
 	>"$W/console.log" 2>&1 &
 QPID=$!
 trap 'kill $QPID 2>/dev/null' EXIT
@@ -425,6 +425,20 @@ if [ "${SHOT:-}" = 1 ]; then
 	S '[ -x /usr/bin/awg ] || { printf "#!/bin/sh\\nexit 0\\n" > /usr/bin/awg; chmod +x /usr/bin/awg; rm -rf /tmp/luci-indexcache*; }'
 	S "printf 'shotpass1\nshotpass1\n' | passwd root >/dev/null 2>&1"
 	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) || bad "playwright install failed"
+	log "Port forwarding (ci/portfwd-test.js): WAN (the USB adapter) TCP 8080 -> the router's web page, made in the Policy Table, reached from outside"
+	mkdir -p "$TOP/out/shots/portfwd"
+	LANIP=$(S 'ifstatus lan | jsonfilter -e "@[\"ipv4-address\"][0].address"')
+	S 'uci show firewall | grep -E "network=.*usb" || echo NO_USB_IN_WAN_ZONE; ifstatus usb | jsonfilter -e "@[\"ipv4-address\"][0].address"'
+	pre=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/)
+	[ "$pre" = 000 ] && echo "ok   portfwd: closed before ($pre)" || bad "portfwd: port 8080 answers before the forward ($pre)"
+	NODE_PATH="$W/node_modules" node "$TOP/ci/portfwd-test.js" "$U" shotpass1 "$LANIP" "$TOP/out/shots/portfwd" || bad "portfwd: the page"
+	S 'uci show firewall | grep -A0 -E "smoke-fwd"; nft list chain inet fw4 dstnat_wan 2>&1 | grep -i dnat'
+	post=000; for i in $(seq 1 10); do post=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/); [ "$post" != 000 ] && break; sleep 2; done
+	[ "$post" != 000 ] && echo "ok   portfwd: WAN:8080 reaches $LANIP:80 (HTTP $post)" || bad "portfwd: WAN:8080 does not reach $LANIP:80"
+	S 'for s in $(uci show firewall | sed -n "s/^firewall\.\([^.]*\)\.name=.smoke-fwd.$/\1/p"); do uci delete firewall.$s; done; uci commit firewall; fw4 reload >/dev/null 2>&1'
+	gone=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/)
+	[ "$gone" = 000 ] && echo "ok   portfwd: closed again after removing it" || bad "portfwd: still open after removing it ($gone)"
+
 	log "Access ONU/ONT in Bridge Mode (ci/onu-test.js): Set Up, Repair and Remove through the Internet page"
 	printf '#!/bin/sh\nexec ssh -q -i "%s" -p %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 "$@"\n' "$W/key" "$SSHP" > "$W/vm"; chmod +x "$W/vm"
 	# the WAN: PPPoE on the USB adapter (no server, no address); QEMU's 10.0.3.2 plays the ONU

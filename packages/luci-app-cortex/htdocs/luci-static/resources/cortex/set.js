@@ -207,6 +207,68 @@ const Form = baseclass.extend({
 		return this.add(Object.assign({ key, ctl: s, get: () => s.value }, o), label);
 	},
 
+	/* a dropdown whose entries can carry a picture (an ISP logo): choices
+	   [[v, text, img url, detail]]; a button and a listbox (arrow keys, Home,
+	   End, Enter, Escape, typing a first letter), styled like a select */
+	pick(key, label, val, choices, o) {
+		let cur = choices.some(([ v ]) => String(v) == String(val ?? '')) ? String(val) : String(choices[0]?.[0] ?? '');
+		const id = `u-pick-${++nextHelpId}`;
+		const face = ([ , t, img, detail ]) => {
+			const pic = img ? E('img', { 'class': 'u-pick-img', 'alt': '', 'referrerpolicy': 'no-referrer', 'width': 20, 'height': 20, 'src': img }) : E('span', { 'class': 'u-pick-img' });
+
+			if (img) pic.addEventListener('error', () => pic.replaceWith(E('span', { 'class': 'u-pick-img' })));
+
+			return [ pic, E('span', { 'class': 'u-pick-t' }, [ t ]), detail ? E('span', { 'class': 'u-pick-d' }, [ detail ]) : '' ];
+		};
+		const btn = E('button', { 'type': 'button', 'class': 'u-pick', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
+			'aria-label': typeof label == 'string' && label ? label : null });
+		const items = choices.map((c) => E('li', { 'role': 'option', 'data-v': String(c[0]), 'tabindex': '-1' }, face(c)));
+		const list = E('ul', { 'class': 'u-pick-list', 'role': 'listbox', 'id': id, 'hidden': '' }, items);
+		const wrap = E('div', { 'class': 'u-pick-wrap' }, [ btn, list ]);
+		const show = () => {
+			dom.content(btn, face(choices.filter(([ v ]) => String(v) == cur)[0] || [ '', '' ]));
+			items.forEach((li) => li.setAttribute('aria-selected', String(li.dataset.v == cur)));
+		};
+		const close = (refocus) => {
+			list.hidden = true;
+			btn.setAttribute('aria-expanded', 'false');
+			document.removeEventListener('pointerdown', outside, true);
+			if (refocus) btn.focus();
+		};
+		const outside = (ev) => { if (!wrap.contains(ev.target)) close(false); };
+		const choose = (v) => { const ch = v != cur; cur = v; show(); close(true); if (ch) this.changed(); };
+		const open = () => {
+			list.hidden = false;
+			btn.setAttribute('aria-expanded', 'true');
+			document.addEventListener('pointerdown', outside, true);
+			(items.filter((li) => li.dataset.v == cur)[0] || items[0])?.focus();
+		};
+
+		btn.addEventListener('click', () => list.hidden ? open() : close(true));
+		btn.addEventListener('keydown', (ev) => { if (/^(ArrowDown|ArrowUp)$/.test(ev.key)) { ev.preventDefault(); open(); } });
+		items.forEach((li) => li.addEventListener('click', () => choose(li.dataset.v)));
+		list.addEventListener('keydown', (ev) => {
+			const i = items.indexOf(document.activeElement);
+			const go = (n) => { ev.preventDefault(); items[Math.max(0, Math.min(items.length - 1, n))]?.focus(); };
+
+			if (ev.key == 'ArrowDown') go(i + 1);
+			else if (ev.key == 'ArrowUp') go(i - 1);
+			else if (ev.key == 'Home') go(0);
+			else if (ev.key == 'End') go(items.length - 1);
+			else if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); if (i >= 0) choose(items[i].dataset.v); }
+			else if (ev.key == 'Escape' || ev.key == 'Tab') { ev.preventDefault(); close(true); }
+			else if (ev.key.length == 1) {
+				const k = ev.key.toLowerCase();
+				const n = items.findIndex((li, j) => j > i && li.textContent.trim().toLowerCase().startsWith(k));
+				const m = n >= 0 ? n : items.findIndex((li) => li.textContent.trim().toLowerCase().startsWith(k));
+				if (m >= 0) go(m);
+			}
+		});
+		show();
+
+		return this.add(Object.assign({ key, ctl: wrap, get: () => cur, set: (v) => { cur = String(v); show(); } }, o), label);
+	},
+
 	/* o.toggle: a switch at the end of the line instead of a checkbox in front */
 	check(key, label, val, text, o) {
 		const c = E('input', { 'type': 'checkbox', 'checked': val ? '' : null, 'change': () => this.changed() });
