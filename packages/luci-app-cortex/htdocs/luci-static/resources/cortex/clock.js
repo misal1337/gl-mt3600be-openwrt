@@ -107,6 +107,30 @@ return baseclass.extend({
 			if (i?.localtime) { t = i.localtime; at = Date.now(); c.tick(); }
 		});
 		const c = new Clock(() => t ? t + (Date.now() - at) / 1000 : 0, el);
+		/* centred over the page's left column: the dashboard's router card,
+		   the Settings list; only to the right of where it sits (never over
+		   the name), and not when the column is not a side column (phones) */
+		let shift = 0;
+		const place = () => {
+			const col = document.querySelector('.u-console') || document.querySelector('.u-snav');
+			const r = col?.getBoundingClientRect();
+			const me = el.getBoundingClientRect();
+
+			if (el.hidden || !me.width) return;
+
+			const home = me.left - shift;
+			let want = r && r.width && r.right < window.innerWidth * .6 ? Math.round((r.left + r.right) / 2 - me.width / 2 - home) : 0;
+
+			want = Math.max(0, want);
+			if (want != shift) {
+				shift = want;
+				el.style.transform = shift ? `translateX(${shift}px)` : '';
+			}
+		};
+		const tick = c.tick.bind(c);
+
+		c.tick = () => { tick(); place(); };
+		window.addEventListener('resize', place);
 
 		read();
 		window.setInterval(read, 300000);
