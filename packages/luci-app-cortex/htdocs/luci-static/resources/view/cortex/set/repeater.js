@@ -101,7 +101,7 @@ return view.extend({
 
 		const body = [
 			E('p', { 'class': 'u-muted' }, [ _('Use hotel, café or other Wi-Fi as the Internet connection and share it with every device on this router. The cable WAN is preferred when it is connected.') ]),
-			E('table', { 'class': 'u-kv' }, rows.map(([ k, v ]) => E('tr', {}, [ E('th', {}, [ k ]), E('td', {}, [ v ]) ])))
+			E('table', { 'class': 'u-kv' }, E('tbody', {}, rows.map(([ k, v ]) => E('tr', {}, [ E('th', {}, [ k ]), E('td', {}, [ v ]) ]))))
 		];
 
 		if (s.portal)
