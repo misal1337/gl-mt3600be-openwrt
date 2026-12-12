@@ -70,7 +70,8 @@ body.cx-blank .u-login-form .u-login-btn:hover { background: #1a7dff; }
 
 .u-login-hero { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 44px; min-width: 0; padding: 48px 32px; background: #f1f2f4; }
 [data-darkmode="true"] .u-login-hero { background: #131416; }
-.u-login-photo { display: block; width: auto; height: min(46vh, 446px); max-width: 80%; object-fit: contain; }
+/* at its own size (296 x 241, both routers), never enlarged */
+.u-login-photo { display: block; width: auto; height: min(46vh, 241px); max-width: 80%; object-fit: contain; }
 .u-login-name { max-width: 90%; margin: 0; color: #212327; font-size: clamp(28px, 3.4vw, 48px); font-weight: 300; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 [data-darkmode="true"] .u-login-name { color: #dee0e3; }
 

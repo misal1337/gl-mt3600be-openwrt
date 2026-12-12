@@ -13,7 +13,9 @@ on; this project is not affiliated with or endorsed by GL.iNet.
 The Beryl 7 product photo (htdocs/luci-static/cortex/router.png, login
 page; luci-app-cortex's cortex/router-sm.png, dashboard) is GL.iNet's
 product image, trimmed and resized, shown only to identify the hardware. It
-is not covered by this package's Apache-2.0 licence.
+is not covered by this package's Apache-2.0 licence. The Beryl AX images
+(devices/berylax in the source: router.png, GL.iNet's product image, trimmed;
+router-front.png, the Beryl 7 picture recoloured) are used the same way.
 
 OpenWrt logo (c) OpenWrt project, CC BY-SA 4.0, source:
 https://commons.wikimedia.org/wiki/File:OpenWrt_Logo.svg

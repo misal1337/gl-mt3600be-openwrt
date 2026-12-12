@@ -74,7 +74,7 @@
 </section>
 <aside class="u-login-hero" aria-hidden="true">
 	{% if (photo): %}
-	<img class="u-login-photo" src="{{ photo }}" width="561" height="457" alt="" decoding="async">
+	<img class="u-login-photo" src="{{ photo }}" width="296" height="241" alt="" decoding="async">
 	{% endif %}
 	<p class="u-login-name">{{ striptags(board.hostname ?? '') }}</p>
 </aside>
