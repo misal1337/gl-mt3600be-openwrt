@@ -72,6 +72,8 @@ return view.extend({
 		this.gst = gst;
 		this.gidConf = !!gid;
 		this.live = {};
+		/* "Show Pre-configured WANs": disconnected ones listed too (off by default) */
+		this.showAll = cui.store('cortex.internet.showAll') === true;
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.ports = ports.map((p) => p.device).filter(Boolean);
 		this.snap = snap;
@@ -493,12 +495,21 @@ return view.extend({
 	 */
 	list() {
 		history.replaceState(null, '', location.pathname);
-		/* a plug-in connection (USB tethering, a USB modem) is listed while its
-		   device is there; unplugged it is left out (its settings stay and it
-		   comes back when plugged in). The Ethernet WAN is always listed. */
-		const gone = (n) => /^(usb|mobile)\d*$/.test(n) && !this.live[n]?.up && this.live[n]?.available !== true;
-		const wans = this.wans().filter((s) => !gone(s['.name']));
-		const reps = this.repeaters();
+		/* a disconnected connection is left out (its settings stay and it comes
+		   back when plugged in): a phone or USB modem that is gone, an Ethernet
+		   WAN without a cable on its port, a repeater not joined to a network.
+		   "Show Pre-configured WANs" lists them all. */
+		const gone = (s) => {
+			const n = s['.name'], l = this.live[n];
+			if (this.showAll || l?.up) return false;
+			if (/^trm_/.test(n) || l?.available === false) return true;
+			const dn = l?.l3_device || l?.device || String(s.device || '');
+			const dev = dn ? this.snap?.devices?.[dn] : null;
+			return /^(usb|mobile)\d*$/.test(n) ? l?.available !== true : !!dn && (!dev || dev.link?.carrier === false);
+		};
+		const hidden = this.wans().concat(this.repeaters()).filter(gone).length;
+		const wans = this.wans().filter((s) => !gone(s));
+		const reps = this.repeaters().filter((s) => !gone(s));
 		const isRep = (s) => /^trm_/.test(s['.name']);
 		const gw = this.snap?.uplink;
 		const lat = (s) => {
@@ -567,7 +578,13 @@ return view.extend({
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
 			set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
-				[ [ _('Create New'), () => this.edit(null) ] ]),
+				[ [ _('Create New'), () => this.edit(null) ],
+					/* only when something is left out (or shown because of it) */
+					hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
+						this.showAll = !this.showAll;
+						cui.store('cortex.internet.showAll', this.showAll);
+						this.list();
+					} ] : null ]),
 			(() => {
 				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
 				return rows.length ? set.box(null, null, rows) : '';

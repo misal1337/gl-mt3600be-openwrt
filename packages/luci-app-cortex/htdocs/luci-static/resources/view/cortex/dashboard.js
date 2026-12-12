@@ -314,6 +314,8 @@ return view.extend({
 				this.sourceCatalog = null;
 				this.updateSources();
 				this.history();
+				/* the Internet 1 | 2 | 3 switch follows (unplugged ones in or out) */
+				if (this.snap) this.draw();
 			} }, [ E('i', { 'class': 'u-dact-d' }), _('Active only') ]);
 		this.metricMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Chart metric'), 'change': () => this.history() }, [
 			E('option', { 'value': 'avg' }, [ _('Average throughput') ]),
@@ -1253,6 +1255,14 @@ return view.extend({
 		return new Set(wl.filter((i) => {
 			if (i.up) return false;
 			if (cfg[i.interface]?.disabled == '1') return true;
+			/* Active only (default): unplugged ones at once (no cable on the
+			   port, the phone or modem gone), not after the hour */
+			if (this.activeOnly) {
+				if (i.available === false) return true;
+				const dn = i.l3_device || i.device || cfg[i.interface]?.device;
+				const dev = dn ? s.devices?.[dn] : null;
+				if (dn && (!dev || dev.link?.carrier === false)) return true;
+			}
 			if (!h?.now) return false;
 			return h.now - (h.down?.[i.interface] ?? h.boot ?? h.now) > 3600;
 		}).map((i) => i.interface));
