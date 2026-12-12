@@ -24,6 +24,7 @@ TARGET=mediatek/filogic
 # DEVICE=beryl7 (GL-MT3600BE, default) or berylax (GL-MT3000): one source,
 # two images. The Beryl AX keeps OpenWrt's own mt7915e Wi-Fi driver (the
 # backport is the Beryl 7's MT7990 driver) and is built on releases only.
+TOP=$(cd "$(dirname "$0")/.." && pwd)
 DEVICE=${DEVICE:-beryl7}
 case $DEVICE in
 beryl7) PROFILE=glinet_gl-mt3600be ;;
@@ -40,7 +41,6 @@ esac
 IMGNAME=$DEVICE-neophoenix-sysupgrade.bin
 if [ "$VER" = snapshot ]; then BASE=https://downloads.openwrt.org/snapshots/targets/$TARGET
 else BASE=https://downloads.openwrt.org/releases/$VER/targets/$TARGET; fi
-TOP=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$TOP/work}
 OUT=$TOP/out
 JOBS=$(nproc)
