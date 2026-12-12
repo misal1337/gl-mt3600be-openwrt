@@ -15,6 +15,8 @@ I=$INTERFACE
 [ -n "$I" ] && [ -e "/sys/class/net/$I/device" ] || exit 0
 case "$(readlink -f "/sys/class/net/$I/device")" in */usb*) ;; *) exit 0 ;; esac
 drv=$(basename "$(readlink -f "/sys/class/net/$I/device/driver")")
+# a USB Ethernet adapter: the LAN took it (25-beryl7-usblan)
+[ -e "/var/run/beryl7-usblan/$I" ] && exit 0
 . /lib/functions.sh
 
 in_wan_zone() { # interface

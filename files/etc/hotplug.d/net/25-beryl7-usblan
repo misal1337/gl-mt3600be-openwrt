@@ -1,0 +1,62 @@
+#!/bin/sh
+# USB Ethernet adapters join the LAN (the br-lan bridge) as an extra port.
+# They are never made a WAN: the Multi-WAN setup stays with the Ethernet
+# WAN, USB tethering / modems and the repeater (30-beryl7-usbwan).
+#  - a NIC driver: Realtek r8152 (RTL8152/8153/8156/8157/8159, Realtek's
+#    own driver), ASIX, Aquantia AQC111, Microchip LAN78xx / SMSC, Davicom,
+#    MosChip, CoreChips, Pegasus, RTL8150;
+#  - or CDC NCM/ECM from a NIC chip maker (Realtek, ASIX, Aquantia,
+#    Microchip): an adapter whose own driver is missing. Phones tether with
+#    the same CDC drivers, so other makers stay USB tethering.
+# Also undoes NeoPhoenix 1.2, which took such an adapter for USB tethering
+# (interfaces usb/usb6 on it). Power: the kernel refuses a configuration
+# asking more current than the port gives (USB 2: 500 mA, USB 3: 900 mA);
+# what the adapter asks is logged, and a port over-current is warned about.
+[ "$ACTION" = add ] || exit 0
+I=$INTERFACE
+[ -n "$I" ] && [ -e "/sys/class/net/$I/device" ] || exit 0
+dev=$(readlink -f "/sys/class/net/$I/device")
+case "$dev" in */usb*) ;; *) exit 0 ;; esac
+drv=$(basename "$(readlink -f "/sys/class/net/$I/device/driver")")
+usb=$(dirname "$dev")
+vid=$(cat "$usb/idVendor" 2>/dev/null)
+
+case "$drv" in
+	r8152|ax88179_178a|asix|aqc111|lan78xx|smsc95xx|smsc75xx|dm9601|mcs7830|sr9700|pegasus|rtl8150) ;;
+	cdc_ncm|cdc_ether) case "$vid" in 0bda|0b95|2eca|0424) ;; *) exit 0 ;; esac ;;
+	*) exit 0 ;;
+esac
+
+# 30-beryl7-usbwan: not tethering
+mkdir -p /var/run/beryl7-usblan && touch "/var/run/beryl7-usblan/$I"
+
+speed=$(cat "$usb/speed" 2>/dev/null)
+power=$(cat "$usb/bMaxPower" 2>/dev/null)
+limit=500; [ "${speed:-0}" -ge 5000 ] 2>/dev/null && limit=900
+logger -t usblan "USB Ethernet ($drv, $vid:$(cat "$usb/idProduct" 2>/dev/null)) on $I: LAN port; USB ${speed:-?} Mb/s, asks ${power:-?} of ${limit} mA"
+[ "${speed:-0}" -lt 5000 ] 2>/dev/null &&
+	logger -t usblan "$I runs at USB 2 speed (480 Mb/s): plug it in firmly, or use a USB 3 cable/hub, for more than about 300 Mb/s"
+dmesg | grep -qi 'over-current' && logger -p user.warn -t usblan "the USB port reported over-current: unplug the device"
+
+# undo 1.2: this adapter as USB tethering
+if [ "$(uci -q get network.usb.device)" = "$I" ]; then
+	uci -q delete network.usb
+	uci -q delete network.usb6
+	for z in $(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p"); do
+		uci -q del_list "firewall.$z.network=usb"
+		uci -q del_list "firewall.$z.network=usb6"
+	done
+	uci commit firewall
+	rm -f /etc/beryl7-usb-done
+	logger -t usblan "$I was set up as USB tethering (NeoPhoenix 1.2): removed"
+	fixed=1
+fi
+
+br=$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='br-lan'$/\1/p" | head -n 1)
+[ -n "$br" ] || { [ -n "$fixed" ] && uci commit network; exit 0; }
+uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" && [ -z "$fixed" ] && exit 0
+uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" || uci add_list "network.$br.ports=$I"
+uci commit network
+# Multi-WAN is rebuilt from the interfaces there are (neophoenix-tools apply)
+(/etc/init.d/network reload; [ -n "$fixed" ] && { /etc/init.d/firewall reload; /usr/sbin/neophoenix-tools apply; }) >/dev/null 2>&1 &
+exit 0

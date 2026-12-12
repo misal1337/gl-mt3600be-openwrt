@@ -32,7 +32,7 @@ JOBS=$(nproc)
 # our packages, in the order they are compiled
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
-	cortex-latency cortex-speedtest cortex-update zapret-nfqws)
+	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -60,7 +60,14 @@ IMAGE_PACKAGES=(
 	kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-net-huawei-cdc-ncm kmod-usb-wdm
 	kmod-usb-serial-option kmod-usb-serial-qualcomm kmod-usb-net-sierrawireless kmod-usb-acm
 	usb-modeswitch modemmanager luci-proto-modemmanager
-	kmod-usb-net-rtl8152 kmod-usb-net-asix-ax88179
+	# USB Ethernet adapters, added to the LAN (files/etc/hotplug.d/net/
+	# 25-beryl7-usblan): Realtek 1G to 10G with Realtek's own driver (ours,
+	# packages/kmod-r8152-vendor: RTL8153/8156/8157/8159), ASIX AX88179/
+	# AX88772, Aquantia/Marvell AQC111 (5G), Microchip LAN78xx and SMSC,
+	# Davicom, MosChip, CoreChips and older ones
+	kmod-usb-net-rtl8152-vendor kmod-usb-net-asix-ax88179 kmod-usb-net-asix kmod-usb-net-aqc111
+	kmod-usb-net-lan78xx kmod-usb-net-smsc95xx kmod-usb-net-smsc75xx kmod-usb-net-dm9601-ether
+	kmod-usb-net-mcs7830 kmod-usb-net-sr9700 kmod-usb-net-pegasus kmod-usb-net-rtl8150 -kmod-usb-net-rtl8152
 	wireguard-tools kmod-wireguard luci-proto-wireguard
 	# features the Cortex pages use
 	nlbwmon luci-app-nlbwmon sqm-scripts luci-app-sqm kmod-sched-cake
@@ -318,7 +325,7 @@ fi
 log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
-	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' \
+	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
