@@ -127,6 +127,17 @@ function healthGradient(segs) {
 	return stops.length ? `linear-gradient(to right, ${stops.join(', ')})` : 'none';
 }
 
+/* a connection with nothing behind it now: its device gone (a phone, a USB
+   modem) or no cable on its port (the Ethernet WAN, which netifd still
+   calls "available"). Up wins: a link that carries traffic is there. */
+function unplugged(s, w) {
+	if (w.up) return false;
+	if (w.available === false) return true;
+	const dn = w.l3_device || w.device || s.netcfg?.[w.interface]?.device;
+	const dev = dn ? s.devices?.[dn] : null;
+	return !!dn && (!dev || dev.link?.carrier === false);
+}
+
 /* connections left off the Internet 1 | 2 | 3 switch: disabled, or down for
    over an hour (set by the dashboard from cortex.extra health). The others
    keep their numbers: with Internet 1 hidden, "Internet 2" stays. */
@@ -680,7 +691,7 @@ return view.extend({
 	updateSources() {
 		/* there: its device exists (netifd "available"), Internet or not; gone:
 		   unplugged (USB tethering, a USB modem) or never brought up */
-		const there = (w) => w.up || w.available === true;
+		const there = (w) => (w.up || w.available === true) && !unplugged(this.snap, w);
 		const on = (w) => w.up && (w['ipv4-address'] || []).length + (w['ipv6-address'] || []).length > 0;
 		const isUp = (dev) => this.snap.wans.some((w) => (w.device == dev || w.l3_device == dev) && there(w));
 		const up = this.dev && !this.dev.facing && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
@@ -1182,7 +1193,8 @@ return view.extend({
 	 * was off (no check ran). Kept on flash for 31 days.
 	 */
 	drawHealth(times, h) {
-		const live = new Set((this.snap?.wans || []).filter((w) => w.up || w.available === true).map((w) => w.interface.replace(/_?6$/, '')));
+		/* Active only: the bars of unplugged connections go, as on the switch */
+		const live = new Set((this.snap?.wans || []).filter((w) => (w.up || w.available === true) && !unplugged(this.snap, w)).map((w) => w.interface.replace(/_?6$/, '')));
 		const wans = Object.entries(h?.wans || {}).filter(([ w, l ]) => l.length && (!this.activeOnly || live.has(w)));
 
 		if (!times.length || !wans.length) {
@@ -1257,12 +1269,7 @@ return view.extend({
 			if (cfg[i.interface]?.disabled == '1') return true;
 			/* Active only (default): unplugged ones at once (no cable on the
 			   port, the phone or modem gone), not after the hour */
-			if (this.activeOnly) {
-				if (i.available === false) return true;
-				const dn = i.l3_device || i.device || cfg[i.interface]?.device;
-				const dev = dn ? s.devices?.[dn] : null;
-				if (dn && (!dev || dev.link?.carrier === false)) return true;
-			}
+			if (this.activeOnly && unplugged(s, i)) return true;
 			if (!h?.now) return false;
 			return h.now - (h.down?.[i.interface] ?? h.boot ?? h.now) > 3600;
 		}).map((i) => i.interface));
