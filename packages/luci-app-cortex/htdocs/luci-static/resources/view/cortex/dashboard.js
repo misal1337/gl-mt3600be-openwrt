@@ -1629,11 +1629,11 @@ return view.extend({
 		const paint = (g, sla, wi, wa, pending) => {
 			if (!this.ipanel?.isOpen || this.ipanel.key !== title) return;
 			this.slaRepaint = (ifc) => ifc == ui.interface && paint(g, sla, wi, wa, pending);
-			/* the verification servers: the three services shown above the speed
-			   test (Settings › Internet Latency), through this connection;
+			/* the verification server: the first of the services shown above the
+			   speed test (Settings › Internet Latency), through this connection;
 			   Cloudflare and Google (cortex.tools sla) only without services */
 			const svc = (this.latency?.services(ui.interface) || []).map((t) => ({ name: t.name, ip: t.host,
-				latency: t.current, loss: t.loss, up: t.current != null, wait: t.wait }));
+				latency: t.current, loss: t.loss, up: t.current != null, wait: t.wait })).slice(0, 1);
 			const srv = svc.length ? svc : sla?.ok ? sla.servers || [] : [];
 			const cur = srv.map((t) => t.latency).filter((v) => v != null);
 			const loss = srv.map((t) => t.loss).filter((v) => v != null);
