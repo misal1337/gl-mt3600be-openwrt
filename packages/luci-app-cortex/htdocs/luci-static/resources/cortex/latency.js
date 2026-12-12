@@ -32,6 +32,8 @@ const callStatus = rpc.declare({ object: 'cortex.latency', method: 'status', exp
 const callHistory = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callIcons = rpc.declare({ object: 'cortex.latency', method: 'icons', params: [ 'targets' ], expect: { 'icons': {} } });
 const callSet = rpc.declare({ object: 'cortex.latency', method: 'set_targets', params: [ 'targets', 'interval' ], expect: { '': {} } });
+/* one connection's latency (the dashboard's Internet 1 | 2 | 3) */
+const callMeasure = rpc.declare({ object: 'cortex.latency', method: 'measure', params: [ 'iface' ], expect: { '': {} } });
 const callRefresh = rpc.declare({ object: 'cortex.latency', method: 'refresh_icon', params: [ 'target' ], expect: { '': {} } });
 
 /* UniFi-like thresholds: latency in ms, then loss in percent can only make it worse */
@@ -348,6 +350,9 @@ const Widget = baseclass.extend({
 		this.hist = {};
 		this.st = null;
 		this.fast = 0;
+		/* o.iface(): the connection the dashboard shows; its own latency, measured
+		   through it, fills the console row: { iface: { at, byId } } */
+		this.via = {};
 
 		this.list = E('div', { 'class': 'u-lat-list', 'role': 'list', 'aria-label': _('Internet latency') });
 		this.capBox = E('div', { 'class': 'u-cap u-cap-sm', 'role': 'group', 'aria-label': _('Time range') });
@@ -383,6 +388,10 @@ const Widget = baseclass.extend({
 		return this.refresh().then((ok) => {
 			if (ok)
 				poll.add(() => (this.node.isConnected || this.bar.isConnected) ? this.refresh() : Promise.resolve(), 30);
+			if (ok && this.o.iface) {
+				this.viaTick();
+				this.viaTimer = window.setInterval(() => this.bar.isConnected ? this.viaTick() : null, 15000);
+			}
 
 			return ok;
 		});
@@ -410,6 +419,26 @@ const Widget = baseclass.extend({
 				return true;
 			});
 		}).catch(() => false);
+	},
+
+	/* the shown connection's latency, measured through it (every 15 s, and at once on a switch) */
+	viaTick() {
+		const ifc = this.o.iface?.();
+
+		if (!ifc) return Promise.resolve();
+		return callMeasure(ifc).then((r) => {
+			const byId = {};
+
+			(r?.targets || []).forEach((x) => { byId[x.id] = x; });
+			this.via[ifc] = { at: Date.now(), byId: byId, error: r?.error };
+			if (this.st) this.draw();
+		}).catch(() => {});
+	},
+
+	/* the dashboard switched Internet 1 | 2 | 3: its values ("…" until measured) */
+	pick() {
+		if (this.st) this.draw();
+		return this.viaTick();
 	},
 
 	/* 24 h: five-minute points from the history call, refreshed at most every 5 minutes */
@@ -440,8 +469,17 @@ const Widget = baseclass.extend({
 		const ts = st.targets.filter((t) => t.enabled);
 
 		/* the name says each target and its value (an aria-label would hide them) */
-		dom.content(this.bar, [ data.icon('globe'), E('span', { 'class': 'u-cx-sr' }, [ _('Internet Latency') ]), ...(ts.length ? ts.slice(0, 3).map((t) => E('span', { 'class': `u-dlat-t ${level(t)}`,
-			'data-tip': `${t.name} · ${LEVEL[level(t)]}` }, [ avatar(t), E('span', { 'class': 'u-cx-sr' }, [ `${t.name}:` ]), t.current != null ? ms(t.current) : '-' ])) : [ _('No latency targets') ]) ]);
+		/* the console row: through the connection the dashboard shows (UniFi:
+		   each Internet its own pings), the daemon's default-route values
+		   without one */
+		const ifc = this.o.iface?.();
+		const via = ifc ? this.via[ifc] : null;
+		const fresh = via && Date.now() - via.at < 60000 ? via : null;
+		const shown = (t) => !ifc ? t : Object.assign({}, t, { current: fresh ? fresh.byId[t.id]?.current ?? null : null, wait: !fresh });
+		const how = ifc ? ` · ${_('through %s').format(data.connName(ifc))}` : '';
+
+		dom.content(this.bar, [ data.icon('globe'), E('span', { 'class': 'u-cx-sr' }, [ _('Internet Latency') ]), ...(ts.length ? ts.slice(0, 3).map(shown).map((t) => E('span', { 'class': `u-dlat-t ${t.wait ? '' : level(t)}`,
+			'data-tip': t.wait ? `${t.name}${how} · ${_('measuring…')}` : `${t.name} · ${LEVEL[level(t)]}${how}` }, [ avatar(t), E('span', { 'class': 'u-cx-sr' }, [ `${t.name}:` ]), t.wait ? '…' : t.current != null ? ms(t.current) : '-' ])) : [ _('No latency targets') ]) ]);
 
 		if (!ts.length) {
 			dom.content(this.list, E('div', { 'class': 'u-empty sm' }, [ data.icon('activity'), E('strong', {}, [ _('No latency targets') ]),

@@ -295,7 +295,9 @@ return view.extend({
 			this.wolpanel?.close();
 			this.lpanel ??= new cui.Panel({});
 			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
-		} });
+		},
+		/* the console row's pings go through the connection shown (Internet 1 | 2 | 3) */
+		iface: () => (wanPicked(this.snap, this.wanSel) || this.snap?.uplink?.iface)?.interface || null });
 		this.latency.load();
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
@@ -1136,6 +1138,7 @@ return view.extend({
 			this.last = {};
 			this.wanFadeIn = true;
 			this.draw();
+			this.latency?.pick();
 			/* the side panel, when open, follows to this connection (its contents fade) */
 			if (this.ipanel?.isOpen)
 				this.ispPanel(wanPicked(this.snap, this.wanSel) || this.snap.uplink?.iface);

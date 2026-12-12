@@ -21,7 +21,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, stat, writefile, mkdir } from 'fs';
+import { readfile, stat, writefile, mkdir, popen, access } from 'fs';
 import { cursor } from 'uci';
 import * as lat from 'cortex.latency';
 
@@ -87,7 +87,57 @@ function mark_pending(ids) {
 		writefile(`${RUN}/pending/${id}`, '');
 }
 
+/* one connection's latency (the dashboard's Internet 1 | 2 | 3): one probe
+   cycle of the targets under "mwan3 use <iface>", whose wrapper binds every
+   socket to that connection (as the per-connection speed test); kept 10 s
+   so several open dashboards do not probe more often */
+function measure_on(ifc) {
+	const cache = `${RUN}/via-${ifc}.json`;
+	const old = readjson(cache);
+
+	if (old?.t && time() - old.t < 10)
+		return old;
+
+	const up = popen(`ubus call network.interface.${ifc} status 2>/dev/null`);
+	let st = null;
+
+	try { st = json(up?.read('all') || 'null'); } catch (e) {}
+	up?.close();
+	if (!st?.up)
+		return { iface: ifc, error: 'not connected', targets: [] };
+
+	const pre = access('/usr/sbin/mwan3') ? `/usr/sbin/mwan3 use ${ifc} ` : '';
+	const p = popen(`${pre}${BIN} once 2>/dev/null`);
+	const out = p ? p.read('all') : '';
+	let res = null;
+
+	p?.close();
+	/* mwan3 use prints a "Running ..." line first */
+	try { res = json(substr(out, index(out, '['))); } catch (e) {}
+	if (type(res) != 'array')
+		return { iface: ifc, error: 'no result', targets: [] };
+
+	const r = { iface: ifc, t: time(), targets: map(res, (x) => ({ id: x.id, current: x.avg, error: x.error, method: x.method })) };
+
+	mkdir(RUN);
+	writefile(cache, sprintf('%J', r));
+
+	return r;
+}
+
 const methods = {
+	measure: {
+		args: { iface: '' },
+		call: function(req) {
+			const ifc = req.args?.iface;
+
+			if (type(ifc) != 'string' || !match(ifc, /^[A-Za-z0-9_.-]{1,32}$/))
+				return { error: 'iface must be a network interface name', targets: [] };
+
+			return measure_on(ifc);
+		}
+	},
+
 	status: {
 		call: function() {
 			const c = cursor();

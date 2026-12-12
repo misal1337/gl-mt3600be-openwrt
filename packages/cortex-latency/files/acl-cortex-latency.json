@@ -3,7 +3,7 @@
 		"description": "Grant access to the internet latency monitor (status, history, favicons; editing the targets)",
 		"read": {
 			"ubus": {
-				"cortex.latency": [ "status", "history", "icons" ]
+				"cortex.latency": [ "status", "history", "icons", "measure" ]
 			},
 			"uci": [ "cortex-latency" ]
 		},
