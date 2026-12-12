@@ -1195,7 +1195,7 @@ return view.extend({
 	drawHealth(times, h) {
 		/* Active only: the bars of unplugged connections go, as on the switch */
 		const live = new Set((this.snap?.wans || []).filter((w) => (w.up || w.available === true) && !unplugged(this.snap, w)).map((w) => w.interface.replace(/_?6$/, '')));
-		const wans = Object.entries(h?.wans || {}).filter(([ w, l ]) => l.length && (!this.activeOnly || live.has(w)));
+		const wans = Object.entries(h?.wans || {}).filter(([ w, l ]) => l.length && (!this.activeOnly || (live.has(w) && !hiddenWans.has(w))));
 
 		if (!times.length || !wans.length) {
 			this.healthEl.hidden = true;

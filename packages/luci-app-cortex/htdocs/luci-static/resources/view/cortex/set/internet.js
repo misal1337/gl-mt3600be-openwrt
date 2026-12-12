@@ -36,6 +36,8 @@ const EDITABLE = [ 'dhcp', 'static', 'pppoe', 'dslite', 'map' ];
 /* IPv4 over IPv6 shows its method */
 const typeOf = (s) => s.proto == 'dslite' ? _('IPv4 over IPv6 (DS-Lite)') : s.proto == 'map' ? _('IPv4 over IPv6 (%s)').format(s.type == 'map-t' ? 'MAP-T' : 'MAP-E') : TYPE[s.proto] || s.proto;
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
+/* when each connection went down (hotplug 65-cortex-down), for the hour rule */
+const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
@@ -497,12 +499,19 @@ return view.extend({
 		history.replaceState(null, '', location.pathname);
 		/* a disconnected connection is left out (its settings stay and it comes
 		   back when plugged in): a phone or USB modem that is gone, an Ethernet
-		   WAN without a cable on its port, a repeater not joined to a network.
+		   WAN without a cable on its port, a repeater not joined to a network,
+		   and any connection down for over an hour (as on the dashboard).
 		   "Show Pre-configured WANs" lists them all. */
+		if (this.health === undefined) {
+			this.health = null;
+			L.resolveDefault(callHealth(), null).then((h) => { if (h?.now) { this.health = h; this.list(); } });
+		}
+		const h = this.health;
 		const gone = (s) => {
 			const n = s['.name'], l = this.live[n];
 			if (this.showAll || l?.up) return false;
 			if (/^trm_/.test(n) || l?.available === false) return true;
+			if (h?.now && h.now - (h.down?.[n] ?? h.boot ?? h.now) > 3600) return true;
 			const dn = l?.l3_device || l?.device || String(s.device || '');
 			const dev = dn ? this.snap?.devices?.[dn] : null;
 			return /^(usb|mobile)\d*$/.test(n) ? l?.available !== true : !!dn && (!dev || dev.link?.carrier === false);
