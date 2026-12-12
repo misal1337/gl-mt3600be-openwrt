@@ -447,6 +447,7 @@ if [ "${SHOT:-}" = 1 ]; then
 		S "cp /etc/config/network /tmp/onu-net.bak; cp /etc/config/firewall /tmp/onu-fw.bak; uci -q delete network.usb; uci set network.wan=interface; uci set network.wan.proto=pppoe; uci set network.wan.device=$UDEV; uci set network.wan.username=smoke; uci set network.wan.password=smoke; uci commit network; reload_config; /etc/init.d/rpcd reload"
 		S "uci show firewall | grep -q \"network=.*'wan'\"" || bad "ONU/ONT access: the VM's wan zone has no wan network"
 		mkdir -p "$TOP/out/shots/onu"
+		S 'echo "before the ONU test:"; ip -4 -o addr show | grep -v " lo "; uci show network | grep -E "=interface$"'
 		NODE_PATH="$W/node_modules" node "$TOP/ci/onu-test.js" "$U" shotpass1 "$W/vm" "$UDEV" "$TOP/out/shots/onu" || bad "ONU/ONT access"
 		S "cp /tmp/onu-net.bak /etc/config/network; cp /tmp/onu-fw.bak /etc/config/firewall; reload_config"
 	fi

@@ -56,8 +56,9 @@ const zoneNets = () => vm(`for z in $(uci show firewall | sed -n "s/^firewall\\.
 		ok(/not a host address/.test(await b.innerText()), 'a network address is refused');
 		await page.fill('#u-onu input[aria-label="ONU/ONT Address"]', ONU);
 		await click('Set Up');
-		await sleep(1000);
-		ok(/Staged/.test(await b.innerText()), 'Set Up stages');
+		await sleep(1500);
+		const said = await page.locator('#u-onu .u-ebar-msg').first().innerText().catch(() => '');
+		ok(/Staged/.test(said), `Set Up stages (the box says: ${said || '-'})`);
 		await apply();
 
 		ok(await until(() => vm('uci -q get network.onu_wan.ipaddr') == OWN, 20), `network.onu_wan has ${OWN}`);
