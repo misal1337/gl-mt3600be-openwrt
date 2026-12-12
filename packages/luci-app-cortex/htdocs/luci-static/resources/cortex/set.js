@@ -690,6 +690,52 @@ return baseclass.extend({
 			/^(dhcp|dhcpv6|pppoe|pppoa|3g|qmi|ncm|mbim|wwan|modemmanager|static)$/.test(s.proto || ''));
 	},
 
+	/* the WANs in WAN Priority's order (Settings › Internet, neophoenix.multiwan.order:
+	   the Primary first, as the dashboard numbers Internet 1, 2, 3), then the
+	   rest: Ethernet WANs, USB, mobile, the repeater last. Needs the network,
+	   firewall and neophoenix configs loaded */
+	wanOrder() {
+		const all = this.wans().filter((s) => s.proto != 'dhcpv6').map((s) => s['.name']);
+		const o = L.toArray(uci.get('neophoenix', 'multiwan', 'order')).filter((n) => all.indexOf(n) >= 0);
+		const rank = (n) => /^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3;
+
+		return o.concat(all.filter((n) => o.indexOf(n) < 0).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1)));
+	},
+
+	/* the connection an IPv6 half belongs to: wan6 / wan_6 (DHCPv6 on the WAN), the repeater's trm_wwan6 */
+	baseIface(n) {
+		const m = /^(.+?)_?6$/.exec(n || '');
+
+		return m && uci.get('network', m[1]) && (uci.get('network', n, 'proto') == 'dhcpv6' || /^trm_/.test(n)) ? m[1] : n;
+	},
+
+	/* a WAN's ISP ({ name, asn }) from cortex.isp status, when the lookup is on */
+	ispOf(isp, n) {
+		if (!isp?.enabled) return null;
+		if (isp.wans?.[n]?.name) return isp.wans[n];
+
+		return this.wanOrder().length == 1 && isp.name ? isp : null;
+	},
+
+	ispLogo: (isp) => +isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null,
+
+	/* a firewall zone for Form.pick: [name, label, logo, what is in it]; the
+	   wan zone's connections as WAN 1 · AT&T, WAN 2 · Verizon (by priority) */
+	zoneChoice(z, isp) {
+		const order = this.wanOrder();
+		const nets = [ ...new Set(L.toArray(z.network).map((n) => this.baseIface(n)).filter((n) => !/^onu_/.test(n))) ]
+			.sort((a, b) => ((order.indexOf(a) + 1) || 99) - ((order.indexOf(b) + 1) || 99));
+		const label = data.connName(z.name);
+		const first = nets.filter((n) => order.indexOf(n) >= 0)[0];
+		const parts = nets.map((n) => {
+			const i = order.indexOf(n);
+
+			return i >= 0 ? [ `${_('WAN')} ${i + 1}`, this.ispOf(isp, n)?.name || (/^trm_/.test(n) ? data.connName(n) : null) ].filter(Boolean).join(' ') : data.connName(n);
+		}).filter((t) => t != label);
+
+		return [ z.name, label, first ? this.ispLogo(this.ispOf(isp, first)) : null, parts.join(', ') ];
+	},
+
 	/* "192.168.1.0/24" for a static interface */
 	subnet(s) {
 		const m = /^([\d.]+)\/(\d+)$/.exec(this.cidr(s) || '');

@@ -76,29 +76,14 @@ return view.extend({
 		return this.root;
 	},
 
-	/* the connection a companion belongs to: wan6 / wan_6 (DHCPv6 on the
-	   WAN) and the repeater's trm_wwan6 are the same uplink as wan / trm_wwan */
-	base(n) {
-		const m = /^(.+?)_?6$/.exec(n || '');
-
-		return m && uci.get('network', m[1]) && (uci.get('network', n, 'proto') == 'dhcpv6' || /^trm_/.test(n)) ? m[1] : n;
-	},
+	base: (n) => set.baseIface(n),
 
 	/* its IPv6 half, for an IPv6 route */
 	companion6(n) {
 		return [ `${n}6`, `${n}_6` ].filter((c) => uci.get('network', c) && (uci.get('network', c, 'proto') == 'dhcpv6' || /^trm_/.test(c)))[0] || null;
 	},
 
-	/* the WANs in WAN Priority's order (Settings › Internet; the Primary
-	   first, as the dashboard numbers Internet 1, 2, 3), then the rest:
-	   Ethernet WANs, USB, mobile, the repeater last */
-	wanOrder() {
-		const all = set.wans().filter((s) => s.proto != 'dhcpv6').map((s) => s['.name']);
-		const o = L.toArray(uci.get('neophoenix', 'multiwan', 'order')).filter((n) => all.indexOf(n) >= 0);
-		const rank = (n) => /^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3;
-
-		return o.concat(all.filter((n) => o.indexOf(n) < 0).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1)));
-	},
+	wanOrder: () => set.wanOrder(),
 
 	/* an interface as the editor and the table name it: WAN 1, WAN 2 (by priority), a VPN by its kind and name */
 	ifLabel(n) {
@@ -113,14 +98,8 @@ return view.extend({
 		return data.connName(b);
 	},
 
-	/* a WAN's ISP ({ name, asn }), when the ISP lookup is on */
 	ispOf(n) {
-		const isp = this.isp;
-
-		if (!isp?.enabled) return null;
-		if (isp.wans?.[n]?.name) return isp.wans[n];
-
-		return this.wanOrder().length == 1 && isp.name ? isp : null;
+		return set.ispOf(this.isp, n);
 	},
 
 	/* `ip route show table all` -> [{ dest, via, dev, table, metric, proto }] */
@@ -235,7 +214,7 @@ return view.extend({
 			const own = data.connName(n);
 			const detail = [ isp?.name, /^WAN( \d+)?$/.test(own) ? null : own ].filter(Boolean).join(' · ');
 
-			return [ n, this.ifLabel(n), isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null, detail ];
+			return [ n, this.ifLabel(n), set.ispLogo(isp), detail ];
 		};
 		const old = s ? target(s) : null;
 		const vDest = (v) => {

@@ -7,6 +7,9 @@
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+'require rpc';
+
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
 /*
  * Settings > Policy Engine > Policy Table (UniFi Network 11.1): every
@@ -31,7 +34,8 @@ const FACETS = [ [ 'action', _('Action') ], [ 'proto', _('Protocols') ], [ 'src'
 
 return view.extend({
 	load() {
-		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null) ]).then(([ m ]) => m);
+		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null), set.quiet(uci.load('neophoenix'), null), L.resolveDefault(callIsp(), null) ])
+			.then(([ m, , , isp ]) => { this.isp = isp; return m; });
 	},
 
 	render(m) {
@@ -231,13 +235,15 @@ return view.extend({
 	 */
 	editFwd(s) {
 		const f = new set.Form();
-		const zones = this.m.zones().map((z) => [ z.name, z.name.toUpperCase() ]);
+		/* each zone with what is in it: WAN 1 · AT&T, WAN 2 · Verizon (WAN Priority order) */
+		const zones = this.m.zones().map((z) => set.zoneChoice(z, this.isp));
+		const lan = (/^(\d+\.\d+\.\d+)\./.exec(L.toArray(uci.get('network', 'lan', 'ipaddr'))[0] || '') || [])[1];
 		const NA = true;
 
 		f.input('name', _('Name'), s?.name || '', { validate: (v) => v ? null : _('Enter a name.') });
 		f.check('enabled', _('Enabled'), s ? on(s) : true);
 		f.head(_('Source Zone'));
-		f.select('src', '', s?.src || 'wan', zones, { help: _('Where the connections come from; normally the Internet (WAN).') });
+		f.pick('src', '', s?.src || 'wan', zones, { help: _('Where the connections come from; normally the Internet (WAN). A forward from the WAN zone opens the port on every connection in it.') });
 		f.radios('src_kind', '', L.toArray(s?.src_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'device', _('Device'), NA ], [ 'ip', _('IP') ] ]);
 		f.input('src_ip', '', L.toArray(s?.src_ip).join(' '), { show: (v) => v.src_kind == 'ip', placeholder: '203.0.113.0/24',
 			validate: (v, all) => all.src_kind != 'ip' || (v && v.split(/\s+/).every((x) => /^[\d.]+(\/\d+)?$/.test(x))) ? null : _('IPv4 addresses or subnets.') });
@@ -247,13 +253,13 @@ return view.extend({
 		f.head(_('Action'));
 		f.radios('action', '', 'fwd', [ [ 'fwd', _('Forward') ] ]);
 		f.head(_('Destination'));
-		f.input('dest_ip', _('Forward IP'), s?.dest_ip || '', { placeholder: '192.168.1.20', validate: (v) => set.vIp(v, true) });
+		f.input('dest_ip', _('Forward IP'), s?.dest_ip || '', { placeholder: lan ? `${lan}.20` : '192.168.1.20', validate: (v) => set.vIp(v, true) });
 		f.input('dest_port', _('Forward Port'), s?.dest_port || '', { placeholder: _('same'), validate: (v) => set.vPort(v) });
 		f.head('');
 		f.radios('family', _('IP Version'), 'ipv4', [ [ 'any', _('Both'), NA ], [ 'ipv4', 'IPv4' ], [ 'ipv6', 'IPv6', NA ] ], { help: _('Port forwarding (DNAT) applies to IPv4.') });
 		f.radios('proto', _('Protocol'), s ? proto(s) : 'tcp udp', [ [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ] ]);
 		f.fold();
-		f.select('dest', _('Destination Zone'), s ? (s.dest ?? '') : 'lan', [ [ '', _('Automatic') ] ].concat(zones), { adv: true });
+		f.pick('dest', _('Destination Zone'), s ? (s.dest ?? '') : 'lan', [ [ '', _('Automatic') ] ].concat(zones), { adv: true });
 
 		this.host(s, s ? (s.name || _('Port Forward')) : _('Create New Port Forward'), f, (v) => {
 			const sid = s ? s['.name'] : uci.add('firewall', 'redirect');
