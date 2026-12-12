@@ -89,7 +89,7 @@ const UCI = {
 			[ 'trm_wwan', 'interface', { proto: 'dhcp', metric: '2' } ],
 			[ 'trm_wwan6', 'interface', { proto: 'dhcpv6', device: '@trm_wwan' } ],
 			[ 'tailscale', 'interface', { proto: 'none', device: 'tailscale0' } ],
-			[ 'awgin', 'interface', { proto: 'amneziawg', addresses: [ '10.8.0.2/32' ],
+			[ 'awgin', 'interface', { proto: 'amneziawg', addresses: [ '10.8.0.2/32' ], cortex_label: 'United States',
 				private_key: 'cGxhY2Vob2xkZXIta2V5LWZvci1zY3JlZW5zaG90cz0=' } ],
 			[ 'cfg0b0f15', 'device', { name: 'eth1' } ],
 			[ 'cfg0c0f15', 'device', { name: 'br-guest', type: 'bridge' } ],
@@ -459,6 +459,8 @@ function fake(obj, method, args, vm) {
 		return { iface: args?.iface, error: null, targets: LATENCY(null).targets.map((t) => ({ id: t.id, current: t.current })) };
 	case 'cortex.clientid.list':
 		return IDENT();
+	case 'cortex.extra.vpn':
+		return { running: { kind: 'amneziawg', name: 'awgin' }, ddns_paused: false, fallback: false, v6_blocked: false, blocked: [] };
 	case 'cortex.chanai.status':
 		return CHANAI(vm);
 	case 'cortex.extra.health':
