@@ -755,11 +755,12 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-lat-ef { min-width: 0; }
 .u-lat-ef > label { display: block; margin-bottom: 2px; color: var(--u-t2); font-size: 11px; line-height: 16px; }
 .u-lat-ef > input, .u-lat-ef > select { width: 100%; min-width: 0; }
-/* Apple: its glyph, black on light, white on dark */
-.u-lat-ico.u-lat-apple { color: #000; }
-:root[data-darkmode="true"] .u-lat-ico.u-lat-apple { color: #fff; }
-.u-lat-ico.u-lat-apple svg { display: block; width: 14px; height: 16px; }
-.u-dlat .u-lat-apple svg { width: 13px; height: 15px; }
+/* Apple, GitHub, Tailscale: their one-colour logos, black on light, white on dark */
+.u-lat-ico.u-lat-mono { color: #000; }
+:root[data-darkmode="true"] .u-lat-ico.u-lat-mono { color: #fff; }
+.u-lat-ico.u-lat-mono svg { display: block; width: 16px; height: 16px; }
+.u-dlat .u-lat-mono svg { width: 15px; height: 15px; }
+.u-lat-eon:has(input:disabled) { opacity: .5; }
 .u-lat-ef .u-ferr { color: var(--u-red); font-size: 11px; line-height: 16px; }
 .u-lat-ef .u-ferr:empty { display: none; }
 .u-lat-ef.u-invalid > input { box-shadow: inset 0 0 0 1px var(--u-red); }

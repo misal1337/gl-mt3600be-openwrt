@@ -105,18 +105,19 @@ function hue(s) {
    Globalping probes in DE, GB, US, BR, ZA, IN, SG, JP, AU and MX: all
    about 0-35 ms. amazon.com answers from the US only (about 230 ms from
    India): Amazon is aws.amazon.com (CloudFront). github.com has no nearby
-   servers in Mexico or India (25-61 ms): left out. */
+   servers in Mexico or India (25-61 ms), kept on request. */
 const SERVICES = [
 	{ name: 'Google', host: 'google.com' },
+	{ name: 'YouTube', host: 'youtube.com' },
 	{ name: 'Microsoft', host: 'microsoft.com' },
 	{ name: 'Cloudflare', host: 'cloudflare.com' },
 	{ name: 'Apple', host: 'apple.com' },
 	{ name: 'Amazon', host: 'aws.amazon.com' },
 	{ name: 'Facebook', host: 'facebook.com' },
-	{ name: 'YouTube', host: 'youtube.com' },
 	{ name: 'Netflix', host: 'netflix.com' },
 	{ name: 'Tailscale', host: 'tailscale.com' },
-	{ name: 'Spotify', host: 'spotify.com' }
+	{ name: 'Spotify', host: 'spotify.com' },
+	{ name: 'GitHub', host: 'github.com' }
 ];
 
 function service(host) {
@@ -125,17 +126,22 @@ function service(host) {
 	return SERVICES.find((x) => x.host == h) || null;
 }
 
-/* Apple's favicon is a black apple on a white square: its plain glyph
-   instead (from apple.com's own navigation bar), white on the dark theme,
-   black on the light one (app.css .u-lat-apple) */
+/* one-colour logos (from each site's own pages): white on the dark theme,
+   black on the light one (app.css .u-lat-mono). Apple's favicon is a black
+   apple on a white square; GitHub's and Tailscale's are dark squares. */
 const APPLE = '<svg viewBox="0 12.2 14 16.4" width="14" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="m13.0729 17.6825a3.61 3.61 0 0 0 -1.7248 3.0365 3.5132 3.5132 0 0 0 2.1379 3.2223 8.394 8.394 0 0 1 -1.0948 2.2618c-.6816.9812-1.3943 1.9623-2.4787 1.9623s-1.3633-.63-2.613-.63c-1.2187 0-1.6525.6507-2.644.6507s-1.6834-.9089-2.4787-2.0243a9.7842 9.7842 0 0 1 -1.6628-5.2776c0-3.0984 2.014-4.7405 3.9969-4.7405 1.0535 0 1.9314.6919 2.5924.6919.63 0 1.6112-.7333 2.8092-.7333a3.7579 3.7579 0 0 1 3.1604 1.5802zm-3.7284-2.8918a3.5615 3.5615 0 0 0 .8469-2.22 1.5353 1.5353 0 0 0 -.031-.32 3.5686 3.5686 0 0 0 -2.3445 1.2084 3.4629 3.4629 0 0 0 -.8779 2.1585 1.419 1.419 0 0 0 .031.2892 1.19 1.19 0 0 0 .2169.0207 3.0935 3.0935 0 0 0 2.1586-1.1368z"/></svg>';
+const MONO = [ [ /(^|\.)apple\.com$/, APPLE ], [ /(^|\.)github\.com$/, '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"/></svg>' ],
+	[ /(^|\.)tailscale\.com$/, '<svg viewBox="10 10 28 28" width="16" height="16" aria-hidden="true" focusable="false"><g fill="currentColor"><circle cx="15" cy="24" r="3"/><circle cx="24" cy="24" r="3"/><circle cx="33" cy="24" r="3"/><circle cx="24" cy="33" r="3"/></g><g fill="currentColor" opacity=".4"><circle cx="15" cy="15" r="3"/><circle cx="24" cy="15" r="3"/><circle cx="33" cy="15" r="3"/><circle cx="15" cy="33" r="3"/><circle cx="33" cy="33" r="3"/></g></svg>' ] ];
 
 /* favicon, or the first letter in a coloured circle */
 function avatar(t) {
-	if (/(^|\.)apple\.com\.?$/i.test((t.host || '').trim())) {
-		const a = E('span', { 'class': 'u-lat-ico u-lat-apple', 'aria-hidden': 'true' });
+	const h = (t.host || '').trim().toLowerCase().replace(/\.$/, '');
+	const mono = MONO.find((x) => x[0].test(h));
 
-		a.innerHTML = APPLE;
+	if (mono) {
+		const a = E('span', { 'class': 'u-lat-ico u-lat-mono', 'aria-hidden': 'true' });
+
+		a.innerHTML = mono[1];
 
 		return a;
 	}
@@ -203,6 +209,8 @@ const Editor = baseclass.extend({
 		this.o = o || {};
 		this.st = st;
 		this.max = st.max || 6;
+		/* at most this many shown (measured): the dashboard's row has three */
+		this.shown = st.shown || 3;
 		this.rows = (st.targets || []).map((t) => ({ id: t.id, name: t.name, host: t.host, enabled: t.enabled !== false, method: t.method, saved: t }));
 		this.list = E('div', { 'class': 'u-lat-elist' });
 		this.msg = E('div', { 'class': 'u-lat-emsg', 'role': 'status', 'aria-live': 'polite' });
@@ -229,6 +237,7 @@ const Editor = baseclass.extend({
 		dom.content(this.list, this.rows.length ? this.rows.map((r, i) => this.row(r, i)) :
 			E('div', { 'class': 'u-sempty' }, [ _('No targets. Add one, or reset to the defaults.') ]));
 
+		this.limit();
 		this.addBtn.disabled = this.rows.length >= this.max;
 		this.addBtn.title = this.rows.length >= this.max ? _('At most %d targets').format(this.max) : '';
 
@@ -268,7 +277,9 @@ const Editor = baseclass.extend({
 			}
 		}, [ ...SERVICES.map((x, k) => E('option', { 'value': String(k) }, [ x.name ])), E('option', { 'value': 'other' }, [ _('Other…') ]) ]);
 		const sync = () => { const k = SERVICES.indexOf(service(r.host)); pick.value = k >= 0 ? String(k) : 'other'; };
-		const on = E('input', { 'type': 'checkbox', 'id': `${uid}-on`, 'checked': r.enabled ? '' : null, 'change': (ev) => { r.enabled = ev.target.checked; } });
+		const on = E('input', { 'type': 'checkbox', 'id': `${uid}-on`, 'checked': r.enabled ? '' : null, 'change': (ev) => { r.enabled = ev.target.checked; this.limit(); } });
+
+		r.enabledEl = [ on, E('div', {}) ];
 		const saved = r.saved && r.saved.host == (r.host || '').trim().toLowerCase();
 
 		let ico = avatar(r.saved && saved ? r.saved : { id: r.id || `new${i}`, name: r.name, host: r.host });
@@ -293,7 +304,21 @@ const Editor = baseclass.extend({
 		]);
 	},
 
+	/* with three shown, the other Show boxes are off and greyed */
+	limit() {
+		const n = this.rows.filter((r) => r.enabled).length;
+
+		this.rows.forEach((r) => {
+			const on = r.enabledEl?.[0];
+
+			if (!on) return;
+			on.disabled = !r.enabled && n >= this.shown;
+			on.closest('label').title = on.disabled ? _('At most %d are shown on the dashboard. Hide one first.').format(this.shown) : '';
+		});
+	},
+
 	mark(inp, err, msg) {
+		if (inp.type == 'checkbox') return this.say(msg, !!msg);
 		dom.content(err, msg || '');
 		inp.toggleAttribute('aria-invalid', !!msg);
 		inp.closest('.u-lat-ef')?.classList.toggle('u-invalid', !!msg);
@@ -303,7 +328,7 @@ const Editor = baseclass.extend({
 		if (this.rows.length >= this.max)
 			return;
 
-		this.rows.push({ name: '', host: '', enabled: true });
+		this.rows.push({ name: '', host: '', enabled: this.rows.filter((r) => r.enabled).length < this.shown });
 		this.draw('.u-lat-erow:last-child input');
 	},
 

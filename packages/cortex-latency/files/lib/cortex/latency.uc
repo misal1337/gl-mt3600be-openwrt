@@ -21,6 +21,7 @@ import * as fs from 'fs';
 import * as socket from 'socket';
 
 export const MAX_TARGETS = 6;
+export const MAX_SHOWN = 3;		/* targets shown (measured) at once: the dashboard's row has three */
 export const INTERVALS = [ 30, 60, 120, 300 ];
 export const METHODS = [ 'auto', 'icmp', 'tcp' ];
 export const TCP_PORT = 443;
@@ -222,6 +223,15 @@ export function check_targets(list) {
 
 		hosts[host] = true;
 		push(out, { id: valid_id(t.id), name, host, enabled: t.enabled == null ? true : truthy(t.enabled), method });
+	}
+
+	if (length(filter(out, (t) => t.enabled)) > MAX_SHOWN) {
+		let n = 0, at = 0;
+
+		for (let i = 0; i < length(out); i++)
+			if (out[i].enabled && ++n > MAX_SHOWN) { at = i; break; }
+
+		return { error: 'enabled', index: at, field: 'enabled', message: `Show at most ${MAX_SHOWN} targets.` };
 	}
 
 	/* keep given ids (first one wins), then make new ones */

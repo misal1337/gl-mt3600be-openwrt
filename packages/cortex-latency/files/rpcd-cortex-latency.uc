@@ -151,6 +151,7 @@ const methods = {
 				interval: cfg.interval,
 				updated: st.updated,
 				max: lat.MAX_TARGETS,
+				shown: lat.MAX_SHOWN,
 				defaults: lat.DEFAULTS,
 				targets: map(cfg.targets, (t) => {
 					/* the daemon's data only while it is for this host */
