@@ -507,7 +507,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* Internet: Multi-WAN priority list like UniFi's WAN Mode (grip, ID, ISP, Role, Status);
    rows are dragged by the grip (.u-wgrip, app.css) */
 /* UniFi's WAN Priority: rows as tall as the tables' (32 px), fixed column widths (ID, Role, Status) */
-.u-mw-wl { display: grid; grid-template-columns: 24px 112px 158px minmax(64px, 194px); column-gap: 0; align-self: start; min-width: 0; }
+.u-mw-wl { display: grid; grid-template-columns: 64px 112px 158px minmax(64px, 194px); column-gap: 0; align-self: start; min-width: 0; }
 .u-mw-wrow > span { padding: 0 8px; }
 .u-mw-wrow { display: contents; }
 .u-mw-wrow > span { display: flex; align-items: center; height: 32px; box-sizing: border-box; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
@@ -516,7 +516,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-frow.u-mw-wmode { grid-template-columns: 256px minmax(0, 1fr); margin-top: 8px; }
 .u-mw-wrow:not([data-used]):not(.u-mw-whead) > span { color: var(--u-t3); }
 @media (max-width: 768px) { .u-frow.u-mw-wmode { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 640px) { .u-mw-wl { grid-template-columns: 24px auto 1fr auto; } }
+@media (max-width: 640px) { .u-mw-wl { grid-template-columns: 76px auto 1fr auto; } }
 
 /* Gateway Ports: a tile per Ethernet port, coloured by link speed */
 .u-frow.u-gp-frow { grid-template-columns: 256px minmax(0, 1fr); padding: 8px 0; }
@@ -580,3 +580,11 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-ts-nc .u-kv { align-items: flex-start; gap: 16px; min-height: 28px; }
 .u-ts-nc .u-kv > :last-child { text-align: right; }
 .u-ts-ep { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
+
+/* WAN Priority: up and down arrows in place of the drag grip (touch friendly) */
+.u-mw-wrow > span.u-mw-mv { gap: 4px; padding: 0 4px 0 0; }
+.u-mw-arrow { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--u-div); border-radius: 6px; background: transparent; color: var(--u-t2); cursor: pointer; }
+.u-mw-arrow:hover:not([disabled]) { background: var(--u-hover); color: var(--u-t1); }
+.u-mw-arrow[disabled] { opacity: .3; cursor: default; }
+.u-mw-arrow .cx-icon { width: 14px; height: 14px; }
+@media (max-width: 640px) { .u-mw-arrow { width: 32px; height: 32px; } .u-mw-wrow > span { height: 40px; } }

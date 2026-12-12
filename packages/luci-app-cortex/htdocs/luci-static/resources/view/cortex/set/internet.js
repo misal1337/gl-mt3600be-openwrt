@@ -263,14 +263,13 @@ return view.extend({
 	},
 
 	/*
-	 * UniFi's WAN Mode list: the connections in priority order, each row
-	 * dragged by its grip (or moved with the arrow keys on it) to change
-	 * the order; Role (Primary, First Failover…) follows the place.
+	 * UniFi's WAN Mode list: the online connections in priority order, each
+	 * row moved with its up and down arrows; Role (Primary, First Failover…) follows the place.
 	 * The new order is staged; Save & Apply writes it.
 	 */
 	mwList(all) {
 		const list = this.mwOrder(all);
-		/* only the online connections are listed (and dragged); the offline
+		/* only the online connections are listed (and moved); the offline
 		   ones keep the places after them in the saved order */
 		const isUp = (x) => !!this.live[x]?.up;
 		const inUse = list.filter((x) => this.mwLb(x) != 'off');
@@ -295,50 +294,30 @@ return view.extend({
 			const next = used.slice();
 			next.splice(i + d, 0, next.splice(i, 1)[0]);
 			save(next);
-			this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-wgrip`)?.focus();
-		};
-		const drag = (ev) => {
-			const row = ev.currentTarget.closest('.u-mw-wrow'), box = row.parentNode;
-			const rows = () => [ ...box.querySelectorAll('.u-mw-wrow[data-move]') ];
-			/* window listeners: moving the row in the DOM drops pointer capture;
-			   a row is display: contents, so its first cell gives its place */
-			const mv = (e) => {
-				const after = rows().filter((x) => { const r = x.firstElementChild.getBoundingClientRect(); return x != row && e.clientY < r.top + r.height / 2; })[0];
-				const last = rows().filter((x) => x != row).pop();
-
-				box.insertBefore(row, after || last?.nextSibling || null);
-			};
-			const up = () => {
-				[ 'pointermove', 'pointerup', 'pointercancel' ].forEach((t) => window.removeEventListener(t, t == 'pointermove' ? mv : up));
-				row.classList.remove('drag');
-				const next = rows().map((x) => x.dataset.k);
-
-				if (next.join() != used.join())
-					save(next);
-			};
-
-			ev.preventDefault();
-			row.classList.add('drag');
-			[ 'pointermove', 'pointerup', 'pointercancel' ].forEach((t) => window.addEventListener(t, t == 'pointermove' ? mv : up));
+			this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-mw-arrow[data-d="${d}"]:not([disabled])`)?.focus();
 		};
 		const row = (n) => {
 			const on = used.indexOf(n) >= 0;
 			const up = !!this.live[n]?.up;
 
 			return E('div', { 'class': 'u-mw-wrow', 'data-k': n, 'data-move': on ? '' : null, 'role': 'row' }, [
-				E('span', { 'role': 'cell' }, [ on && used.length > 1 ? E('button', { 'type': 'button', 'class': 'u-wgrip',
-					'aria-label': _('Move %s (drag, or arrow keys)').format(this.connLabel(n)),
-					'pointerdown': drag,
-					'keydown': (ev) => { if (/^Arrow(Up|Down)$/.test(ev.key)) { ev.preventDefault(); move(n, ev.key == 'ArrowUp' ? -1 : 1); } } }) : '' ]),
+				/* up and down buttons (easy on a phone; no dragging) */
+				E('span', { 'role': 'cell', 'class': 'u-mw-mv' }, on && used.length > 1 ? [ -1, 1 ].map((d) => {
+					const i = used.indexOf(n), end = i + d < 0 || i + d >= used.length;
+
+					return E('button', { 'type': 'button', 'class': 'u-mw-arrow', 'data-d': String(d), 'disabled': end ? '' : null,
+						'aria-label': (d < 0 ? _('Move %s up') : _('Move %s down')).format(this.connLabel(n)),
+						'click': () => move(n, d) }, [ data.icon(d < 0 ? 'chevron-up' : 'chevron-down') ]);
+				}) : []),
 				E('span', { 'role': 'cell' }, [ this.connLabel(n) ]),
-				/* by its place in the list: drag to change it */
+				/* by its place in the list: the arrows change it */
 				E('span', { 'role': 'cell' }, [ role(n) ]),
 				E('span', { 'role': 'cell', 'class': up ? 'u-dok' : 'u-muted' }, [ up ? _('Online') : _('Offline') ])
 			]);
 		};
 
 		return E('div', { 'class': 'u-frow u-mw-wmode' }, [
-			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag the dots to reorder. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
+			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Use the arrows to reorder; offline connections are not listed. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
 			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
 				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
 				...used.map(row)
