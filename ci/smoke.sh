@@ -444,7 +444,7 @@ if [ "${SHOT:-}" = 1 ]; then
 	# the WAN: PPPoE on the USB adapter (no server, no address); QEMU's 10.0.3.2 plays the ONU
 	UDEV=$(S 'ifstatus usb 2>/dev/null | jsonfilter -e "@.device"')
 	if [ -z "$UDEV" ]; then bad "ONU/ONT access: no USB adapter to test on"; else
-		S "cp /etc/config/network /tmp/onu-net.bak; cp /etc/config/firewall /tmp/onu-fw.bak; uci -q delete network.usb; uci set network.wan=interface; uci set network.wan.proto=pppoe; uci set network.wan.device=$UDEV; uci set network.wan.username=smoke; uci set network.wan.password=smoke; uci commit network; reload_config; /etc/init.d/rpcd reload"
+		S "cp /etc/config/network /tmp/onu-net.bak; cp /etc/config/firewall /tmp/onu-fw.bak; ifdown usb6; ifdown usb; uci -q delete network.usb; uci -q delete network.usb6; ip -4 addr flush dev $UDEV; uci set network.wan=interface; uci set network.wan.proto=pppoe; uci set network.wan.device=$UDEV; uci set network.wan.username=smoke; uci set network.wan.password=smoke; uci commit network; reload_config; /etc/init.d/rpcd reload"
 		S "uci show firewall | grep -q \"network=.*'wan'\"" || bad "ONU/ONT access: the VM's wan zone has no wan network"
 		mkdir -p "$TOP/out/shots/onu"
 		S 'echo "before the ONU test:"; ip -4 -o addr show | grep -v " lo "; uci show network | grep -E "=interface$"'
