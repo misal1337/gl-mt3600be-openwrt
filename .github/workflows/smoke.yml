@@ -44,5 +44,5 @@ jobs:
         if: always() && inputs.shot == '1'
         uses: actions/upload-artifact@v4
         with:
-          name: dashboard-screenshot
-          path: out/dashboard.png
+          name: screenshots
+          path: out/shots/

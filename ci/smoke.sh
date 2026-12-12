@@ -419,11 +419,15 @@ for page in admin admin/settings/updates admin/system/neophoenix-updates admin/s
 done
 
 if [ "${SHOT:-}" = 1 ]; then
-	log "README screenshot of the dashboard (ci/shot.js)"
-	S "uci set system.@system[0].hostname=Beryl7; uci commit system; /etc/init.d/system reload"
+	log "README screenshots (ci/shots.js): 1920 x 1080, Beryl 7 then Beryl AX"
 	S "printf 'shotpass1\nshotpass1\n' | passwd root >/dev/null 2>&1"
-	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) &&
-		NODE_PATH="$W/node_modules" node "$TOP/ci/shot.js" "$U" shotpass1 "$TOP/out/dashboard.png" || bad "screenshot failed"
+	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) || bad "playwright install failed"
+	S "uci set system.@system[0].hostname=Beryl7; uci commit system; /etc/init.d/system reload"
+	NODE_PATH="$W/node_modules" node "$TOP/ci/shots.js" "$U" shotpass1 "$TOP/out/shots/beryl7" beryl7 || bad "Beryl 7 screenshots failed"
+	# the Beryl AX image's own pictures (dashboard front, logo, login photo)
+	tar -C "$TOP/devices/berylax/files" -cf - . | S 'tar -C / -xf -'
+	S "uci set system.@system[0].hostname=BerylAX; uci commit system; /etc/init.d/system reload; rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache"
+	NODE_PATH="$W/node_modules" node "$TOP/ci/shots.js" "$U" shotpass1 "$TOP/out/shots/berylax" berylax || bad "Beryl AX screenshots failed"
 fi
 
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }
