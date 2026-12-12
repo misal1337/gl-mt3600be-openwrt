@@ -138,7 +138,11 @@ span.u-dpick-logo { display: none; }
 .u-dhlbl { display: flex; flex: none; align-items: center; justify-content: flex-start; width: 26px; padding-left: 2px; box-sizing: border-box; color: var(--u-t3); }
 .u-dhlbl .cx-icon { width: 16px; height: 16px; }
 .u-dhlogo { flex: none; width: 20px; height: 20px; object-fit: contain; }
-.u-dhealth { display: flex; flex: 1; gap: 1px; height: 8px; overflow: hidden; border-radius: 2px; }
+.u-dhealth { display: flex; flex: 1; gap: 1px; height: 8px; }
+/* rounded ends on the end segments, not overflow: hidden on the bar: that
+   clipped the hover tip ([data-tip]::after) into an 8 px smear over the bar */
+.u-dhealth > i:first-child { border-radius: 2px 0 0 2px; }
+.u-dhealth > i:last-child { border-radius: 0 2px 2px 0; }
 .u-dhealth > i { flex: 1; min-width: 0; background: var(--u-green); }
 .u-dhealth > i.warn { background: #e5b400; }
 .u-dhealth > i.bad { background: var(--u-red); }

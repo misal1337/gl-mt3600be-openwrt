@@ -135,7 +135,9 @@ return baseclass.extend({
 			[ _('Server'), () => exit ? E('span', { 'data-tip': _('Exit node: all traffic of the networks behind this router leaves through it.') }, [ exit.name ]) : _('Direct (no exit node)') ],
 			[ _('Address'), () => (self.ips || []).join(', ') || '-' ],
 			[ _('Tailnet'), () => b.tailnet || '-' ],
-			[ _('Traffic'), () => s.traffic ? `↓ ${bytes(s.traffic.rx)} ↑ ${bytes(s.traffic.tx)}` : '-' ]
+			[ _('Traffic'), () => s.traffic ? `↓ ${bytes(s.traffic.rx)} ↑ ${bytes(s.traffic.tx)}` : '-' ],
+			/* one switch, as AmneziaWG and WireGuard have, for the old Turn Off and Disconnect */
+			[ _('Enabled'), () => this.enabledSwitch() ]
 		], [ {} ], null, '');
 		/* received files go onto a USB drive only (the flash is too small) */
 		const taildrop = !s.taildrop ? '' : s.taildrop.drive ?
@@ -148,11 +150,8 @@ return baseclass.extend({
 		const health = (b.health || []).map((h) => set.info(h));
 
 		const links = [
-			s.running && b.state == 'Running' ? [ _('Disconnect'), () => this.act(callConnect(false)) ] : null,
-			s.running && b.state == 'Stopped' ? [ _('Connect'), () => this.act(callConnect(true)) ] : null,
 			s.running && (b.state == 'Running' || b.state == 'Stopped') ? [ _('Unbind'), () => this.confirm(_('Unbind'),
 				_('Log this router out of the tailnet? It disappears from your devices until it is bound again.'), () => this.act(callLogout())) ] : null,
-			[ s.enabled ? _('Turn Off') : _('Turn On'), () => this.act(callService(!s.enabled)) ],
 			[ _('Check for Update'), () => this.act(callCheck()) ],
 			[ _('Remove'), () => this.confirm(_('Remove Tailscale'),
 				_('Remove the Tailscale programs? The login state in /etc/tailscale is kept, so installing again binds the router back to the same tailnet.'),
@@ -436,6 +435,38 @@ return baseclass.extend({
 				[ _('Exit Node'), (x) => x.exit_node ? set.chip(_('In use'), 'ok') : x.exit_node_option ? _('Available') : '-' ]
 			], peers, null, _('No other devices in the tailnet.'))
 		], null, 'ts-devices');
+	},
+
+	/*
+	 * Enabled: Tailscale on (the service runs at boot and is connected) or
+	 * off (the service stopped and not started at boot; the login is kept,
+	 * so switching it on again reconnects without binding). Applied at once,
+	 * no Save & Apply. Off while this page is opened over Tailscale asks
+	 * first: the page goes away with it.
+	 */
+	enabledSwitch() {
+		const s = this.s, b = s.backend || {};
+		const on = !!(s.enabled && s.running && b.state != 'Stopped');
+		const viaTs = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(location.hostname) || /\.ts\.net$/.test(location.hostname);
+		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': _('Enabled'),
+			'checked': on ? '' : null, 'data-tip': _('Connect this router to the tailnet'),
+			'change': (ev) => {
+				const v = ev.target.checked;
+				const go = () => {
+					c.disabled = true;
+					/* on: start the service if it is off, then connect if it was disconnected */
+					const p = v ? (s.enabled && s.running ? Promise.resolve({}) : callService(true)).then((r) => r?.ok === false || b.state != 'Stopped' ? r : callConnect(true))
+						: callService(false);
+					return this.act(p).finally(() => { c.disabled = false; });
+				};
+				if (!v && viaTs) {
+					c.checked = true;
+					return this.confirm(_('Turn Off'), _('This page is open over Tailscale: turning it off cuts this connection. Open the router over its LAN or another way to turn it on again.'), () => { c.checked = false; go(); });
+				}
+				go();
+			} });
+
+		return E('label', { 'class': 'u-ks' }, [ c ]);
 	},
 
 	confirm(title, text, fn) {

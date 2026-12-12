@@ -869,6 +869,34 @@ return view.extend({
 	 * boot): for each 5-minute point the best target's loss, averaged.
 	 * -> { pct, span (seconds covered) } or null; also fills the console row
 	 */
+	/*
+	 * Data usage of the connection shown, since the period start (the 1st
+	 * of the month by default): its interface counters from the statistics
+	 * RRD, so it counts what goes through hardware NAT offloading too
+	 * (nlbwmon's per-client counters miss offloaded traffic and are lost at
+	 * each restart). Fetched again every 5 minutes and when the connection
+	 * changes; until then the last value, or nlbwmon's total.
+	 */
+	usageEl() {
+		const dev = this.dev?.name, host = this.snap?.board?.hostname;
+		const d = new Date();
+		const since = (this.periodStart || new Date(d.getFullYear(), d.getMonth(), 1).getTime()) / 1000;
+		const key = `${host}/${dev}/${since}`;
+		const el = this.usageNode ??= E('span', {}, [ '-' ]);
+
+		if (dev && host && (this.usageKey != key || Date.now() - (this.usageAt || 0) > 300000)) {
+			if (this.usageKey != key) dom.content(el, '…');
+			this.usageKey = key;
+			this.usageAt = Date.now();
+			chart.rrdBytes(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, since).then((b) => {
+				if (this.usageKey != key) return;
+				const s = this.snap, nl = s.clients.some((c) => c.rx_bytes != null);
+				dom.content(el, b != null ? data.fmtBytes(b) : nl ? data.fmtBytes(s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0)) : '-');
+			});
+		}
+		return el;
+	},
+
 	uptime() {
 		return this.latHist('24h').then((lists) => {
 			const best = {};
@@ -1368,8 +1396,6 @@ return view.extend({
 		const b = s.board || {};
 		const online = s.clients.filter((c) => c.online);
 		const aps = s.radios.filter((r) => !r.disabled).length;
-		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
-		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
 		/* the connection shown: the one picked with the Internet 1 | 2 switch, else the one carrying traffic */
 		const wl = wanList(s);
 		hiddenWans = this.deadWans(s, wl);
@@ -1456,7 +1482,7 @@ return view.extend({
 					[ _('IPv4 Address'), this.addr(ip4, 4, false, ui?.interface) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
-						haveNlbw ? data.fmtBytes(usage) : '-' ],
+						this.usageEl() ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), this.liveEl ]
 				])),

@@ -623,6 +623,48 @@ return baseclass.extend({
 		});
 	},
 
+	/* bytes through an interface since a time (s): its RRD's byte rates
+	   (in + out) times the step. Each stretch comes from the finest archive
+	   that still covers it (collectd's: 1 min for 2 hours, 5 min for a day,
+	   35 min for a week, 2.5 h for a month, about a day for a year), newest
+	   first; one coarse fetch for the whole span would miss the hours since
+	   a restart. null without a file or data. */
+	rrdBytes(file, since) {
+		const now = Math.floor(Date.now() / 1000);
+		const tiers = [ [ 60, 7200 ], [ 300, 86400 ], [ 2100, 604800 ], [ 9000, 2592000 ], [ 109500, 31536000 ] ];
+		let end = now, sum = 0, any = false;
+
+		const step = (k) => {
+			if (k >= tiers.length || end <= since)
+				return Promise.resolve(any ? sum : null);
+
+			const [ res, span ] = tiers[k];
+			const s = Math.max(Math.floor(since), now - span + res);
+
+			if (s >= end)
+				return step(k + 1);
+
+			return L.resolveDefault(callExec('/usr/bin/rrdtool', [ 'fetch', file, 'AVERAGE', '-r', String(res), '-s', String(s), '-e', String(end) ]), null).then((r) => {
+				if (!r || r.code != 0)
+					return any ? sum : null;
+
+				const rows = [];
+				String(r.stdout || '').split('\n').forEach((l) => {
+					const m = l.match(/^(\d+):((?:\s+\S+)+)/);
+					if (m) rows.push([ +m[1], m[2].trim().split(/\s+/).map(parseFloat) ]);
+				});
+				const st = rows.length > 1 ? rows[1][0] - rows[0][0] : res;
+				/* a row stands for the step that ends at its time */
+				rows.forEach(([ t, v ]) => { if (t > s && t <= end) v.forEach((x) => { if (isFinite(x)) { sum += x * st; any = true; } }); });
+				end = s;
+
+				return step(k + 1);
+			});
+		};
+
+		return step(0);
+	},
+
 	/*
 	 * A chart widget: header (title, legend chips, range switch) and the
 	 * chart, loaded by opts.load(range) -> Promise<{ times, values } | null>
