@@ -307,7 +307,7 @@ const TAILSCALE = () => ({
 		self: { id: 'nSelfCNTRL', name: D.host.toLowerCase(), host: D.host.toLowerCase(), dns: `${D.host.toLowerCase()}.tail4a7c2e.ts.net.`,
 			ips: [ '100.101.12.34', 'fd7a:115c:a1e0::6c01:c22' ], os: 'linux', online: true, exit_node: false, exit_node_option: true,
 			last_seen: '0001-01-01T00:00:00Z', rx: 0, tx: 0, relay: 'nyc', direct: null },
-		tailnet: 'alex.example@gmail.com', magic_dns: 'tail4a7c2e.ts.net', health: [],
+		tailnet: 'alex@example.com', magic_dns: 'tail4a7c2e.ts.net', health: [],
 		peers: [
 			peer('macbook-pro', 'macOS', '100.88.41.7', 'fd7a:115c:a1e0::5a01:2907', true, 'nyc', 0),
 			peer('iphone-16', 'iOS', '100.92.115.64', 'fd7a:115c:a1e0::9e01:7340', true, 'ord', 0),
