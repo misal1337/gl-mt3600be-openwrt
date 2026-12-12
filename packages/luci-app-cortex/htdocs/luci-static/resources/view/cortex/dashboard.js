@@ -95,14 +95,36 @@ function upLong(s) {
 /*
  * The Internet connections the dashboard can switch between (UniFi's
  * "Internet 1 | Internet 2"): the WAN interfaces without their IPv6
- * companions (wan6, wan_6), the WAN port's first, the repeater's last.
+ * companions (wan6, wan_6), in WAN Priority's order (Settings › Internet;
+ * neophoenix.multiwan.order), so Internet 1 is the Primary. Connections
+ * the order does not list follow it: the WAN port's first, the repeater's last.
  */
 function wanList(s) {
-	const rank = (n) => n == 'wan' ? 0 : /^wan\d+$/.test(n) ? 1 : /^trm_/.test(n) ? 3 : 2;
+	const order = L.toArray(uci.get('neophoenix', 'multiwan', 'order'));
+	const pos = (n) => order.indexOf(n) < 0 ? order.length : order.indexOf(n);
+	const rank = (n) => pos(n) * 10 + (n == 'wan' ? 0 : /^wan\d+$/.test(n) ? 1 : /^trm_/.test(n) ? 3 : 2);
 	const all = (s.wans || []).filter((i) => i.interface && !/_6$/.test(i.interface) && i.proto != 'dhcpv6' &&
 		!(/^(.+)6$/.test(i.interface) && (s.wans || []).some((x) => `${x.interface}6` == i.interface)));
 
 	return all.sort((a, b) => rank(a.interface) - rank(b.interface) || a.interface.localeCompare(b.interface, undefined, { numeric: true }));
+}
+
+/* the health line as one bar: each hour's colour fills its stretch of the
+   chart's time axis with hard edges (no blending, no cuts between hours);
+   an hour with no check (router off) is grey. segs: [ state, from, to ],
+   from and to as fractions of the axis */
+function healthGradient(segs) {
+	/* off: no check (router off), grey like a disconnected port */
+	const C = { ok: 'var(--u-green)', warn: '#e5b400', bad: 'var(--u-red)', off: '#4b5058' };
+	const at = (x) => `${(x * 100).toFixed(3)}%`;
+	const stops = [];
+
+	segs.forEach(([ s, a, b ]) => {
+		const c = C[s || 'off'];
+		stops.push(`${c} ${at(a)}`, `${c} ${at(b)}`);
+	});
+
+	return stops.length ? `linear-gradient(to right, ${stops.join(', ')})` : 'none';
 }
 
 /* connections left off the Internet 1 | 2 | 3 switch: disabled, or down for
@@ -1166,9 +1188,13 @@ return view.extend({
 			return;
 		}
 
-		const t0 = Math.floor(times[0] / 3600000) * 3600, t1 = Math.floor(times[times.length - 1] / 3600000) * 3600;
+		/* the chart's time axis: its first sample to its last (now); the hours
+		   are cut to it, so the bar starts and ends where the chart does */
+		const T0 = times[0] / 1000, T1 = times[times.length - 1] / 1000, span = Math.max(1, T1 - T0);
+		const t0 = Math.floor(T0 / 3600) * 3600, t1 = Math.floor(T1 / 3600) * 3600;
 		const hours = [];
-		for (let t = t0; t <= t1; t += 3600) hours.push(t);
+		for (let t = t0; t <= t1; t += 3600) if (Math.min(t + 3600, T1) > Math.max(t, T0)) hours.push(t);
+		const upNow = (w) => (this.snap?.wans || []).some((x) => x.interface.replace(/_?6$/, '') == w && x.up);
 		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
 		const isp = this.ispTop(cur) ? this.isp.name : null;
@@ -1183,6 +1209,20 @@ return view.extend({
 		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
 			const by = {};
 			list.forEach(([ t, ms ]) => by[t] = ms);
+			/* the hours after the last check (the check runs at the end of
+			   each hour): this connection's state now, its last check's colour
+			   while it is up, red while it is down */
+			const lastT = Math.max(...list.map(([ t ]) => t));
+			const lastMs = by[lastT];
+			const cells = hours.map((t) => {
+				const has = t in by, ms = by[t];
+				const st = has ? (ms == null ? 'bad' : ms > 35 ? 'warn' : 'ok')
+					: t > lastT ? (upNow(wan) ? (lastMs != null && lastMs > 35 ? 'warn' : 'ok') : 'bad') : null;
+				const what = has ? (ms == null ? _('Down or no Internet') : _('%d ms to Cloudflare').format(Math.round(ms)))
+					: t > lastT ? (st == 'bad' ? _('Down now (checked at the end of the hour)') : _('Up now (checked at the end of the hour)'))
+					: _('No check (router off)');
+				return { t, a: Math.max(t, T0), b: Math.min(t + 3600, T1), st, what };
+			});
 			const own = this.isp?.enabled ? this.isp.wans?.[wan] : null;
 			const ownName = own?.name;
 			const asn = +(own?.asn || (wan == cur && isp ? this.isp.asn : 0));
@@ -1196,13 +1236,9 @@ return view.extend({
 
 			return E('div', { 'class': 'u-dhrow' }, [
 				E('span', { 'class': 'u-dhlbl', 'data-tip': name, 'aria-label': name }, [ logo ]),
-				E('div', { 'class': 'u-dhealth' }, hours.map((t) => {
-					const has = t in by, ms = by[t];
-					const cls = !has ? 'none' : ms == null ? 'bad' : ms > 35 ? 'warn' : '';
-					const what = !has ? _('No check (router off)') : ms == null ? _('Down or no Internet') : _('%d ms to Cloudflare').format(Math.round(ms));
-
-					return E('i', { 'class': cls, 'data-tip': `${name} · ${fmt.format(new Date(t * 1000))} · ${what}` });
-				}))
+				E('div', { 'class': 'u-dhealth', 'style': `background-image: ${healthGradient(cells.map((c) => [ c.st, (c.a - T0) / span, (c.b - T0) / span ]))}` },
+					/* a hover target per hour, as wide as its stretch; the colour is the bar's */
+					cells.map((c) => E('i', { 'style': `flex-grow:${c.b - c.a}`, 'data-tip': `${name} · ${fmt.format(new Date(c.t * 1000))} · ${c.what}` })))
 			]);
 		}));
 	},
@@ -1446,7 +1482,7 @@ return view.extend({
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE|MT3000/.test(b.model || '')
 					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture) */
 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 62, 'height': 18 })
-					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]), this.wolBtn(), this.zapBtn() ]),
+					: cui.glyph('gateway'), E('strong', {}, [ b.label || b.hostname || '?' ]), this.wolBtn(), this.zapBtn() ]),
 				E('div', { 'class': 'u-chain' }, [
 					chainItem('router', 1, _('Gateway')),
 					E('i', { 'class': 'u-chain-l' }),

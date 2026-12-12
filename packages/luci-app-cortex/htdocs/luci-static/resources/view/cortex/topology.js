@@ -130,7 +130,7 @@ return view.extend({
 				cui.toggle(_('Additional Labels'), o.extra, set('extra')),
 				cui.toggle(_('Digital Twin Details'), o.twin, (v) => { this.setOpt('twin', v); this.drawSide(); }),
 				o.twin ? E('div', { 'class': 'u-twin' }, [
-					E('div', { 'class': 'u-twin-h' }, [ E('strong', {}, [ s.board?.hostname || '?' ]), E('span', {}, [ s.board?.model || '' ]) ]),
+					E('div', { 'class': 'u-twin-h' }, [ E('strong', {}, [ s.board?.label || s.board?.hostname || '?' ]), E('span', {}, [ s.board?.model || '' ]) ]),
 					E('div', { 'class': 'u-twin-ports' }, s.ports.map((p) => E('a', { 'class': `u-port ${p.up ? 'ge' : 'down'}`,
 						'href': L.url('admin/ports') + `#port=${p.device}`, 'data-tip': `${p.label}: ${p.up ? _('Connected') : _('Not Connected')}` },
 						[ String(p.label).replace(/\D+/g, '') || '?' ]))),
@@ -229,7 +229,7 @@ return view.extend({
 
 		/* this router: its own picture on the Beryl 7 */
 		const self = {
-			id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
+			id: 'self', glyph: 'd-gateway', label: b.label || b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
 			img: /MT3600BE|MT3000/.test(b.model || '') ? `${L.env.media}/router.png` : null,
 			href: L.url('admin/devices') + '#device=self',
 			children: ports.concat(radios, loose)

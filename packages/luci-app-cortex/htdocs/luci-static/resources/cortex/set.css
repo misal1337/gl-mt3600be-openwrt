@@ -61,7 +61,9 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 
 /* two-column form: 256 px labels, 345 px controls, 40 px pitch */
 .u-form { padding: 4px 0; }
-.u-frow { display: grid; grid-template-columns: 256px minmax(0, 345px); column-gap: 0; min-height: 40px; }
+/* the label column: a quarter of the row, 120 to 256 px, so a narrower
+   window takes the room from the labels first (then tables scroll) */
+.u-frow { display: grid; grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 345px); column-gap: 0; min-height: 40px; }
 .u-frow[hidden] { display: none; }
 .u-flabel { padding: 10px 16px 0 0; color: var(--u-t2); font-size: 13px; line-height: 20px; }
 .u-fctl { padding: 4px 0; min-width: 0; }
@@ -392,7 +394,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 
 /* choice cards (set.js Form.cards) */
 /* the row of choice cards uses the whole width, not the 345 px field column */
-.u-frow:has(.u-cards-wrap) { grid-template-columns: 256px minmax(0, 1fr); }
+.u-frow:has(.u-cards-wrap) { grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 1fr); }
 .u-cards { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .u-cards-desc { max-width: 720px; margin-top: 8px; color: var(--u-t2); font-size: 12px; line-height: 18px; }
 .u-card { position: relative; display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 150px; padding: 8px 36px 8px 10px; border: 1px solid var(--u-n04); border-radius: 8px; background: var(--u-page); color: var(--u-t1); cursor: pointer; transition: border-color .1s linear, background-color .1s linear; }
@@ -507,20 +509,22 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* Internet: Multi-WAN priority list like UniFi's WAN Mode (grip, ID, ISP, Role, Status);
    rows are dragged by the grip (.u-wgrip, app.css) */
 /* UniFi's WAN Priority: rows as tall as the tables' (32 px), fixed column widths (ID, Role, Status) */
-.u-mw-wl { display: grid; grid-template-columns: 64px 112px 158px minmax(64px, 194px); column-gap: 0; align-self: start; min-width: 0; }
+.u-mw-wl { display: grid; grid-template-columns: 64px 112px 158px minmax(64px, 194px); column-gap: 0; align-self: start; min-width: 0;
+	/* too narrow for its fixed columns: it scrolls sideways, like the tables */
+	overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--u-div) transparent; }
 .u-mw-wrow > span { padding: 0 8px; }
 .u-mw-wrow { display: contents; }
 .u-mw-wrow > span { display: flex; align-items: center; height: 32px; box-sizing: border-box; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
 .u-mw-whead > span { font-weight: 600; }
 .u-mw-wrow.drag > span { opacity: .6; background: rgba(127, 127, 127, .08); }
-.u-frow.u-mw-wmode { grid-template-columns: 256px minmax(0, 1fr); margin-top: 8px; }
+.u-frow.u-mw-wmode { grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 1fr); margin-top: 8px; }
 .u-mw-wrow:not([data-used]):not(.u-mw-whead) > span { color: var(--u-t3); }
 @media (max-width: 768px) { .u-frow.u-mw-wmode { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .u-mw-wl { grid-template-columns: 76px auto 1fr auto; } }
 
 /* Gateway Ports: a tile per Ethernet port, coloured by link speed */
-.u-frow.u-gp-frow { grid-template-columns: 256px minmax(0, 1fr); padding: 8px 0; }
-.u-gp-body { min-width: 0; max-width: 700px; }
+.u-frow.u-gp-frow { grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 1fr); padding: 8px 0; }
+.u-gp-body { min-width: 0; max-width: 860px; }
 .u-gp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .u-gp-t { position: relative; display: inline-flex; justify-content: center; width: 40px; height: 40px; border-radius: 3px; color: #111; }
 /* the section clips above the first row: tips open below the tiles */
@@ -542,8 +546,12 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-body .u-stbl td, .u-gp-body .u-stbl th { height: 32px; padding: 0 8px 0 0; }
 .u-gp-body .u-stbl td { color: var(--u-t1); }
 .u-gp-body .u-gp-c1 { width: 108px; }
-.u-gp-body .u-gp-c2 { width: 240px; }
-.u-gp-body .u-gp-c3 { width: 155px; }
+.u-gp-body .u-gp-c2 { width: 150px; }
+.u-gp-body .u-gp-c3 { width: 230px; }
+/* Connection, then Chipset with the same gap as the other columns */
+.u-gp-body .u-gp-c4 { width: 120px; }
+.u-gp-body td.u-gp-c5, .u-gp-body th.u-gp-c5 { padding-left: 8px; }
+.u-gp-body td.u-gp-c3 { white-space: nowrap; }
 .u-gp-leg > span { display: inline-flex; align-items: center; gap: 6px; }
 .u-gp-sw { display: inline-block; width: 8px; height: 8px; border-radius: 1px; }
 .u-gp-leg .u-gp-lu { width: 12px; height: 12px; stroke-width: 2.5; fill: none; }
@@ -559,6 +567,13 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* a dropdown that reads like text; an assigned WAN sits on a chip */
 .u-stbl .u-gp-sel { width: auto; min-width: 0; max-width: 180px; height: 24px; padding: 0 22px 0 4px; border: 0; background-color: transparent; color: var(--u-t1); }
 .u-stbl .u-gp-sel.on { background-color: var(--u-hover); border-radius: 3px; }
+/* a USB Ethernet adapter (LAN only): "USB" on its tile, its speed choice beside the speed */
+.u-gp-t .u-gp-usb { position: absolute; right: 3px; top: 2px; font-size: 8px; font-weight: 700; line-height: 10px; letter-spacing: .2px; opacity: .8; }
+.u-gp-us { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* the speed text in a fixed width and the drop-downs one size: their arrows line up */
+.u-gp-us > .u-gp-s { display: inline-block; min-width: 84px; }
+.u-stbl .u-gp-us .u-gp-sel { width: 92px; max-width: 92px; padding-right: 18px; background-position: right 4px center; }
+.u-gp-usb2 { color: #f5c518; font-size: 12px; }
 @media (max-width: 768px) { .u-frow.u-gp-frow { grid-template-columns: minmax(0, 1fr); } }
 .u-vpnrun { margin-bottom: 16px; }
 .u-vpnrun > * + * { margin-top: 8px; }

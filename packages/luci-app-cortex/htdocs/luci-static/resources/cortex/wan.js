@@ -115,7 +115,9 @@ return baseclass.extend({
 	/* p is the LAN's only wired port (Beryl 7, Beryl AX and other routers
 	   with one LAN port): it never becomes a WAN port */
 	lastLan(p) {
-		const br = L.toArray(this.bridge()?.ports);
+		/* USB Ethernet adapters (Gateway Ports) do not count: unplugged, the
+		   LAN would be left without a wired port */
+		const br = L.toArray(this.bridge()?.ports).filter((d) => !this.usb.has(d));
 
 		return br.length == 1 && br[0] == p;
 	},
@@ -124,6 +126,9 @@ return baseclass.extend({
 	   IPv6 companion follows; a connection already on p swaps onto n's old
 	   port; p leaves the LAN bridge and a port nothing uses any more goes
 	   back to it. ports: the router's Ethernet ports. */
+	/* the USB Ethernet adapters on the LAN (set from the port list) */
+	usb: new Set(),
+
 	movePort(n, p, ports) {
 		const from = this.portOf(n);
 

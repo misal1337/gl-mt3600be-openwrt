@@ -28,6 +28,11 @@ const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', pa
 const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
 const callNetcheck = rpc.declare({ object: 'cortex.tailscale', method: 'netcheck', expect: { '': {} } });
+const callBoard = rpc.declare({ object: 'system', method: 'board' });
+/* the default Tailscale name: the router's hostname in lower case (beryl7,
+   berylax), read once */
+let tsDefault = '';
+L.resolveDefault(callBoard(), {}).then((b) => { tsDefault = String(b?.hostname || '').toLowerCase(); });
 
 const v4 = (ips) => (ips || []).filter((a) => a.indexOf(':') < 0)[0] || '';
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
@@ -131,7 +136,7 @@ return baseclass.extend({
 		const exit = (b.peers || []).filter((p) => p.exit_node)[0];
 		const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 		const table = set.table([
-			[ _('Name'), () => set.status(up, state ? `${self.name || this.s.prefs?.hostname || 'beryl7'} (${state})` : self.name || '-') ],
+			[ _('Name'), () => set.status(up, state ? `${self.name || this.s.prefs?.hostname || tsDefault || '-'} (${state})` : self.name || '-') ],
 			[ _('Server'), () => exit ? E('span', { 'data-tip': _('Exit node: all traffic of the networks behind this router leaves through it.') }, [ exit.name ]) : _('Direct (no exit node)') ],
 			[ _('Address'), () => (self.ips || []).join(', ') || '-' ],
 			[ _('Tailnet'), () => b.tailnet || '-' ],
@@ -172,7 +177,7 @@ return baseclass.extend({
 	bindBox() {
 		const b = this.s.backend || {};
 		const url = b.auth_url;
-		const name = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': this.s.prefs?.hostname || 'beryl7', 'placeholder': 'beryl7', 'aria-label': _('Device Name') });
+		const name = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': this.s.prefs?.hostname || tsDefault, 'placeholder': tsDefault, 'aria-label': _('Device Name') });
 		const key = E('input', { 'type': 'password', 'class': 'cbi-input-password', 'placeholder': 'tskey-auth-…', 'autocomplete': 'off', 'aria-label': _('Auth Key') });
 		const host = () => /^[A-Za-z0-9-]{1,63}$/.test(name.value.trim()) ? name.value.trim() : '';
 

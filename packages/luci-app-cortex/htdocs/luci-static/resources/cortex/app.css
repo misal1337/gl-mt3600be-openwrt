@@ -1046,7 +1046,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ai-range { display: inline-flex; margin-bottom: 8px; }
 .u-ai-block { color: var(--u-t1); }
 .u-ai-detail { display: inline-block; max-width: 420px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: 256px minmax(0, 640px); }
+.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 640px); }
 .u-wf-glob .u-fradios, .u-nw-glob .u-fradios { flex-wrap: nowrap; }
 @media (max-width: 768px) {
 	.u-wf-glob > .u-frow, .u-nw-glob > .u-frow { grid-template-columns: minmax(0, 1fr); }

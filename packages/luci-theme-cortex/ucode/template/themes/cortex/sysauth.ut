@@ -6,6 +6,8 @@
 
 {% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
+{# the default names Beryl7 / BerylAX shown as "Beryl 7" / "Beryl AX" #}
+{% const hostlabel = ((m) => m ? `Beryl ${uc(m[1])}` : (board.hostname ?? ''))(match(board.hostname ?? '', /^Beryl(7|AX)$/i)); %}
 {# the product photo is of the Beryl 7 (GL-MT3600BE) or, in its image, the Beryl AX (GL-MT3000); other boards get the name alone #}
 {% const photo = match(board.model ?? '', /MT3600BE|MT3000/) ? `${media}/router.png?v=${cx.v}` : null; %}
 
@@ -21,7 +23,7 @@
 		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
 		{% endif %}
 		{# the router's name; on wide screens it moves under the photo #}
-		<h1 class="u-login-ver">{{ striptags(board.hostname ?? '') }}</h1>
+		<h1 class="u-login-ver">{{ striptags(hostlabel) }}</h1>
 	</div>
 
 	<form method="post" class="u-login-form">
@@ -76,7 +78,7 @@
 	{% if (photo): %}
 	<img class="u-login-photo" src="{{ photo }}" width="296" height="241" alt="" decoding="async">
 	{% endif %}
-	<p class="u-login-name">{{ striptags(board.hostname ?? '') }}</p>
+	<p class="u-login-name">{{ striptags(hostlabel) }}</p>
 </aside>
 </main>
 

@@ -34,6 +34,8 @@ const TYPE = { dhcp: 'DHCP', static: _('Static IP'), pppoe: 'PPPoE', dhcpv6: 'DH
 const EDITABLE = [ 'dhcp', 'static', 'pppoe', 'dslite', 'map' ];
 /* IPv4 over IPv6 shows its method */
 const typeOf = (s) => s.proto == 'dslite' ? _('IPv4 over IPv6 (DS-Lite)') : s.proto == 'map' ? _('IPv4 over IPv6 (%s)').format(s.type == 'map-t' ? 'MAP-T' : 'MAP-E') : TYPE[s.proto] || s.proto;
+const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
+const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
@@ -167,6 +169,11 @@ return view.extend({
 		if (!ports.length)
 			return '';
 
+		/* USB Ethernet adapters: LAN only (never a WAN), after the built-in
+		   ports; the LAN guard (wan.lastLan) counts only the built-in ones */
+		wan.usb.clear();
+		ports.filter((p) => p.usb).forEach((p) => wan.usb.add(p.device));
+
 		const eth = this.wans().filter((w) => this.ports.indexOf(wan.portOf(w['.name'])) >= 0);
 		const wanOn = (dev) => eth.filter((w) => wan.portOf(w['.name']) == dev)[0]?.['.name'];
 		const uplink = this.snap?.uplink?.iface?.interface;
@@ -180,13 +187,16 @@ return view.extend({
 			const n = wanOn(p.device);
 
 			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
-				'data-tip': small ? null : [ `${_('Port')} ${i + 1} (${p.device})`, n ? this.connLabel(n) : _('LAN'), speed(p) ].join(' · ') }, [
+				'data-tip': small ? null : [ `${_('Port')} ${i + 1} (${p.device})`, p.usb ? _('USB Ethernet adapter') : null, n ? this.connLabel(n) : _('LAN'), speed(p) ].filter(Boolean).join(' · ') }, [
 				n ? data.icon('globe', 'cx-icon u-gp-i') : '',
+				p.usb && !small ? E('span', { 'class': 'u-gp-usb' }, [ 'USB' ]) : '',
 				small ? '' : E('span', { 'class': 'u-gp-n' }, [ String(i + 1) ]),
 				!small && live(n) ? data.icon('chevron-up', 'cx-icon u-gp-u') : ''
 			]);
 		};
 		const assign = (p) => {
+			if (p.usb)
+				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ _('LAN') ]);
 			const cur = wanOn(p.device) || '';
 			const sel = E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
 				'change': (ev) => {
@@ -209,14 +219,18 @@ return view.extend({
 					]);
 				} }, [
 				/* a WAN's port is freed by removing or moving that WAN */
-				E('option', { 'value': '', 'disabled': cur ? '' : null }, [ _('Unassigned') ]),
+				/* a port no WAN uses is in the LAN */
+				E('option', { 'value': '', 'disabled': cur ? '' : null }, [ _('LAN') ]),
 				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ]))
 			]);
 
 			/* the LAN's only wired port stays LAN */
 			if (!cur && wan.lastLan(p.device))
-				return E('span', { 'class': 'u-muted', 'data-tip': _('The only LAN port: it cannot be used as a WAN.') }, [ _('LAN only') ]);
-			return eth.length ? sel : _('Unassigned');
+				return E('span', { 'data-tip': _('The only LAN port: it cannot be used as a WAN.') }, [ _('LAN') ]);
+			/* a WAN's port with no other WAN to pick: its name, no drop-down */
+			if (cur && eth.length == 1)
+				return E('span', {}, [ this.connLabel(cur) ]);
+			return eth.length ? sel : _('LAN');
 		};
 		const conn = (p) => {
 			const n = wanOn(p.device);
@@ -240,11 +254,73 @@ return view.extend({
 			]),
 			set.table([
 				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), String(ports.indexOf(p) + 1) ]), 'u-gp-c1' ],
-				[ _('WAN Assignment'), assign, 'u-gp-c2' ],
-				[ _('Speed'), (p) => E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ]), 'u-gp-c3' ],
-				[ _('Connection'), conn ]
+				[ _('WAN & LAN'), assign, 'u-gp-c2' ],
+				[ _('Speed'), (p) => this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
+				[ _('Connection'), conn, 'u-gp-c4' ],
+				[ _('Chipset'), (p) => this.chipOf(p), 'u-gp-c5' ]
 			], ports)
 		]) ]);
+	},
+
+	/*
+	 * A port's speed (WAN, LAN or a USB Ethernet adapter): the link now, and
+	 * Auto or "Up to" a speed the port supports (network device option
+	 * cortex_speed, set by neophoenix-portspeed on Save & Apply; the same
+	 * setting as the Ports page). A USB adapter's USB link caps its
+	 * throughput: USB 2 is shown, since it holds any adapter to ~300 Mbps.
+	 */
+	/* the port's chipset (cortex.extra portchips), asked once a minute at most
+	   (a USB adapter plugged in later is picked up) */
+	chipOf(p) {
+		const now = Date.now();
+
+		if (!this.chipsAt || now - this.chipsAt > 60000 || (this.chips && !(p.device in this.chips) && now - this.chipsAt > 5000)) {
+			this.chipsAt = now;
+			L.resolveDefault(callChips(), null).then((c) => { if (c) { this.chips = c; this.list(); } });
+		}
+		const c = this.chips?.[p.device];
+
+		return c?.chip ? E('span', { 'data-tip': c.driver ? _('Driver: %s').format(c.driver) : null }, [ c.chip ])
+			: E('span', { 'class': 'u-muted' }, [ c?.driver || '-' ]);
+	},
+
+	portSpeed(p, now) {
+		const NAMES = { 10: '10 Mbps', 100: '100 Mbps', 1000: '1 GbE', 2500: '2.5 GbE', 5000: '5 GbE', 10000: '10 GbE' };
+		const dev = p.device;
+
+		this.usbSup ??= {};
+		if (!this.usbSup[dev]) {
+			this.usbSup[dev] = [];
+			L.resolveDefault(callDevStatus(dev), {}).then((st) => {
+				/* 100 Mbps and up: 10 Mbps is never offered */
+				const l = Array.from(new Set((st['link-supported'] || []).map((m) => parseInt(m)).filter((n) => NAMES[n] && n >= 100))).sort((a, b) => b - a);
+				if (l.length) { this.usbSup[dev] = l; this.list(); }
+			});
+		}
+		const speeds = this.usbSup[dev];
+		const sid = () => uci.sections('network', 'device').filter((x) => x.name == dev && !x.type)[0]?.['.name'];
+		const cur = sid() ? uci.get('network', sid(), 'cortex_speed') : null;
+		const stage = (v) => {
+			let s = sid();
+			if (!v) {
+				if (s) uci.unset('network', s, 'cortex_speed');
+			}
+			else {
+				if (!s) { s = uci.add('network', 'device'); uci.set('network', s, 'name', dev); }
+				uci.set('network', s, 'cortex_speed', String(v));
+			}
+			uci.save().then(() => ui.changes.init()).then(() => this.list());
+		};
+		const usb2 = p.usb_speed && p.usb_speed < 5000;
+		const sel = speeds.length ? E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('Link speed of port %s').format(dev), 'data-tip': _('Auto: the best speed both ends support. ≤: at most that speed.'),
+			'change': (ev) => stage(+ev.target.value || null) }, [
+			E('option', { 'value': '', 'selected': cur ? null : '' }, [ _('Auto') ]),
+			/* "≤ 2.5 GbE": up to that speed (short, so the drop-down stays narrow) */
+			...speeds.map((n) => E('option', { 'value': n, 'selected': String(n) == cur ? '' : null }, [ `≤ ${NAMES[n]}` ]))
+		]) : '';
+
+		return E('span', { 'class': 'u-gp-us' }, [ now, sel,
+			usb2 ? E('span', { 'class': 'u-gp-usb2', 'data-tip': _('On USB 2 (480 Mb/s): about 300 Mbps at most. Plug it into the USB 3 port firmly, or use a USB 3 cable.') }, [ 'USB 2' ]) : '' ]);
 	},
 
 	/* the ISP's logo (by AS number, from static.ui.com) and name */
@@ -282,9 +358,11 @@ return view.extend({
 
 			return f < 0 ? _('Primary') : NTH[f] || _('Failover %d').format(f + 1);
 		};
+		/* staged like every other change: Save & Apply then rebuilds Multi-WAN
+		   (it only changed the list on screen before, so nothing was applied) */
 		const save = (next) => {
 			this.mwStage(all, next.concat(down, rest));
-			this.list();
+			return uci.save().then(() => ui.changes.init()).then(() => this.list());
 		};
 		const move = (n, d) => {
 			const i = used.indexOf(n);
@@ -293,8 +371,7 @@ return view.extend({
 				return;
 			const next = used.slice();
 			next.splice(i + d, 0, next.splice(i, 1)[0]);
-			save(next);
-			this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-mw-arrow[data-d="${d}"]:not([disabled])`)?.focus();
+			save(next).then(() => this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-mw-arrow[data-d="${d}"]:not([disabled])`)?.focus());
 		};
 		const row = (n) => {
 			const on = used.indexOf(n) >= 0;
@@ -436,6 +513,9 @@ return view.extend({
 			return d?.vid || (/\.(\d+)$/.exec(dev) || [])[1] || null;
 		};
 		const anyVlan = wans.concat(reps).some(vlanOf);
+		/* in WAN Priority's order (the Primary first), as the dashboard numbers them */
+		const prio = this.mwOrder(wans.concat(reps).map((x) => x['.name']));
+		const byPrio = wans.concat(reps).sort((a, b) => prio.indexOf(a['.name']) - prio.indexOf(b['.name']));
 		const cols = [
 			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])) ],
 			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, this.connLabel(s['.name'])) ],
@@ -485,7 +565,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
-			set.box(null, null, set.table(cols, wans.concat(reps), (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
+			set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ] ]),
 			(() => {
 				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);

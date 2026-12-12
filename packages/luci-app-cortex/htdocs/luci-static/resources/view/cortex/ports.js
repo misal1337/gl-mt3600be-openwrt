@@ -119,7 +119,7 @@ return view.extend({
 		   reset, so they are shown disabled with the reason. */
 		const phonebar = cui.side([
 			E('label', { 'class': 'u-fscope' }, [ data.icon('ethernet-port'), E('select', { 'aria-label': _('Devices') }, [
-				E('option', { 'value': '' }, [ _('All Ports') ]), E('option', { 'value': host }, [ host ]) ]) ]),
+				E('option', { 'value': '' }, [ _('All Ports') ]), E('option', { 'value': host }, [ this.snap?.board?.label || host ]) ]) ]),
 			search,
 			cui.toggle(_('Time Machine'), false, null, _('Port history before this page was opened is not recorded.')),
 			cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ports.stats', on); this.applyStats(); this.draw(); }),
@@ -336,7 +336,8 @@ return view.extend({
 
 		Promise.all([ L.resolveDefault(uci.load('network'), null), L.resolveDefault(callDevStatus(dev), {}) ]).then(([ , st ]) => {
 			/* the speeds this port supports, best first */
-			const speeds = Array.from(new Set((st['link-supported'] || []).map((m) => parseInt(m)).filter((n) => NAMES[n]))).sort((a, b) => b - a);
+			/* 100 Mbps and up: 10 Mbps is never offered */
+			const speeds = Array.from(new Set((st['link-supported'] || []).map((m) => parseInt(m)).filter((n) => NAMES[n] && n >= 100))).sort((a, b) => b - a);
 			const best = speeds[0];
 			const draw = () => {
 				const set = sid() ? uci.get('network', sid(), 'cortex_speed') : null;

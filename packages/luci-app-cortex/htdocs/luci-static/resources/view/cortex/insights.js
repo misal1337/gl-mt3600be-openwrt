@@ -269,7 +269,7 @@ return view.extend({
 
 		/* The router's own addresses: shown as the router, not as a MAC. */
 		Object.values(this.snap.devices || {}).forEach((d) => {
-			if (d.mac) clients[String(d.mac).toUpperCase()] ??= { display: this.snap.board?.hostname || _('This router'), kind: 'gateway', vendor: _('This router') };
+			if (d.mac) clients[String(d.mac).toUpperCase()] ??= { display: this.snap.board?.label || this.snap.board?.hostname || _('This router'), kind: 'gateway', vendor: _('This router') };
 		});
 
 		this.known = clients;

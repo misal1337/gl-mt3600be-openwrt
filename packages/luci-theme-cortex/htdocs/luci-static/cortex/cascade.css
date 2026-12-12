@@ -923,12 +923,12 @@ fieldset.cbi-section {
 .cbi-section-create > * > input { width: 220px; max-width: 100%; }
 
 /* ------------------------------------------------------------------ *
- * Form rows: 256 px label column, 345 px controls, 40 px pitch
+ * Form rows: label column a quarter of the row (120 to 256 px), controls, 40 px pitch
  * ------------------------------------------------------------------ */
 
 .cbi-value {
 	display: grid;
-	grid-template-columns: 256px minmax(0, 720px);
+	grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 720px);
 	align-items: start;
 	min-height: 40px;
 	padding: 4px 0;
@@ -2521,6 +2521,67 @@ body.cx-blank {
  * the desktop roles. Generic LuCI tables still collapse into cards.
  * ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ *
+ * In between (769 to 1100 px), as UniFi does: the icon rail stays, the
+ * settings navigation folds into the menu button at the content's
+ * top-left corner and opens as a sheet; the page keeps a minimum width
+ * and scrolls sideways below it instead of squeezing its content.
+ * ------------------------------------------------------------------ */
+
+@media (min-width: 769px) {
+	#maincontent { min-width: 720px; }
+}
+
+@media (min-width: 769px) and (max-width: 1100px) {
+	body.u-k-set { --u-side-w: 0px; }
+
+	body.u-k-set #u-side {
+		left: var(--u-rail-w);
+		z-index: 460;
+		width: 220px;
+		box-shadow: var(--u-sh-panel);
+		transform: translateX(calc(-100% - var(--u-rail-w) - 8px));
+		visibility: hidden;
+		transition: transform .2s var(--u-ease), visibility .2s;
+	}
+
+	body.u-k-set.u-side-open #u-side { transform: none; visibility: visible; }
+
+	body.u-k-set #u-scrim {
+		position: fixed;
+		inset: var(--u-head-h) 0 0 var(--u-rail-w);
+		z-index: 450;
+		display: block;
+		background: rgba(0, 0, 0, .4);
+		opacity: 0;
+		visibility: hidden;
+		transition: opacity .2s var(--u-ease), visibility .2s;
+	}
+
+	body.u-k-set.u-side-open #u-scrim { opacity: 1; visibility: visible; }
+
+	/* the menu button over the content's top-left corner, beside the rail */
+	body.u-k-set .u-setbar {
+		position: fixed;
+		top: calc(var(--u-head-h) + 16px);
+		left: var(--u-rail-w);
+		z-index: 440;
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		padding: 0;
+		border: 1px solid var(--u-div);
+		border-left: 0;
+		border-radius: 0 4px 4px 0;
+		background: var(--u-page);
+		color: var(--u-n07);
+	}
+
+	body.u-k-set .u-setbar .cx-icon { width: 16px; height: 16px; }
+	body.u-k-set #maincontent { padding-left: 52px; }
+}
+
 @media (max-width: 768px) {
 	:root { --u-strip-h: 45px; --u-rail-w: 0px; }
 
@@ -2814,3 +2875,10 @@ body.cx-blank {
 #u-clock { display: inline-flex; flex: none; align-items: center; margin: 0 8px 0 -4px; color: var(--u-t1); opacity: .9; }
 #u-clock[hidden] { display: none; }
 #u-clock svg { display: block; height: 22px; width: auto; }
+/* a new minute or hour: the changed digits draw in dot row by dot row, in
+   hard steps like an old LED panel */
+.u-dclock circle.u-dot-new { animation: u-dot-new .32s steps(3, end) backwards; animation-delay: calc(var(--r) * 24ms); transform-box: fill-box; transform-origin: center; }
+@keyframes u-dot-new { 0% { opacity: 0; transform: scale(.2); } 60% { opacity: 1; transform: scale(1.35); } 100% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+	.u-dclock circle.u-dot-new { animation: none; }
+}

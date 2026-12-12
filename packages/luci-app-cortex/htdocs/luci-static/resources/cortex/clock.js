@@ -50,22 +50,28 @@ function text(t) {
 	return opt.h24 ? `${String(h).padStart(2, '0')}:${m}` : `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-function svg(s) {
+/* prev: the text shown before; the characters that changed (a new minute
+   or hour) draw in dot row by dot row (u-dot-new, cascade.css) */
+function svg(s, prev) {
 	const el = document.createElementNS(NS, 'svg');
 	const [ time, ap ] = s.split(' ');
+	const ptime = (prev || '').split(' ')[0];
 	let x = 0, dots = '';
-	const draw = (g, top) => {
+	const draw = (g, top, fresh) => {
 		for (let r = 0; r < g.length; r++)
 			for (let c = 0; c < g[r].length; c++)
 				if (g[r][c] == '#')
-					dots += `<circle cx="${x + c + .5}" cy="${top + r + .5}" r=".36"/>`;
+					dots += fresh ? `<circle class="u-dot-new" style="--r:${top + r}" cx="${x + c + .5}" cy="${top + r + .5}" r=".36"/>`
+						: `<circle cx="${x + c + .5}" cy="${top + r + .5}" r=".36"/>`;
 		x += g[0].length;
 	};
 
-	for (const ch of time) {
-		draw(GLYPH[ch], 0);
+	[ ...time ].forEach((ch, i) => {
+		/* a changed digit (not on the first draw; all of them when the
+		   length changes, 9:59 -> 10:00) */
+		draw(GLYPH[ch], 0, !!prev && ch != ':' && (ptime.length != time.length || ptime[i] != ch));
 		x += GAP;
-	}
+	});
 
 	if (ap) {
 		x += 1;
@@ -106,8 +112,8 @@ const Clock = baseclass.extend({
 
 		this.node.hidden = !s || !opt.on;
 		if (!s || s == this.shown) return;
+		this.node.replaceChildren(svg(s, this.shown));
 		this.shown = s;
-		this.node.replaceChildren(svg(s));
 		this.node.setAttribute('aria-label', _('Router time %s').format(s));
 		this.node.title = _('Router time · time zone in Settings › Management');
 	}
@@ -128,30 +134,24 @@ return baseclass.extend({
 			c.tick();
 		});
 		const c = new Clock(() => t ? t + (Date.now() - at) / 1000 : 0, el);
-		/* centred over the page's left column: the dashboard's router card,
-		   the Settings list; only to the right of where it sits (never over
-		   the name), and not when the column is not a side column (phones) */
-		let shift = 0;
-		const place = () => {
-			const col = document.querySelector('.u-console') || document.querySelector('.u-snav');
-			const r = col?.getBoundingClientRect();
-			const me = el.getBoundingClientRect();
-
-			if (el.hidden || !me.width) return;
-
-			const home = me.left - shift;
-			let want = r && r.width && r.right < window.innerWidth * .6 ? Math.round((r.left + r.right) / 2 - me.width / 2 - home) : 0;
-
-			want = Math.max(0, want);
-			if (want != shift) {
-				shift = want;
-				el.style.transform = shift ? `translateX(${shift}px)` : '';
-			}
+		/* in one place on every page, right after the router's name (no
+		   moving between pages); shown once the fonts are in, as the name
+		   beside it changes width when they arrive (instant once cached) */
+		/* on whole screen pixels: after the name's text it starts at a
+		   fraction of a pixel, which blurs the small dots out of round. Moved
+		   by relative position, not a transform: a transform repaints it as a
+		   layer and resamples it (the dots turned into stars) */
+		const snap = () => {
+			el.style.left = el.style.top = '';
+			const r = el.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+			const fx = (r.left * d - Math.round(r.left * d)) / d, fy = (r.top * d - Math.round(r.top * d)) / d;
+			el.style.position = 'relative';
+			el.style.left = fx ? `${-fx}px` : '';
+			el.style.top = fy ? `${-fy}px` : '';
 		};
-		const tick = c.tick.bind(c);
-
-		c.tick = () => { tick(); place(); };
-		window.addEventListener('resize', place);
+		el.style.visibility = 'hidden';
+		(document.fonts?.ready ?? Promise.resolve()).then(() => { snap(); el.style.visibility = ''; });
+		window.addEventListener('resize', snap);
 
 		read();
 		window.setInterval(read, 300000);

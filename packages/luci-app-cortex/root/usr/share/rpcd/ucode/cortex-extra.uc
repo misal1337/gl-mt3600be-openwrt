@@ -41,12 +41,15 @@
 //       removes them and restores the boot state (blue on).
 'use strict';
 
-import { readfile, writefile, popen, open, access, lsdir, chmod } from 'fs';
+import { readfile, writefile, popen, open, access, lsdir, chmod, realpath } from 'fs';
 import { cursor } from 'uci';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
 const DEV = /^[A-Za-z0-9_.@-]{1,32}$/;
-const LEDS = { blue: 'blue:status', white: 'white:status' };
+/* the two status LEDs: blue:status / white:status on the Beryl 7,
+   blue:run / white:system on the Beryl AX (GL-MT3000) */
+const LEDS = access('/sys/class/leds/blue:run') && !access('/sys/class/leds/blue:status')
+	? { blue: 'blue:run', white: 'white:system' } : { blue: 'blue:status', white: 'white:status' };
 
 function sh(cmd) {
 	const p = popen(`${cmd} 2>&1`, 'r');
@@ -427,6 +430,72 @@ const methods = {
 			try { r = json(p?.read('all') ?? 'null'); } catch (e) { r = null; }
 			p?.close();
 			return r ?? { running: null, blocked: [] };
+		}
+	},
+
+	/* USB Ethernet adapters on the LAN (any USB network device in the LAN's
+	   bridge, whatever the board or the bridge is called; on NeoPhoenix
+	   hotplug 25-beryl7-usblan puts them there): the Gateway Ports list adds
+	   them after the built-in ports.
+	   usb_speed is the USB link (480 = USB 2, 5000 / 10000 / 20000 = USB 3),
+	   which caps the Ethernet speed whatever the port negotiates. */
+	usbports: {
+		call: function() {
+			const out = [];
+			/* the LAN bridge: network.lan.device (OpenWrt 21.02+), else br-lan */
+			const c = cursor();
+			let br = c.get('network', 'lan', 'device') ?? 'br-lan';
+			if (!match(br, DEV)) br = 'br-lan';
+			for (let n in sort(lsdir('/sys/class/net') ?? [])) {
+				const dev = realpath(`/sys/class/net/${n}/device`);
+				if (!dev || index(dev, '/usb') < 0 || !match(n, DEV)) continue;
+				if (realpath(`/sys/class/net/${n}/master`) != realpath(`/sys/class/net/${br}`)) continue;
+				/* .../2-1/2-1:1.0: the USB device is the interface's parent */
+				const u = replace(dev, /\/[^\/]+$/, '');
+				const rd = (f) => trim(readfile(`${u}/${f}`) ?? '');
+				push(out, { name: n, role: 'lan', usb: true,
+					usb_speed: +rd('speed') || null, vid: rd('idVendor'), pid: rd('idProduct'),
+					product: rd('product') || null, max_power: rd('bMaxPower') || null });
+			}
+			return { ports: out };
+		}
+	},
+
+	/* each Ethernet port's chipset (Gateway Ports), on any board: a built-in
+	   port by its PHY driver's name ("RTL8221B-VB-CG 2.5Gbps PHY (C45)" ->
+	   "RTL8221B-VB-CG"), a USB adapter by its USB ID, else its driver */
+	portchips: {
+		call: function() {
+			const USB = {
+				'0bda:8152': 'Realtek RTL8152', '0bda:8153': 'Realtek RTL8153', '0bda:8155': 'Realtek RTL8155',
+				'0bda:8156': 'Realtek RTL8156', '0bda:8157': 'Realtek RTL8157', '0bda:815a': 'Realtek RTL8159',
+				'0b95:1790': 'ASIX AX88179', '0b95:178a': 'ASIX AX88179A', '0b95:7720': 'ASIX AX88772',
+				'0b95:772b': 'ASIX AX88772B', '0b95:772a': 'ASIX AX88772A', '2eca:c101': 'Aquantia AQC111U',
+				'0424:7800': 'Microchip LAN7800', '0424:7850': 'Microchip LAN7850', '0424:7500': 'Microchip LAN7500',
+				'0424:ec00': 'Microchip LAN9512/9514', '0424:9e00': 'Microchip LAN9500A'
+			};
+			const out = {};
+			for (let n in lsdir('/sys/class/net') ?? []) {
+				if (!match(n, DEV) || !access(`/sys/class/net/${n}/device`)) continue;
+				const dev = realpath(`/sys/class/net/${n}/device`) ?? '';
+				const drv = replace(realpath(`/sys/class/net/${n}/device/driver`) ?? '', /^.*\//, '');
+				let chip = null;
+				if (index(dev, '/usb') >= 0) {
+					const u = replace(dev, /\/[^\/]+$/, '');
+					const id = `${trim(readfile(`${u}/idVendor`) ?? '')}:${trim(readfile(`${u}/idProduct`) ?? '')}`;
+					chip = USB[id] ?? trim(readfile(`${u}/product`) ?? '');
+				}
+				else {
+					const phy = replace(realpath(`/sys/class/net/${n}/phydev/driver`) ?? '', /^.*\//, '');
+					chip = trim(replace(replace(phy, /\s*\(C45\)$/, ''),
+						/\s+(\d+(\.\d+)?\s*(Gbps|GbE|Gb|Mbps)\s+)?(Gigabit\s+)?(Ethernet\s+)?PHY$/i, ''));
+					/* "Generic PHY" and friends say nothing: the MAC's driver then */
+					if (match(chip, /^Generic/i)) chip = null;
+					else if (match(chip, /^RTL/)) chip = `Realtek ${chip}`;
+				}
+				out[n] = { chip: chip || null, driver: drv || null };
+			}
+			return { ports: out };
 		}
 	},
 

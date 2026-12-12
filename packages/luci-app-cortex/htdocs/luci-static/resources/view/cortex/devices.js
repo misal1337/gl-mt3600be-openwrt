@@ -172,7 +172,7 @@ return view.extend({
 			   poll marks it offline (greyed row, as in 10.6) */
 			online: !this.stale,
 			type: _('Gateway'),
-			name: b.hostname || '?',
+			name: b.label || b.hostname || '?',
 			model: b.model,
 			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt',
 			version: b.release ? b.release.description : null,

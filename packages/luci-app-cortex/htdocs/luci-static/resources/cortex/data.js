@@ -38,9 +38,14 @@ const callHintsFast = rpc.declare({ object: 'cortex.extra', method: 'hints', exp
 let hintsP = null, hintsAt = 0;
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
-/* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10) */
-const callPorts = () => callPortsRaw().then((l) => (Array.isArray(l) ? l : []).slice().sort((a, b) =>
-	String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true })));
+const callUsbPorts = rpc.declare({ object: 'cortex.extra', method: 'usbports', expect: { 'ports': [] } });
+/* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10),
+   then the USB Ethernet adapters on the LAN (gone again once unplugged) */
+const callPorts = () => Promise.all([ callPortsRaw(), L.resolveDefault(callUsbPorts(), []) ]).then(([ l, u ]) =>
+	(Array.isArray(l) ? l : []).slice().sort((a, b) =>
+		String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true }))
+	.concat((Array.isArray(u) ? u : []).map((p) => ({ device: p.name, role: 'lan', usb: true,
+		usb_speed: p.usb_speed, product: p.product }))));
 const callAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: [ 'device' ], expect: { 'results': [] } });
 const callList = rpc.declare({ object: 'file', method: 'list', params: [ 'path' ], expect: { 'entries': [] } });
 const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { 'values': {} } });
@@ -716,6 +721,10 @@ return baseclass.extend({
 				device: p.device,
 				role: p.role,
 				label: this.portLabel(p.device, p.role),
+				/* a USB Ethernet adapter: LAN only; usb_speed (Mb/s) caps its throughput */
+				usb: !!p.usb,
+				usb_speed: p.usb_speed || null,
+				product: p.product || null,
 				up: !!link.carrier,
 				speed: link.speed > 0 ? link.speed : null,
 				duplex: link.duplex,
@@ -725,7 +734,8 @@ return baseclass.extend({
 		});
 
 		return {
-			board: d.board,
+			/* label: the name as shown ("Beryl 7" for the hostname Beryl7) */
+			board: d.board ? Object.assign({}, d.board, { label: this.hostLabel(d.board.hostname) }) : d.board,
 			info: d.info,
 			ifaces: d.ifaces,
 			devices: d.devices,
@@ -884,6 +894,15 @@ return baseclass.extend({
 		const a = pick(px), b = pick(px * 2);
 
 		return { src: url(a), srcset: b != a ? `${url(a)} 1x, ${url(b)} 2x` : null };
+	},
+
+	/* the router's name as shown: a hostname cannot hold a space, so the
+	   default names Beryl7 / BerylAX show as GL.iNet writes them, "Beryl 7"
+	   and "Beryl AX"; any other name as it is */
+	hostLabel(h) {
+		const m = String(h || '').match(/^Beryl(7|AX)$/i);
+
+		return m ? `Beryl ${m[1].toUpperCase()}` : h;
 	},
 
 	portLabel(dev, role) {

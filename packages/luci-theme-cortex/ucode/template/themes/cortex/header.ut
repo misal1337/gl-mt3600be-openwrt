@@ -164,6 +164,9 @@
 
 	const boardinfo = ubus.call('system', 'board') ?? {};
 	const hostname = boardinfo.hostname ?? '?';
+	/* as shown: the default names Beryl7 / BerylAX as GL.iNet writes them
+	   ("Beryl 7", "Beryl AX"; a hostname cannot hold a space) */
+	const hostlabel = ((m) => m ? `Beryl ${uc(m[1])}` : hostname)(match(hostname, /^Beryl(7|AX)$/i));
 	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
 
 	/* Page kind, decided on the server so the frame does not jump once the
@@ -197,7 +200,7 @@
 <html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}">
 	<head>
 		<meta charset="utf-8">
-		<title>{{ striptags(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<title>{{ striptags(`${hostlabel}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="darkreader-lock">
 		<meta name="theme-color" content="#f4f5f6">
@@ -351,11 +354,11 @@
 			</a>
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
 				{% if (cxbrand?.svg): %}
-				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Beryl 7' }}"></span>
+				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : (match(boardinfo.model ?? '', /MT3000/) ? 'Beryl AX' : 'Beryl 7') }}"></span>
 				{% elif (cxbrand): %}
 				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
 				{% endif %}
-				<span class="u-appname-t">{{ striptags(hostname) }}</span>
+				<span class="u-appname-t">{{ striptags(hostlabel) }}</span>
 			</span>
 			{#- the router's time, dot-matrix (luci-app-cortex cortex/clock.js, started by menu-cortex.js) -#}
 			<span id="u-clock" hidden></span>
@@ -397,7 +400,7 @@
 			</button>
 			<div id="u-usermenu" role="menu" hidden>
 				<div class="u-um-head">
-					<strong>{{ striptags(hostname) }}</strong>
+					<strong>{{ striptags(hostlabel) }}</strong>
 					<span>{{ striptags(boardinfo.model ?? '') }}</span>
 				</div>
 				<div class="u-um-label">{{ _('Appearance') }}</div>
