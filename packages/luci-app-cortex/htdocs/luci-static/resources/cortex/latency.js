@@ -99,8 +99,13 @@ function hue(s) {
 	return PALETTE[h % PALETTE.length];
 }
 
-/* Settings' Service list: well-known services that answer from nearby
-   (Amazon via AWS: amazon.com answers from the US, about 230 ms) */
+/* Settings' Service list: well-known services whose hosts answer from a
+   nearby edge server (anycast or GeoDNS) worldwide, so a slow number means
+   a slow connection, not a far-away server. Checked 2026-12-12 with
+   Globalping probes in DE, GB, US, BR, ZA, IN, SG, JP, AU and MX: all
+   about 0-35 ms. amazon.com answers from the US only (about 230 ms from
+   India): Amazon is aws.amazon.com (CloudFront). github.com has no nearby
+   servers in Mexico or India (25-61 ms): left out. */
 const SERVICES = [
 	{ name: 'Google', host: 'google.com' },
 	{ name: 'Microsoft', host: 'microsoft.com' },
@@ -111,7 +116,7 @@ const SERVICES = [
 	{ name: 'YouTube', host: 'youtube.com' },
 	{ name: 'Netflix', host: 'netflix.com' },
 	{ name: 'Tailscale', host: 'tailscale.com' },
-	{ name: 'GitHub', host: 'github.com' }
+	{ name: 'Spotify', host: 'spotify.com' }
 ];
 
 function service(host) {
