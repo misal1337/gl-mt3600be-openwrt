@@ -160,6 +160,10 @@ return view.extend({
 		f.select('zonename', _('Location / Time Zone'), tzAuto ? 'auto' : sys.zonename || 'UTC',
 			[ [ 'auto', tzAuto && sys.zonename && sys.zonename != 'UTC' ? _('Automatic (%s)').format(tzName(sys.zonename)) : _('Automatic') ] ].concat(zn.map((z) => [ z, tzName(z) ])),
 			{ help: _('Automatic follows the region of the Internet connection (from the ISP lookup), not a VPN. A zone picked here stays until Automatic is chosen again.') });
+		/* the top bar's dot-matrix clock (cortex/clock.js): the router's time, for every browser */
+		f.check('clock', _('Clock'), uci.get('cortex', 'ui', 'clock') != '0', _('Show the router time in the top bar'));
+		f.select('clock_24h', _('Clock Format'), uci.get('cortex', 'ui', 'clock_24h') == '1' ? '1' : '0',
+			[ [ '0', _('12-hour (AM/PM)') ], [ '1', _('24-hour') ] ], { show: (v) => v.clock });
 		if (radios.length && cl.length)
 			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
 				cc && cc != '*' && !cl.some(([ k ]) => k == cc) ? [ [ cc, cc ] ] : [], cl),
@@ -195,6 +199,9 @@ return view.extend({
 				if (!uci.get('cortex', 'ui'))
 					uci.add('cortex', 'ui', 'ui');
 				set.put('cortex', 'ui', 'tz_auto', v.zonename == 'auto' ? '1' : '0');
+				set.put('cortex', 'ui', 'clock', v.clock ? null : '0');
+				if (v.clock_24h != null)
+					set.put('cortex', 'ui', 'clock_24h', v.clock_24h == '1' ? '1' : null);
 
 				if (v.zonename != 'auto' && v.zonename != (sys.zonename || 'UTC')) {
 					set.put('system', sid, 'zonename', v.zonename);
