@@ -77,7 +77,11 @@ const zoneNets = () => vm(`for z in $(uci show firewall | sed -n "s/^firewall\\.
 		ok(/ONU\/ONT access/.test(await page.innerText('body')), 'Routing Table lists the route');
 		await page.goto(`${base}/admin/settings/policy/table`);
 		await sleep(3000);
-		ok(/ONU\/ONT access/.test(await page.innerText('body')), 'Policy Table lists the route');
+		/* the table pages its rows (built-in policies first): filter to Static Routes, as a user would */
+		await page.locator('label:has-text("Static Routes")').first().click().catch(() => {});
+		await sleep(1000);
+		ok(/ONU\/ONT access/.test(await page.innerText('body')), 'Policy Table lists the route (Static Routes)');
+		await page.screenshot({ path: path.join(outDir, 'onu-3-policy-table.png') });
 
 		/* the Internet list does not show it as a connection */
 		await page.goto(`${base}/admin/settings/internet`);
