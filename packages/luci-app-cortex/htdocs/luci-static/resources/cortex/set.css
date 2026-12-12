@@ -530,6 +530,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-t .u-gp-i { width: 14px; height: 14px; margin-top: 6px; stroke-width: 1.75; fill: none; }
 .u-gp-t.sm .u-gp-i { width: 12px; height: 12px; margin: 0; }
 .u-gp-t .u-gp-u { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; stroke-width: 2.5; fill: none; }
+.u-gp-t.u-gp-10, .u-gp-sw.u-gp-10 { background: #f0802e; }
 .u-gp-t.u-gp-100, .u-gp-sw.u-gp-100 { background: #f5c518; }
 .u-gp-t.u-gp-1g, .u-gp-sw.u-gp-1g { background: #3ecf6e; }
 .u-gp-t.u-gp-2g5, .u-gp-sw.u-gp-2g5 { background: #7cc4f4; }
@@ -547,6 +548,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-sw { display: inline-block; width: 8px; height: 8px; border-radius: 1px; }
 .u-gp-leg .u-gp-lu { width: 12px; height: 12px; stroke-width: 2.5; fill: none; }
 .u-gp-pn { display: inline-flex; align-items: center; gap: 10px; }
+.u-gp-s.u-gp-10 { color: #f0802e; }
 .u-gp-s.u-gp-100 { color: #f5c518; }
 .u-gp-s.u-gp-1g { color: #3ecf6e; }
 .u-gp-s.u-gp-2g5 { color: #7cc4f4; }

@@ -121,11 +121,23 @@ const Widget = baseclass.extend({
 		this.st = { state: 'start', phase: 'start', live: {} };
 		this.enter(false);
 
-		/* o.iface(): the connection to test (null: the one carrying the traffic) */
-		return callStart(null, this.o.iface?.() || null).then((r) => {
-			if (!r?.ok && r?.error != 'running')
+		/* o.iface(): the connection to test (none: the one carrying the
+		   traffic). Arguments left out, never null: the method's typed
+		   arguments refuse null (ubus INVALID_ARGUMENT), and the old status
+		   then showed as this test's result. */
+		this.job = null;
+		this.waits = 0;
+		return callStart(undefined, this.o.iface?.() || undefined).then((r) => {
+			if (!r?.ok && r?.error != 'running') {
 				this.st = { state: 'failed', error: r?.error || _('Could not start the test.') };
+				this.say(_('Speed test failed.'));
+				this.draw();
+				this.back = window.setTimeout(() => this.leave(), 8000);
+				return;
+			}
 
+			/* only this job's status counts (a test already running: that one) */
+			this.job = r.job || null;
 			this.poll();
 		}, (e) => {
 			this.st = { state: 'failed', error: e.message };
@@ -156,6 +168,12 @@ const Widget = baseclass.extend({
 		return callStatus().then((st) => {
 			const was = this.st?.state;
 
+			/* an earlier test's status is not this one's result: wait (10 s
+			   at most) for the job just started */
+			if (this.job && st.job != this.job && this.waits++ < 25) {
+				this.timer = window.setTimeout(() => this.poll(), POLL_MS);
+				return;
+			}
 			this.st = st;
 
 			if (st.state == 'running' || (was == 'start' && st.state == 'idle')) {

@@ -246,10 +246,12 @@ return view.extend({
 		this.console = E('div', { 'class': 'u-dcol' });
 
 		/* a speed test borrows the throughput row and its sparkline */
-		/* the speed test runs on the connection picked in "Internet 1 | Internet 2"
-		   (each live connection can be tested; none picked: the primary) */
+		/* the speed test runs on the connection shown ("Internet 1 | Internet 2":
+		   the one picked, else the one carrying traffic), always named: the
+		   router's own default route may leave by another connection (with two
+		   uplinks up, Internet 1 was measured through the repeater) */
 		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; },
-			iface: () => wanPicked(this.snap, this.wanSel)?.interface || null });
+			iface: () => (wanPicked(this.snap, this.wanSel) || this.snap?.uplink?.iface)?.interface || null });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });

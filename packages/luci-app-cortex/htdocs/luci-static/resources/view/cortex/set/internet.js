@@ -46,11 +46,15 @@ return view.extend({
 		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp', 'wireless' ]), set.quiet(uci.load('neophoenix'), null), wanform.load() ]),
 			set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), Promise.all([ set.quiet(uci.load('g2425g-gpon'), null), set.quiet(uci.load('sqm'), null) ]).then(([ g ]) => g),
-			L.resolveDefault(callIsp(), null), mode.load() ]);
+			L.resolveDefault(callIsp(), null), mode.load(),
+			/* Multi-WAN (WAN Priority) by its own config: in Router mode the
+			   tools status is no longer asked for, which hid the list */
+			L.resolveDefault(uci.load('mwan3'), null).then((r) => !!r) ]);
 	},
 
-	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, md ]) {
+	render([ , , ifaces, ports, snap, gpon, gst, sched, hist, off, lat, gid, isp, md, mw ]) {
 		this.md = md;
+		this.mw = mw;
 		this.isp = isp;
 		const fibre = location.hash == '#fibre';
 		const speed = location.hash == '#speedtest';
@@ -102,7 +106,7 @@ return view.extend({
 	 * mwan3 from it.
 	 */
 	mwHave() {
-		return !!this.md?.[4]?.have?.mwan3;
+		return !!this.mw || !!this.md?.[4]?.have?.mwan3;
 	},
 
 	mwOn() {
@@ -168,8 +172,8 @@ return view.extend({
 		const uplink = this.snap?.uplink?.iface?.interface;
 		const live = (n) => !!n && (uplink == n || uplink == `${n}6` || uplink == `${n}_6`);
 		const tier = (p) => !p.up ? 'off' : !(p.speed > 0) ? 'auto' : p.speed > 10000 ? 'xg' : p.speed >= 10000 ? '10g' :
-			p.speed >= 5000 ? '5g' : p.speed >= 2500 ? '2g5' : p.speed >= 1000 ? '1g' : '100';
-		const TIER = { '100': '100 Mbps', '1g': 'GbE', '2g5': '2.5 GbE', '5g': '5 GbE', '10g': '10 GbE', 'xg': _('Above 10 GbE'), 'off': _('Disconnected') };
+			p.speed >= 5000 ? '5g' : p.speed >= 2500 ? '2g5' : p.speed >= 1000 ? '1g' : p.speed >= 100 ? '100' : '10';
+		const TIER = { '10': '10 Mbps', '100': '100 Mbps', '1g': 'GbE', '2g5': '2.5 GbE', '5g': '5 GbE', '10g': '10 GbE', 'xg': _('Above 10 GbE'), 'off': _('Disconnected') };
 		const speed = (p) => !p.up ? _('Disconnected') : !(p.speed > 0) ? _('Auto') :
 			p.speed > 10000 || p.speed == 5000 || p.speed == 2500 || p.speed == 10000 ? `${p.speed / 1000} GbE` : p.speed == 1000 ? 'GbE' : `${p.speed} Mbps`;
 		const tile = (p, i, small) => {
@@ -224,7 +228,7 @@ return view.extend({
 			return c == 1 ? _('LAN · 1 device') : c ? _('LAN · %d devices').format(c) : _('LAN');
 		};
 		const seen = [ ...new Set(ports.map(tier)) ];
-		const order = [ '100', '1g', '2g5', '5g', '10g', 'xg' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
+		const order = [ '10', '100', '1g', '2g5', '5g', '10g', 'xg' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
 
 		/* UniFi's layout: the label on the left, tiles, legend and table in
 		   the settings column */
