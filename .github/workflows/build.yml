@@ -90,6 +90,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(cut -d' ' -f1 out/SHA256SUMS)
+          # the annotated tag itself (checkout fetches only the commit, and the
+          # format would fall back to the commit message)
+          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           changes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
           sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat out/OPENWRT)|" docs/release-notes.md > notes.md
           awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
