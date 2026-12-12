@@ -1,5 +1,7 @@
 # NeoPhoenix
 
+> **Beryl 7 (GL-MT3600BE)** firmware. Have a **Beryl AX (GL-MT3000)**? Use [NeoPhoenix for the Beryl AX](https://github.com/misal1337/gl-mt3000-openwrt) instead: the images are not interchangeable.
+
 Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: OpenWrt with a UniFi-style web interface. No GL.iNet software and no cloud services: the router contacts only what you turn on.
 
 ![NeoPhoenix dashboard](docs/dashboard.png)
