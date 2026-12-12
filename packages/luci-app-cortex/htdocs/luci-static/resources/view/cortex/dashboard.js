@@ -45,6 +45,9 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 /* the chart list's "All ISPs": every Internet connection's download, a line each */
 const ALL = '__all';
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
+/* Wake on LAN (rpcd cortex.wol): the wired LAN devices it remembers, and the magic packet */
+const callWolList = rpc.declare({ object: 'cortex.wol', method: 'list', expect: { devices: [] } });
+const callWolWake = rpc.declare({ object: 'cortex.wol', method: 'wake', params: [ 'mac' ], expect: { '': {} } });
 const callZapretSet = rpc.declare({ object: 'cortex.tools', method: 'zapret_set', params: [ 'on', 'force' ], expect: { '': {} } });
 /* the repeater's Wi-Fi link (its station interface) */
 const callWifiInfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
@@ -289,6 +292,7 @@ return view.extend({
 		this.updateSources();
 		this.latency = latency.widget({ open: () => {
 			this.wpanel?.close();
+			this.wolpanel?.close();
 			this.lpanel ??= new cui.Panel({});
 			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
 		} });
@@ -1142,6 +1146,77 @@ return view.extend({
 		window.setTimeout(swap, 120);
 	},
 
+	/* Wake on LAN: a square button beside Zapret's; it opens the right-hand
+	   pane with the wired LAN devices */
+	wolBtn() {
+		return E('button', { 'type': 'button', 'class': 'u-dzap u-dwol', 'aria-label': _('Wake on LAN'),
+			'data-tip': _('Wake on LAN: wake a device plugged into a LAN port'), 'click': () => this.wolPanel() }, [ data.icon('d-monitor-power') ]);
+	},
+
+	/*
+	 * The Wake on LAN pane: every wired LAN device the router has seen (it
+	 * remembers them: a sleeping PC drops out of the client list), a green
+	 * dot when its port's link is above 10 Mbps (awake: a shut-down PC keeps
+	 * 10 Mbps for Wake on LAN), and a power button that wakes it whatever
+	 * the dot says. Refreshed every 5 s while open.
+	 */
+	wolPanel() {
+		const body = E('div', { 'class': 'u-wol' }, [ E('p', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+		const sent = {};
+		let list = [];
+		const nameOf = (d) => {
+			const c = (this.snap?.clients || []).filter((x) => String(x.mac).toUpperCase() == d.mac)[0];
+
+			return c?.display && c.display != c.mac ? c.display : d.hostname || d.ip || d.mac;
+		};
+		const paint = () => {
+			if (!this.wolOpen()) return;
+			if (!list.length)
+				return dom.content(body, E('p', { 'class': 'u-muted' }, [ _('No wired LAN device seen yet. A device shows here once it has been on while plugged into a LAN port.') ]));
+			dom.content(body, E('div', { 'class': 'u-wol-l', 'role': 'list' }, list.map((d) => {
+				const tip = d.awake ? _('Awake: link %d Mbps').format(d.speed) : d.link ? _('Asleep or off: link %d Mbps').format(d.speed || 10) : _('No link on its port');
+				const recent = sent[d.mac] && Date.now() - sent[d.mac] < 60000;
+				const sub = [ d.ip, d.mac ].filter(Boolean).join(' · ') + (recent ? ' · ' + _('wake-up sent') : '');
+
+				return E('div', { 'class': 'u-wol-r', 'role': 'listitem' }, [
+					E('i', { 'class': 'u-wol-dot' + (d.awake ? ' on' : ''), 'data-tip': tip, 'aria-label': tip, 'role': 'img' }),
+					E('span', { 'class': 'u-wol-n' }, [ E('strong', {}, [ nameOf(d) ]), E('span', { 'class': 'u-muted' }, [ sub ]) ]),
+					E('button', { 'type': 'button', 'class': 'u-wol-b', 'aria-label': _('Wake %s').format(nameOf(d)), 'data-tip': _('Wake'),
+						'click': (ev) => wake(d, ev.currentTarget) }, [ data.icon('power') ])
+				]);
+			})));
+		};
+		const wake = (d, btn) => {
+			btn.disabled = true;
+			btn.classList.add('busy');
+			callWolWake(d.mac).then((r) => {
+				if (!r?.ok) throw new Error(r?.error || 'wake failed');
+				sent[d.mac] = Date.now();
+			}).catch((e) => {
+				ui.addNotification(null, E('p', {}, [ _('Could not send the wake-up: %s').format(e.message) ]), 'warning');
+			}).finally(() => paint());
+		};
+		const load = () => L.resolveDefault(callWolList(), null).then((l) => {
+			if (!this.wolOpen()) return;
+			if (l == null) return dom.content(body, E('p', { 'class': 'u-muted' }, [ _('Wake on LAN is not available on this router.') ]));
+			list = l;
+			paint();
+		});
+
+		this.ipanel?.close();
+		this.wpanel?.close();
+		this.lpanel?.close();
+		this.wolpanel ??= new cui.Panel({});
+		this.wolpanel.open(_('Wake on LAN'), [ { id: 'wol', icon: 'power', label: _('Devices'), render: () => body } ], 'wol');
+		window.clearInterval(this.wolTimer);
+		load();
+		this.wolTimer = window.setInterval(() => this.wolOpen() ? load() : window.clearInterval(this.wolTimer), 5000);
+	},
+
+	wolOpen() {
+		return !!this.wolpanel?.isOpen && this.wolpanel.key === _('Wake on LAN');
+	},
+
 	/* Zapret Unblocking: a square button in the router card's corner, a
 	   small green dot while on */
 	zapBtn() {
@@ -1247,7 +1322,7 @@ return view.extend({
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE/.test(b.model || '')
 					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture) */
 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 62, 'height': 18 })
-					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]), this.zapBtn() ]),
+					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]), this.wolBtn(), this.zapBtn() ]),
 				E('div', { 'class': 'u-chain' }, [
 					chainItem('router', 1, _('Gateway')),
 					E('i', { 'class': 'u-chain-l' }),
@@ -1349,6 +1424,7 @@ return view.extend({
 
 		this.wpanel?.close();
 		this.lpanel?.close();
+		this.wolpanel?.close();
 		this.ipanel ??= new cui.Panel({});
 		this.ipanel.open(title, [ { id: 'isp', icon: 'binoculars', label: _('Overview'), render: () => body } ], 'isp');
 

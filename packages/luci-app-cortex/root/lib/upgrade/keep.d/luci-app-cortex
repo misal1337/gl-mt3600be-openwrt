@@ -3,3 +3,5 @@
 /etc/config/cortex
 # the ISP names already found, so the dashboard shows them at once after an upgrade
 /etc/cortex/isp-known.json
+# the wired devices the dashboard can wake (Wake on LAN)
+/etc/cortex/wol.json

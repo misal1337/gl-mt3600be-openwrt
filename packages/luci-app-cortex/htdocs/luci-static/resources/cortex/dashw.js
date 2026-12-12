@@ -401,6 +401,7 @@ return baseclass.extend({
 	   grip, or arrow keys on it) and Restore Default at the foot. */
 	customize(v) {
 		const names = this.names();
+		v.wolpanel?.close();
 		const panel = v.wpanel ??= new cui.Panel({ onclose: () => { v.reorder = false; } });
 		const save = (list) => { cui.store('cortex.dash.widgets', list); this.draw(v); panel.draw(); };
 

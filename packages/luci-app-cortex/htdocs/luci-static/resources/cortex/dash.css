@@ -291,3 +291,19 @@ span.u-dpick-logo { display: none; }
 /* under the All ISPs chart (one scale): its grid starts at 56 px and runs to the edge */
 .u-dhealth-box.all { margin-right: 0; }
 .u-dhealth-box.all .u-dhlbl { width: 26px; }
+
+/* Wake on LAN: the router card's second square (beside Zapret) and its pane */
+.u-dwol + .u-dzap { margin-left: 6px; }
+.u-wol-l { display: flex; flex-direction: column; }
+.u-wol-r { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--u-div); }
+.u-wol-r:last-child { border-bottom: 0; }
+.u-wol-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--u-t3, #6b7280); }
+.u-wol-dot.on { background: var(--u-green); }
+.u-wol-n { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.u-wol-n strong, .u-wol-n span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-wol-n strong { font-weight: 500; color: var(--u-t1); }
+.u-wol-n span { font-size: 12px; }
+.u-wol-b { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--u-div); border-radius: 8px; background: transparent; color: var(--u-t2); cursor: pointer; transition: background .15s, color .15s; }
+.u-wol-b:hover { background: var(--u-hover); color: var(--u-green); }
+.u-wol-b:disabled { cursor: progress; opacity: .6; }
+.u-wol-b .cx-icon { width: 16px; height: 16px; }

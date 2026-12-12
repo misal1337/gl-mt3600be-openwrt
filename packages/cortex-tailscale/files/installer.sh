@@ -71,6 +71,8 @@ do_install() {
 	rm -rf "$WORK"
 	mv -f /usr/sbin/tailscale.new /usr/sbin/tailscale
 	mv -f /usr/sbin/tailscaled.new /usr/sbin/tailscaled
+	# where tailscaled looks for the CLI when the admin console asks for an update
+	ln -sf /usr/sbin/tailscale /usr/bin/tailscale
 
 	uci -q set cortex-tailscale.main.installed=1; uci -q commit cortex-tailscale
 	/etc/init.d/tailscale enable
@@ -82,7 +84,7 @@ do_remove() {
 	state running "Removing Tailscale"
 	/usr/sbin/tailscale down >/dev/null 2>&1
 	/etc/init.d/tailscale stop
-	rm -f /usr/sbin/tailscale /usr/sbin/tailscaled
+	rm -f /usr/sbin/tailscale /usr/sbin/tailscaled /usr/bin/tailscale
 	uci -q set cortex-tailscale.main.installed=0; uci -q commit cortex-tailscale
 	state done "Tailscale was removed. Its login is kept in /etc/tailscale; delete that folder to forget this router's identity."
 }

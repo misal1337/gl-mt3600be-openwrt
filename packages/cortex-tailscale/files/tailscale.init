@@ -25,6 +25,9 @@ start_service() {
 	fi
 
 	mkdir -p /etc/tailscale /var/run/tailscale
+	# the admin console's Update (c2n) runs the CLI from where tailscaled expects it:
+	# /usr/sbin/tailscaled -> /usr/bin/tailscale ("tailscale executable not found in expected place")
+	[ -x /usr/bin/tailscale ] || ln -sf /usr/sbin/tailscale /usr/bin/tailscale
 	/usr/sbin/tailscaled --cleanup >/dev/null 2>&1
 
 	procd_open_instance

@@ -20,7 +20,8 @@
 				"cortex.extra": [ "certs", "leds", "region", "health", "vpn", "hints" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ],
-				"cortex.tools": [ "status", "zapret", "sla" ]
+				"cortex.tools": [ "status", "zapret", "sla" ],
+				"cortex.wol": [ "list" ]
 			},
 			"file": {
 				"/sys/devices/system/cpu/online": [ "read" ],
@@ -57,7 +58,8 @@
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ],
 				"rc": [ "init" ],
-				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find", "root_password" ]
+				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find", "root_password" ],
+				"cortex.wol": [ "wake" ]
 			},
 			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab" ]
 		}
