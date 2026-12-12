@@ -271,11 +271,17 @@ function progressModal(st) {
 	};
 }
 
+/* the router's model, as the top bar's user menu shows it */
+function model() {
+	return document.querySelector('#u-usermenu .u-um-head span')?.textContent || '';
+}
+
 function rebooting(st) {
 	blackout();
 	ui.showModal(_('Installing %s').format(st.latest.tag), [
 		E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
-		E('p', {}, [ _('The new firmware starts as a trial boot. Once it is up and reachable it makes itself the default again by itself. If it does not come up healthy, the router falls back on its own to the stock firmware kept in slot A, from where OpenWrt can be installed again.') ]),
+		/* the Beryl 7 keeps the stock firmware in slot A; the Beryl AX has one firmware */
+		/MT3600BE/.test(model()) ? E('p', {}, [ _('The new firmware starts as a trial boot. Once it is up and reachable it makes itself the default again by itself. If it does not come up healthy, the router falls back on its own to the stock firmware kept in slot A, from where OpenWrt can be installed again.') ]) : '',
 		E('p', { 'class': 'u-muted' }, [ _('This page reloads when the router answers again.') ])
 	]);
 }
@@ -395,7 +401,7 @@ function showRelease(st, popup) {
  * Now and Later (Later dismisses this release, as the dialog's did).
  */
 function toast(st, board) {
-	const beryl = /MT3600BE/.test(board?.model || '');
+	const beryl = /MT3600BE/.test(board?.model || '') ? 'Beryl 7' : /MT3000/.test(board?.model || '') ? 'Beryl AX' : null;
 	const close = () => {
 		node.classList.remove('in');
 		window.setTimeout(() => node.remove(), 200);
@@ -419,7 +425,7 @@ function toast(st, board) {
 			? E('img', { 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 16 })
 			: E('span', { 'class': 'u-utoast-i' }) ]),
 		E('div', { 'class': 'u-utoast-b' }, [
-			E('strong', {}, [ beryl ? _('Beryl 7 update available') : _('Firmware update available') ]),
+			E('strong', {}, [ beryl ? _('%s update available').format(beryl) : _('Firmware update available') ]),
 			E('p', {}, [ _('Version %s is available.').format(String(st.latest.tag).replace(/^v/, '')) ]),
 			E('div', { 'class': 'u-utoast-a' }, [
 				E('button', { 'type': 'button', 'class': 'u-utoast-btn', 'click': () => { close(); showRelease(st, true); } }, [ _('Review Update') ]),

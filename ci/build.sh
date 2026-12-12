@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Beryl 7 firmware on Linux x86_64 (GitHub Actions):
+# Build the Beryl 7 (or, DEVICE=berylax, the Beryl AX) firmware on Linux x86_64 (GitHub Actions):
 # OPENWRT=25.12.6 (default, the release), 25.12-SNAPSHOT or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
@@ -21,7 +21,20 @@ WIFI=${WIFI:-backport}
 # OpenWrt main as of the 2026-12-06 snapshot (r38812): its mac80211 and mt76
 OWRT_MAIN=9a7dadf52f6f056e2b44f8eec4d930204bcfb424
 TARGET=mediatek/filogic
-PROFILE=glinet_gl-mt3600be
+# DEVICE=beryl7 (GL-MT3600BE, default) or berylax (GL-MT3000): one source,
+# two images. The Beryl AX keeps OpenWrt's own mt7915e Wi-Fi driver (the
+# backport is the Beryl 7's MT7990 driver) and is built on releases only.
+DEVICE=${DEVICE:-beryl7}
+case $DEVICE in
+beryl7) PROFILE=glinet_gl-mt3600be ;;
+berylax)
+	PROFILE=glinet_gl-mt3000
+	[ "$VER" != snapshot ] || { echo "the Beryl AX is built on OpenWrt releases only" >&2; exit 1; }
+	WIFI=stock ;;
+*) echo "DEVICE=$DEVICE: beryl7 or berylax" >&2; exit 1 ;;
+esac
+# a fixed name: the in-UI updater (cortex-update, DEVICES) looks for it
+IMGNAME=$DEVICE-neophoenix-sysupgrade.bin
 if [ "$VER" = snapshot ]; then BASE=https://downloads.openwrt.org/snapshots/targets/$TARGET
 else BASE=https://downloads.openwrt.org/releases/$VER/targets/$TARGET; fi
 TOP=$(cd "$(dirname "$0")/.." && pwd)
@@ -354,6 +367,8 @@ log "release stamp"
 echo "${RELEASE:-}" | grep -Eq '^v[0-9]+(\.[0-9]+)*$' || RELEASE=v$(tr -dc '0-9.' < "$TOP/VERSION")
 FILES=$WORK/files
 rm -rf "$FILES" && cp -r "$TOP/files" "$FILES"
+# the device's own files on top (devices/<DEVICE>/files: pictures, wordmark)
+[ ! -d "$TOP/devices/$DEVICE/files" ] || cp -r "$TOP/devices/$DEVICE/files/." "$FILES/"
 mkdir -p "$FILES/etc"
 OWRT=$VER FLAV=release
 # main's snapshot is a dev build; the 25.12 branch build is a release
@@ -378,9 +393,8 @@ make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
 	EXTRA_IMAGE_NAME=neophoenix BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40
 
 IMG=$(ls "$OUT"/image/*"$PROFILE"*squashfs-sysupgrade.bin)
-# a fixed name: the in-UI updater (cortex-update) looks for it in releases
-cp "$IMG" "$OUT/beryl7-neophoenix-sysupgrade.bin"
-(cd "$OUT" && sha256sum beryl7-neophoenix-sysupgrade.bin > SHA256SUMS)
+cp "$IMG" "$OUT/$IMGNAME"
+(cd "$OUT" && sha256sum "$IMGNAME" > SHA256SUMS)
 echo "$RELEASE" > "$OUT/RELEASE"
 echo "${OWRT}" > "$OUT/OPENWRT"
 cp "$OUT"/image/*.manifest "$OUT/" 2>/dev/null || true

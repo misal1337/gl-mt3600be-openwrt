@@ -7,7 +7,10 @@
 #  - hardware NAT: the MediaTek packet engine (PPE) forwards established
 #    flows, PPPoE and VLAN included (firewall hardware flow offloading).
 [ "$(uci -q get system.@system[0].hostname)" = OpenWrt ] && {
-	uci set system.@system[0].hostname=Beryl7
+	case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+	glinet,gl-mt3000) uci set system.@system[0].hostname=BerylAX ;;
+	*) uci set system.@system[0].hostname=Beryl7 ;;
+	esac
 	uci commit system
 }
 # OpenWrt 25.12 writes the LAN as "list ipaddr 192.168.1.1/24"; older

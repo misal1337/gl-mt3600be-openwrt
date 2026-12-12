@@ -14,12 +14,25 @@
 
 import * as fs from 'fs';
 
-export const BOARD = 'glinet,gl-mt3600be';
-export const ASSET = 'beryl7-neophoenix-sysupgrade.bin';
-/* the image's name before the firmware was called NeoPhoenix: still taken */
-export const ASSETS = [ ASSET, 'beryl7-cortex-sysupgrade.bin' ];
+/* one firmware source for two routers: each has its own image name and
+ * its own repository of releases (the fwtool board check refuses the other's
+ * image anyway). old: earlier image names still taken. */
+export const DEVICES = {
+	'glinet,gl-mt3600be': { name: 'Beryl 7', asset: 'beryl7-neophoenix-sysupgrade.bin',
+		old: [ 'beryl7-cortex-sysupgrade.bin' ], repo: 'misal1337/gl-mt3600be-openwrt' },
+	'glinet,gl-mt3000': { name: 'Beryl AX', asset: 'berylax-neophoenix-sysupgrade.bin',
+		old: [], repo: 'misal1337/gl-mt3000-openwrt' },
+};
+function this_board() {
+	const b = trim(fs.readfile('/tmp/sysinfo/board_name') ?? '');
+
+	return (b in DEVICES) ? b : 'glinet,gl-mt3600be';
+}
+export const BOARD = this_board();
+export const ASSET = DEVICES[BOARD].asset;
+export const ASSETS = [ ASSET, ...DEVICES[BOARD].old ];
 export const SUMS = 'SHA256SUMS';
-export const REPO = 'misal1337/gl-mt3600be-openwrt';
+export const REPO = DEVICES[BOARD].repo;
 export const TAG = '# cortex-update';
 /* the shipped default of uci cortex-update.settings.time (keep the .config in step) */
 export const DEFAULT_TIME = '03:00';

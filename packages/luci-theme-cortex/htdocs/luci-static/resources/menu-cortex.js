@@ -127,6 +127,8 @@ function store(k, v) {
 function modelName(m) {
 	if (/MT3600BE/i.test(m || ''))
 		return 'Beryl 7';
+	if (/MT3000/i.test(m || ''))
+		return 'Beryl AX';
 
 	const w = String(m || '').trim().split(/\s+/);
 
