@@ -91,7 +91,9 @@ const UCI = {
 			[ 'tailscale', 'interface', { proto: 'none', device: 'tailscale0' } ],
 			[ 'awgin', 'interface', { proto: 'amneziawg', addresses: [ '10.8.0.2/32' ],
 				private_key: 'cGxhY2Vob2xkZXIta2V5LWZvci1zY3JlZW5zaG90cz0=' } ],
-			[ 'cfg0b0f15', 'device', { name: 'eth1' } ]
+			[ 'cfg0b0f15', 'device', { name: 'eth1' } ],
+			[ 'cfg0c0f15', 'device', { name: 'br-guest', type: 'bridge' } ],
+			[ 'guest', 'interface', { device: 'br-guest', proto: 'static', ipaddr: [ '192.168.9.1/24' ] } ]
 		]));
 	},
 	wireless: () => sections([
@@ -120,6 +122,15 @@ const UCI = {
 		out[sid] = Object.assign({ '.anonymous': true, '.type': 'system', '.name': sid, '.index': 0 }, out[sid] || {},
 			{ hostname: D.host, timezone: 'EST5EDT,M3.2.0,M11.1.0', zonename: 'America/New York' });
 		return out;
+	},
+	dhcp: (vm) => {
+		const pools = sections([
+			[ 'lan', 'dhcp', { interface: 'lan', start: '100', limit: '150', leasetime: '12h', dhcpv6: 'server', ra: 'server' } ],
+			[ 'guest', 'dhcp', { interface: 'guest', start: '100', limit: '150', leasetime: '2h' } ]
+		]);
+		pools.lan['.index'] = 80;
+		pools.guest['.index'] = 81;
+		return Object.assign({}, vm, pools);
 	},
 	cortex: (vm) => Object.assign({}, vm, sections([
 		[ 'setup', 'setup', { done: '1', reason: 'customised' } ],
@@ -208,7 +219,7 @@ function rrdFetch(params) {
 	const t1 = Math.floor((end && /^\d+$/.test(end) ? +end : now) / res) * res;
 	const t0 = span ? t1 - span : /^\d+$/.test(start) ? Math.floor(+start / res) * res : t1 - 86400;
 	const ct = /conntrack/.test(file), wifi = /phy|wlan/.test(file);
-	const scale = /eth0/.test(file) ? 1 : /phy0\.1-sta0/.test(file) ? 0.18 : wifi ? 0.6 : 0.8;
+	const scale = /eth0/.test(file) ? 0.42 : /phy0\.1-sta0/.test(file) ? 0.18 : wifi ? 0.6 : 0.8;
 	let out = ct ? '                 value\n\n' : '                 rx tx\n\n';
 	for (let t = t0 + res; t <= t1; t += res) {
 		if (ct) out += `${t}: ${(180 + 420 * wave(t, 4)).toFixed(4)}e+00\n`;
@@ -257,6 +268,27 @@ const IDENT = () => ({ updated: now, running: true, rates: { conns: 412, rx: 340
 		return [ mac(n).toUpperCase(), { name, name_source: 'dhcp', fqdn: name, vendor, vendor_source: 'oui', private_mac: false, brand: null,
 			class: cls, os, model: null, icon: cls, confidence: 80, services: [], evidence: [ 'dhcp' ], dev_id: null, dev_name: null,
 			ipaddr: `192.168.8.${100 + n}`, first_seen: now - 30 * 86400, last_seen: now, alias: null, note: null } ]; })) });
+
+/* Channel AI: a US radio with radar detection and 160 MHz */
+function CHANAI(vm) {
+	const ch5 = FREQS.filter((f) => f.band == 5).map((f) => ({ channel: f.channel, freq: f.mhz, dfs: f.flags.indexOf('dfs') >= 0, block_dfs: false,
+		in_plan: true, usable: true, reason: null }));
+	const ch2 = FREQS.filter((f) => f.band == 2).map((f) => ({ channel: f.channel, freq: f.mhz, dfs: false, block_dfs: false, in_plan: true, usable: true, reason: null }));
+	const samples = Array.from({ length: 60 }, (_, i) => [ now - (60 - i) * 60, 0.03 + 0.02 * wave(now - i * 60, 5), -92, 4 ]);
+	const radio = (name, band, ch, freq, cf, width, htmode, phy, chans, w160) => ({
+		name, band, up: true, enabled_ai: true, state: 'idle', reason: null, ifname: phy + '-ap0', phy, channel: ch, freq, center_freq1: cf, width, htmode,
+		uci_channel: String(ch), country: 'US', phy_name: 'phy0', dfs: { available: band == '5g', capable: band == '5g', reason: null },
+		band_default: band == '2g', scan: { supported: false, reason: 'no_ap_scan', detail: null }, dfs_region: 'fcc',
+		radar_widths: band == '5g' ? [ 20, 40, 80, 160 ] : [], width160: w160, score: 0.04, score_basis: 'sample', ext_busy: 0.03,
+		noise: band == '5g' ? -92 : -88, stations: band == '5g' ? 6 : 3, last_sample: now, last_scan: null, plan: null, job: null,
+		last_run: now - 20 * 3600, last_request: null, channels: chans, plan_channels: [], samples, last_move: null, next_auto_move: null });
+	return Object.assign({}, vm, { updated: now, enabled: true, nightly: true, nightly_apply: true, remember_channel: false, overlap_2g: false,
+		busy_bytes: 1000000, max_stations: 16, tz_offset: TZOFF, window: { start: '03:00', end: '05:00', slot: '03:24' }, call: null, last_flash: null, running: true,
+		radios: [
+			radio('radio0', '2g', 6, 2437, AX ? 2447 : 2447, 40, D.ht2, 'phy0.0', ch2, { available: false, reason: 'band', reasons: [ 'band' ], blocks: [] }),
+			radio('radio1', '5g', 36, 5180, 5250, 160, D.ht5, 'phy0.1', ch5, { available: true, reason: null, reasons: [], blocks: [ '36-64', '100-128' ] })
+		] });
+}
 
 /* ---- Tailscale and AmneziaWG ------------------------------------------ */
 
@@ -362,7 +394,9 @@ function fake(obj, method, args, vm) {
 	case 'network.interface.dump': {
 		const ifs = (vm?.interface || []).filter((i) => /^(lan|loopback)$/.test(i.interface));
 		ifs.forEach((i) => { if (i.interface == 'lan') { i['ipv4-address'] = [ { address: '192.168.8.1', mask: 24 } ]; i.device = 'br-lan'; i.l3_device = 'br-lan'; i.uptime = WAN.uptime; i.neighbors = []; } });
-		return { interface: ifs.concat([ WAN, WAN6, WWAN, TS, AWG ]) };
+		const GUEST = iface({ interface: 'guest', proto: 'static', device: 'br-guest', l3_device: 'br-guest', uptime: WAN.uptime,
+			'ipv4-address': [ { address: '192.168.9.1', mask: 24 } ] });
+		return { interface: ifs.concat([ GUEST, WAN, WAN6, WWAN, TS, AWG ]) };
 	}
 	case 'network.device.status':
 		if (args?.name) return devStatus(args.name) ?? undefined;
@@ -405,6 +439,7 @@ function fake(obj, method, args, vm) {
 		return { results: COUNTRIES };
 	case 'luci-rpc.getDHCPLeases':
 		return leases();
+	case 'cortex.extra.hints':
 	case 'luci-rpc.getHostHints':
 		return Object.fromEntries(CLIENTS.map(([ name, n ]) => [ mac(n).toUpperCase(), { name, ipaddrs: [ `192.168.8.${100 + n}` ], ip6addrs: [] } ]));
 	case 'cortex.isp.status':
@@ -419,8 +454,12 @@ function fake(obj, method, args, vm) {
 		return AMNEZIA();
 	case 'cortex.latency.status':
 		return LATENCY(vm);
+	case 'cortex.latency.measure':
+		return { iface: args?.iface, error: null, targets: LATENCY(null).targets.map((t) => ({ id: t.id, current: t.current })) };
 	case 'cortex.clientid.list':
 		return IDENT();
+	case 'cortex.chanai.status':
+		return CHANAI(vm);
 	case 'cortex.extra.health':
 		return health();
 	case 'cortex.latency.history':

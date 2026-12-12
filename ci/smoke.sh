@@ -421,13 +421,18 @@ done
 if [ "${SHOT:-}" = 1 ]; then
 	log "README screenshots (ci/shots.js): 1920 x 1080, Beryl 7 then Beryl AX"
 	S "echo \"RELEASE='v1.4'\" > /etc/cortex-release"
+	# the AmneziaWG page needs its tool; the answers are faked anyway
+	S '[ -x /usr/bin/awg ] || { printf "#!/bin/sh\\nexit 0\\n" > /usr/bin/awg; chmod +x /usr/bin/awg; rm -rf /tmp/luci-indexcache*; }'
 	S "printf 'shotpass1\nshotpass1\n' | passwd root >/dev/null 2>&1"
 	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) || bad "playwright install failed"
 	S "uci set system.@system[0].hostname=Beryl7; uci commit system; /etc/init.d/system reload"
+	# the login page is drawn on the router: its model picks the photo
+	S "mkdir -p /tmp/sysinfo; echo 'GL.iNet GL-MT3600BE' > /tmp/sysinfo/model; echo glinet,gl-mt3600be > /tmp/sysinfo/board_name; /etc/init.d/rpcd reload"
 	NODE_PATH="$W/node_modules" node "$TOP/ci/shots.js" "$U" shotpass1 "$TOP/out/shots/beryl7" beryl7 || bad "Beryl 7 screenshots failed"
 	# the Beryl AX image's own pictures (dashboard front, logo, login photo)
 	tar -C "$TOP/devices/berylax/files" -cf - . | S 'tar -C / -xf -'
 	S "uci set system.@system[0].hostname=BerylAX; uci commit system; /etc/init.d/system reload; rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache"
+	S "echo 'GL.iNet GL-MT3000' > /tmp/sysinfo/model; echo glinet,gl-mt3000 > /tmp/sysinfo/board_name; /etc/init.d/rpcd reload"
 	NODE_PATH="$W/node_modules" node "$TOP/ci/shots.js" "$U" shotpass1 "$TOP/out/shots/berylax" berylax || bad "Beryl AX screenshots failed"
 fi
 

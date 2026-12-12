@@ -179,7 +179,7 @@ return view.extend({
 
 	list() {
 		history.replaceState(null, '', location.pathname);
-		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
+		const host = data.hostLabel(uci.get('system', '@system[0]', 'hostname')) || _('This router');
 		const vm = this.vm = vlan.model(vui.io);
 		const vids = vm ? vm.nets.filter((n) => !n.def).length : 0;
 
@@ -290,7 +290,7 @@ return view.extend({
 		else
 			f.input('name', _('Name'), '', { placeholder: 'guest', validate: (v) => set.vName(v) || (taken.indexOf(v) >= 0 ? _('This name is already used.') : null) });
 
-		f.text(_('Router'), uci.get('system', '@system[0]', 'hostname') || _('This router'));
+		f.text(_('Router'), data.hostLabel(uci.get('system', '@system[0]', 'hostname')) || _('This router'));
 
 		if (!n) {
 			f.radios('fw', _('Zone'), 'isolate', [ [ 'isolate', _('Isolated (own zone)') ], [ 'zone', _('Existing zone') ] ], {
