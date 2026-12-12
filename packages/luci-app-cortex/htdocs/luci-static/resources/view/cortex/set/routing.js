@@ -211,8 +211,8 @@ return view.extend({
 			.sort((a, b) => ((order.indexOf(a) + 1) || 99) - ((order.indexOf(b) + 1) || 99) || this.ifLabel(a).localeCompare(this.ifLabel(b)));
 		const choice = (n) => {
 			const isp = order.indexOf(n) >= 0 ? this.ispOf(n) : null;
-			const own = data.connName(n);
-			const detail = [ isp?.name, /^WAN( \d+)?$/.test(own) ? null : own ].filter(Boolean).join(' · ');
+			/* only a WAN has more to say: its ISP, and Repeater for the Wi-Fi uplink */
+			const detail = order.indexOf(n) >= 0 ? [ isp?.name, /^trm_/.test(n) ? data.connName(n) : null ].filter(Boolean).join(' · ') : '';
 
 			return [ n, this.ifLabel(n), set.ispLogo(isp), detail ];
 		};
