@@ -99,8 +99,42 @@ function hue(s) {
 	return PALETTE[h % PALETTE.length];
 }
 
+/* Settings' Service list: well-known services that answer from nearby
+   (Amazon via AWS: amazon.com answers from the US, about 230 ms) */
+const SERVICES = [
+	{ name: 'Google', host: 'google.com' },
+	{ name: 'Microsoft', host: 'microsoft.com' },
+	{ name: 'Cloudflare', host: 'cloudflare.com' },
+	{ name: 'Apple', host: 'apple.com' },
+	{ name: 'Amazon', host: 'aws.amazon.com' },
+	{ name: 'Facebook', host: 'facebook.com' },
+	{ name: 'YouTube', host: 'youtube.com' },
+	{ name: 'Netflix', host: 'netflix.com' },
+	{ name: 'Tailscale', host: 'tailscale.com' },
+	{ name: 'GitHub', host: 'github.com' }
+];
+
+function service(host) {
+	const h = (host || '').trim().toLowerCase().replace(/\.$/, '');
+
+	return SERVICES.find((x) => x.host == h) || null;
+}
+
+/* Apple's favicon is a black apple on a white square: its plain glyph
+   instead (from apple.com's own navigation bar), white on the dark theme,
+   black on the light one (app.css .u-lat-apple) */
+const APPLE = '<svg viewBox="0 12.2 14 16.4" width="14" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="m13.0729 17.6825a3.61 3.61 0 0 0 -1.7248 3.0365 3.5132 3.5132 0 0 0 2.1379 3.2223 8.394 8.394 0 0 1 -1.0948 2.2618c-.6816.9812-1.3943 1.9623-2.4787 1.9623s-1.3633-.63-2.613-.63c-1.2187 0-1.6525.6507-2.644.6507s-1.6834-.9089-2.4787-2.0243a9.7842 9.7842 0 0 1 -1.6628-5.2776c0-3.0984 2.014-4.7405 3.9969-4.7405 1.0535 0 1.9314.6919 2.5924.6919.63 0 1.6112-.7333 2.8092-.7333a3.7579 3.7579 0 0 1 3.1604 1.5802zm-3.7284-2.8918a3.5615 3.5615 0 0 0 .8469-2.22 1.5353 1.5353 0 0 0 -.031-.32 3.5686 3.5686 0 0 0 -2.3445 1.2084 3.4629 3.4629 0 0 0 -.8779 2.1585 1.419 1.419 0 0 0 .031.2892 1.19 1.19 0 0 0 .2169.0207 3.0935 3.0935 0 0 0 2.1586-1.1368z"/></svg>';
+
 /* favicon, or the first letter in a coloured circle */
 function avatar(t) {
+	if (/(^|\.)apple\.com\.?$/i.test((t.host || '').trim())) {
+		const a = E('span', { 'class': 'u-lat-ico u-lat-apple', 'aria-hidden': 'true' });
+
+		a.innerHTML = APPLE;
+
+		return a;
+	}
+
 	const c = icons[t.id];
 	const busy = t.icon?.state == 'pending';
 
@@ -213,13 +247,37 @@ const Editor = baseclass.extend({
 
 			return E('div', { 'class': `u-lat-ef u-lat-ef-${key}` }, [ E('label', { 'for': inp.id }, [ label ]), inp, err ]);
 		};
+		/* Service: a known one fills name and host; Other keeps them as typed */
+		const pick = E('select', { 'class': 'cbi-input-select', 'id': `${uid}-svc`,
+			'change': () => {
+				const x = SERVICES[+pick.value];
+
+				if (!x) return r.nameEl?.[0]?.focus();
+				r.name = x.name;
+				r.host = x.host;
+				r.nameEl[0].value = x.name;
+				r.hostEl[0].value = x.host;
+				this.mark(r.nameEl[0], r.nameEl[1], null);
+				this.mark(r.hostEl[0], r.hostEl[1], null);
+				ico.replaceWith(ico = avatar({ id: `new${i}`, name: x.name, host: x.host }));
+			}
+		}, [ ...SERVICES.map((x, k) => E('option', { 'value': String(k) }, [ x.name ])), E('option', { 'value': 'other' }, [ _('Other…') ]) ]);
+		const sync = () => { const k = SERVICES.indexOf(service(r.host)); pick.value = k >= 0 ? String(k) : 'other'; };
 		const on = E('input', { 'type': 'checkbox', 'id': `${uid}-on`, 'checked': r.enabled ? '' : null, 'change': (ev) => { r.enabled = ev.target.checked; } });
 		const saved = r.saved && r.saved.host == (r.host || '').trim().toLowerCase();
 
+		let ico = avatar(r.saved && saved ? r.saved : { id: r.id || `new${i}`, name: r.name, host: r.host });
+		const fName = field('name', _('Name'), _('Name'), vName);
+		const fHost = field('host', _('Host'), 'example.com', vHost);
+
+		sync();
+		r.hostEl[0].addEventListener('input', sync);
+
 		return E('div', { 'class': 'u-lat-erow', 'role': 'group', 'aria-label': _('Target %d').format(i + 1) }, [
-			avatar(r.saved && saved ? r.saved : { id: r.id || `new${i}`, name: r.name, host: r.host }),
-			field('name', _('Name'), _('Name'), vName),
-			field('host', _('Host'), 'example.com', vHost),
+			ico,
+			E('div', { 'class': 'u-lat-ef u-lat-ef-svc' }, [ E('label', { 'for': pick.id }, [ _('Service') ]), pick ]),
+			fName,
+			fHost,
 			E('label', { 'class': 'u-fcheck u-lat-eon', 'for': on.id }, [ on, E('span', {}, [ _('Show') ]) ]),
 			E('div', { 'class': 'u-lat-eacts' }, [
 				saved ? E('button', { 'type': 'button', 'class': 'u-iconbtn u-lat-ebtn', 'aria-label': _('Fetch the icon of %s again').format(r.saved.host),

@@ -749,12 +749,17 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-lat-eint { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 13px; }
 .u-lat-eint label { color: var(--u-t2); }
 .u-lat-eint select { width: auto; min-width: 160px; }
-.u-lat-erow { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.4fr) auto auto; align-items: start; gap: 4px 8px; padding: 8px 0; border-top: 1px solid var(--u-div); }
+.u-lat-erow { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) auto auto; align-items: start; gap: 4px 8px; padding: 8px 0; border-top: 1px solid var(--u-div); }
 .u-lat-erow:first-child { border-top: 0; }
 .u-lat-erow > .u-lat-ico { margin-top: 24px; }
 .u-lat-ef { min-width: 0; }
 .u-lat-ef > label { display: block; margin-bottom: 2px; color: var(--u-t2); font-size: 11px; line-height: 16px; }
-.u-lat-ef > input { width: 100%; min-width: 0; }
+.u-lat-ef > input, .u-lat-ef > select { width: 100%; min-width: 0; }
+/* Apple: its glyph, black on light, white on dark */
+.u-lat-ico.u-lat-apple { color: #000; }
+:root[data-darkmode="true"] .u-lat-ico.u-lat-apple { color: #fff; }
+.u-lat-ico.u-lat-apple svg { display: block; width: 14px; height: 16px; }
+.u-dlat .u-lat-apple svg { width: 13px; height: 15px; }
 .u-lat-ef .u-ferr { color: var(--u-red); font-size: 11px; line-height: 16px; }
 .u-lat-ef .u-ferr:empty { display: none; }
 .u-lat-ef.u-invalid > input { box-shadow: inset 0 0 0 1px var(--u-red); }
@@ -775,8 +780,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 	.u-lat-row { grid-template-columns: minmax(0, 1fr) minmax(48px, .8fr) 64px 28px; column-gap: 8px; }
 	.u-lat-det { padding-left: 0; }
 	.u-lat-erow { grid-template-columns: 24px minmax(0, 1fr) auto; }
-	.u-lat-erow > .u-lat-ef-name { grid-column: 2; grid-row: 1; }
-	.u-lat-erow > .u-lat-ef-host { grid-column: 2; grid-row: 2; }
+	.u-lat-erow > .u-lat-ef-svc { grid-column: 2; grid-row: 1; }
+	.u-lat-erow > .u-lat-ef-name { grid-column: 2; grid-row: 2; }
+	.u-lat-erow > .u-lat-ef-host { grid-column: 2; grid-row: 3; }
 	.u-lat-erow > .u-lat-eon { grid-column: 3; grid-row: 1; }
 	.u-lat-erow > .u-lat-eacts { grid-column: 3; grid-row: 2; margin-top: 16px; }
 }
