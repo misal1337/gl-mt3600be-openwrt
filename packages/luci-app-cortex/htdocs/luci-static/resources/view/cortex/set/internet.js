@@ -270,8 +270,13 @@ return view.extend({
 	 */
 	mwList(all) {
 		const list = this.mwOrder(all);
-		const used = list.filter((x) => this.mwLb(x) != 'off');
-		const rest = list.filter((x) => used.indexOf(x) < 0);
+		/* only the online connections are listed (and dragged); the offline
+		   ones keep the places after them in the saved order */
+		const isUp = (x) => !!this.live[x]?.up;
+		const inUse = list.filter((x) => this.mwLb(x) != 'off');
+		const down = inUse.filter((x) => !isUp(x));
+		const used = inUse.filter(isUp);
+		const rest = list.filter((x) => inUse.indexOf(x) < 0);
 		const NTH = [ _('First Failover'), _('Second Failover'), _('Third Failover'), _('Fourth Failover'), _('Fifth Failover') ];
 		const role = (n) => {
 			const f = used.indexOf(n) - 1;
@@ -279,7 +284,7 @@ return view.extend({
 			return f < 0 ? _('Primary') : NTH[f] || _('Failover %d').format(f + 1);
 		};
 		const save = (next) => {
-			this.mwStage(all, next.concat(rest));
+			this.mwStage(all, next.concat(down, rest));
 			this.list();
 		};
 		const move = (n, d) => {
@@ -294,7 +299,7 @@ return view.extend({
 		};
 		const drag = (ev) => {
 			const row = ev.currentTarget.closest('.u-mw-wrow'), box = row.parentNode;
-			const rows = () => [ ...box.querySelectorAll('.u-mw-wrow[data-used]') ];
+			const rows = () => [ ...box.querySelectorAll('.u-mw-wrow[data-move]') ];
 			/* window listeners: moving the row in the DOM drops pointer capture;
 			   a row is display: contents, so its first cell gives its place */
 			const mv = (e) => {
@@ -320,7 +325,7 @@ return view.extend({
 			const on = used.indexOf(n) >= 0;
 			const up = !!this.live[n]?.up;
 
-			return E('div', { 'class': 'u-mw-wrow', 'data-k': n, 'data-used': on ? '' : null, 'role': 'row' }, [
+			return E('div', { 'class': 'u-mw-wrow', 'data-k': n, 'data-move': on ? '' : null, 'role': 'row' }, [
 				E('span', { 'role': 'cell' }, [ on && used.length > 1 ? E('button', { 'type': 'button', 'class': 'u-wgrip',
 					'aria-label': _('Move %s (drag, or arrow keys)').format(this.connLabel(n)),
 					'pointerdown': drag,
@@ -336,8 +341,7 @@ return view.extend({
 			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Drag the dots to reorder. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
 			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
 				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
-				...used.map(row),
-				...rest.map(row)
+				...used.map(row)
 			])
 		]);
 	},
