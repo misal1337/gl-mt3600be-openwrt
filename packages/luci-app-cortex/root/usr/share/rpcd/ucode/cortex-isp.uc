@@ -2,7 +2,7 @@
 // connection for the dashboard (name, and the AS number whose logo the
 // browser loads from static.ui.com).
 //
-//   status                         -> { enabled, asn, name, country, time, error, pending,
+//   status                         -> { enabled, iface, asn, name, country, time, error, pending,
 //                                       wans: { iface: { asn, name, country, error } } }
 //   set_settings { enabled: bool } -> { enabled }
 //
@@ -133,11 +133,13 @@ const methods = {
 				pending = true;
 			}
 
-			/* every connection up: its good answer, else the last one remembered */
+			/* every connection up: its good answer, else the last one remembered,
+			   both only for the same device and gateway (a WAN moved from one
+			   modem to another must not keep the old ISP while it is looked up) */
 			const wans = {};
 			for (let u in ups) {
-				const e = c?.wans?.[u[0]];
-				const r = good(e) ? e : good(k[u[0]]) ? k[u[0]] : e;
+				const e = c?.wans?.[u[0]], m = k[u[0]];
+				const r = good(e) && e.id == id(u) ? e : good(m) && m.id == id(u) ? m : (e?.id == id(u) ? e : null);
 				if (r) wans[u[0]] = { asn: r.asn ?? null, name: r.name ?? null, org: r.org ?? null, country: r.country ?? null,
 					timezone: r.timezone ?? null, source: r.source ?? null, error: good(r) ? null : (r.error ?? null) };
 			}
@@ -153,7 +155,7 @@ const methods = {
 			/* the headline is the ISP of the connection carrying traffic now (lowest metric) */
 			const top = length(ups) ? wans[ups[0][0]] : null;
 
-			return { enabled: true, asn: top?.asn ?? null, name: top?.name ?? null, country: top?.country ?? null,
+			return { enabled: true, iface: length(ups) ? ups[0][0] : null, asn: top?.asn ?? null, name: top?.name ?? null, country: top?.country ?? null,
 				time: c?.time ?? null, error: top?.error ?? null, pending, wans };
 		}
 	},

@@ -307,3 +307,9 @@ span.u-dpick-logo { display: none; }
 .u-wol-b:hover { background: var(--u-hover); color: var(--u-green); }
 .u-wol-b:disabled { cursor: progress; opacity: .6; }
 .u-wol-b .cx-icon { width: 16px; height: 16px; }
+/* the ISP tag: cross-fade when it changes on the same connection (tagSwap) */
+.u-dglobe { display: inline-flex; align-items: center; gap: 4px; }
+.u-tagx { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.u-tagx-in { animation: u-fadein .35s ease-out; }
+.u-tagx-out { position: absolute; left: 0; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; animation: u-fadeout .35s ease-in forwards; }
+@keyframes u-fadeout { from { opacity: 1; } to { opacity: 0; } }

@@ -40,3 +40,5 @@
 .u-utoast-m[hidden] { display: none; }
 .u-utoast-m button { display: flex; align-items: center; justify-content: flex-start; height: 32px; padding: 0 10px; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--u-t1, inherit); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .u-utoast-m button:hover { background: var(--u-n03, rgba(255, 255, 255, .06)); }
+/* while the firmware is written and the router restarts: black behind the box (blackout) */
+body.u-fwup #modal_overlay { background: #000; }

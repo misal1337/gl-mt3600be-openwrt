@@ -97,9 +97,10 @@ const e1 = up.cron_entry({}, '00:11:22:33:44:55');
 const e2 = up.cron_entry({}, '00:11:22:33:44:66');
 
 ok(e1.hour == 3 && e1.minute >= 0 && e1.minute < 15, `cron 03:00 + spread: ${e1.line}`);
-ok(match(e1.line, /^[0-9]+ 3 \* \* \* \/usr\/sbin\/cortex-update auto .*# cortex-update$/), `cron line: ${e1.line}`);
+ok(match(e1.line, /^[0-9]+ 3,9,15,21 \* \* \* \/usr\/sbin\/cortex-update auto .*# cortex-update$/), `cron line: ${e1.line}`);
 eq(up.cron_entry({}, '00:11:22:33:44:55'), e1, 'cron stable per MAC');
 eq(up.cron_entry({ time: '23:59' }, 'x').hour in [ 23, 0 ], true, 'wraps midnight');
+ok(match(up.cron_entry({ time: '20:00' }, 'x').line, /^[0-9]+ 2,8,14,20 /), 'every 6 h, sorted');
 eq(up.cron_entry({ enabled: '0' }, 'x'), null, 'off: no line');
 eq(up.crontab_merge('1 2 * * * a\n5 3 * * * old # cortex-update\n', 'L # cortex-update'), '1 2 * * * a\nL # cortex-update\n', 'merge replace');
 eq(up.crontab_merge('5 3 * * * old # cortex-update\n', null), '', 'merge remove');

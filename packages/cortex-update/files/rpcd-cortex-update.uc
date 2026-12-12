@@ -22,6 +22,10 @@
 //   factory_reset { mode }  all | essentials (keeps the Tailscale login and
 //                           SSL certificates); restarts the router
 //                           -> { ok } | { ok: false, error }
+//   resume_pass             -> { ok, token }: a one-time pass, saved through
+//                                the update, to be signed in again after it
+//   resume { token }        -> { ok, sid }: open without a login; the pass
+//                                for a new session with the same rights
 //   get_settings            -> { enabled, auto_install, time, minute, hour, flavour }
 //   set_settings { enabled, auto_install, time }
 //                           -> { ok, staged } | { ok: false, error, fields }
@@ -32,7 +36,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, popen, access } from 'fs';
+import { readfile, popen, access, open, mkdir, chmod, rename, unlink } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as up from 'cortex.update';
@@ -145,6 +149,106 @@ function stage(req, values, commit) {
 	return step(null);
 }
 
+/*
+ * Signed in again after an update. rpcd keeps login sessions in RAM, so
+ * the restart after sysupgrade ends them and the page would land on the
+ * login form. Just before an install that keeps the settings, the page
+ * asks for a one-time pass (resume_pass): a random 256-bit token, saved
+ * with the caller's user name and rights in /etc (kept through
+ * sysupgrade, mode 600). After the restart the page trades it (resume,
+ * the one method open without a login) for a new session with the same
+ * rights. A pass works once and only for 20 minutes; a wrong or expired
+ * token gets nothing back and an expired pass is deleted.
+ */
+const RESUME = '/etc/cortex-update/resume.json';
+const RESUME_AGE = 1200;
+
+function rand_hex(n) {
+	const f = open('/dev/urandom', 'r');
+	const b = f?.read(n);
+
+	f?.close();
+	if (length(b ?? '') != n) return null;
+
+	let s = '';
+	for (let i = 0; i < n; i++) s += sprintf('%02x', ord(b, i));
+
+	return s;
+}
+
+function resume_pass(req) {
+	const sid = req.args?.ubus_rpc_session;
+
+	if (!sid)
+		return { ok: false, error: 'no session' };
+
+	return ubus.defer('session', 'list', { ubus_rpc_session: sid }, (rc, s) => {
+		const user = s?.data?.username;
+		const token = rand_hex(32);
+
+		if (rc != 0 || !user || type(s?.acls) != 'object' || !token)
+			return req.reply({ ok: false, error: 'could not read the session' });
+
+		mkdir('/etc/cortex-update', 0700);
+		const tmp = `${RESUME}.tmp`;
+		const f = open(tmp, 'w');
+		if (!f || !chmod(tmp, 0600))
+			return req.reply({ ok: false, error: 'could not save the pass' });
+		f.write(sprintf('%J', { token, username: user, acls: s.acls, t: time() }));
+		f.close();
+		rename(tmp, RESUME);
+
+		return req.reply({ ok: true, token });
+	});
+}
+
+function resume(req) {
+	const token = req.args?.token;
+	const p = read_json(RESUME);
+	const no = { ok: false, error: 'no pass' };
+
+	if (!p)
+		return no;
+	if (time() - +(p.t ?? 0) > RESUME_AGE || time() < +(p.t ?? 0)) {
+		unlink(RESUME);
+		return no;
+	}
+	if (type(token) != 'string' || !match(token, /^[0-9a-f]{64}$/) || token != p.token || !p.username)
+		return no;
+
+	/* used up before anything else, so it cannot be replayed */
+	unlink(RESUME);
+
+	const grants = [];
+	for (let scope, objs in p.acls ?? {}) {
+		const list = [];
+		for (let obj, perms in objs)
+			for (let perm in perms)
+				push(list, [ obj, perm ]);
+		if (length(list)) push(grants, { scope, objects: list });
+	}
+
+	return ubus.defer('session', 'create', { timeout: 3600 }, (rc, c) => {
+		const nsid = c?.ubus_rpc_session;
+		let i = 0;
+
+		if (rc != 0 || !nsid)
+			return req.reply({ ok: false, error: 'could not start a session' });
+
+		function step(rc2) {
+			if (rc2 != null && rc2 != 0)
+				return ubus.defer('session', 'destroy', { ubus_rpc_session: nsid }, () => req.reply({ ok: false, error: 'could not set the rights' }));
+			if (i < length(grants))
+				return ubus.defer('session', 'grant', { ubus_rpc_session: nsid, ...grants[i++] }, (r) => step(r));
+
+			return ubus.defer('session', 'set', { ubus_rpc_session: nsid, values: { username: p.username, token: rand_hex(16) } },
+				(r) => r != 0 ? req.reply({ ok: false, error: 'could not set the session' }) : req.reply({ ok: true, sid: nsid }));
+		}
+
+		return step(null);
+	});
+}
+
 const methods = {
 	status: {
 		call: function() {
@@ -226,6 +330,21 @@ const methods = {
 				return { ok: false, error: 'tag must be a release tag (vX.Y.Z)' };
 
 			return stage(req, { dismissed: tag }, true);
+		}
+	},
+
+	/* a one-time pass to be signed in again after the restart (see above) */
+	resume_pass: {
+		call: function(req) {
+			return resume_pass(req);
+		}
+	},
+
+	/* open without a login: the pass for a new session */
+	resume: {
+		args: { token: '' },
+		call: function(req) {
+			return resume(req);
 		}
 	},
 

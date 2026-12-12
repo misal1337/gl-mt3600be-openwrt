@@ -2,7 +2,8 @@
 # Traffic history for the Cortex charts (dashboard, ports, Wi-Fi): collectd
 # (luci-app-statistics) records the LAN ports, the WAN device(s) and the
 # Wi-Fi interfaces once a minute. The RRD files stay in RAM (/tmp/rrd, the
-# OpenWrt default) and start again after each reboot.
+# OpenWrt default); a copy is saved to flash when the router shuts down or
+# installs an update and put back at boot (see the backup option below).
 #
 # Runs once: the marker option cortex_defaults survives upgrades, so later
 # images leave the owner's statistics settings alone. Only values still at
@@ -41,6 +42,19 @@ if [ "$(uci -q get luci_statistics.collectd_rrdtool.RRASingle)" = 1 ] &&
    [ "$(uci -q get luci_statistics.collectd_rrdtool.cortex_peak)" != 1 ]; then
 	uci set luci_statistics.collectd_rrdtool.RRASingle=0
 	uci set luci_statistics.collectd_rrdtool.cortex_peak=1
+	uci commit luci_statistics
+fi
+
+# History through a restart and a firmware update: luci_statistics saves
+# /tmp/rrd to /etc/luci_statistics (and its sysupgrade copy) when it stops
+# and restores it at boot, so the charts do not start empty ("Needs More
+# Data") after every update. Written only at a shutdown (a few hundred KB),
+# not while running; a power cut loses the time since the last restart.
+# Set once (marker cortex_backup), so an owner who turns it off keeps it off.
+if [ "$(uci -q get luci_statistics.collectd_rrdtool.cortex_backup)" != 1 ] &&
+   uci -q get luci_statistics.collectd_rrdtool >/dev/null; then
+	uci set luci_statistics.collectd_rrdtool.backup=1
+	uci set luci_statistics.collectd_rrdtool.cortex_backup=1
 	uci commit luci_statistics
 fi
 

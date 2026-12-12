@@ -3,6 +3,7 @@
 'require dom';
 'require ui';
 'require rpc';
+'require poll';
 
 /*
  * Firmware updates, UniFi style: an "update available" toast (once per
@@ -27,6 +28,7 @@ const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params
 const callDownload = rpc.declare({ object: 'cortex.update', method: 'download' });
 const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour' ] });
 const callDismiss = rpc.declare({ object: 'cortex.update', method: 'dismiss', params: [ 'tag' ] });
+const callPass = rpc.declare({ object: 'cortex.update', method: 'resume_pass' });
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callSetSettings = rpc.declare({ object: 'cortex.update', method: 'set_settings', params: [ 'enabled', 'auto_install', 'time' ] });
 
@@ -37,6 +39,46 @@ function useStyles() {
 		document.head.appendChild(E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/update.css')}?v=${L.env.resource_version}`, 'data-cortex-update': '' }));
 }
 const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
+
+/* while the firmware is written and the router restarts: a black page
+   with only the update box, and no page refreshing behind it (the
+   dashboard would fill with empty values and errors) */
+function blackout() {
+	document.body.classList.add('u-fwup');
+	try { poll.stop(); } catch (e) {}
+}
+
+/* a one-time pass from the router, to be signed in again after the
+   restart (rpcd sessions do not survive it); null without one */
+function getPass() {
+	return L.resolveDefault(callPass(), null).then((r) => r?.ok && /^[0-9a-f]{64}$/.test(r.token || '') ? r.token : null);
+}
+
+/* wait for the router to answer again, then sign in with the pass: the
+   router sets the login cookie itself and opens the dashboard. Without a
+   pass: reload once it answers (the login page). */
+async function comeBack(pass, fallback) {
+	if (!pass)
+		return ui.awaitReconnect(window.location.host, ...(fallback ? [ fallback ] : []));
+
+	const url = '/cgi-bin/cortex-resume';
+	const t0 = Date.now();
+
+	while (Date.now() - t0 < 900000) {
+		await sleep(3000);
+
+		try { await fetch(url, { cache: 'no-store', redirect: 'manual' }); }
+		catch (e) { continue; }
+
+		const f = E('form', { 'method': 'post', 'action': url, 'style': 'display:none' }, [
+			E('input', { 'type': 'hidden', 'name': 'token', 'value': pass }) ]);
+		document.body.appendChild(f);
+		f.submit();
+		return;
+	}
+
+	window.location.reload();
+}
 
 /* ------------------------------------------------------------------
  * Markdown subset -> a plain tree (no DOM), then -> nodes via E()
@@ -230,6 +272,7 @@ function progressModal(st) {
 }
 
 function rebooting(st) {
+	blackout();
 	ui.showModal(_('Installing %s').format(st.latest.tag), [
 		E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
 		E('p', {}, [ _('The new firmware starts as a trial boot. Once it is up and reachable it makes itself the default again by itself. If it does not come up healthy, the router falls back on its own to the stock firmware kept in slot A, from where OpenWrt can be installed again.') ]),
@@ -261,7 +304,7 @@ async function awaitDown(st, pm) {
 	}
 
 	rebooting(st);
-	ui.awaitReconnect(window.location.host);
+	comeBack(pm.pass);
 }
 
 async function run(st, force) {
@@ -287,6 +330,7 @@ async function run(st, force) {
 		}
 
 		pm.set(_('Verified. Starting the installation…'), null);
+		pm.pass = await getPass();
 		r = await callInstall(!!force);
 
 		if (!r?.ok) throw new Error(r?.message || r?.error);
@@ -397,6 +441,10 @@ return baseclass.extend({
 	render: render,
 	whatsNew: whatsNew,
 	toast: (st, board) => { useStyles(); toast(st, board); },
+	/* for the Firmware tab's install from a file */
+	blackout: blackout,
+	getPass: getPass,
+	comeBack: comeBack,
 
 	/* -> status, or null without the backend */
 	status() {

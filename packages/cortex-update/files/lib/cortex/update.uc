@@ -303,7 +303,10 @@ export function spread(seed, n) {
 	return h % n;
 };
 
-/* the daily crontab entry, or null when checks are off: { line, minute, hour } */
+/* the crontab entry, or null when checks are off: { line, minute, hour }.
+   It runs every 6 hours from the set time (a new release shows within
+   hours, not the next day); only the run at the set hour installs
+   (cortex-update auto). */
 export function cron_entry(s, seed, cmd) {
 	s = check_settings(s);
 
@@ -322,7 +325,9 @@ export function cron_entry(s, seed, cmd) {
 		h = (h + 1) % 24;
 	}
 
-	return { line: `${m} ${h} * * * ${cmd} ${TAG}`, minute: m, hour: h };
+	const hours = sort(map([ 0, 6, 12, 18 ], (d) => (h + d) % 24), (a, b) => a - b);
+
+	return { line: `${m} ${join(',', hours)} * * * ${cmd} ${TAG}`, minute: m, hour: h };
 };
 
 /* crontab text with our line replaced (or removed when line is null) */

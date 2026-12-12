@@ -683,13 +683,40 @@ return view.extend({
 		return true;
 	},
 
+	/* the headline ISP, only for the connection it was looked up on: right
+	   after a WAN change it still names the old one (the repeater's ISP on
+	   Internet 1); the shown connection's own answer then follows within
+	   seconds (ispNeed) */
+	ispTop(iface) {
+		const i = this.isp;
+		return i?.enabled && i.name && i.iface && i.iface == iface ? i : null;
+	},
+
+	/* the shown connection has no ISP yet (it just came up, or changed):
+	   ask the router now (it starts the lookup) and again until it answers,
+	   instead of waiting for the five-minute poll or a page refresh */
+	ispNeed(iface) {
+		if (!this.isp?.enabled || !iface || this.isp.wans?.[iface]?.name || this.ispBusy)
+			return;
+		if (Date.now() - (this.ispAsked || 0) < 20000)
+			return;
+		this.ispAsked = Date.now();
+		this.ispBusy = true;
+		L.resolveDefault(callIsp(), this.isp).then((r) => {
+			this.isp = r;
+			this.ispBusy = false;
+			this.updateSources();
+			r?.pending ? this.ispWait() : this.draw();
+		});
+	},
+
 	/* a connection's ISP ({ name, asn }) when the provider lookup knows it */
 	connIsp(iface) {
 		if (!this.isp?.enabled || !iface) return null;
 		const own = this.isp.wans?.[iface];
 		if (own?.name) return { name: own.name, asn: +own.asn || 0 };
 		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
-		return iface == cur && this.isp.name ? { name: this.isp.name, asn: +this.isp.asn || 0 } : null;
+		return iface == cur && this.ispTop(iface) ? { name: this.isp.name, asn: +this.isp.asn || 0 } : null;
 	},
 
 	/* one entry of the source list: ISP logo and name, else the connection's name */
@@ -761,6 +788,33 @@ return view.extend({
 		return out.map((o) => o && [ o.na ? o.avg / o.na : null, o.na ? o.min : null, o.na ? o.max : null, o.loss / o.n ]);
 	},
 
+	/* the ISP tag of the shown connection, cross-faded when it changes on
+	   the same connection (the globe to the ISP, or a wrong ISP to the
+	   right one); a connection switch already fades the whole block (anim
+	   false). The old tag fades out on top of the new one fading in. */
+	tagSwap(key, make, anim) {
+		const prev = this.tagNow;
+		if (prev?.key == key) {
+			const el = key.startsWith('isp:') ? make() : prev.el;
+			this.tagNow = { key, el };
+			return E('span', { 'class': 'u-tagx' }, [ el ]);
+		}
+		const el = make();
+		this.tagNow = { key, el };
+		const box = E('span', { 'class': 'u-tagx' }, [ el ]);
+		if (anim && prev) {
+			const old = prev.el.cloneNode(true);
+			old.classList.add('u-tagx-out');
+			old.setAttribute('aria-hidden', 'true');
+			old.addEventListener('animationend', () => old.remove());
+			el.classList.add('u-tagx-in');
+			/* by time, not animationend: a redraw during the fade would leave the class on */
+			window.setTimeout(() => el.classList.remove('u-tagx-in'), 400);
+			box.appendChild(old);
+		}
+		return box;
+	},
+
 	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
 	ispTag(isp, fresh) {
 		/* kept between redraws so the logo does not reload; fresh: a copy of
@@ -787,7 +841,7 @@ return view.extend({
 	/* the router looks the ISP up in the background on first use: ask
 	   again shortly instead of waiting for the next five-minute poll */
 	ispWait(n = 0) {
-		if (!this.isp?.pending || n >= 6)
+		if (!this.isp?.pending || n >= 20)
 			return;
 
 		window.setTimeout(() => L.resolveDefault(callIsp(), this.isp).then((r) => {
@@ -1066,7 +1120,7 @@ return view.extend({
 		for (let t = t0; t <= t1; t += 3600) hours.push(t);
 		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
-		const isp = this.isp?.enabled && this.isp.name ? this.isp.name : null;
+		const isp = this.ispTop(cur) ? this.isp.name : null;
 
 		this.healthEl.hidden = false;
 		/* by WAN Priority: the Primary on top (the default order as Settings ›
@@ -1300,10 +1354,11 @@ return view.extend({
 			u?.last_check ? _('No newer release is published.') : _('Not checked yet.');
 		const rel = b.release || {};
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
-		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
+		const isp = this.ispTop(ui?.interface);
 		/* the shown connection's own ISP (each WAN is looked up through itself) */
 		const own = this.isp?.enabled ? this.isp.wans?.[ui?.interface] : null;
 		const wIsp = own?.name ? own : isAct ? isp : null;
+		if (!own?.name) this.ispNeed(ui?.interface);
 		const ai = (name) => (this.chanai?.radios || []).filter((x) => x.name == name)[0];
 		const widths = (r) => {
 			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];
@@ -1353,7 +1408,9 @@ return view.extend({
 						/* the connection's side panel, as UniFi opens it from the ISP */
 						'click': () => this.ispPanel(ui),
 						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(ui); } } },
-						wIsp ? [ this.ispTag(wIsp) ] : [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
+						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : `globe:${ui?.interface}`,
+							() => wIsp ? this.ispTag(wIsp) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
+							!fadeIn) ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4, false, ui?.interface) ],
@@ -1415,7 +1472,7 @@ return view.extend({
 		const rep = /^trm_/.test(ui.interface);
 		/* the connection's own ISP (each WAN is looked up through itself) */
 		const own = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
-		const isp = own?.name ? own : isAct && this.isp?.enabled && this.isp.name ? this.isp : null;
+		const isp = own?.name ? own : isAct ? this.ispTop(ui?.interface) : null;
 		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.connName(ui.interface)})`;
 		const body = E('div');
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};

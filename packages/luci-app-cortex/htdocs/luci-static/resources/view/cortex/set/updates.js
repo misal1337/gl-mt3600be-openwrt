@@ -181,6 +181,7 @@ return view.extend({
 
 	installFile(r, mode) {
 		const keep = mode == 'all';
+		let pass = null;
 
 		const line = E('p', { 'class': 'spinning' }, [ _('Checking the image again…') ]);
 
@@ -192,16 +193,18 @@ return view.extend({
 			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
 		]);
 		const down = () => {
+			upd.blackout();
 			ui.showModal(_('Installing firmware'), [
 				E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
 				E('p', { 'class': 'u-muted' }, [ keep ? _('This page reloads when the router answers again.') :
 					mode == 'essentials' ? _('The settings are reset, except the Tailscale login and SSL certificates: connect to the router again and open https://192.168.8.1.') :
 					_('The settings are reset: connect to the router again and open https://192.168.8.1.') ])
 			]);
-			ui.awaitReconnect(window.location.host, '192.168.8.1');
+			upd.comeBack(keep ? pass : null, '192.168.8.1');
 		};
 
-		return callFileInstall(r.sha256, mode).then(async (x) => {
+		/* settings kept: signed in again after the restart (a pass first) */
+		return (keep ? upd.getPass() : Promise.resolve(null)).then((p) => { pass = p; return callFileInstall(r.sha256, mode); }).then(async (x) => {
 			if (!x?.ok) return fail(x?.error);
 
 			const t0 = Date.now();

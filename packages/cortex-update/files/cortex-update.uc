@@ -652,7 +652,8 @@ function cmd_file(o) {
 	return { ok: true, installing: true };
 }
 
-/* the daily run from cron */
+/* the run from cron, every 6 hours: a check; at the set time also the
+   automatic install when it is on */
 function cmd_auto() {
 	const s = settings();
 
@@ -660,6 +661,10 @@ function cmd_auto() {
 		return { ok: true, skipped: 'checks are off' };
 
 	const c = cmd_check({});
+	const e = up.cron_entry(s, up.router_seed());
+
+	if (e && localtime().hour != e.hour)
+		return { ok: c.ok, checked: true, install: false, reason: 'check only (installs run at the set time)', error: c.error };
 	const st = c.state ?? read_json(`${RUN}/state.json`);
 	const g = up.auto_gate(s, inst(), st?.release?.tag);
 

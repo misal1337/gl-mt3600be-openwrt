@@ -9,7 +9,7 @@
 		},
 		"write": {
 			"ubus": {
-				"cortex.update": [ "check", "download", "install", "file_check", "file_install", "factory_reset", "dismiss", "set_settings" ]
+				"cortex.update": [ "check", "download", "install", "resume_pass", "file_check", "file_install", "factory_reset", "dismiss", "set_settings" ]
 			},
 			"cgi-io": [ "upload" ],
 			"file": {
