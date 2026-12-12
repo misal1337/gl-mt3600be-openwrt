@@ -2,7 +2,7 @@
 
 > **Beryl 7 (GL-MT3600BE)** firmware. Have a **Beryl AX (GL-MT3000)**? Use [NeoPhoenix for the Beryl AX](https://github.com/misal1337/gl-mt3000-openwrt) instead: the images are not interchangeable.
 
-Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: OpenWrt with a UniFi-style web interface. No GL.iNet software and no cloud services: the router contacts only what you turn on.
+Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: OpenWrt with a clean, familiar web interface. No GL.iNet software and no cloud services: the router contacts only what you turn on.
 
 ![NeoPhoenix dashboard](docs/dashboard.png)
 
@@ -33,4 +33,4 @@ Recovery and going back to GL.iNet firmware: [docs/recovery.md](docs/recovery.md
 
 ## Credits
 
-The web interface is based on Cortex from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) (GPL-2.0). Built on [OpenWrt](https://openwrt.org). Not affiliated with GL.iNet, Ubiquiti, Tailscale or any ISP. Logo: [Phoenix logo concept](https://www.magnific.com/free-vector/phoenix-logo-concept_7335796.htm), designed by Freepik.
+The web interface is based on Cortex from [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) (GPL-2.0). Built on [OpenWrt](https://openwrt.org). Not affiliated with GL.iNet, Tailscale or any ISP. Logo: [Phoenix logo concept](https://www.magnific.com/free-vector/phoenix-logo-concept_7335796.htm), designed by Freepik.

@@ -1,9 +1,8 @@
 # cortex-chanai: Channel AI for Cortex
 
 Channel AI picks a quieter channel for each Wi-Fi radio and moves the radio
-there. It copies the behaviour of UniFi's Channel AI from its public
-documentation (plan, then summary, then Apply; a nightly run; a channel plan;
-DFS gating). It uses no UniFi text, code or assets.
+there: a plan, then a summary, then Apply; a nightly run; a channel plan;
+DFS gating.
 
 On a single router it chooses one channel per radio. It does nothing while a
 radio is disabled.
@@ -451,8 +450,7 @@ width is scored as:
 - **radar** counts radar events on the channel, decaying over 7 days. It
   only applies when DFS is usable.
 
-The weights are starting values, to be tuned from box data. UniFi does not
-publish its own weights.
+The weights are starting values, to be tuned from box data.
 
 ## Tests
 
