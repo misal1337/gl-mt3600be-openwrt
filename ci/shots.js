@@ -17,6 +17,12 @@ const { chromium } = require('playwright');
 const [ base, pw, outDir, device = 'beryl7' ] = process.argv.slice(2);
 const now = Math.floor(Date.now() / 1000);
 const AX = device == 'berylax';
+/* US Eastern, as the browser below: the clock and the chart agree */
+const TZOFF = (() => {
+	const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23',
+		year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(now * 1000)).map((x) => [ x.type, +x.value ]));
+	return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000) - now;
+})();
 
 /* the two routers: what differs on screen */
 const D = AX ? {
@@ -196,9 +202,11 @@ const wave = (t, seed) => {
 };
 
 function rrdFetch(params) {
-	const file = String(params[1] || ''), start = String(params[4] || '-1d'), res = +params[6] || 300;
-	const span = { '-1h': 3600, '-1d': 86400, '-1w': 604800, '-30d': 2592000 }[start] || 86400;
-	const t1 = Math.floor(now / res) * res, t0 = t1 - span;
+	const file = String(params[1] || ''), flag = (k) => { const i = params.indexOf(k); return i >= 0 ? String(params[i + 1]) : null; };
+	const res = +flag('-r') || 300, start = flag('-s') || '-1d', end = flag('-e');
+	const span = { '-1h': 3600, '-1d': 86400, '-1w': 604800, '-30d': 2592000 }[start];
+	const t1 = Math.floor((end && /^\d+$/.test(end) ? +end : now) / res) * res;
+	const t0 = span ? t1 - span : /^\d+$/.test(start) ? Math.floor(+start / res) * res : t1 - 86400;
 	const ct = /conntrack/.test(file), wifi = /phy|wlan/.test(file);
 	const scale = /eth0/.test(file) ? 1 : /phy0\.1-sta0/.test(file) ? 0.18 : wifi ? 0.6 : 0.8;
 	let out = ct ? '                 value\n\n' : '                 rx tx\n\n';
@@ -228,6 +236,27 @@ function health() {
 	}
 	return { wans, now, boot: now - 12 * 86400 - 4 * 3600, down: {} };
 }
+
+/* the latency tiles: Google, Microsoft, Cloudflare */
+function LATENCY(vm) {
+	const T = [ [ 'google', 'Google', 'google.com', 14 ], [ 'microsoft', 'Microsoft', 'microsoft.com', 19 ], [ 'cloudflare', 'Cloudflare', 'cloudflare.com', 9 ] ];
+	const t = T.map(([ id, name, host, ms ]) => ({ id, name, host, enabled: true, method: 'auto', probe: 'icmp', error: null,
+		current: ms + 1.3, avg: ms, min: ms - 2, max: ms + 7, jitter: 1, loss: 0, samples: 60, last: now,
+		spark: latHistory(id, '1h').points.slice(-60).map(([ ts, a ]) => [ ts, a, 0 ]),
+		icon: (vm?.targets || []).find((x) => x.id == id)?.icon ?? null }));
+	return Object.assign({}, vm, { running: true, enabled: true, interval: 60, updated: now, max: 6, shown: 3, targets: t });
+}
+
+/* what the client identifier found, for the device pictures */
+const KIND = { 'MacBook-Pro': [ 'laptop', 'Apple', 'macOS' ], iPhone: [ 'phone', 'Apple', 'iOS' ], 'Pixel-9': [ 'phone', 'Google', 'Android' ],
+	iPad: [ 'tablet', 'Apple', 'iPadOS' ], 'Living-Room-TV': [ 'tv', 'Samsung', 'Tizen' ], 'Echo-Dot': [ 'speaker', 'Amazon', null ],
+	Thermostat: [ 'iot', 'Google', null ], 'HP-Printer': [ 'printer', 'HP', null ], 'Desktop-PC': [ 'desktop', 'Micro-Star', 'Windows' ],
+	NAS: [ 'server', 'Synology', 'Linux' ], 'Nintendo-Switch': [ 'console', 'Nintendo', null ] };
+const IDENT = () => ({ updated: now, running: true, rates: { conns: 412, rx: 3400000, tx: 410000, down: 61, up: 74 },
+	clients: Object.fromEntries(CLIENTS.map(([ name, n ]) => { const [ cls, vendor, os ] = KIND[name];
+		return [ mac(n).toUpperCase(), { name, name_source: 'dhcp', fqdn: name, vendor, vendor_source: 'oui', private_mac: false, brand: null,
+			class: cls, os, model: null, icon: cls, confidence: 80, services: [], evidence: [ 'dhcp' ], dev_id: null, dev_name: null,
+			ipaddr: `192.168.8.${100 + n}`, first_seen: now - 30 * 86400, last_seen: now, alias: null, note: null } ]; })) });
 
 /* ---- Tailscale and AmneziaWG ------------------------------------------ */
 
@@ -303,13 +332,14 @@ const ISP = () => ({
 	}
 });
 
+const grow = (base, rate) => Math.round(base + rate * (Date.now() / 1000 - now));
 const devStatus = (name) => ({
 	eth0: { up: true, carrier: true, speed: '2500F', duplex: 'full', 'link-supported': [ '10baseT-Full', '100baseT-Full', '1000baseT-Full', '2500baseT-Full' ],
 		'link-advertising': [ '10baseT-Full', '100baseT-Full', '1000baseT-Full', '2500baseT-Full' ], macaddr: mac(0x01), mtu: 1500, type: 'Network device',
-		statistics: { rx_bytes: 914_336_221_004, tx_bytes: 88_120_443_917, rx_packets: 702_113_400, tx_packets: 210_337_112 } },
+		statistics: { rx_bytes: grow(914e9, 3.4e6), tx_bytes: grow(88e9, 4.1e5), rx_packets: 702_113_400, tx_packets: 210_337_112 } },
 	eth1: { up: true, carrier: true, speed: D.lanSpeed, duplex: 'full', 'link-supported': D.lanModes, 'link-advertising': D.lanModes,
 		macaddr: mac(0x02), mtu: 1500, type: 'Network device',
-		statistics: { rx_bytes: 61_337_440_121, tx_bytes: 503_118_007_640, rx_packets: 151_004_211, tx_packets: 402_557_031 } }
+		statistics: { rx_bytes: grow(61e9, 3.9e5), tx_bytes: grow(503e9, 3.2e6), rx_packets: 151_004_211, tx_packets: 402_557_031 } }
 })[name];
 
 /* an answer for (object, method, args), or undefined to keep the VM's */
@@ -327,16 +357,30 @@ function fake(obj, method, args, vm) {
 	case 'system.board':
 		return Object.assign({}, vm, { model: D.model, board_name: D.board, hostname: D.host });
 	case 'system.info':
-		return Object.assign({}, vm, { uptime: 12 * 86400 + 4 * 3600 + 41 * 60, load: [ 9830, 7208, 6553 ],
+		return Object.assign({}, vm, { localtime: now + TZOFF, uptime: 12 * 86400 + 4 * 3600 + 41 * 60, load: [ 9830, 7208, 6553 ],
 			memory: Object.assign({}, vm?.memory, { total: D.mem * 1024 * 1024 * 0.94, free: D.mem * 1024 * 1024 * 0.55, available: D.mem * 1024 * 1024 * 0.61 }) });
 	case 'network.interface.dump': {
 		const ifs = (vm?.interface || []).filter((i) => /^(lan|loopback)$/.test(i.interface));
-		ifs.forEach((i) => { if (i.interface == 'lan') { i['ipv4-address'] = [ { address: '192.168.8.1', mask: 24 } ]; i.device = 'br-lan'; i.l3_device = 'br-lan'; i.uptime = WAN.uptime; } });
+		ifs.forEach((i) => { if (i.interface == 'lan') { i['ipv4-address'] = [ { address: '192.168.8.1', mask: 24 } ]; i.device = 'br-lan'; i.l3_device = 'br-lan'; i.uptime = WAN.uptime; i.neighbors = []; } });
 		return { interface: ifs.concat([ WAN, WAN6, WWAN, TS, AWG ]) };
 	}
 	case 'network.device.status':
 		if (args?.name) return devStatus(args.name) ?? undefined;
 		return Object.assign({}, vm, { eth0: devStatus('eth0'), eth1: devStatus('eth1') });
+	case 'luci-rpc.getNetworkDevices': {
+		/* the router's ports and radios, linked: the port tiles read these */
+		const nd = (name, n, speed, wl, st) => ({ name, wireless: wl, up: true, mtu: 1500, qlen: 1000, devtype: wl ? 'wlan' : 'ethernet',
+			ipaddrs: [], ip6addrs: [], mac: mac(n), type: 1, ifindex: n, flags: { up: true, broadcast: true, multicast: true },
+			stats: st ? { rx_bytes: st.rx_bytes, tx_bytes: st.tx_bytes, rx_packets: st.rx_packets, tx_packets: st.tx_packets } : { rx_bytes: grow(4e10, 2e5), tx_bytes: grow(9e10, 1.4e6) },
+			link: wl ? undefined : { speed, duplex: 'full', carrier: true, changes: 1, up_count: 1, down_count: 0 } });
+		const out = Object.assign({}, vm);
+		[ 'eth0', 'eth1', 'eth2', 'eth3' ].forEach((k) => delete out[k]);
+		return Object.assign(out, {
+			eth0: nd('eth0', 1, 2500, false, devStatus('eth0').statistics),
+			eth1: nd('eth1', 2, AX ? 1000 : 2500, false, devStatus('eth1').statistics),
+			'phy0.0-ap0': nd('phy0.0-ap0', 0xa2, 0, true), 'phy0.1-ap0': nd('phy0.1-ap0', 0xa5, 0, true), 'phy0.1-sta0': nd('phy0.1-sta0', 0xa6, 0, true)
+		});
+	}
 	case 'luci.getBuiltinEthernetPorts':
 		return { result: [ { role: 'lan', device: 'eth1' }, { role: 'wan', device: 'eth0' } ] };
 	case 'cortex.extra.portchips':
@@ -373,6 +417,10 @@ function fake(obj, method, args, vm) {
 		return NETCHECK();
 	case 'cortex.awg.status':
 		return AMNEZIA();
+	case 'cortex.latency.status':
+		return LATENCY(vm);
+	case 'cortex.clientid.list':
+		return IDENT();
 	case 'cortex.extra.health':
 		return health();
 	case 'cortex.latency.history':
@@ -383,8 +431,9 @@ function fake(obj, method, args, vm) {
 	case 'cortex.extra.certs':
 		return { certs: [ { section: 'np_beryl', domain: 'beryl.example.com', server: 'letsencrypt', enabled: true, exists: true,
 			expires: 'Mar  7 00:00:00 2027 GMT', issuer: "Let's Encrypt", web: true } ], log: [] };
+	case 'cortex.update.check':
 	case 'cortex.update.status':
-		return Object.assign({}, vm, { installed: Object.assign({}, vm?.installed, { release: 'v1.4' }), compare: 'current', latest: { tag: 'v1.4' } });
+		return Object.assign({}, vm, { installed: Object.assign({}, vm?.installed, { release: 'v1.4' }), compare: 'current', available: false, latest: { tag: 'v1.4' } });
 	}
 	return undefined;
 }
@@ -410,6 +459,7 @@ const PAGES = [
 
 	await page.route('**/ubus/**', async (route) => {
 		const req = route.request();
+		if (req.method() != 'POST') return route.abort();
 		let body;
 		try { body = JSON.parse(req.postData() || 'null'); } catch (e) { body = null; }
 		const resp = await route.fetch();

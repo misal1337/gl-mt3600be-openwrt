@@ -83,7 +83,7 @@ if [ -n "${OVERLAY:-}" ]; then
 	for d in "$T"/packages/*/root; do [ -d "$d" ] && cp -r "$d"/. "$O/"; done
 	for d in "$T"/packages/*/htdocs; do [ -d "$d" ] && cp -r "$d"/. "$O/www/"; done
 	for d in "$T"/packages/*/ucode; do [ -d "$d" ] && cp -r "$d"/. "$O/usr/share/ucode/luci/"; done
-	find "$O" -type f -exec sed -i 's/\r$//' {} +
+	find "$O" -type f ! -name "*.png" ! -name "*.webp" ! -name "*.jpg" ! -name "*.ico" ! -name "*.gz" -exec sed -i 's/\r$//' {} +
 	tar -C "$O" -cf - . | S 'tar -C / -xf -' && echo "overlaid $(find "$O" -type f | wc -l) files"
 fi
 
@@ -420,6 +420,7 @@ done
 
 if [ "${SHOT:-}" = 1 ]; then
 	log "README screenshots (ci/shots.js): 1920 x 1080, Beryl 7 then Beryl AX"
+	S "echo \"RELEASE='v1.4'\" > /etc/cortex-release"
 	S "printf 'shotpass1\nshotpass1\n' | passwd root >/dev/null 2>&1"
 	( cd "$W" && npm init -y >/dev/null && npm i -s playwright@1 >/dev/null && npx -y playwright install --with-deps chromium >/dev/null ) || bad "playwright install failed"
 	S "uci set system.@system[0].hostname=Beryl7; uci commit system; /etc/init.d/system reload"
