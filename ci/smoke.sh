@@ -297,6 +297,9 @@ S 'uci set neophoenix.dmz.enabled=1; uci set neophoenix.dmz.ip=192.168.1.50; uci
 grep -q 'dnat ip to 192.168.1.50' "$W/dmz.txt" || bad "DMZ: no DNAT rule"
 grep -q 'udp . 41641' "$W/dmz.txt" || bad "DMZ: Tailscale's port not kept by the router"
 S 'uci set neophoenix.dmz.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools dmz; nft list table inet neophoenix_dmz 2>&1' | grep -q dnat && bad "DMZ: off left the table"
+# CVE-2026-98432 mitigation: TCP with IPv4 options dropped first in fw4 input
+S 'fw4 reload >/dev/null 2>&1; nft list chain inet fw4 input' > "$W/ipopts.txt" 2>&1
+grep -q "ip hdrlength != 5" "$W/ipopts.txt" || bad "fw4 input: the TCP IP-options drop (CVE-2026-98432) is not loaded"
 
 log "side switch: released with action LEDs = LEDs forced off, pressed = back"
 S 'uci set neophoenix.switch.action=leds; uci commit neophoenix; ACTION=released sh /etc/rc.button/BTN_0; ls /var/run/neophoenix/; ACTION=pressed sh /etc/rc.button/BTN_0; ls /var/run/neophoenix/ | grep -c switch-leds-off; uci set neophoenix.switch.action=none; uci commit neophoenix' > "$W/sw.txt" 2>&1; cat "$W/sw.txt"

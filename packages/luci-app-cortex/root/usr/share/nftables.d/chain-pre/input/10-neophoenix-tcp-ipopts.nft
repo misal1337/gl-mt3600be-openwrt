@@ -1,0 +1,6 @@
+# NeoPhoenix: IPv4 TCP packets with IP options never reach the router's own
+# services. CVE-2026-98432 (kernel before 6.12.113, critical): a TCP
+# connection carrying IP options can trigger a use-after-free in the IPv4
+# TCP code. Nothing legitimate needs IP options on TCP; other protocols
+# (IGMP's Router Alert) are untouched. Kept after the kernel fix: harmless.
+meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop comment "!np: TCP with IP options (CVE-2026-98432)"
