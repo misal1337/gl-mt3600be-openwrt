@@ -520,7 +520,18 @@ const Widget = baseclass.extend({
 			(r?.targets || []).forEach((x) => { byId[x.id] = x; });
 			this.via[ifc] = { at: Date.now(), byId: byId, error: r?.error };
 			if (this.st) this.draw();
+			this.o.measured?.(ifc);
 		}).catch(() => {});
+	},
+
+	/* the three services on the dashboard's console row, as measured through
+	   connection ifc (SLA Monitor): { name, host, current, loss, wait } */
+	services(ifc) {
+		const via = this.via[ifc];
+		const fresh = via && Date.now() - via.at < 60000 ? via : null;
+
+		return (this.st?.targets || []).filter((t) => t.enabled).slice(0, 3).map((t) => ({ name: t.name, host: t.host,
+			current: fresh?.byId[t.id]?.current ?? null, loss: fresh?.byId[t.id]?.loss ?? null, wait: !fresh }));
 	},
 
 	/* the dashboard switched Internet 1 | 2 | 3: its values ("…" until measured) */

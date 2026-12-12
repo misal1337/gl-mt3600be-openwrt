@@ -533,7 +533,9 @@ const methods = {
 			for (let l in split(trim(readfile('/etc/cortex/health.log') ?? ''), '\n')) {
 				const f = split(l, ' ');
 				if (length(f) < 3 || !match(f[1], /^[A-Za-z0-9_]+$/)) continue;
-				push(wans[f[1]] ??= [], [ +f[0], f[2] == 'down' ? null : +f[2] ]);
+				/* f[3]: the SLA set that hour, [ [ name, ms | null ] ] */
+				const det = f[3] ? map(split(f[3], ','), (x) => { const p = split(x, ':'); return [ replace(p[0], /_/g, ' '), p[1] == 'down' ? null : +p[1] ]; }) : null;
+				push(wans[f[1]] ??= [], det ? [ +f[0], f[2] == 'down' ? null : +f[2], det ] : [ +f[0], f[2] == 'down' ? null : +f[2] ]);
 			}
 			/* when each connection went down (hotplug 65-cortex-down), and the
 			   boot time: one down without a file has been down since boot */

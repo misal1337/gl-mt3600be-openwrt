@@ -452,7 +452,7 @@ else if (cmd == 'once') {
 
 		const r = measure(t, { skip: 0 }, cfg.settings);
 
-		push(res, { id: t.id, host: t.host, address: r.address, method: r.method, error: r.error, ...r.rec });
+		push(res, { id: t.id, name: t.name, host: t.host, address: r.address, method: r.method, error: r.error, ...r.rec });
 	}
 
 	out(res);

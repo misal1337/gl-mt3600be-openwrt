@@ -117,7 +117,8 @@ function measure_on(ifc) {
 	if (type(res) != 'array')
 		return { iface: ifc, error: 'no result', targets: [] };
 
-	const r = { iface: ifc, t: time(), targets: map(res, (x) => ({ id: x.id, current: x.avg, error: x.error, method: x.method })) };
+	const r = { iface: ifc, t: time(), targets: map(res, (x) => ({ id: x.id, current: x.avg, error: x.error, method: x.method, address: x.address,
+		loss: x.sent ? lat.round1(x.lost * 100.0 / x.sent) : null })) };
 
 	mkdir(RUN);
 	writefile(cache, sprintf('%J', r));
