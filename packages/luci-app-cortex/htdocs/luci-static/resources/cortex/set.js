@@ -778,7 +778,7 @@ return baseclass.extend({
 	   text (another VPN runs): the switch goes back and the text shows */
 	vpnSwitch(label, tip, on, put, guard) {
 		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': label,
-			'checked': on ? '' : null, 'data-tip': tip,
+			'checked': on ? '' : null,
 			'click': (ev) => ev.stopPropagation(),
 			'keydown': (ev) => ev.stopPropagation(),
 			'change': async (ev) => {
@@ -795,7 +795,7 @@ return baseclass.extend({
 				uci.save().then(() => ui.changes.init()).finally(() => { t.disabled = false; });
 			} });
 
-		return E('label', { 'class': 'u-ks', 'click': (ev) => ev.stopPropagation() }, [ c ]);
+		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c ]);
 	},
 
 	/* Enabled: the tunnel connects (network.<sid>.disabled) */

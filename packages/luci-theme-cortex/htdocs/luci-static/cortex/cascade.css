@@ -810,10 +810,12 @@ button.u-link,
 .u-empty strong { color: var(--u-t1); font-size: 13px; }
 
 /* toggle switch */
-/* tooltip bubble ([data-tip] on any element) */
-[data-tip] { position: relative; }
+/* tooltip bubble ([data-tip] on any element but a form control: on a
+   checkbox or switch ::after is the tick or knob, and the bubble would
+   stretch it; put data-tip on the label around it instead) */
+[data-tip]:not(input):not(select):not(textarea) { position: relative; }
 
-[data-tip]:hover::after {
+[data-tip]:not(input):not(select):not(textarea):hover::after {
 	content: attr(data-tip);
 	position: absolute;
 	bottom: calc(100% + 6px);
