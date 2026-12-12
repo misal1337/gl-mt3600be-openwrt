@@ -287,6 +287,10 @@ return baseclass.extend({
 		menu?.addEventListener('click', (ev) => {
 			const b = ev.target.closest('[data-mode]');
 
+			/* a link (Reboot, Terminal, Log out) must reach the document: quietLinks
+			   follows it there (the link gave its href up on hover) */
+			if (ev.target.closest('a'))
+				return;
 			ev.stopPropagation();
 
 			if (b && typeof window.cortexSetMode == 'function') {
