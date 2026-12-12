@@ -36,6 +36,9 @@
  *   the plot, instead of lines at the scale's ticks and the time labels)
  *   (axis: 'y2' puts a series on a second scale, labelled on the left with
  *   y2fmt and drawn as a line only; the main scale's labels then move right)
+ *   (axis: 'own': a line on a scale of its own, not labelled, from 0 to
+ *   its largest value or floor, whichever is higher: packet loss and
+ *   connections over the throughput)
  *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
  *   c.node, c.legend
  *
@@ -269,7 +272,7 @@ const Chart = baseclass.extend({
 	draw() {
 		const H = this.H, pad = this.pad, n = this.n, S = this.o.series;
 		/* visible values of the main (two = false) or the second scale */
-		const vals = (two) => this.d.values.flatMap((v, k) => this.hidden.has(k) || (S[k]?.axis == 'y2') != two ? [] : v.filter((x) => x != null));
+		const vals = (two) => this.d.values.flatMap((v, k) => this.hidden.has(k) || (two ? S[k]?.axis != 'y2' : !!S[k]?.axis) ? [] : v.filter((x) => x != null));
 		const top = Math.max(1, ...vals(false));
 		const max = top * 1.1;
 		const top2 = this.dual ? nice(Math.max(1, ...vals(true)) / 4) * 4 : 1;
@@ -281,6 +284,13 @@ const Chart = baseclass.extend({
 		this.x = x;
 		this.y = y;
 		this.y2 = y2;
+		/* each series' scale (own: its largest value, at least its floor) */
+		this.fys = S.map((s, k) => {
+			if (s.axis == 'y2') return y2;
+			if (s.axis != 'own') return y;
+			const t = Math.max(s.floor ?? 1, ...(this.d.values[k] || []).filter((v) => v != null));
+			return (v) => H - pad - (v / (t * 1.1)) * (H - pad - 4);
+		});
 
 		const grid = this.o.grid;
 
@@ -294,7 +304,7 @@ const Chart = baseclass.extend({
 			if (this.hidden.has(k))
 				return;
 
-			const fy = s.axis == 'y2' ? y2 : y;
+			const fy = this.fys[k];
 			const pts = (this.d.values[k] || []).map((v, j) => (v == null) ? null : [ x(j + this.off(k)), fy(v) ]).filter(Boolean);
 
 			if (pts.length < 2)
@@ -302,7 +312,7 @@ const Chart = baseclass.extend({
 
 			const line = smooth(pts);
 
-			if (s.axis != 'y2')
+			if (!s.axis)
 				frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad}L${pts[0][0].toFixed(1)},${H - pad}Z` }));
 			frag.appendChild(svgEl('path', { 'class': `u-line ${s.cls}`, 'd': line, 'vector-effect': 'non-scaling-stroke' }));
 		});
@@ -474,7 +484,7 @@ const Chart = baseclass.extend({
 			d.hidden = v == null;
 
 			if (v != null)
-				d.style.transform = `translate(${cx.toFixed(1)}px, ${((this.o.series[k].axis == 'y2' ? this.y2 : this.y)(v) / this.H * g.h).toFixed(1)}px)`;
+				d.style.transform = `translate(${cx.toFixed(1)}px, ${(this.fys[k](v) / this.H * g.h).toFixed(1)}px)`;
 		});
 
 		/* one layout read per content change */

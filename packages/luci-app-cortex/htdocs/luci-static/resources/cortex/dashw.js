@@ -124,16 +124,22 @@ return baseclass.extend({
 		const series = [ [ _('Avg. Download'), _('Peak Download'), 'down' ], [ _('Avg. Upload'), _('Peak Upload'), 'up' ] ];
 		series.forEach(([ average, peak, cls ], k) => {
 			if (!hidden.has(k)) {
-				for (const [ label, samples ] of [ [ average, d.detail.avg ], [ peak, d.detail.peak ] ]) {
+				for (const [ label, samples, sub ] of [ [ average, d.detail.avg, '' ], [ peak, d.detail.peak, ' sub' ] ]) {
 					const value = samples[k]?.[i];
-					rows.push({ label, value: value == null ? '—' : data.fmtRate(value), cls });
+					rows.push({ label, value: value == null ? '—' : data.fmtRate(value), cls: cls + sub });
 				}
 			}
 		});
-		const l = hidden.has(2) ? null : d.detail.lat?.[i];
+		const l = d.detail.lat?.[i];
 		const ms = (v) => v == null ? '—' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
-		[ [ _('Avg. Latency'), ms(l?.[0]) ], [ _('Min. Latency'), ms(l?.[1]) ], [ _('Max. Latency'), ms(l?.[2]) ],
-			[ _('Packet Loss'), l?.[3] == null ? '—' : `${+l[3].toFixed(1)}%` ] ].forEach(([ label, value ]) => rows.push({ label, value, cls: l ? 'lat' : '' }));
+		/* as UniFi: the latency rows, packet loss and connections, each while its box is ticked */
+		if (!hidden.has(2))
+			[ [ _('Avg. Latency'), ms(l?.[0]), 'lat' ], [ _('Min. Latency'), ms(l?.[1]), 'lat sub' ], [ _('Max. Latency'), ms(l?.[2]), 'lat sub' ] ]
+				.forEach(([ label, value, cls ]) => rows.push({ label, value, cls: cls || '' }));
+		if (!hidden.has(3))
+			rows.push({ label: _('Packet Loss'), value: l?.[3] == null ? '—' : `${+l[3].toFixed(1)}%`, cls: 'loss' });
+		if (!hidden.has(4) && d.detail.conn)
+			rows.push({ label: _('Connections'), value: d.detail.conn[i] == null ? '—' : String(d.detail.conn[i]), cls: 'conn' });
 		const title = time == null ? '' : Number.isFinite(start) && date.formatRange ? date.formatRange(start, time) : date.format(time);
 		return { title, rows };
 	},

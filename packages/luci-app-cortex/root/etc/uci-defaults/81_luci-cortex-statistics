@@ -58,6 +58,17 @@ if [ "$(uci -q get luci_statistics.collectd_rrdtool.cortex_backup)" != 1 ] &&
 	uci commit luci_statistics
 fi
 
+# Connections (the dashboard chart's "Connections" line): collectd counts the
+# tracked connections once a minute. Set once (marker cortex_conntrack).
+if [ -f /usr/lib/collectd/conntrack.so ] &&
+   [ "$(uci -q get luci_statistics.collectd_conntrack.cortex_conntrack)" != 1 ]; then
+	uci -q get luci_statistics.collectd_conntrack >/dev/null ||
+		uci set luci_statistics.collectd_conntrack=statistics
+	uci set luci_statistics.collectd_conntrack.enable=1
+	uci set luci_statistics.collectd_conntrack.cortex_conntrack=1
+	uci commit luci_statistics
+fi
+
 if [ "$(uci -q get luci_statistics.collectd.cortex_defaults)" = 1 ]; then
 	more
 	ifs=" $(uci -q get luci_statistics.collectd_interface.Interfaces) "

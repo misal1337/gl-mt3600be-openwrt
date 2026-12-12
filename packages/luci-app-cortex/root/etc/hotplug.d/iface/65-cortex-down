@@ -1,0 +1,14 @@
+#!/bin/sh
+# When each Internet connection went down (RAM, /tmp/cortex/down/<iface>):
+# the dashboard hides the Internet 1 | 2 | 3 button of a connection that
+# has been down for over an hour (cortex.extra health "down"). Removed
+# when it comes up again. One that never came up since boot has no file:
+# down since boot.
+[ "$INTERFACE" = lan ] || [ "$INTERFACE" = loopback ] && exit 0
+case "$INTERFACE" in *[!A-Za-z0-9_]*) exit 0 ;; esac
+d=/tmp/cortex/down
+case "$ACTION" in
+	ifdown) mkdir -p "$d" && date +%s > "$d/$INTERFACE" ;;
+	ifup) rm -f "$d/$INTERFACE" ;;
+esac
+exit 0

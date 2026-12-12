@@ -105,6 +105,11 @@ function wanList(s) {
 	return all.sort((a, b) => rank(a.interface) - rank(b.interface) || a.interface.localeCompare(b.interface, undefined, { numeric: true }));
 }
 
+/* connections left off the Internet 1 | 2 | 3 switch: disabled, or down for
+   over an hour (set by the dashboard from cortex.extra health). The others
+   keep their numbers: with Internet 1 hidden, "Internet 2" stays. */
+let hiddenWans = new Set();
+
 /* the dashboard opens on Internet 1 (the first in wanList), every time */
 const FIRST = '__first';
 
@@ -114,7 +119,8 @@ function wanPicked(s, sel) {
 	const l = wanList(s);
 
 	if (l.length < 2 || !sel) return null;
-	return sel == FIRST ? l[0] : l.filter((i) => i.interface == sel)[0] || null;
+	const shown = l.filter((i) => !hiddenWans.has(i.interface));
+	return sel == FIRST ? shown[0] || l[0] : shown.filter((i) => i.interface == sel)[0] || null;
 }
 
 /* the device whose counters stand for Internet traffic (see the header);
@@ -231,8 +237,10 @@ return view.extend({
 		this.dev = uplinkDev(snap, this.wanSel);
 		this.names = {};
 		String(protos || '').split('\n').forEach((l) => { const m = l.match(/^(\d+)\s+(\d+)\s+(.+)$/); if (m) this.names[`${m[1]} ${m[2]}`] = m[3].trim(); });
-		const savedRange = cui.store('cortex.dash.range');
-		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : '1h';
+		/* 24 hours by default, as UniFi: the activity and the downtime rows
+		   under the chart cover the day (a new key: the old default was 1h) */
+		const savedRange = cui.store('cortex.dash.range-24h');
+		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : '1d';
 		this.chartView = cui.store('cortex.dash.source-view') == 'wifi' ? 'wifi' : 'internet';
 		this.historyRequest = 0;
 		this.historyTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -307,17 +315,22 @@ return view.extend({
 			/* an even grid, close to UniFi's Internet chart (its is about
 			   23 x 10) without copying it */
 			grid: { cols: 20, rows: 8 },
+			/* download and upload always (the metric menu), then UniFi's
+			   check boxes: Avg. Latency, Packet Loss and Connections */
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' },
-				{ label: _('Latency'), cls: 'lat', axis: 'y2' } ],
+				{ label: _('Avg. Latency'), cls: 'lat', axis: 'y2' },
+				{ label: _('Packet Loss'), cls: 'loss', axis: 'own', floor: 10 },
+				{ label: _('Connections'), cls: 'conn', axis: 'own', floor: 10 } ],
 			fmt: (v) => data.fmtRate(v),
 			y2fmt: (v) => `${Math.round(v)} ms`,
 			yaxis: rateAxis,
 			y2axis: () => ({ unit: 'ms', fmt: (v) => String(Math.round(v)) }),
 			tooltip: (d, i, hidden) => dashw.tooltip(this.historyTime, d, i, hidden),
-			hidden: cui.store('cortex.dash.hidden') || [],
-			onToggle: (h) => cui.store('cortex.dash.hidden', h)
+			hidden: (cui.store('cortex.dash.hidden-ui') || [ 4 ]).filter((k) => k > 1),
+			onToggle: (h) => cui.store('cortex.dash.hidden-ui', h)
 		});
 		this.chart.tip.classList.add('u-dash-tip');
+		this.chart.legend.classList.add('u-dchecks');
 
 		const root = this.root = E('div', { 'class': 'u-dash' }, [
 			this.console,
@@ -333,11 +346,11 @@ return view.extend({
 						}, 'u-cap-sm u-cap-ol'),
 						this.sourcePick,
 						this.activeBtn,
-						this.metricMenu,
+						E('span', { 'class': 'u-dmetric' }, [ E('i', { 'class': 'u-dmetric-sw', 'aria-hidden': 'true' }), this.metricMenu ]),
 						this.legendBox = E('span', { 'class': 'u-dlegend' }, [ this.chart.legend ]),
 						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
 							this.range = r;
-							cui.store('cortex.dash.range', r);
+							cui.store('cortex.dash.range-24h', r);
 							this.history();
 						}, 'u-cap-sm u-cap-ol')
 					]),
@@ -928,7 +941,8 @@ return view.extend({
 		}
 
 		const file = `/tmp/rrd/${host}/interface-${source.name}/if_octets.rrd`;
-		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]).then(([ average, maximum, lat ]) => {
+		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null,
+			this.chartView == 'internet' ? L.resolveDefault(chart.rrd(`/tmp/rrd/${host}/conntrack/conntrack.rrd`, range), null) : null ]).then(([ average, maximum, lat, ct ]) => {
 			if (request !== this.historyRequest)
 				return;
 			const current = metric == 'peak' ? maximum : average;
@@ -943,8 +957,14 @@ return view.extend({
 			const avg = valuesFor(average), peak = valuesFor(maximum);
 			const values = metric == 'peak' ? peak : avg;
 			const latv = this.alignLat(times, lat);
+			/* tracked connections (collectd conntrack), on the chart's times */
+			const ctAt = new Map((ct?.times || []).map((t, i) => [ t, i ]));
+			const conn = times.map((t) => { const v = ct?.cols[0]?.[ctAt.get(t)]; return v == null ? null : Math.round(v); });
 
 			L.resolveDefault(callHealth(), null).then((h) => {
+				this.healthInfo = h || this.healthInfo;
+				/* a connection just past its hour down: off the switch now */
+				if (this.snap && [ ...this.deadWans(this.snap, wanList(this.snap)) ].join() != [ ...hiddenWans ].join()) this.draw();
 				if (request === this.historyRequest)
 					this.drawHealth(times, h);
 			});
@@ -958,7 +978,7 @@ return view.extend({
 				return;
 			}
 
-			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv },
+			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null), latv.map((l) => l?.[3] ?? null), conn ]), detail: { avg, peak, lat: latv, conn },
 				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
 			/* fade in only a different chart (range, source, metric), not the minute refresh */
 			const key = `${range}/${source.name}/${metric}`;
@@ -1024,6 +1044,9 @@ return view.extend({
 			});
 
 			L.resolveDefault(callHealth(), null).then((h) => {
+				this.healthInfo = h || this.healthInfo;
+				/* a connection just past its hour down: off the switch now */
+				if (this.snap && [ ...this.deadWans(this.snap, wanList(this.snap)) ].join() != [ ...hiddenWans ].join()) this.draw();
 				if (request === this.historyRequest)
 					this.drawHealth(times, h);
 			});
@@ -1095,8 +1118,8 @@ return view.extend({
 		const pick = this.metricMenu.value == 'peak' ? max : avg;
 
 		this.chart.update({ fade, times: h.times.concat([ now ]), labels: h.labels,
-			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), h.values[2].concat([ null ]) ],
-			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ null ]) } });
+			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), ...h.values.slice(2).map((v) => v.concat([ null ])) ],
+			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ null ]), conn: h.detail.conn.concat([ null ]) } });
 	},
 
 	/*
@@ -1158,14 +1181,30 @@ return view.extend({
 
 	/* Internet 1 | 2 | 3: kept between redraws (only their state changes),
 	   so a click shows no flash of a rebuilt button */
-	wanSwitch(wl, ui, act) {
+	/* the connections to leave off the switch: disabled, or down for over an
+	   hour (router clock: hotplug 65-cortex-down, else down since boot) */
+	deadWans(s, wl) {
+		const h = this.healthInfo, cfg = s.netcfg || {};
+
+		return new Set(wl.filter((i) => {
+			if (i.up) return false;
+			if (cfg[i.interface]?.disabled == '1') return true;
+			if (!h?.now) return false;
+			return h.now - (h.down?.[i.interface] ?? h.boot ?? h.now) > 3600;
+		}).map((i) => i.interface));
+	},
+
+	wanSwitch(wlAll, ui, act) {
 		this.wswAct = act?.interface;
+		/* numbered in the full list, so a hidden Internet 1 leaves "Internet 2" */
+		const num = new Map(wlAll.map((i, k) => [ i.interface, k + 1 ]));
+		const wl = wlAll.filter((i) => !hiddenWans.has(i.interface));
 		const key = wl.map((i) => i.interface).join(' ');
 		if (this.wswEl?.dataset.key != key) {
-			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i, k) =>
+			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i) =>
 				/* UniFi: no box, the chosen one only turns blue */
 				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget) },
-					[ E('i', { 'class': 'u-dwsw-d' }), _('Internet %d').format(k + 1) ])));
+					[ E('i', { 'class': 'u-dwsw-d' }), _('Internet %d').format(num.get(i.interface)) ])));
 		}
 		wl.forEach((i) => {
 			const btn = this.wswEl.querySelector(`[data-iface="${CSS.escape(i.interface)}"]`);
@@ -1333,6 +1372,7 @@ return view.extend({
 		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
 		/* the connection shown: the one picked with the Internet 1 | 2 switch, else the one carrying traffic */
 		const wl = wanList(s);
+		hiddenWans = this.deadWans(s, wl);
 		const act = s.uplink?.iface;
 		const ui = wanPicked(s, this.wanSel) || act;
 		const isAct = !!ui && ui.interface == act?.interface;
@@ -1398,7 +1438,7 @@ return view.extend({
 					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
 					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
-				wl.length > 1 ? this.wanSwitch(wl, ui, act) : E('div', { 'class': 'u-dsep' }),
+				wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? this.wanSwitch(wl, ui, act) : E('div', { 'class': 'u-dsep' }),
 				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */

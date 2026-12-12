@@ -438,7 +438,15 @@ const methods = {
 				if (length(f) < 3 || !match(f[1], /^[A-Za-z0-9_]+$/)) continue;
 				push(wans[f[1]] ??= [], [ +f[0], f[2] == 'down' ? null : +f[2] ]);
 			}
-			return { wans, now: time() };
+			/* when each connection went down (hotplug 65-cortex-down), and the
+			   boot time: one down without a file has been down since boot */
+			const down = {};
+			for (let n in lsdir('/tmp/cortex/down') ?? []) {
+				const t = +trim(readfile(`/tmp/cortex/down/${n}`) ?? '');
+				if (t > 0 && match(n, /^[A-Za-z0-9_]+$/)) down[n] = t;
+			}
+			const up = +split(readfile('/proc/uptime') ?? '0', ' ')[0];
+			return { wans, now: time(), down, boot: time() - int(up) };
 		}
 	},
 

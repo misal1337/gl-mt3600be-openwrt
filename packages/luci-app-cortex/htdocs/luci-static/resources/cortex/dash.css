@@ -313,3 +313,33 @@ span.u-dpick-logo { display: none; }
 .u-tagx-in { animation: u-fadein .35s ease-out; }
 .u-tagx-out { position: absolute; left: 0; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; animation: u-fadeout .35s ease-in forwards; }
 @keyframes u-fadeout { from { opacity: 1; } to { opacity: 0; } }
+/* Internet chart, UniFi style: yellow latency, red packet loss, light connections;
+   the metric menu with its two-colour mark, then check boxes for the three lines */
+.u-dash { --u-lat: #e5c246; --u-loss: #ef5f5f; --u-conn: #d5d8dc; }
+.u-sw.loss, .u-line.loss, .u-cx-sw.loss, .u-cx-v.loss { --c: var(--u-loss); --u-down: var(--u-loss); }
+.u-sw.conn, .u-line.conn, .u-cx-sw.conn, .u-cx-v.conn { --c: var(--u-conn); --u-down: var(--u-conn); }
+.u-cx-dot.loss { background: var(--u-loss); }
+.u-cx-dot.conn { background: var(--u-conn); }
+.u-dash .u-line.loss { stroke-dasharray: 2 2; }
+.u-dash .u-line.conn { stroke-width: 1; opacity: .8; }
+/* dotted marks for the dotted lines (latency, packet loss) */
+.u-dash .u-chart-bar .u-sw.lat, .u-dash .u-chart-bar .u-sw.loss,
+.u-dash-tip .u-cx-row .u-cx-sw.lat, .u-dash-tip .u-cx-row .u-cx-sw.loss { background: repeating-linear-gradient(90deg, var(--c) 0 3px, transparent 3px 5px); }
+.u-dash-tip .u-cx-row .u-cx-sw.lat { --c: var(--u-lat); }
+.u-dash-tip .u-cx-row .u-cx-sw.conn { background: var(--u-conn); }
+/* the tooltip's second rows (peak, min, max): muted label, no mark */
+.u-dash-tip .u-cx-sw.sub { visibility: hidden; }
+.u-dash-tip .u-cx-row:has(.u-cx-sw.sub) > span { color: var(--u-t3, #8d949c); }
+/* the check boxes: label and box, not the icon-only chips of other charts */
+.u-dash .u-chart-bar .u-dchecks { display: inline-flex; gap: 8px; }
+.u-dash .u-chart-bar .u-dchecks .u-cx-chip:nth-child(-n+2) { display: none; }
+.u-dash .u-chart-bar .u-dchecks .u-cx-chip { width: auto; gap: 8px; padding: 0 12px; font-size: 13px; color: var(--u-t1); }
+.u-dash .u-chart-bar .u-dchecks .u-cx-box { display: inline-block; }
+.u-dash .u-chart-bar .u-dchecks .u-cx-chip[aria-pressed="false"] .u-sw { opacity: 1; }
+.u-dash .u-chart-bar .u-dchecks .u-sw { width: 10px; height: 3px; }
+.u-dmetric { position: relative; display: inline-flex; align-items: center; }
+.u-dmetric-sw { position: absolute; left: 12px; top: 50%; width: 12px; height: 8px; transform: translateY(-50%); pointer-events: none;
+	background: linear-gradient(var(--u-up) 0 3px, transparent 3px 5px, var(--u-down) 5px 8px); border-radius: 1px; }
+.u-dmetric select { padding-left: 32px; }
+.u-dash .u-chart-card .u-chart-bar > .u-dmetric { flex: 1 1 120px; min-width: 0; max-width: 240px; }
+.u-dmetric select { width: 100%; }

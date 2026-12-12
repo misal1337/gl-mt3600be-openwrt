@@ -64,7 +64,7 @@ IMAGE_PACKAGES=(
 	wireguard-tools kmod-wireguard luci-proto-wireguard
 	# features the Cortex pages use
 	nlbwmon luci-app-nlbwmon sqm-scripts luci-app-sqm kmod-sched-cake
-	collectd collectd-mod-cpu collectd-mod-interface collectd-mod-iwinfo collectd-mod-load
+	collectd collectd-mod-conntrack collectd-mod-cpu collectd-mod-interface collectd-mod-iwinfo collectd-mod-load
 	collectd-mod-memory collectd-mod-network collectd-mod-rrdtool luci-app-statistics
 	miniupnpd-nftables luci-app-upnp ddns-scripts ddns-scripts-services ddns-scripts-cloudflare luci-app-ddns
 	acme-acmesh acme-acmesh-dnsapi iputils-ping
