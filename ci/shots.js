@@ -93,7 +93,7 @@ const UCI = {
 				private_key: 'cGxhY2Vob2xkZXIta2V5LWZvci1zY3JlZW5zaG90cz0=' } ],
 			[ 'cfg0b0f15', 'device', { name: 'eth1' } ],
 			[ 'cfg0c0f15', 'device', { name: 'br-guest', type: 'bridge' } ],
-			[ 'guest', 'interface', { device: 'br-guest', proto: 'static', ipaddr: [ '192.168.9.1/24' ] } ]
+			[ 'Guest', 'interface', { device: 'br-guest', proto: 'static', ipaddr: [ '192.168.9.1/24' ] } ]
 		]));
 	},
 	wireless: () => sections([
@@ -126,7 +126,7 @@ const UCI = {
 	dhcp: (vm) => {
 		const pools = sections([
 			[ 'lan', 'dhcp', { interface: 'lan', start: '100', limit: '150', leasetime: '12h', dhcpv6: 'server', ra: 'server' } ],
-			[ 'guest', 'dhcp', { interface: 'guest', start: '100', limit: '150', leasetime: '2h' } ]
+			[ 'guest', 'dhcp', { interface: 'Guest', start: '100', limit: '150', leasetime: '2h' } ]
 		]);
 		pools.lan['.index'] = 80;
 		pools.guest['.index'] = 81;
@@ -364,7 +364,8 @@ const ISP = () => ({
 	}
 });
 
-const grow = (base, rate) => Math.round(base + rate * (Date.now() / 1000 - now));
+/* a byte counter at about rate per second, swinging +-40 % over ~30 s */
+const grow = (base, rate) => { const t = Date.now() / 1000 - now; return Math.round(base + rate * (t - 2 * Math.cos(t / 5) - 1.5 * Math.sin(t / 3.1))); };
 const devStatus = (name) => ({
 	eth0: { up: true, carrier: true, speed: '2500F', duplex: 'full', 'link-supported': [ '10baseT-Full', '100baseT-Full', '1000baseT-Full', '2500baseT-Full' ],
 		'link-advertising': [ '10baseT-Full', '100baseT-Full', '1000baseT-Full', '2500baseT-Full' ], macaddr: mac(0x01), mtu: 1500, type: 'Network device',
@@ -394,7 +395,7 @@ function fake(obj, method, args, vm) {
 	case 'network.interface.dump': {
 		const ifs = (vm?.interface || []).filter((i) => /^(lan|loopback)$/.test(i.interface));
 		ifs.forEach((i) => { if (i.interface == 'lan') { i['ipv4-address'] = [ { address: '192.168.8.1', mask: 24 } ]; i.device = 'br-lan'; i.l3_device = 'br-lan'; i.uptime = WAN.uptime; i.neighbors = []; } });
-		const GUEST = iface({ interface: 'guest', proto: 'static', device: 'br-guest', l3_device: 'br-guest', uptime: WAN.uptime,
+		const GUEST = iface({ interface: 'Guest', proto: 'static', device: 'br-guest', l3_device: 'br-guest', uptime: WAN.uptime,
 			'ipv4-address': [ { address: '192.168.9.1', mask: 24 } ] });
 		return { interface: ifs.concat([ GUEST, WAN, WAN6, WWAN, TS, AWG ]) };
 	}
@@ -481,8 +482,8 @@ const PAGES = [
 	[ '01-dashboard', 'admin/dashboard', '.u-console', 14000 ],
 	[ '02-internet', 'admin/settings/internet', '.u-sbox, .u-box', 7000 ],
 	[ '03-repeater', 'admin/settings/repeater', '.u-sbox, .u-box', 6000 ],
-	[ '04-tailscale', 'admin/services/tailscale', '.u-sbox, .u-box', 7000 ],
-	[ '05-amneziawg', 'admin/network/amneziawg', '.u-sbox, .u-box', 6000 ],
+	[ '04-tailscale', 'admin/settings/vpn#tailscale', '.u-sbox, .u-box', 7000 ],
+	[ '05-amneziawg', 'admin/settings/vpn#amnezia', '.u-sbox, .u-box', 6000 ],
 	[ '06-networks', 'admin/settings/networks', '.u-sbox, .u-box', 6000 ],
 	[ '07-wifi', 'admin/settings/wifi', '.u-sbox, .u-box', 6000 ],
 	[ '08-management', 'admin/settings/management', '.u-sbox, .u-box', 6000 ]
@@ -529,6 +530,8 @@ const PAGES = [
 
 	for (const [ name, path, sel, wait ] of PAGES) {
 		await page.goto(`${base}/${path}`);
+		/* a tab (#...) of the page just shown: only the hash changed, so load it again */
+		if (path.includes('#')) await page.reload();
 		await page.waitForSelector(sel, { timeout: 30000 }).catch(() => console.log(`shot ${name}: ${sel} not found`));
 		await page.waitForTimeout(wait);
 		await page.mouse.move(1919, 1079);
