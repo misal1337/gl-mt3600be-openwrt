@@ -1224,10 +1224,15 @@ return view.extend({
 			100 + (/^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3);
 
 		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
-			const by = {}, det = {};
-			list.forEach(([ t, ms, d ]) => { by[t] = ms; if (d) det[t] = d; });
-			/* that hour's SLA set (verification servers + the dashboard's services) */
-			const sla = (t) => det[t].map(([ n, v ]) => `${n} ${v == null ? _('no answer') : `${Math.round(v)} ms`}`).join(' · ');
+			/* each hour: the first service picked on the dashboard (after the two
+			   verification servers in the log's SLA set), else Cloudflare (older
+			   hours); its latency colours the hour and names the tooltip */
+			const by = {}, to = {};
+			list.forEach(([ t, ms, d ]) => {
+				const s = d?.[2];
+				by[t] = s ? s[1] : ms;
+				to[t] = s ? s[0] : 'Cloudflare';
+			});
 			/* the hours after the last check (the check runs at the end of
 			   each hour): this connection's state now, its last check's colour
 			   while it is up, red while it is down */
@@ -1237,7 +1242,7 @@ return view.extend({
 				const has = t in by, ms = by[t];
 				const st = has ? (ms == null ? 'bad' : ms > 35 ? 'warn' : 'ok')
 					: t > lastT ? (upNow(wan) ? (lastMs != null && lastMs > 35 ? 'warn' : 'ok') : 'bad') : null;
-				const what = has ? (ms == null && !det[t]?.some(([ , v ]) => v != null) ? _('Down or no Internet') : det[t] ? sla(t) : _('%d ms to Cloudflare').format(Math.round(ms)))
+				const what = has ? (ms == null ? _('Down or no Internet') : _('%d ms to %s').format(Math.round(ms), to[t]))
 					: t > lastT ? (st == 'bad' ? _('Down now (checked at the end of the hour)') : _('Up now (checked at the end of the hour)'))
 					: _('No check (router off)');
 				return { t, a: Math.max(t, T0), b: Math.min(t + 3600, T1), st, what };
