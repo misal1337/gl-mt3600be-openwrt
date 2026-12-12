@@ -49,7 +49,7 @@ const STATUS = {
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}), set.quiet(uci.load('firewall'), null),
-			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null), parental.load() ]);
+			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null), parental.load(), set.quiet(uci.load('dhcp'), null) ]);
 	},
 
 	render([ , , st, , , doh, , region, pc ]) {
@@ -77,12 +77,34 @@ return view.extend({
 	   /etc/init.d/cortex-doh (see there why not in https-dns-proxy). */
 	encDns() {
 		const redir = uci.get('firewall', 'cortex_dns_redirect');
+		/* dnsmasq (the router's DNS server), both off by default:
+		   - Query All DNS Servers (allservers): every query goes to all of
+		     its upstream servers at once and the first answer is used;
+		   - DNSSEC (dnssec): answers of signed domains are checked, forged
+		     or broken ones are refused (dnsmasq-full; the clock check waits
+		     for the time sync after boot). */
+		const dm = uci.sections('dhcp', 'dnsmasq')[0];
+		const dnsmasqOpts = (f) => {
+			if (!dm) return;
+			f.check('allservers', _('Query All DNS Servers'), dm.allservers == '1', _('Ask every DNS server at once and use the fastest answer'), { toggle: true,
+				help: _('The router sends each lookup to all of its DNS servers (Encrypted DNS servers, or the ones the Internet connection gives) at the same time and uses whichever answers first. Faster when one server is slow; more queries go out.') });
+			f.check('dnssec', _('DNSSEC'), dm.dnssec == '1', _('Check that DNS answers are genuine'), { toggle: true,
+				help: _('For domains that sign their records, the router checks the signatures and refuses forged or damaged answers. A DNS server that strips signatures then makes those domains fail to load.') });
+		};
+		const saveDnsmasq = (v) => {
+			if (!dm || v.allservers == null) return;
+			set.put('dhcp', dm['.name'], 'allservers', v.allservers ? '1' : null);
+			set.put('dhcp', dm['.name'], 'dnssec', v.dnssec ? '1' : null);
+			set.put('dhcp', dm['.name'], 'dnsseccheckunsigned', v.dnssec ? '1' : null);
+		};
 		const redirect = (f) => {
+			dnsmasqOpts(f);
 			if (!redir) return;
 			f.check('redirect', _('Redirect DNS'), redir.enabled == '1', _('Answer every device\'s DNS from the router'), { toggle: true,
 				help: _('Devices with a hard-coded DNS server (8.8.8.8, say) are answered by the router instead, over IPv4 and IPv6, so Encrypted DNS and Ad Blocking cover them too. DNS over TLS (port 853) is blocked so they fall back to normal DNS. Apps that use DNS over HTTPS are not affected.') });
 		};
 		const saveRedirect = (v) => {
+			saveDnsmasq(v);
 			if (!redir || v.redirect == null) return;
 			set.put('firewall', 'cortex_dns_redirect', 'enabled', v.redirect ? '1' : '0');
 			if (uci.get('firewall', 'cortex_dot_block'))

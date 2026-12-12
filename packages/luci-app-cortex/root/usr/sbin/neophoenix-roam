@@ -1,0 +1,59 @@
+#!/bin/sh
+# neophoenix-roam: keeps the repeater on the strongest access point of the
+# network it joined (hotels, offices and mesh homes have several with the
+# same name).
+#
+# wpa_supplicant picks an access point when it connects and then stays.
+# After a failed attempt it also puts that access point on its ignore list
+# and never takes it off, so after a Wi-Fi restart the repeater can sit on a
+# far one at -80 dBm with a strong one right next to it. Every 20 s, while
+# the link is weaker than -67 dBm, this scans and moves to an access point
+# of the same network that is at least 8 dB stronger (clearing the ignore
+# list first), at most once a minute:
+#   - normally only on the same channel: one radio carries the uplink and the
+#     router's own 5 GHz network, so a channel change would drop its clients
+#     (and a radar channel would keep them off for a minute);
+#   - other channels too once the link has been below -80 dBm twice in a row.
+# Roaming keeps the address on the same network (hotel portals stay logged
+# in). Logged with the tag neophoenix-roam.
+IV=20 WEAK=-67 GAIN=8 BAD=-80 COOL=60
+last=0 badn=0
+
+log() { logger -t neophoenix-roam "$*"; }
+ctl() { ubus call "wpa_supplicant.$1" control "{\"command\":\"$2\"}" 2>/dev/null | jsonfilter -e '@.result' 2>/dev/null; }
+
+roam() {
+	local ifc=$1 link cur sig freq ssid now any best
+	link=$(iw dev "$ifc" link 2>/dev/null)
+	cur=$(echo "$link" | awk '/^Connected to/ { print $3 }')
+	[ -n "$cur" ] || { badn=0; return; }
+	sig=$(echo "$link" | awk '/signal:/ { print int($2) }')
+	freq=$(echo "$link" | awk '/freq:/ { print int($2) }')
+	ssid=$(echo "$link" | sed -n 's/^[[:space:]]*SSID: //p')
+	[ -n "$sig" ] && [ -n "$freq" ] && [ -n "$ssid" ] || return
+	if [ "$sig" -ge $WEAK ]; then badn=0; return; fi
+	if [ "$sig" -lt $BAD ]; then badn=$((badn + 1)); else badn=0; fi
+	now=$(cut -d. -f1 /proc/uptime)
+	[ $((now - last)) -ge $COOL ] || return
+	any=0; [ $badn -ge 2 ] && any=1
+	if [ $any = 1 ]; then ctl "$ifc" SCAN >/dev/null; else ctl "$ifc" "SCAN freq=$freq" >/dev/null; fi
+	sleep 4
+	best=$(ctl "$ifc" SCAN_RESULTS | awk -F'\t' -v s="$ssid" -v cur="$cur" -v f="$freq" -v sig="$sig" -v g=$GAIN -v any=$any '
+		NR > 1 && $5 == s && $1 != cur && $3 + 0 >= sig + g && (any || $2 + 0 == f) {
+			if (b == "" || $3 + 0 > bs) { b = $1; bs = $3 + 0; bf = $2 }
+		}
+		END { if (b != "") print b, bs, bf }')
+	[ -n "$best" ] || return
+	set -- $best
+	last=$now
+	log "$ifc: $ssid at $sig dBm ($cur, $freq MHz) -> $1 at $2 dBm ($3 MHz)"
+	[ "$(ctl "$ifc" 'BSSID_IGNORE clear')" = OK ] || ctl "$ifc" 'BLACKLIST clear' >/dev/null
+	ctl "$ifc" "ROAM $1" >/dev/null
+}
+
+while :; do
+	sleep $IV
+	for ifc in $(iw dev 2>/dev/null | awk '/Interface/ { i = $2 } /type managed/ { print i }'); do
+		roam "$ifc"
+	done
+done

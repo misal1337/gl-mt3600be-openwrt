@@ -666,8 +666,9 @@ return baseclass.extend({
 		this.saveExtras(name, v, before || this.extras(null, null));
 	},
 
-	saveExtras(name, v, b) {
-		const iface = this.sqmIface(v.proto, name, uci.get('network', name, 'device') || '');
+	/* dev: the device when the interface names none (the repeater's station) */
+	saveExtras(name, v, b, dev) {
+		const iface = this.sqmIface(v.proto, name, dev || uci.get('network', name, 'device') || '');
 		const kb = (x) => String(Math.round(+x * 1000));
 
 		if (this.have.sqm && v.sqm !== undefined) {

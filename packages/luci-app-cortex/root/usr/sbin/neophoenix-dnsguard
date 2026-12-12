@@ -1,0 +1,191 @@
+#!/usr/bin/ucode -S
+// neophoenix-dnsguard: DNS must not break.
+//
+// Two ways DNS dies. With Encrypted DNS on, dnsmasq forwards only to https-dns-proxy
+// (127.0.0.1#5053...) and ignores the connection's own DNS servers. When
+// DNS over HTTPS cannot get out (a hotel or café network before its
+// portal is passed, a network that blocks it, the clock still wrong after
+// boot so TLS fails, the provider down), every name lookup fails, for the
+// router and, with DNS forced to the router, for every device.
+//
+// Every 15 s this asks dnsmasq for a name. After two failures in a row it
+// adds the connections' own DNS servers (what each WAN, the repeater or a
+// manual setting gives) and public ones as further dnsmasq servers, in
+// dnsmasq's conf-dir, and restarts dnsmasq: names resolve again within
+// about 30 s. While that fallback is on it asks the DNS-over-HTTPS
+// listeners themselves; once they answer twice, the fallback is removed and
+// DNS is encrypted only again. A change of the connections' servers while
+// the fallback is on rewrites it. Without Encrypted DNS, the other way:
+// the connection hands out DNS servers that do not answer (dnsmasq has
+// nothing else); then public servers are added until one of the
+// connection's own answers again. Logged with the tag neophoenix-dnsguard.
+//   neophoenix-dnsguard          the loop (procd)
+//   neophoenix-dnsguard status   one line: ok | fallback, and why
+'use strict';
+
+import * as fs from 'fs';
+import * as socket from 'socket';
+import { cursor } from 'uci';
+import { rand } from 'math';
+
+const IV = 15, NAME = 'example.com';
+const PUBLIC = [ '1.1.1.1', '8.8.8.8', '9.9.9.9' ];
+const STATE = '/var/run/neophoenix-dnsguard';
+
+function sh(cmd) {
+	const p = fs.popen(cmd, 'r');
+	if (!p) return '';
+	const o = p.read('all');
+	p.close();
+	return o ?? '';
+}
+
+function log(m) {
+	system(`logger -t neophoenix-dnsguard ${replace(m, /[^A-Za-z0-9 .,:#()\/_-]/g, '')}`);
+}
+
+/* one A query to addr:port over UDP for a name never asked before
+   (np<random>.NAME, so no cache can answer it): true when the upstream
+   answers within tmo ms, with records or "no such name" (NOERROR or
+   NXDOMAIN); SERVFAIL, REFUSED or silence: false */
+function query(addr, port, tmo) {
+	const id = int(rand() % 65535);
+	let pkt = chr(id >> 8, id & 255, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+	for (let l in [ sprintf('np%d%d', time() % 100000, rand() % 100000), ...split(NAME, '.') ])
+		pkt += chr(length(l)) + l;
+	pkt += chr(0, 0, 1, 0, 1);
+
+	const s = socket.create(socket.AF_INET, socket.SOCK_DGRAM, 0);
+	if (!s) return false;
+	let ok = false;
+	if (s.connect({ address: addr, port: port }) && s.send(pkt) > 0) {
+		const end = time() * 1000 + tmo;
+		while (!ok && time() * 1000 < end) {
+			const r = socket.poll(tmo, [ s, socket.POLLIN ]);
+			if (!r || !length(r) || !(r[0][1] & socket.POLLIN)) break;
+			const b = s.recv(1500);
+			if (b == null || length(b) < 12) break;
+			if ((ord(b, 0) << 8 | ord(b, 1)) != id) continue;
+			ok = (ord(b, 3) & 15) == 0 || (ord(b, 3) & 15) == 3;
+			break;
+		}
+	}
+	s.close();
+	return ok;
+}
+
+/* the first dnsmasq instance: its conf-dir, and the DNS-over-HTTPS
+   listeners it forwards to (127.0.0.1#port), if it forwards only there */
+function dnsmasq() {
+	let conf = null, dir = null;
+	for (let f in fs.glob('/var/etc/dnsmasq.conf.*') ?? []) {
+		const t = fs.readfile(f) ?? '';
+		const m = match(t, /\nconf-dir=([^\n,]+)/);
+		if (m) { conf = t; dir = m[1]; break; }
+	}
+	if (!conf) return null;
+	const doh = [];
+	for (let m in match(conf, /\nserver=127\.0\.0\.1#([0-9]+)/g) ?? [])
+		push(doh, +m[1]);
+	return { dir, doh, noresolv: !!match(conf, /\nno-resolv\n/) };
+}
+
+/* the DNS servers the Internet connections hand out (or were given by
+   hand), IPv4 only, those of up connections in the wan zone */
+function uplinkDns() {
+	const c = cursor();
+	c.load('firewall');
+	const zone = {};
+	c.foreach('firewall', 'zone', (z) => {
+		if (z.name == 'wan')
+			for (let n in (type(z.network) == 'array' ? z.network : split(z.network ?? '', /\s+/)))
+				zone[n] = true;
+	});
+	const out = [];
+	const d = json(sh('ubus call network.interface dump 2>/dev/null') || '{}')?.interface ?? [];
+	for (let i in d)
+		if (i.up && zone[i.interface])
+			for (let a in i['dns-server'] ?? [])
+				if (match(a, /^[0-9.]+$/) && index(out, a) < 0) push(out, a);
+	return out;
+}
+
+const FILE = (dir) => `${dir}/neophoenix-dnsfallback.conf`;
+
+function fallbackOn(dir, servers) {
+	const body = '# neophoenix-dnsguard: Encrypted DNS was not answering\n' +
+		join('', map(servers, (a) => `server=${a}\n`));
+	if (fs.readfile(FILE(dir)) == body) return false;
+	fs.writefile(FILE(dir), body);
+	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	return true;
+}
+
+function fallbackOff(dir) {
+	if (!fs.access(FILE(dir))) return false;
+	fs.unlink(FILE(dir));
+	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	return true;
+}
+
+if (ARGV[0] == 'probe') {
+	const d = dnsmasq();
+	printf('dnsmasq:53 %s; encrypted only: %s; listeners %s; uplink DNS %s\n', query('127.0.0.1', 53, 3000) ? 'answers' : 'NO ANSWER',
+		d?.noresolv && length(d?.doh) ? 'yes' : 'no', join(' ', map(d?.doh ?? [], (p) => `${p}=${query('127.0.0.1', p, 3000) ? 'ok' : 'FAIL'}`)), join(' ', uplinkDns()));
+	exit(0);
+}
+if (ARGV[0] == 'status') {
+	print((fs.readfile(STATE) ?? 'not running') + '\n');
+	exit(0);
+}
+
+/* the usual way is answering: with Encrypted DNS its listeners, without it
+   one of the connections' own servers */
+function primaryOk(d) {
+	if (length(d.doh) && d.noresolv)
+		return length(filter(d.doh, (p) => query('127.0.0.1', p, 3000))) > 0;
+	return length(filter(uplinkDns(), (a) => query(a, 53, 3000))) > 0;
+}
+
+/* the servers to add: with Encrypted DNS the connections' own and public
+   ones; without it (dnsmasq already asks the connections' own) public ones */
+function fallbackServers(d) {
+	return length(d.doh) && d.noresolv ? [ ...uplinkDns(), ...PUBLIC ] : PUBLIC;
+}
+
+let bad = 0, good = 0;
+while (true) {
+	const d = dnsmasq();
+	if (d) {
+		const on = !!fs.access(FILE(d.dir));
+		if (!on) {
+			if (query('127.0.0.1', 53, 3000)) {
+				bad = 0;
+				fs.writefile(STATE, 'ok');
+			}
+			else if (++bad >= 2) {
+				const srv = fallbackServers(d);
+				if (fallbackOn(d.dir, srv))
+					log(`DNS not answering${length(d.doh) && d.noresolv ? ' (Encrypted DNS)' : ''}: falling back to ${join(' ', srv)}`);
+				fs.writefile(STATE, 'fallback: DNS was not answering');
+				good = 0;
+			}
+		}
+		else if (primaryOk(d)) {
+			if (++good >= 2 && fallbackOff(d.dir)) {
+				log('DNS answers again the usual way: fallback removed');
+				fs.writefile(STATE, 'ok');
+				bad = 0;
+			}
+		}
+		else {
+			good = 0;
+			/* follow the connections (another WAN took over, the repeater
+			   joined another network, Encrypted DNS was switched) */
+			const srv = fallbackServers(d);
+			if (fallbackOn(d.dir, srv))
+				log(`fallback servers now ${join(' ', srv)}`);
+		}
+	}
+	sleep(IV * 1000);
+}

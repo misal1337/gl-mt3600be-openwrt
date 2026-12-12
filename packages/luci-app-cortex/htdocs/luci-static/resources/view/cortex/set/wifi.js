@@ -235,6 +235,7 @@ return view.extend({
 				[ _('Security'), (g) => g.mode == 'ap' || g.mode == 'sta' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url(g.mode == 'sta' ? 'admin/settings/repeater' : 'admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
+			devs.length ? this.radiosBox(devs) : '',
 			devs.length ? this.plan(devs) : '',
 			devs.length ? this.globals(devs) : '',
 			set.links([ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ])
@@ -543,18 +544,145 @@ return view.extend({
 	 * power, on/off). Meshing, speed limits and the vendor app features have
 	 * no installed equivalent on this router and are left out.
 	 */
+	/*
+	 * UniFi's "Default WiFi Speeds": Maximum Speed (the widest width each
+	 * radio can use: 40 MHz on 2.4 GHz, 160 MHz on 5 GHz where available),
+	 * Conservative (20 and 40 MHz: the most compatible, least interference)
+	 * or Custom (each band's width picked below). A pick is staged at once
+	 * (Apply Changes); a 5 GHz channel outside the new width's blocks moves
+	 * to the nearest one that fits.
+	 */
+	presetWidth(d, preset) {
+		const ws = this.widths(d).map(Number);
+		if (d.band == '2g') return String(preset == 'max' ? Math.max(...ws.filter((w) => w <= 40)) : 20);
+		return String(preset == 'max' ? Math.max(...ws) : Math.min(40, Math.max(...ws)));
+	},
+
+	/* stage a radio's width (keeping its WiFi generation) and, if its fixed
+	   channel is not in a block of that width, the closest channel that is */
+	setWidth(d, w) {
+		const name = d['.name'];
+		const ch = d.channel && d.channel != 'auto' ? +d.channel : null;
+		set.put('wireless', name, 'htmode', `${this.fam(d)}${w}`);
+		if (ch && d.band == '5g' && +w > 20) {
+			const bl = this.blocks(d, +w);
+			if (bl.length && !bl.some((b) => b.some((c) => c.channel == ch))) {
+				const all = bl.flat().map((c) => c.channel);
+				set.put('wireless', name, 'channel', String(all.sort((a, b) => Math.abs(a - ch) - Math.abs(b - ch))[0]));
+			}
+		}
+	},
+
+	/* the channel blocks of width w this radio may use (no restricted
+	   channels, DFS only with radar detection, not past the band edge) */
+	blocks(d, w) {
+		const ai = this.aiRadio(d['.name']);
+		const dfsOk = chanai.dfsOk(ai);
+		const edge = chanai.edge(ai, d.country);
+		const fl = (this.freq[d['.name']] || []).filter((c) => c.channel);
+		return blocksOf(fl, d.band, w).filter((b) => b.every((c) => !c.restricted && (w < 160 || (c.flags || []).indexOf('no_160mhz') < 0) &&
+			(dfsOk || !(d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz)))) && !(edge && b[b.length - 1].mhz + 10 > edge));
+	},
+
+	/*
+	 * UniFi's Radios: per band its channel width, channel and transmit power.
+	 * Power: Auto (the driver's maximum for the country), High (the highest
+	 * level), Medium (about 6 dB lower, a quarter of the power), Low (about
+	 * 12 dB lower), Custom (a level picked in the radio editor), Disabled
+	 * (the radio off). Changes are staged (Apply Changes).
+	 */
+	radiosBox(devs) {
+		const box = E('div', { 'class': 'u-form u-wf-radios' });
+		const draw = (pw) => dom.content(box, devs.map((d, i) => {
+			const name = d['.name'];
+			const off = on(d.disabled);
+			const cw = widthOf(d.htmode) || '20';
+			const lv = (pw[i] || []).map((p) => +p.dbm).sort((a, b) => b - a);
+			const near = (t) => lv.filter((x) => x <= t)[0] ?? lv[lv.length - 1];
+			const hi = lv[0];
+			const lvl = { high: hi, medium: hi != null ? near(hi - 6) : null, low: hi != null ? near(hi - 12) : null };
+			const tx = d.txpower != null && d.txpower !== '' ? +d.txpower : null;
+			const pcur = off ? 'off' : tx == null ? 'auto' : tx == lvl.high ? 'high' : tx == lvl.medium ? 'medium' : tx == lvl.low ? 'low' : 'custom';
+			const chip = (key, label, onClick, tip) => E('button', { 'type': 'button', 'class': `u-wf-w u-wf-p${key == pcur ? ' on' : ''}`,
+				'aria-pressed': String(key == pcur), 'data-tip': tip || null, 'click': onClick }, [ label ]);
+			const power = (key) => () => {
+				if (key == pcur && key != 'custom') return;
+				if (key == 'custom') return this.editRadio(name);
+				set.put('wireless', name, 'disabled', key == 'off' ? '1' : null);
+				if (key != 'off') set.put('wireless', name, 'txpower', key == 'auto' ? null : String(lvl[key]));
+				this.stage();
+			};
+			/* channels that fit the current width (5 GHz: inside its blocks) */
+			const ai = this.aiRadio(name);
+			const fit = d.band == '5g' && +cw > 20 ? new Set(this.blocks(d, +cw).flat().map((c) => c.channel)) : null;
+			const chans = (this.freq[name] || []).filter((c) => c.channel && !c.restricted && (!fit || fit.has(c.channel)));
+			const curCh = d.channel && d.channel != 'auto' ? String(d.channel) : 'auto';
+			const sel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Channel'), 'disabled': off ? '' : null, 'change': (ev) => {
+				set.put('wireless', name, 'channel', ev.target.value);
+				this.stage();
+			} }, [ E('option', { 'value': 'auto' }, [ _('Auto') ]), ...chans.map((c) => E('option', { 'value': String(c.channel), 'selected': String(c.channel) == curCh ? '' : null },
+				[ `${c.channel}${d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz) ? ' (DFS)' : ''}` ])) ]);
+			if (curCh != 'auto' && !chans.some((c) => String(c.channel) == curCh))
+				sel.appendChild(E('option', { 'value': curCh, 'selected': '' }, [ curCh ]));
+
+			return E('div', { 'class': 'u-wf-radio' }, [
+				E('div', { 'class': 'u-wf-rh' }, [ E('strong', {}, [ BAND[d.band] || d.band ]), off ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Off')}` ]) : '' ]),
+				E('div', { 'class': 'u-wf-rrow' }, [
+					E('div', {}, [ E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width') ]),
+						E('div', { 'class': 'u-wf-ws' }, this.widths(d).filter((w) => d.band != '2g' || +w <= 40).map((w) => E('button', { 'type': 'button',
+							'class': `u-wf-w${w == cw ? ' on' : ''}`, 'aria-pressed': String(w == cw), 'disabled': off ? '' : null, 'click': () => {
+								if (w == cw) return;
+								this.setWidth(d, w);
+								this.stage();
+							} }, [ w ]))) ]),
+					E('div', { 'class': 'u-wf-ch' }, [ E('div', { 'class': 'u-wf-sub' }, [ _('Channel') ]), sel ])
+				]),
+				E('div', { 'class': 'u-wf-sub' }, [ _('Transmit Power') ]),
+				E('div', { 'class': 'u-wf-ws u-wf-pw' }, [
+					chip('auto', _('Auto'), power('auto'), _('The highest power the radio rules allow.')),
+					...(hi != null ? [ chip('high', _('High'), power('high'), `${lvl.high} dBm`), chip('medium', _('Medium'), power('medium'), `${lvl.medium} dBm`),
+						chip('low', _('Low'), power('low'), `${lvl.low} dBm`) ] : []),
+					chip('custom', pcur == 'custom' ? `${_('Custom')} · ${tx} dBm` : _('Custom'), power('custom'), _('Pick a level in the radio editor.')),
+					chip('off', _('Disabled'), power('off'), _('Turns this radio off: every network on it stops.'))
+				])
+			]);
+		}));
+
+		draw([]);
+		Promise.all(devs.map((d) => set.powers(d['.name']))).then(draw);
+
+		return set.box(_('Radios'), 'wifi', [ box ], [ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ], 'wifi-radios');
+	},
+
+	stage() {
+		return uci.save().then(() => ui.changes.init()).then(() => this.list());
+	},
+
 	globals(devs) {
-		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
-			E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-				E('input', { 'type': 'radio', 'name': name, 'disabled': '', 'checked': v == cur ? '' : null }), E('span', {}, [ t ]) ])));
 		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
+		const live = devs.filter((d) => !on(d.disabled));
+		const is = (p) => live.length && live.every((d) => widthOf(d.htmode) == this.presetWidth(d, p));
+		const cur = is('max') ? 'max' : is('cons') ? 'cons' : 'custom';
+		const radio = E('div', { 'class': 'u-fradios' }, [ [ 'max', _('Maximum Speed') ], [ 'cons', _('Conservative') ], [ 'custom', _('Custom') ] ].map(([ v, t ]) =>
+			E('label', { 'class': 'u-fcheck', 'data-tip': { max: _('The widest channels each radio can use: fastest for nearby devices.'),
+				cons: _('20 MHz on 2.4 GHz and 40 MHz on 5 GHz: the most compatible, least affected by neighbours.'),
+				custom: _('Pick each band\'s width below.') }[v] }, [
+				E('input', { 'type': 'radio', 'name': 'wf-speed', 'checked': v == cur ? '' : null, 'change': () => {
+					if (v == 'custom') return;
+					live.forEach((d) => this.setWidth(d, this.presetWidth(d, v)));
+					this.stage();
+				} }), E('span', {}, [ t ]) ])));
 		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
-			const cur = (/(\d+)$/.exec(d.htmode || '') || [])[1];
+			const cw = widthOf(d.htmode);
 			return E('div', { 'class': 'u-wf-band' }, [
 				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.editRadio(d['.name']) },
 					[ `${BAND[d.band] || d.band}${on(d.disabled) ? ` · ${_('Off')}` : ''}` ]),
-				E('div', { 'class': 'u-wf-ws' }, this.widths(d).map((w) => E('button', { 'type': 'button',
-					'class': `u-wf-w${w == cur ? ' on' : ''}`, 'data-tip': _('Change in the radio editor'), 'click': () => this.editRadio(d['.name']) }, [ w ])))
+				E('div', { 'class': 'u-wf-ws' }, this.widths(d).filter((w) => d.band != '2g' || +w <= 40).map((w) => E('button', { 'type': 'button',
+					'class': `u-wf-w${w == cw ? ' on' : ''}`, 'aria-pressed': String(w == cw), 'click': () => {
+						if (w == cw) return;
+						this.setWidth(d, w);
+						this.stage();
+					} }, [ w ])))
 			]);
 		}));
 		/* DFS: Extended 5 GHz Spectrum, a switch once a 5 GHz radio can use
@@ -563,8 +691,7 @@ return view.extend({
 
 		return E('div', { 'class': 'u-form u-wf-glob' }, [
 			row(_('Default WiFi Speeds'), E('div', {}, [
-				radio('wf-speed', [ [ 'max', _('Maximum Speed') ], [ 'cons', _('Conservative') ], [ 'custom', _('Custom') ] ], 'custom',
-					_('Each radio keeps its own width; set it per band below.')),
+				radio,
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
 				dfs.length ? this.dfsSwitch(dfs) : ''
 			]))

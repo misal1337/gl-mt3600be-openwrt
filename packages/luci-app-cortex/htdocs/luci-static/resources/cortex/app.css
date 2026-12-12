@@ -1096,3 +1096,12 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-lspeed-r { display: flex; align-items: center; gap: 8px; padding-left: 26px; }
 .u-lspeed-r select { width: auto; min-width: 140px; }
 .u-lspeed-n { padding-left: 26px; font-size: 12px; }
+/* Settings › WiFi › Radios (UniFi): per band width, channel, transmit power */
+.u-wf-radios { display: grid; gap: 20px; }
+.u-wf-radio + .u-wf-radio { border-top: 1px solid var(--u-div); padding-top: 16px; }
+.u-wf-rh { margin-bottom: 8px; }
+.u-wf-rrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; margin-bottom: 12px; }
+.u-wf-ch select { min-width: 160px; }
+.u-wf-pw { flex-wrap: wrap; }
+.u-wf-p { padding: 0 12px; font-family: inherit; }
+.u-wf-w:disabled { opacity: .45; cursor: default; }

@@ -8,10 +8,14 @@
 #   devices fall back to port 53. Both are created off.
 # - Ad Blocking (adblock-fast) filters what is asked of the router and no
 #   longer brings its own redirect (force_dns 0): that is Redirect DNS.
+# - Encrypted DNS (DNS over HTTPS) starts off on a fresh router (since
+#   1.5): a network that blocks it, or a hotel portal not passed yet, would
+#   otherwise leave no DNS at all. Routers set up before keep their choice.
 # Runs once (marker cortex.doh.dns_defaults).
 [ "$(uci -q get cortex.doh.dns_defaults)" = 1 ] && exit 0
 [ -f /etc/config/cortex ] || touch /etc/config/cortex
 uci -q get cortex.doh >/dev/null || uci set cortex.doh=doh
+[ -n "$(uci -q get cortex.doh.enabled)" ] || uci set cortex.doh.enabled=0
 
 if [ -f /etc/config/firewall ]; then
 	# adblock-fast's redirect was on: carry it over as Redirect DNS

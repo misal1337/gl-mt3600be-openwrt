@@ -389,8 +389,9 @@ rm -f "$IB"/packages/*.apk
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
 # services that start only when their page turns them on (neophoenix-tools);
-# the stock lighttpd never (WebDAV runs its own on port 8080, uhttpd has 80)
-DISABLED="lighttpd mwan3 ksmbd minidlna neophoenix-webdav"
+# the stock lighttpd never (WebDAV runs its own on port 8080, uhttpd has 80);
+# Encrypted DNS only when turned on (cortex-doh starts it then)
+DISABLED="lighttpd mwan3 ksmbd minidlna neophoenix-webdav https-dns-proxy"
 make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
 	DISABLED_SERVICES="$DISABLED" \
 	EXTRA_IMAGE_NAME=neophoenix BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40

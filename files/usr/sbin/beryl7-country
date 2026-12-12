@@ -14,6 +14,25 @@ mkdir "$LOCK" 2>/dev/null || exit 0
 trap 'rmdir "$LOCK"' EXIT
 . /lib/functions.sh
 
+# After a factory reset (marker from default-ssids.sh): 5 GHz at 160 MHz on
+# channel 40 (block 36-64), about twice the speed of 80 MHz for nearby
+# devices and the block a repeater uplink usually uses, in the radio's own
+# WiFi generation (EHT on the Beryl 7, HE on the Beryl AX). Only with a
+# country: part of the block is DFS (the radio listens for radar for a
+# minute after it starts), which world rules do not allow.
+wide5g() {
+	[ -f /etc/beryl7-5g160 ] || return 1
+	local r fam
+	for r in $radios; do
+		[ "$(uci -q get "wireless.$r.band")" = 5g ] || continue
+		fam=$(uci -q get "wireless.$r.htmode" | sed -n 's/^\([A-Z]*\)[0-9]*$/\1/p')
+		case "$fam" in EHT|HE|VHT) uci set "wireless.$r.htmode=${fam}160"; uci set "wireless.$r.channel=40" ;; esac
+	done
+	rm -f /etc/beryl7-5g160
+	logger -t beryl7-country "5 GHz set to 160 MHz on channel 40"
+	return 0
+}
+
 radios=
 set_any=0
 each() {
@@ -24,7 +43,11 @@ config_load wireless
 config_foreach each wifi-device
 [ -n "$radios" ] || exit 0
 # a country is already set (the setup wizard, or kept settings): done
-[ $set_any = 1 ] && { echo "kept" > "$MARK"; exit 0; }
+if [ $set_any = 1 ]; then
+	echo "kept" > "$MARK"
+	wide5g && { uci commit wireless; wifi reload; }
+	exit 0
+fi
 
 cc=
 for i in 1 2 3; do
@@ -36,6 +59,7 @@ done
 case "$cc" in ''|XX|T1) logger -t beryl7-country "no country from the Internet location; WiFi stays on world rules"; exit 0 ;; esac
 
 for r in $radios; do uci set "wireless.$r.country=$cc"; done
+wide5g
 uci commit wireless
 echo "$cc auto" > "$MARK"
 logger -t beryl7-country "WiFi country set to $cc from the Internet location"

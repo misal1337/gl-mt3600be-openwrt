@@ -586,7 +586,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
-			set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? location.assign(L.url('admin/settings/repeater')) : this.edit(s)),
+			set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? this.editRepeater(s) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ],
 					/* only when something is left out (or shown because of it) */
 					hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
@@ -1103,6 +1103,83 @@ return view.extend({
 
 	save(n, v, before) {
 		return wanform.save(n, v, this.ports, before);
+	},
+
+	/*
+	 * The repeater's uplink (travelmate's trm_wwan) in the same side pane as
+	 * a WAN: its Wi-Fi network is picked on the Repeater page, the rest is
+	 * here: DHCP or a static address, its DNS servers (a hotel's broken DNS
+	 * can be replaced), and under Manual the speed limits (Smart Queues),
+	 * MTU and the DHCP hostname. The IPv6 half (trm_wwan6) follows the DNS
+	 * choice: manual servers are then the only ones used.
+	 */
+	editRepeater(s) {
+		const n = s['.name'];
+		const dev = this.live[n]?.l3_device || this.live[n]?.device || '';
+		const r = wan.read(s);
+		const x = wanform.extras(dev ? { proto: 'dhcp', device: dev } : null, n);
+		const ssid = this.repeaterSsid(n);
+		const stat = (v) => v.proto == 'static';
+		const man = (v) => v.advmode == 'manual';
+		const ip4 = (req) => (v) => !v && !req ? null : set.IP4.test(v) ? null : _('Enter an IPv4 address.');
+		const custom = !!(r.mtu || r.hostname || x.sqm);
+		const f = new set.Form();
+
+		f.text(_('WiFi Network'), E('span', {}, [ ssid || _('Not connected'), ' · ',
+			E('a', { 'href': L.url('admin/settings/repeater') }, [ _('Change on the Repeater page') ]) ]));
+
+		f.head(_('IPv4 Configuration'));
+		f.radios('proto', _('Connection'), r.proto == 'static' ? 'static' : 'dhcp', [ [ 'dhcp', 'DHCP' ], [ 'static', _('Static') ] ], {
+			help: _('Static is for a network that gives no address by itself. It applies to every Wi-Fi network the repeater joins.') });
+		f.input('address', _('IP Address'), r.address, { show: stat, validate: (v) => set.vIp(v, true) });
+		f.input('netmask', _('Subnet Mask'), r.netmask, { show: stat, placeholder: '255.255.255.0',
+			validate: (v) => set.IP4.test(v) && set.mask2bits(v) > 0 && set.bits2mask(set.mask2bits(v)) === v ? null : _('Enter a valid subnet mask, such as 255.255.255.0.') });
+		f.input('gateway', _('Gateway'), r.gateway, { show: stat, validate: (v) => set.vIp(v, true) });
+		f.check('dns4auto', '', r.proto != 'static' && r.dns4auto, _('Auto DNS Server'), { show: (v) => !stat(v),
+			help: _('Turn off to use your own DNS servers when the network’s own fail to resolve names.') });
+		f.input('dns1', _('Primary Server'), r.dns1, { show: (v) => stat(v) || !v.dns4auto, placeholder: '1.1.1.1', validate: ip4(true) });
+		f.input('dns2', _('Secondary Server'), r.dns2, { show: (v) => stat(v) || !v.dns4auto, placeholder: '8.8.8.8', validate: ip4(false) });
+
+		f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
+			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below.') });
+		if (wanform.have.sqm && dev) {
+			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
+				help: _('Set the rates to about 90% of the speeds measured through the repeater.') });
+			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown, { show: (v) => man(v) && v.sqm, placeholder: '100',
+				validate: (v) => /^\d+(\.\d+)?$/.test(v) && +v > 0 ? null : _('Enter a rate in Mbit/s.') });
+			f.input('sqmup', _('Upload (Mbit/s)'), x.sqmup, { show: (v) => man(v) && v.sqm, placeholder: '20',
+				validate: (v) => /^\d+(\.\d+)?$/.test(v) && +v > 0 ? null : _('Enter a rate in Mbit/s.') });
+		}
+		f.input('mtu', _('MTU'), r.mtu, { show: man, placeholder: '1500',
+			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 2304) ? null : _('Enter 576-2304.') });
+		f.input('hostname', _('Hostname'), r.hostname, { show: (v) => man(v) && !stat(v), placeholder: uci.sections('system', 'system')[0]?.hostname || '',
+			help: _('The name sent to the network. Empty: this router\'s name; * sends none.'),
+			validate: (v) => !v || /^(\*|[A-Za-z0-9][A-Za-z0-9.-]{0,62})$/.test(v) ? null : _('Use letters, digits, dots and hyphens.') });
+
+		cui.drawer(this.connLabel(n), (close) => set.editor({
+			form: f,
+			back: close,
+			saved: () => { close(); this.list(); },
+			save: (v) => {
+				const put = (o, val) => set.put('network', n, o, val);
+				const auto = v.advmode != 'manual';
+				const st = v.proto == 'static';
+				const own = st || !v.dns4auto;
+
+				put('proto', v.proto);
+				put('ipaddr', st ? v.address : null);
+				put('netmask', st ? v.netmask : null);
+				put('gateway', st ? v.gateway : null);
+				put('dns', own ? [ v.dns1, ...String(v.dns2 || '').split(/[\s,]+/) ].filter(Boolean) : null);
+				put('peerdns', own && !st ? '0' : null);
+				put('mtu', auto ? null : v.mtu);
+				put('hostname', auto || st ? null : v.hostname);
+				/* the IPv6 half: manual servers only, or the network's again */
+				if (uci.get('network', `${n}6`)) set.put('network', `${n}6`, 'peerdns', own ? '0' : null);
+				if (dev)
+					wanform.saveExtras(n, Object.assign({}, v, { proto: 'dhcp', sqm: auto ? false : v.sqm, upnp: undefined }), x, dev);
+			}
+		}));
 	},
 
 	remove(n) {

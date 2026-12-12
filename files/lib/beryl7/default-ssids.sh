@@ -15,7 +15,11 @@ rename() {
 	band=$(uci -q get wireless.$dev.band)
 	case "$band" in
 		2g) uci set wireless.$s.ssid='Beryl 2.4G' ;;
-		5g) uci set wireless.$s.ssid='Beryl 5.0G' ;;
+		5g) uci set wireless.$s.ssid='Beryl 5.0G'
+			# 5 GHz at 160 MHz on channel 40 once the radios have a country:
+			# without one (world rules) 160 MHz is not allowed and the radio
+			# would not start, so beryl7-country switches it then (marker)
+			touch /etc/beryl7-5g160 ;;
 		*) return 0 ;;
 	esac
 	uci set wireless.$s.encryption=none
