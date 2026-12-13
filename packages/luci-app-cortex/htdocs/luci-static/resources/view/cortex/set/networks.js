@@ -362,7 +362,7 @@ return view.extend({
 		f.head(_('IPv6'));
 		const v6cur = s?.cortex_ip6share == '1' ? 'share' : s?.ip6assign ? 'pd' : 'off';
 		f.radios('v6', _('Interface Type'), v6cur, [ [ 'off', _('None') ], [ 'pd', _('Prefix Delegation') ] ].concat(n == 'lan' ? [] : [ [ 'share', _('Share LAN /64') ] ]).concat([ [ 'static', _('Static'), true ] ]), {
-			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network. Share LAN /64 gives the network addresses from the LAN\'s prefix when the ISP delegates a single /64: the router answers neighbour discovery for the hosts on each side (NDP proxy).') });
+			helpPopover: true, help: _('Prefix Delegation assigns part of an IPv6 prefix delegated to this router to the network. Share LAN /64 gives the network addresses from the LAN\'s prefix when the ISP delegates a single /64: the router answers neighbour discovery for the hosts on each side (NDP proxy). With IPv6 Passthrough on the LAN, Share LAN /64 relays the upstream IPv6 to this network too.') });
 		f.select('v6size', _('IPv6 Prefix Size'), s?.ip6assign || '64', [ 64, 63, 62, 60, 56 ].map((x) => [ String(x), `/${x}` ]), { show: (v) => v.v6 == 'pd' });
 
 		/* UniFi: Prefix Delegation Interface + Prefix Delegation ID */
@@ -496,6 +496,9 @@ return view.extend({
 		put('network', name, 'ip6hint', v.v6 == 'pd' && !v.v6hintauto && v.v6hint ? v.v6hint.toLowerCase() : null);
 		put('network', name, 'ip6class', v.v6 == 'pd' && v.v6class ? [ v.v6class ] : null);
 		put('network', name, 'cortex_ip6share', v.v6 == 'share' ? '1' : null);
+		/* an isolated zone lets router / neighbour discovery and DHCPv6 in while the network has IPv6 */
+		if (n)
+			vlan.v6Allow(vui.io, name, v.v6 == 'pd' || v.v6 == 'share');
 
 		if (n) {
 			put('network', name, 'gateway', v.gateway);
@@ -553,11 +556,16 @@ return view.extend({
 		/* Share LAN /64: RA of the shared prefix, not on-link (hosts send everything
 		   to the router), and odhcpd's NDP relay between this network and the LAN */
 		const share = v.v6 == 'share';
+		/* IPv6 Passthrough (the LAN relays the uplink): the LAN owns no prefix
+		   to share, so a shared network joins the relay instead (odhcpd relays
+		   RA, DHCPv6 and NDP from the uplink to it as to the LAN; beryl7-ip6mode
+		   switches it when Passthrough is turned on or off) */
+		const pass = share && this.dhcpOf('lan')?.ra == 'relay';
 
-		put('dhcp', sid, 'ra', (v.v6 == 'pd' && v.ra) || share ? 'server' : 'disabled');
-		put('dhcp', sid, 'dhcpv6', v.v6 == 'pd' && v.dhcpv6 ? 'server' : 'disabled');
-		put('dhcp', sid, 'ra_slaac', share ? '1' : d?.ra_slaac ?? null);
-		put('dhcp', sid, 'ra_offlink', share ? '1' : null);
+		put('dhcp', sid, 'ra', (v.v6 == 'pd' && v.ra) ? 'server' : share ? (pass ? 'relay' : 'server') : 'disabled');
+		put('dhcp', sid, 'dhcpv6', v.v6 == 'pd' && v.dhcpv6 ? 'server' : pass ? 'relay' : 'disabled');
+		put('dhcp', sid, 'ra_slaac', share && !pass ? '1' : share ? null : d?.ra_slaac ?? null);
+		put('dhcp', sid, 'ra_offlink', share && !pass ? '1' : null);
 		put('dhcp', sid, 'ndp', share ? 'relay' : (d?.ndp == 'relay' ? null : d?.ndp ?? null));
 
 		/* the LAN relays neighbour discovery too while any network shares its

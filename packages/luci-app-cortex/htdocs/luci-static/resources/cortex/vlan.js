@@ -351,18 +351,28 @@ function zoneName(io, net, vid) {
 	return n;
 }
 
+/* an input rule of an isolated zone */
+function zoneRule(io, zone, name, props) {
+	const r = io.add('firewall', 'rule');
+
+	io.put('firewall', r, 'name', name);
+	io.put('firewall', r, 'src', zone);
+	Object.keys(props).forEach((k) => io.put('firewall', r, k, props[k]));
+	io.put('firewall', r, 'target', 'ACCEPT');
+}
+
+/* the IPv6 input rules (DHCPv6, router and neighbour discovery) */
+function v6Rules(io, zone) {
+	zoneRule(io, zone, `Allow-${zone}-DHCPv6`, { proto: 'udp', dest_port: '547', family: 'ipv6' });
+	zoneRule(io, zone, `Allow-${zone}-ICMPv6`, { proto: 'icmp', family: 'ipv6',
+		icmp_type: [ 'router-solicitation', 'neighbour-solicitation', 'neighbour-advertisement' ] });
+}
+
 function isolate(io, net, zone, o) {
 	o = o || {};
 
 	const z = io.add('firewall', 'zone');
-	const rule = (name, props) => {
-		const r = io.add('firewall', 'rule');
-
-		io.put('firewall', r, 'name', name);
-		io.put('firewall', r, 'src', zone);
-		Object.keys(props).forEach((k) => io.put('firewall', r, k, props[k]));
-		io.put('firewall', r, 'target', 'ACCEPT');
-	};
+	const rule = (name, props) => zoneRule(io, zone, name, props);
 
 	io.put('firewall', z, 'name', zone);
 	io.put('firewall', z, 'network', [ net ]);
@@ -380,13 +390,30 @@ function isolate(io, net, zone, o) {
 	rule(`Allow-${zone}-DHCP`, { proto: 'udp', dest_port: '67', family: 'ipv4' });
 	rule(`Allow-${zone}-DNS`, { proto: 'tcp udp', dest_port: '53' });
 
-	if (o.v6) {
-		rule(`Allow-${zone}-DHCPv6`, { proto: 'udp', dest_port: '547', family: 'ipv6' });
-		rule(`Allow-${zone}-ICMPv6`, { proto: 'icmp', family: 'ipv6',
-			icmp_type: [ 'router-solicitation', 'neighbour-solicitation', 'neighbour-advertisement' ] });
-	}
+	if (o.v6)
+		v6Rules(io, zone);
 
 	return z;
+}
+
+/* IPv6 turned on or off later for a network in a zone isolate() made: its
+   DHCPv6 / ICMPv6 rules follow (isolate() adds them only at creation, so a
+   network given IPv6 afterwards had its router and neighbour discovery
+   rejected by the zone and got no IPv6) */
+function v6Allow(io, net, on) {
+	io.sections('firewall', 'zone').forEach((z) => {
+		const nets = words(z.network);
+
+		if (!/^net_/.test(z.name || '') || nets.length != 1 || nets[0] != net)
+			return;
+
+		const mine = io.sections('firewall', 'rule').filter((r) => r.src == z.name &&
+			(r.name == `Allow-${z.name}-DHCPv6` || r.name == `Allow-${z.name}-ICMPv6`));
+
+		if (on && mine.length == 2) return;
+		mine.forEach((r) => io.remove('firewall', r['.name']));
+		if (on) v6Rules(io, z.name);
+	});
 }
 
 /* Remove a zone this module made for a network, when nothing else is in it. */
@@ -458,5 +485,6 @@ return baseclass.extend({
 	zoneName: zoneName,
 	isolate: isolate,
 	unisolate: unisolate,
+	v6Allow: v6Allow,
 	netifd: netifd
 });

@@ -546,10 +546,24 @@ return baseclass.extend({
 			set.put('dhcp', w, 'master', on ? '1' : null);
 			[ 'ra', 'dhcpv6', 'ndp' ].forEach((k) => set.put('dhcp', w, k, on ? 'relay' : null));
 		}
+		/* networks sharing the LAN's IPv6 (Share LAN /64) follow: in the relay
+		   while Passthrough is on (the LAN owns no prefix then), else the
+		   shared /64 by RA (the same as beryl7-ip6mode sync) */
+		const shared = uci.sections('network', 'interface').filter((s) => s.cortex_ip6share == '1' && !/^(wireguard|amneziawg)$/.test(s.proto || ''))
+			.map((s) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == s['.name'])[0]).filter(Boolean);
+
+		shared.forEach((d) => {
+			set.put('dhcp', d['.name'], 'ndp', 'relay');
+			set.put('dhcp', d['.name'], 'ra', on ? 'relay' : 'server');
+			set.put('dhcp', d['.name'], 'dhcpv6', on ? 'relay' : 'disabled');
+			set.put('dhcp', d['.name'], 'ra_slaac', on ? null : '1');
+			set.put('dhcp', d['.name'], 'ra_offlink', on ? null : '1');
+		});
 		if (lan) {
 			set.put('dhcp', lan['.name'], 'ra', on ? 'relay' : 'server');
 			set.put('dhcp', lan['.name'], 'dhcpv6', on ? 'relay' : 'server');
-			set.put('dhcp', lan['.name'], 'ndp', on ? 'relay' : null);
+			/* the NDP relay stays on while a network shares the LAN's /64 */
+			set.put('dhcp', lan['.name'], 'ndp', on || shared.length ? 'relay' : null);
 		}
 	},
 
