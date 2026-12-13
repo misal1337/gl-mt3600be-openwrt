@@ -1118,8 +1118,9 @@ return view.extend({
 	 * a WAN: its Wi-Fi network is picked on the Repeater page, the rest is
 	 * here: DHCP or a static address, its DNS servers (a hotel's broken DNS
 	 * can be replaced), and under Manual the speed limits (Smart Queues),
-	 * MTU and the DHCP hostname. The IPv6 half (trm_wwan6) follows the DNS
-	 * choice: manual servers are then the only ones used.
+	 * MTU, the DHCP hostname and Dynamic DNS with SSL certificates. Its IPv6
+	 * half ("<n>6", trm_wwan6 on "@<n>") is set as on a WAN: Disabled, SLAAC,
+	 * DHCPv6, Static or Passthrough, with its own DNS servers.
 	 */
 	editRepeater(s) {
 		const n = s['.name'];
@@ -1130,7 +1131,11 @@ return view.extend({
 		const stat = (v) => v.proto == 'static';
 		const man = (v) => v.advmode == 'manual';
 		const ip4 = (req) => (v) => !v && !req ? null : set.IP4.test(v) ? null : _('Enter an IPv4 address.');
-		const custom = !!(r.mtu || r.hostname || x.sqm);
+		const comp = wan.companion(n);
+		const vd = wanform.valid;
+		const v6 = (...m) => (v) => m.indexOf(v.v6mode) >= 0;
+		const hasDdns = wanform.have.ddns && uci.sections('ddns', 'service').some((d) => [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i));
+		const custom = !!(r.mtu || r.hostname || x.sqm || hasDdns);
 		const f = new set.Form();
 
 		f.text(_('WiFi Network'), E('span', {}, [ ssid || _('Not connected'), ' · ',
@@ -1148,8 +1153,27 @@ return view.extend({
 		f.input('dns1', _('Primary Server'), r.dns1, { show: (v) => stat(v) || !v.dns4auto, placeholder: '1.1.1.1', validate: ip4(true) });
 		f.input('dns2', _('Secondary Server'), r.dns2, { show: (v) => stat(v) || !v.dns4auto, placeholder: '8.8.8.8', validate: ip4(false) });
 
+		f.head(_('IPv6 Configuration'));
+		f.radios('v6mode', _('Connection'), r.v6mode, [ [ 'off', _('Disabled') ], [ 'slaac', 'SLAAC' ], [ 'dhcpv6', 'DHCPv6' ], [ 'static', _('Static') ], [ 'passthrough', _('Passthrough') ] ], {
+			help: _('Passthrough: LAN devices get IPv6 addresses straight from the Wi-Fi network (the router relays RA, DHCPv6 and neighbour discovery). Use it when the network gives no prefix delegation, as most hotel and phone hotspots do.'),
+			validate: (v) => v != 'off' && comp && !comp.ours ? _('Another interface already uses this connection’s IPv6 companion name.') : null });
+		f.check('pdauto', _('Prefix Delegation Size'), r.pdauto, _('Auto'), { show: v6('dhcpv6') });
+		f.input('pdsize', '', r.pdsize, { show: (v) => v6('dhcpv6')(v) && !v.pdauto, placeholder: '56',
+			validate: (v) => /^\d+$/.test(v) && +v >= 48 && +v <= 64 ? null : _('Enter a number from %d to %d.').format(48, 64) })
+			.ctl.setAttribute('aria-label', _('Prefix Delegation Size'));
+		f.check('dns6auto', '', r.dns6auto, _('Auto DNS Server'), { show: v6('slaac', 'dhcpv6', 'passthrough') });
+		f.input('ip6addr', _('IPv6 Address'), r.ip6addr, { show: v6('static'), placeholder: '2001:db8::2/64',
+			validate: (v) => vd.words(v).length && vd.words(v).every(vd.ip6net) ? null : _('Enter an IPv6 address with prefix length, such as 2001:db8::2/64.') });
+		f.input('ip6gw', _('Gateway'), r.ip6gw, { show: v6('static'), placeholder: '2001:db8::1', validate: (v) => !v || vd.ip6(v) ? null : _('Enter a valid IPv6 address.') });
+		f.input('ip6prefix', _('Routed Prefix'), r.ip6prefix, { show: v6('static'), placeholder: '2001:db8:1::/48',
+			validate: (v) => vd.words(v).every(vd.ip6net) ? null : _('Enter an IPv6 prefix, such as 2001:db8:1::/48.') });
+		const dns6 = (v) => v6('static')(v) || v6('slaac', 'dhcpv6', 'passthrough')(v) && !v.dns6auto;
+		f.input('dns6a', _('Primary Server'), r.dns6a, { show: dns6, placeholder: '2606:4700:4700::1111', validate: vd.vIp6s(false),
+			help: _('Empty: no IPv6 DNS servers, only the IPv4 ones.') });
+		f.input('dns6b', _('Secondary Server'), r.dns6b, { show: dns6, placeholder: '2001:4860:4860::8888', validate: vd.vIp6s(false) });
+
 		f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
-			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below.') });
+			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below, except Dynamic DNS.') });
 		if (wanform.have.sqm && dev) {
 			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
 				help: _('Set the rates to about 90% of the speeds measured through the repeater.') });
@@ -1158,6 +1182,8 @@ return view.extend({
 			f.input('sqmup', _('Upload (Mbit/s)'), x.sqmup, { show: (v) => man(v) && v.sqm, placeholder: '20',
 				validate: (v) => /^\d+(\.\d+)?$/.test(v) && +v > 0 ? null : _('Enter a rate in Mbit/s.') });
 		}
+		if (wanform.have.ddns)
+			wanform.ddns(f, n, man);
 		f.input('mtu', _('MTU'), r.mtu, { show: man, placeholder: '1500',
 			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 2304) ? null : _('Enter 576-2304.') });
 		f.input('hostname', _('Hostname'), r.hostname, { show: (v) => man(v) && !stat(v), placeholder: uci.sections('system', 'system')[0]?.hostname || '',
@@ -1182,12 +1208,55 @@ return view.extend({
 				put('peerdns', own && !st ? '0' : null);
 				put('mtu', auto ? null : v.mtu);
 				put('hostname', auto || st ? null : v.hostname);
-				/* the IPv6 half: manual servers only, or the network's again */
-				if (uci.get('network', `${n}6`)) set.put('network', `${n}6`, 'peerdns', own ? '0' : null);
-				if (dev)
-					wanform.saveExtras(n, Object.assign({}, v, { proto: 'dhcp', sqm: auto ? false : v.sqm, upnp: undefined }), x, dev);
+				this.saveRepeater6(n, v, r, comp);
+				/* the queue only with a station up; Dynamic DNS always */
+				wanform.saveExtras(n, Object.assign({}, v, { proto: 'dhcp', sqm: auto || !dev ? undefined : v.sqm, upnp: undefined }), x, dev || n);
 			}
 		}));
+	},
+
+	/* the repeater's IPv6 half "<n>6" on "@<n>": DHCPv6 (SLAAC: no address
+	   or prefix asked) or static, gone when Disabled; Passthrough relays it */
+	saveRepeater6(n, v, was, comp) {
+		const six = `${n}6`;
+		const cs = comp?.ours ? comp.s : null;
+		const mode = v.v6mode;
+		const want = mode == 'off' ? null : mode == 'static' ? 'static' : 'dhcpv6';
+		const put = (k, x) => set.put('network', six, k, x);
+		const list = (x) => String(x || '').split(/[\s,]+/).filter(Boolean);
+		const one = (l) => l.length == 1 ? l[0] : l;
+
+		if (comp && !comp.ours)
+			return;
+		/* the LAN's relay changes only when this one turns Passthrough on or off */
+		if ((mode == 'passthrough') != (was.v6mode == 'passthrough'))
+			wan.relay6(six, mode == 'passthrough');
+		if (!want) {
+			if (cs) wan.drop(six);
+			return;
+		}
+		if (!cs) {
+			const z = wan.wanZone();
+
+			uci.add('network', 'interface', six);
+			if (z && L.toArray(z.network).indexOf(six) < 0) set.put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ six ]));
+		}
+		put('proto', want);
+		put('device', `@${n}`);
+		put('cortex_v6pass', mode == 'passthrough' ? '1' : null);
+		(want == 'static' ? [ 'reqaddress', 'reqprefix', 'sendopts', 'peerdns' ] : [ 'ip6addr', 'ip6gw', 'ip6prefix' ]).forEach((k) => put(k, null));
+		if (want == 'dhcpv6') {
+			put('reqaddress', mode == 'slaac' ? 'none' : null);
+			put('reqprefix', mode == 'slaac' ? 'no' : v.pdauto ? null : String(v.pdsize));
+		}
+		else {
+			put('ip6addr', one(list(v.ip6addr)));
+			put('ip6gw', v.ip6gw || null);
+			put('ip6prefix', one(list(v.ip6prefix)));
+		}
+		const man6 = want == 'static' || !v.dns6auto;
+		if (want != 'static') put('peerdns', man6 ? '0' : null);
+		put('dns', man6 ? [ v.dns6a, ...list(v.dns6b) ].filter(Boolean) : null);
 	},
 
 	remove(n) {

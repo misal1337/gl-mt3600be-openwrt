@@ -84,6 +84,9 @@ const vIp4s = (req) => (v) => (words(v).length || !req) && words(v).every((a) =>
 const vIp6s = (req) => (v) => (words(v).length || !req) && words(v).every(ip6) ? null : _('Enter a valid IPv6 address.');
 
 return baseclass.extend({
+	/* the IPv6 checks, for the repeater's editor */
+	valid: { words, ip6, ip6net, vIp6s },
+
 	have: {},
 	providers: [],
 
