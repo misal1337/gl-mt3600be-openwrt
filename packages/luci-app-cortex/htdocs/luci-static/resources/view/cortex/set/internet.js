@@ -789,6 +789,14 @@ return view.extend({
 			const v = f.values();
 			msg.className = 'u-ebar-msg';
 			if (v.v4 == on(4) && v.v6 == on(6)) { dom.content(msg, _('Nothing changed.')); return; }
+			/* with no root password anyone could sign in as root (the web
+			 * terminal runs /bin/login); neophoenix-tools also switches the
+			 * rules off while there is none */
+			if (nopw && ((v.v4 && !on(4)) || (v.v6 && !on(6)))) {
+				dom.content(msg, _('Set a root password first (Settings › Management).'));
+				msg.className = 'u-ebar-msg u-bad';
+				return;
+			}
 
 			[ 4, 6 ].forEach((n) => {
 				const want = v[`v${n}`], sid = rid[n];
@@ -816,8 +824,8 @@ return view.extend({
 		f.refresh();
 
 		return [
-			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. Set one (Settings › Management) before allowing WAN access.') ]) ]) : '',
-			set.info(_('Only the HTTPS web page (port 443) is opened. Use a strong password; for regular remote use, Tailscale is safer.')),
+			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. Set one (Settings › Management) to allow WAN access.') ]) ]) : '',
+			set.info(_('Opens the HTTPS web page (port 443) and the web terminal (port 7681). Use a strong password; for regular remote use, Tailscale is safer.')),
 			f.node,
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
 		];

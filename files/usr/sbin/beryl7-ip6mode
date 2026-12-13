@@ -141,7 +141,11 @@ sync)
 esac
 
 share_follow
+old="" want=""
 if [ "$(uci -q get dhcp.lan.ra)" = relay ]; then
+	for c in $CANDS; do
+		[ "$(uci -q get "dhcp.$c.master")" = 1 ] && old=$c
+	done
 	want=$(pick)
 	for c in $CANDS; do
 		if [ "$c" = "$want" ]; then master "$c"; else unmaster "$c"; fi
@@ -151,5 +155,12 @@ fi
 if [ -n "$(uci -q changes dhcp)" ]; then
 	uci commit dhcp
 	/etc/init.d/odhcpd enabled 2>/dev/null && /etc/init.d/odhcpd reload >/dev/null 2>&1
+fi
+# devices drop the old uplink's /64 at once (neophoenix-relay6), and the new
+# one's /64s are remembered for its own turn
+R6=/usr/libexec/neophoenix-relay6
+if [ -x "$R6" ] && [ -n "$want" ]; then
+	$R6 note "$want"
+	[ -n "$old" ] && [ "$old" != "$want" ] && ( $R6 deprecate "$old" >/dev/null 2>&1 & )
 fi
 exit 0

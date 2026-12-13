@@ -1,0 +1,55 @@
+#!/bin/sh
+# Replies from the router's own IPv6 address on an uplink leave over that
+# uplink. Without this a connection to the WAN address (Dynamic DNS, remote
+# access, the web terminal) from a device on the repeater's network (or any
+# other uplink's) got its answer through the repeater, the shorter way, and
+# the WAN modem, which saw the request but not the answer, dropped the rest:
+# the page never opened from those networks, only from elsewhere.
+#
+# Each DHCPv6 uplink gets a table (201-249, kept in /var/run/neophoenix) with
+# its default route and on-link routes, and one rule per own global address
+# (from ADDR lookup TABLE, preference 900). LAN devices' addresses are not
+# touched: only what the router itself sends from that uplink's address.
+
+case "$ACTION" in ifup|ifupdate|ifdown) ;; *) exit 0 ;; esac
+case "$INTERFACE" in lan|loopback|"") exit 0 ;; esac
+[ "$(uci -q get "network.$INTERFACE.proto")" = dhcpv6 ] || exit 0
+
+RUN=/var/run/neophoenix
+PREF=900
+mkdir -p "$RUN"
+
+exec 9>"$RUN/v6src.lock"
+flock -x 9
+
+T=$(cat "$RUN/v6src-$INTERFACE" 2>/dev/null)
+if [ -z "$T" ]; then
+	for t in $(seq 201 249); do
+		grep -qx "$t" "$RUN"/v6src-* 2>/dev/null || { T=$t; break; }
+	done
+	[ -n "$T" ] || exit 0
+	echo "$T" > "$RUN/v6src-$INTERFACE"
+fi
+
+# start clean: this uplink's rules and routes
+ip -6 rule show | sed -n "s/^$PREF:[[:space:]]*from \([^ ]*\) lookup $T.*/\1/p" |
+	while read -r a; do ip -6 rule del from "$a" lookup "$T" pref "$PREF"; done
+ip -6 route flush table "$T" 2>/dev/null
+
+[ "$ACTION" = ifdown ] && exit 0
+
+st=$(ubus -S call "network.interface.$INTERFACE" status 2>/dev/null)
+dev=$(echo "$st" | jsonfilter -e '@.l3_device')
+[ -n "$dev" ] || exit 0
+gw=$(echo "$st" | jsonfilter -e '@.route[@.target="::" && @.mask=0].nexthop' | head -n1)
+[ -n "$gw" ] || gw=$(ip -6 route show default dev "$dev" | sed -n 's/.* via \([^ ]*\) .*/\1/p' | head -n1)
+[ -n "$gw" ] || exit 0
+
+ip -6 route replace default via "$gw" dev "$dev" table "$T"
+ip -6 route show table main dev "$dev" | grep -vE '^(default|fe80|unreachable|anycast|multicast)' |
+	while read -r r; do ip -6 route replace $r dev "$dev" table "$T" 2>/dev/null; done
+
+for a in $(echo "$st" | jsonfilter -e '@["ipv6-address"][*].address'); do
+	case "$a" in 2*|3*) ip -6 rule add from "$a" lookup "$T" pref "$PREF" ;; esac
+done
+exit 0

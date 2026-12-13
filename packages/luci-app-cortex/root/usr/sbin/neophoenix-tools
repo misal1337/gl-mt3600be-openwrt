@@ -617,8 +617,32 @@ cron_apply() {
 	/etc/init.d/cron restart
 }
 
+# ---- WAN web access guard ------------------------------------------------
+
+# The web interface and the web terminal (ttyd runs /bin/login) open to the
+# Internet (Settings > Internet > Remote access: np_wan_web4/6) with no root
+# password let anyone in as root. With no password the rules are switched off
+# (the page refuses to turn them on, this catches a password removed later or
+# a restored backup) and the log says why.
+wanweb_guard() {
+	local pw sid off=
+	pw=$(sed -n "s/^root:\([^:]*\):.*/\1/p" /etc/shadow 2>/dev/null)
+	[ -n "$pw" ] && return 0
+	for sid in np_wan_web4 np_wan_web6; do
+		[ "$(uci -q get firewall.$sid)" = rule ] || continue
+		[ "$(uci -q get firewall.$sid.enabled)" = 0 ] && continue
+		uci set firewall.$sid.enabled=0
+		off="$off $sid"
+	done
+	[ -n "$off" ] || return 0
+	uci commit firewall
+	/etc/init.d/firewall reload >/dev/null 2>&1
+	log "Remote access from the Internet switched off: no root password is set ($off)"
+}
+
 tick() {
 	config_load neophoenix
+	wanweb_guard
 	leds_tick
 	pc_tick
 	tsmark
@@ -656,6 +680,7 @@ boot)
 	pc_tick
 	dmz_apply
 	mwan_apply boot
+	wanweb_guard
 	share_apply ;;
 reboot)
 	up=$(cut -d. -f1 /proc/uptime)

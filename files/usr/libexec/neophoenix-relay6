@@ -1,0 +1,107 @@
+#!/usr/bin/ucode -S
+// neophoenix-relay6: IPv6 Passthrough hands the LAN one uplink's /64 at a time
+// (beryl7-ip6mode sync). When the relay moves to another uplink, devices keep
+// the old uplink's address as preferred until its lifetime runs out (hours,
+// or forever: some modems advertise infinite lifetimes), so their IPv6 stays
+// on the backup after the WAN is back, or breaks after a failover. odhcpd
+// relays RAs but cannot withdraw a prefix, so this sends the RA that does:
+// the old /64 with preferred lifetime 0 and valid lifetime 2 h (the least a
+// host accepts, RFC 4862 5.5.3), from the router's own link-local address,
+// like the relayed RAs. Hosts then pick the new uplink's address at once.
+//
+//   note IFACE        remember IFACE's /64s (the uplink being relayed)
+//   deprecate IFACE   withdraw IFACE's remembered /64s on every network that
+//                     takes the relay (ra=relay, not a master), 3 times 1 s
+//                     apart; /64s the current master also has are kept
+
+import * as fs from 'fs';
+import * as socket from 'socket';
+import { connect } from 'ubus';
+import { cursor } from 'uci';
+
+const RUN = '/var/run/neophoenix';
+const cmd = ARGV[0], ifc = ARGV[1];
+if (!(cmd in [ 'note', 'deprecate' ]) || !match(ifc ?? '', /^[A-Za-z0-9_]+$/)) {
+	warn('usage: neophoenix-relay6 note|deprecate IFACE\n');
+	exit(1);
+}
+
+const bus = connect();
+const status = (i) => bus?.call(`network.interface.${i}`, 'status') ?? {};
+
+/* the /64s of an interface's global addresses, as 8-byte arrays */
+function prefixes(i) {
+	let out = [];
+	for (let a in status(i)['ipv6-address'] ?? []) {
+		if (a.mask != 64) continue;
+		const b = iptoarr(a.address);
+		if (length(b) != 16 || (b[0] & 0xe0) != 0x20) continue;
+		const p = join(':', map([ 0, 2, 4, 6 ], (k) => sprintf('%02x%02x', b[k], b[k + 1])));
+		if (!(p in out)) push(out, p);
+	}
+	return out;
+}
+
+function logmsg(m) { system([ 'logger', '-t', 'neophoenix', m ]); }
+
+if (cmd == 'note') {
+	const p = prefixes(ifc);
+	if (!length(p)) exit(0); // not up yet: keep what was noted before
+	fs.mkdir(RUN);
+	fs.writefile(`${RUN}/relay6-${ifc}`, join('\n', p) + '\n');
+	exit(0);
+}
+
+const noted = filter(split(trim(fs.readfile(`${RUN}/relay6-${ifc}`) ?? ''), '\n'), length);
+const uci = cursor();
+let keep = [], nets = [];
+uci.foreach('dhcp', 'dhcp', (s) => {
+	if (!s.interface) return;
+	if (s.master == '1') { if (s.interface != ifc) keep = [ ...keep, ...prefixes(s.interface) ]; }
+	else if (s.ra == 'relay') push(nets, s.interface);
+});
+const gone = filter(noted, (p) => !(p in keep));
+if (!length(gone) || !length(nets)) exit(0);
+
+function u32(v) { return chr((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
+
+/* type 134 code 0, checksum (kernel), hop limit unset, no flags, router
+ * lifetime 1800 s (a 0 would drop this router as the devices' default:
+ * the relayed RAs come from the same link-local address), reachable and
+ * retrans unset; then source link-layer address and one PIO per /64 */
+function ra(mac) {
+	let m = '';
+	for (let h in split(mac, ':')) m += chr(hex(h));
+	let pkt = chr(134, 0, 0, 0, 0, 0, 0x07, 0x08) + u32(0) + u32(0) + chr(1, 1) + m;
+	for (let p in gone) {
+		const b = iptoarr(p + '::');
+		let pfx = '';
+		for (let x in b) pfx += chr(x);
+		pkt += chr(3, 4, 64, 0xc0) + u32(7200) + u32(0) + u32(0) + pfx;
+	}
+	return pkt;
+}
+
+let sent = [];
+for (let n in nets) {
+	const dev = status(n).l3_device;
+	const mac = trim(fs.readfile(`/sys/class/net/${dev}/address`) ?? '');
+	const idx = +trim(fs.readfile(`/sys/class/net/${dev}/ifindex`) ?? '0');
+	if (!dev || !mac || !idx) continue;
+	const s = socket.create(socket.AF_INET6, socket.SOCK_RAW, 58);
+	if (!s) continue;
+	s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev);
+	s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255);
+	s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, idx);
+	push(sent, { s, dev, pkt: ra(mac) });
+}
+if (!length(sent)) exit(0);
+
+logmsg(`IPv6: relay left ${ifc}, deprecating ${join(' ', map(gone, (p) => p + '::/64'))} on ${join(' ', map(sent, (x) => x.dev))}`);
+for (let i = 0; i < 3; i++) {
+	if (i) system('sleep 1');
+	for (let x in sent)
+		x.s.send(x.pkt, 0, { family: socket.AF_INET6, address: 'ff02::1', port: 0 });
+}
+for (let x in sent) x.s.close();
+fs.unlink(`${RUN}/relay6-${ifc}`);
