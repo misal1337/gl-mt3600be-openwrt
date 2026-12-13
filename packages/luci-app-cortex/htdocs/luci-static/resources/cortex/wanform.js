@@ -321,11 +321,26 @@ return baseclass.extend({
 			m.select('renew', _('Renew'), it?.renew ?? '5', [ 3, 5, 7, 10, 14, 30 ].map((d) => [ String(d), _('%d days before it expires').format(d) ])
 				.concat([ [ '', _('acme.sh default (30 days after it was issued)') ] ]), { show: ssl,
 				help: _('Checked every night; a failed renewal is tried again each night until it expires. Uploaded certificates are not renewed by the router.') });
-			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google',
-				help: _('Google needs an External Account Binding: Google Cloud console › Certificate Manager › Public CA › create an EAB key. Needed once.') });
-			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true });
+			/* Google Trust Services: the External Account Binding, step by step */
+			const ext = (href, text) => E('a', { 'href': href, 'target': '_blank', 'rel': 'noopener noreferrer' }, [ text ]);
+			const cmd = (t) => E('code', { 'style': 'user-select:all' }, [ t ]);
+			m.text(_('Google Account'), E('div', { 'style': 'display:grid;gap:6px' }, [
+				E('div', {}, [ _('Google asks for an External Account Binding (EAB) key once, to tie this router to your Google Cloud account. It is free.') ]),
+				E('ol', { 'style': 'margin:0;padding-left:18px;display:grid;gap:4px' }, [
+					E('li', {}, [ ext('https://console.cloud.google.com/', _('Sign in to the Google Cloud console')), ' ', _('and pick a project (or create one).') ]),
+					E('li', {}, [ ext('https://console.cloud.google.com/apis/library/publicca.googleapis.com', _('Enable the Public Certificate Authority API')), ' ', _('for that project.') ]),
+					E('li', {}, [ ext('https://shell.cloud.google.com/?show=terminal', _('Open Cloud Shell')), ' ', _('and run:'), E('br'), cmd('gcloud publicca external-account-keys create') ]),
+					E('li', {}, [ _('Copy keyId into EAB Key ID and b64MacKey into EAB HMAC Key below.') ])
+				]),
+				E('div', { 'class': 'u-muted' }, [ _('Use the key within 7 days; each key works once, and this router keeps the account after that. More in '),
+					ext('https://cloud.google.com/certificate-manager/docs/public-ca-tutorial', _('Google\'s guide')), '.' ])
+			]), { show: (v) => ssl(v) && v.ca == 'google' });
+			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google', placeholder: 'keyId',
+				help: _('The keyId the command printed. Needed only the first time.') });
+			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true, placeholder: 'b64MacKey',
+				help: _('The b64MacKey the command printed.') });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
-				help: _('Once issued, https://<hostname> shows no certificate warning. Until then the page keeps its own certificate.') });
+				help: _('Once issued, https://<hostname> and its web terminal show no certificate warning. Every Dynamic DNS name can have its own: the router answers each name with its own certificate. Until then the page keeps its own certificate.') });
 			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
 			   name, when no automatic certificate is requested */
 			if (it?.host) {

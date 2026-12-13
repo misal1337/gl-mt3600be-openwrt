@@ -302,8 +302,10 @@ const methods = {
 			c.commit('acme');
 
 			/* the web page takes it a moment after this answer: restarting uhttpd
-			   at once cut the answer off (the page said the router did not answer) */
-			if (a.web) system('(sleep 3; ACTION=issued /bin/sh /etc/hotplug.d/acme/50-neophoenix-web) >/dev/null 2>&1 &');
+			   at once cut the answer off (the page said the router did not answer)
+			   (and also when it is not for the web page: an earlier upload for it may
+			   have been, neophoenix-sni drops it then) */
+			system('(sleep 3; ACTION=issued /bin/sh /etc/hotplug.d/acme/50-neophoenix-web) >/dev/null 2>&1 &');
 
 			return { ok: true, web: !!a.web };
 		}

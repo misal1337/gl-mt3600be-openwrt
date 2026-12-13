@@ -1,0 +1,94 @@
+#!/bin/sh
+# neophoenix-sni: a certificate per Dynamic DNS name for the web page (uhttpd)
+# and the web terminal (ttyd). Our ustream-ssl and ttyd answer a browser
+# asking for NAME with /etc/ssl/sni/NAME.crt and NAME.key (a wildcard
+# *.example.com as _.example.com); any other name or an IP address gets the
+# default certificate, uhttpd.main.cert / ttyd ssl_cert.
+#
+# Every acme cert section marked for the web page (cortex_web '1': issued by
+# acme.sh or uploaded) whose files exist in /etc/ssl/acme is linked there.
+# The default stays what it is while it is one of them; else the first one
+# becomes the default (or the router's own certificate when none is left).
+# uhttpd and ttyd load certificates when they start, so they are restarted
+# when the set, a file (a renewal) or the default changed.
+#
+# Run by hotplug.d/acme/50-neophoenix-web (issued, renewed, uploaded) and by
+# neophoenix-tools tick (a name removed or unticked on the Internet page).
+#   neophoenix-sni [--force]   --force: restart even when nothing changed
+. /lib/functions.sh
+
+DIR=/etc/ssl/sni
+ACME=/etc/ssl/acme
+RUN=/var/run/neophoenix
+SIG=$RUN/sni.sig
+mkdir -p "$DIR" "$RUN"
+
+names=
+first=
+want() {
+	local s=$1 web d n
+	config_get web "$s" cortex_web 0
+	[ "$web" = 1 ] || return 0
+	config_get d "$s" domains
+	d=${d%% *}
+	case "$d" in ''|*[!A-Za-z0-9*.-]*|*..*) return 0 ;; esac
+	[ -s "$ACME/$d.fullchain.crt" ] && [ -s "$ACME/$d.key" ] || return 0
+	case "$d" in '*.'*) n="_.${d#\*.}" ;; *) n=$d ;; esac
+	ln -sfn "$ACME/$d.fullchain.crt" "$DIR/$n.crt"
+	ln -sfn "$ACME/$d.key" "$DIR/$n.key"
+	names="$names $n "
+	[ -n "$first" ] || first=$d
+	[ "$(uci -q get uhttpd.main.cert)" = "$ACME/$d.fullchain.crt" ] && cur=$d
+}
+cur=
+config_load acme
+config_foreach want cert
+
+# names no longer wanted
+for f in "$DIR"/*.crt "$DIR"/*.key; do
+	[ -e "$f" ] || [ -L "$f" ] || continue
+	n=${f##*/}; n=${n%.*}
+	case "$names" in *" $n "*) ;; *) rm -f "$f" ;; esac
+done
+
+# the default: kept while it is still a web certificate
+dom=${cur:-$first}
+if [ -n "$dom" ]; then
+	crt=$ACME/$dom.fullchain.crt key=$ACME/$dom.key
+	tcrt=$crt tkey=$key
+else
+	crt=/etc/uhttpd.crt key=/etc/uhttpd.key
+	tcrt=/etc/ttyd.crt tkey=/etc/ttyd.key
+fi
+changed=
+case "$(uci -q get uhttpd.main.cert)" in
+"$ACME"/*|"") [ "$(uci -q get uhttpd.main.cert)" = "$crt" ] || {
+	uci set uhttpd.main.cert="$crt"; uci set uhttpd.main.key="$key"; uci commit uhttpd; changed=1; } ;;
+*) [ -n "$dom" ] && { uci set uhttpd.main.cert="$crt"; uci set uhttpd.main.key="$key"; uci commit uhttpd; changed=1; } ;;
+esac
+if uci -q get ttyd.@ttyd[0] >/dev/null; then
+	case "$(uci -q get ttyd.@ttyd[0].ssl_cert)" in
+	"$ACME"/*|"") [ "$(uci -q get ttyd.@ttyd[0].ssl_cert)" = "$tcrt" ] || {
+		uci set ttyd.@ttyd[0].ssl_cert="$tcrt"; uci set ttyd.@ttyd[0].ssl_key="$tkey"; uci commit ttyd; changed=1; } ;;
+	*) [ -n "$dom" ] && { uci set ttyd.@ttyd[0].ssl_cert="$tcrt"; uci set ttyd.@ttyd[0].ssl_key="$tkey"; uci commit ttyd; changed=1; } ;;
+	esac
+fi
+[ -n "$dom" ] && [ -x /usr/libexec/neophoenix-webname ] && /usr/libexec/neophoenix-webname "$dom"
+
+# what the servers loaded: names, file contents (a renewal) and the default
+sig=$( { echo "$crt"; for f in "$DIR"/*; do [ -e "$f" ] && echo "${f##*/} $(md5sum < "$f")"; done; } | md5sum | cut -c1-32)
+old=$(cat "$SIG" 2>/dev/null)
+echo "$sig" > "$SIG"
+# the first run after a boot: uhttpd looks a name up when it is asked for
+# (nothing to do), ttyd reads the folder only when it starts and may have
+# started before the links were made
+if [ -z "$old" ] && [ -z "$changed" ] && [ "$1" != --force ]; then
+	[ -n "$names" ] && uci -q get ttyd.@ttyd[0] >/dev/null && /etc/init.d/ttyd restart >/dev/null 2>&1
+	exit 0
+fi
+[ "$sig" = "$old" ] && [ -z "$changed" ] && [ "$1" != --force ] && exit 0
+
+logger -t neophoenix "web certificates:${names:- none} (default ${dom:-the router's own})"
+/etc/init.d/uhttpd restart >/dev/null 2>&1
+uci -q get ttyd.@ttyd[0] >/dev/null && /etc/init.d/ttyd restart >/dev/null 2>&1
+exit 0

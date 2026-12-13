@@ -652,6 +652,9 @@ tick() {
 	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard
 	# Taildrop only onto a USB drive: the drive came or went unnoticed
 	[ -x /usr/sbin/neophoenix-taildrop ] && /usr/sbin/neophoenix-taildrop check
+	# a certificate per Dynamic DNS name: a name removed or unticked on the
+	# Internet page (restarts the web page and terminal only on a change)
+	[ -x /usr/libexec/neophoenix-sni ] && /usr/libexec/neophoenix-sni
 }
 
 # apply/boot one at a time: share_user applies in the background, and an

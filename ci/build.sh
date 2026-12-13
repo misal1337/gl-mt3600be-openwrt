@@ -210,8 +210,11 @@ cd "$SDK"
 # feeds: fetched once per cache (the release feeds of 25.12)
 [ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
 rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
-# our wireless-regdb (India DFS) replaces the SDK's own copy
-find package -maxdepth 3 -name wireless-regdb ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
+# our wireless-regdb (India DFS) replaces the SDK's own copy, and so do our
+# ustream-ssl and ttyd (a certificate per Dynamic DNS name: /etc/ssl/sni)
+for p in wireless-regdb ustream-ssl ttyd; do
+	find package -maxdepth 3 -name "$p" ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
+done
 rm -rf package/beryl7-backport
 # (the feed's copies are symlinks in package/feeds/base: not -type d)
 case $WIFI in
@@ -409,6 +412,11 @@ du -sh "$WORK"/*/ 2>/dev/null || true
 # our regulatory database (India: DFS-ETSI, so DFS channels work)
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
+# our web server TLS and web terminal (a certificate per name, /etc/ssl/sni)
+for p in libustream-mbedtls20201210 ttyd; do
+	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
+		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
+done
 # the newest Wi-Fi driver, on the snapshot and in a backport build
 if [ "$WIFI" = backport ]; then
 	grep -q "^kmod-mac80211 - .*.7.2-" "$OUT"/*.manifest || {

@@ -1,0 +1,60 @@
+diff --git a/src/server.c b/src/server.c
+index 158466b..524208e 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -10,6 +10,8 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/stat.h>
++#include <dirent.h>
++#include <unistd.h>
+ #include <syslog.h>
+ 
+ #include "utils.h"
+@@ -593,6 +595,46 @@ int main(int argc, char **argv) {
+     lwsl_err("libwebsockets vhost creation failed\n");
+     return 1;
+   }
++#if defined(LWS_OPENSSL_SUPPORT) || defined(LWS_WITH_TLS)
++  /*
++   * Server Name Indication: one more vhost on the same port for every
++   * /etc/ssl/sni/NAME.crt with its NAME.key; libwebsockets answers a client
++   * asking for NAME with that vhost's certificate (_.example.com becomes the
++   * vhost example.com, which libwebsockets matches as *.example.com). Other
++   * names keep the certificate given with -C/-K.
++   */
++  if (ssl) {
++    DIR *sni = opendir("/etc/ssl/sni");
++    struct dirent *e;
++    int extra = 0;
++
++    while (sni && (e = readdir(sni)) != NULL && extra < 32) {
++      size_t l = strlen(e->d_name);
++      char name[256], crt[300], key[300];
++      struct lws_context_creation_info vi;
++
++      if (l < 5 || l > 250 || strcmp(e->d_name + l - 4, ".crt")) continue;
++      memcpy(name, e->d_name, l - 4);
++      name[l - 4] = 0;
++      snprintf(crt, sizeof(crt), "/etc/ssl/sni/%s.crt", name);
++      snprintf(key, sizeof(key), "/etc/ssl/sni/%s.key", name);
++      if (access(key, R_OK)) continue;
++
++      vi = info;
++      vi.vhost_name = (name[0] == '_' && name[1] == '.') ? name + 2 : name;
++      vi.ssl_cert_filepath = crt;
++      vi.ssl_private_key_filepath = key;
++      if (lws_create_vhost(context, &vi)) {
++        lwsl_notice(" SNI certificate: %s\n", vi.vhost_name);
++        extra++;
++      } else {
++        lwsl_warn("SNI certificate %s could not be loaded\n", name);
++      }
++    }
++    if (sni) closedir(sni);
++  }
++#endif
++
+   int port = lws_get_vhost_listen_port(vhost);
+   lwsl_notice(" Listening on port: %d\n", port);
+ 
