@@ -28,6 +28,31 @@ const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
 	`${{ proton: 'Proton VPN', nord: 'NordVPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
+/*
+ * Private IPv6 for a VPN server's clients (as GL.iNet routers do): a ULA
+ * /64 of the router's own ULA /48 (network.globals.ula_prefix), the server
+ * at ::1 and each client at the host part of its IPv4 address (192.168.7.2
+ * -> fd..::2), masqueraded to the Internet by a firewall nat rule. It works
+ * with any ISP and does not change when the ISP's prefix does.
+ */
+const NAT6 = (n) => `WireGuard-IPv6-${n}`;
+const ula6 = (s) => L.toArray(s?.addresses).map((a) => /^(f[cd][0-9a-f]{0,2}(?::[0-9a-f]{1,4}){3})::1\/64$/i.exec(a)?.[1]).filter(Boolean)[0] || '';
+function newUla(name) {
+	const m = /^(f[cd][0-9a-f]{2}):([0-9a-f]{1,4}):([0-9a-f]{1,4})::\/48$/i.exec(uci.get('network', 'globals', 'ula_prefix') || '');
+	const used = uci.sections('network', 'interface').map(ula6);
+	const base = m ? `${m[1]}:${m[2]}:${m[3]}` : (() => { const h = [ ...crypto.getRandomValues(new Uint8Array(5)) ].map((b) => b.toString(16).padStart(2, '0')).join(''); return `fd${h.slice(0, 2)}:${h.slice(2, 6)}:${h.slice(6, 10)}`; })();
+	for (let i = 0; i < 256; i++) {
+		const p = `${base}:f0${i.toString(16).padStart(2, '0')}`;
+		if (used.indexOf(p) < 0) return p;
+	}
+	return `${base}:f0ff`;
+}
+/* a client's private address: the host part of its IPv4 address in the server's subnet */
+const peerUla = (srv, ip4) => {
+	const p = ula6(srv), r = wg.range(wg.v4(srv)), n = set.ip2n(String(ip4 || '').replace(/\/32$/, ''));
+	return p && r && n != null ? `${p}::${(n - r[0]).toString(16)}` : '';
+};
+const v6mode = (s) => s?.cortex_ip6share == '1' ? 'lan' : ula6(s) ? 'private' : 'off';
 const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : null) : '1';
 
 return view.extend({
@@ -134,7 +159,8 @@ return view.extend({
 				set.table([
 					[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
 					[ _('Subnet'), (s) => wg.net(wg.v4(s)) || '-' ],
-					[ _('IPv6 Subnet'), (s) => s.cortex_ip6share == '1' ? (this.pfx6 ? `${this.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')) : (wg.v6(s) || '-') ],
+					[ _('IPv6 Subnet'), (s) => s.cortex_ip6share == '1' ? (this.pfx6 ? `${this.pfx6}::/64 (${_('LAN')})` : _('LAN /64 (no prefix now)')) :
+						ula6(s) ? `${ula6(s)}::/64 (${_('Private')})` : (wg.v6(s) || '-') ],
 					[ _('Port'), (s) => s.listen_port ],
 					[ _('Clients'), (s) => String(wg.peers(s['.name']).length) ]
 				], servers, (s) => this.editServer(s), _('No VPN servers yet.'))
@@ -204,8 +230,8 @@ return view.extend({
 		f.input('addr', _('Gateway IP/Subnet'), s ? wg.v4(s) : wg.freeSubnet(), { placeholder: '192.168.7.1/24',
 			help: _('The router\'s address inside the VPN; clients get addresses from this subnet.'),
 			validate: (v) => set.vCidr(v) || wg.clash(v, name) });
-		f.check('v6', _('IPv6'), s ? s.cortex_ip6share == '1' : true, _('Give clients IPv6 from the LAN\'s /64'), {
-			help: _('Each client gets an address from the LAN\'s IPv6 prefix and reaches the IPv6 Internet; the router answers neighbour discovery for it on the LAN (NDP proxy). Works with an ISP that delegates a single /64.') });
+		f.radios('v6', _('IPv6'), s ? v6mode(s) : 'private', [ [ 'private', _('Private') ], [ 'lan', _('From the LAN\'s /64') ], [ 'off', _('Off') ] ], {
+			help: _('Private: each client gets its own private IPv6 address (fd…, from this router\'s ULA prefix) and reaches the IPv6 Internet through the router\'s address (NAT), as on GL.iNet routers. Works with every ISP, and the addresses never change. From the LAN\'s /64: each client gets a public address from the LAN\'s IPv6 prefix (no NAT; the router answers neighbour discovery for it on the LAN); it changes when the ISP changes the prefix. Off: IPv4 only.') });
 		f.input('dns', _('DNS Server'), s?.cortex_dns || '', { placeholder: _('The router'),
 			help: _('Given to clients in their configuration.'),
 			validate: (v) => !v || v.split(/[\s,]+/).every((x) => set.IP4.test(x) || /^[0-9a-fA-F:]+$/.test(x)) ? null : _('Enter IP addresses.') });
@@ -245,11 +271,34 @@ return view.extend({
 					set.put('firewall', this.rule(sid)['.name'], 'dest_port', v.port);
 
 				set.put('network', sid, 'listen_port', v.port);
-				if (v.addr != wg.v4(s))
-					set.put('network', sid, 'addresses', [ v.addr ].concat(L.toArray(s?.addresses).filter((a) => a.indexOf(':') >= 0)));
-				set.put('network', sid, 'cortex_ip6share', v.v6 ? '1' : null);
+				/* IPv6: the private /64 kept while Private stays on (clients keep their addresses) */
+				const p6 = v.v6 == 'private' ? (ula6(s) || newUla(sid)) : '';
+				const six = p6 ? [ `${p6}::1/64` ] : L.toArray(s?.addresses).filter((a) => a.indexOf(':') >= 0 && !/^f[cd]/i.test(a));
+				const addrs = [ v.addr ].concat(six);
+				if (JSON.stringify(addrs) != JSON.stringify(L.toArray(s?.addresses)))
+					set.put('network', sid, 'addresses', addrs);
+				set.put('network', sid, 'cortex_ip6share', v.v6 == 'lan' ? '1' : null);
+				/* the clients' private addresses masqueraded out of the WAN (IPv6 NAT) */
+				const nat = uci.sections('firewall', 'nat').filter((x) => x.name == NAT6(sid))[0];
+				if (p6) {
+					const n = nat?.['.name'] || uci.add('firewall', 'nat');
+					[ [ 'name', NAT6(sid) ], [ 'family', 'ipv6' ], [ 'src', 'wan' ], [ 'src_ip', `${p6}::/64` ], [ 'target', 'MASQUERADE' ], [ 'proto', 'all' ] ]
+						.forEach(([ k, val ]) => set.put('firewall', n, k, val));
+				}
+				else if (nat)
+					uci.remove('firewall', nat['.name']);
+				/* the clients' addresses: private ones now; LAN ones from the prefix on Apply (cortex-ip6share) */
+				const srvNow = { '.name': sid, addresses: addrs };
+				wg.peers(sid).forEach((p) => {
+					const four = L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') < 0);
+					const keep6 = v.v6 == 'lan' ? L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0 && !/^f[cd]/i.test(a)) : [];
+					const a6 = p6 ? peerUla(srvNow, four[0]) : '';
+					const ips = four.concat(keep6, a6 ? [ `${a6}/128` ] : []);
+					if (JSON.stringify(ips) != JSON.stringify(L.toArray(p.allowed_ips)))
+						set.put('network', p['.name'], 'allowed_ips', ips);
+				});
 				/* clients created before IPv6 was on get their id now; addresses follow on Apply */
-				if (v.v6)
+				if (v.v6 == 'lan')
 					wg.peers(sid).filter((p) => !p.cortex_v6_id).forEach((p) => {
 						const id = wg.nextV6Id(uci.get('network', sid) || { '.name': sid });
 
@@ -263,6 +312,7 @@ return view.extend({
 				wg.peers(name).forEach((p) => uci.remove('network', p['.name']));
 				uci.remove('network', name);
 				if (this.rule(name)) uci.remove('firewall', this.rule(name)['.name']);
+				uci.sections('firewall', 'nat').filter((x) => x.name == NAT6(name)).forEach((x) => uci.remove('firewall', x['.name']));
 				uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(name) >= 0)
 					.forEach((z) => set.put('firewall', z['.name'], 'network', L.toArray(z.network).filter((n) => n != name)));
 			} : null,
@@ -331,7 +381,7 @@ return view.extend({
 
 					const s6 = srvOf(srv)?.cortex_ip6share == '1';
 					const id6 = s6 ? wg.nextV6Id(srvOf(srv)) : null;
-					const a6 = wg.v6addr(this.pfx6, id6);
+					const a6 = wg.v6addr(this.pfx6, id6) || peerUla(srvOf(srv), ip);
 
 					sid = uci.add('network', `wireguard_${srv}`);
 					uci.set('network', sid, 'public_key', k.pub);
@@ -343,7 +393,8 @@ return view.extend({
 					made = { srv, priv: k.priv, address: `${ip}/32`, id6, psk: v.psk, name: v.name };
 				}
 				else if (v.addr && v.addr != cur.replace(/\/32$/, ''))
-					set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
+					set.put('network', sid, 'allowed_ips', [ `${v.addr}/32` ].concat(ula6(srvOf(srv)) ? [ `${peerUla(srvOf(srv), v.addr)}/128` ] :
+						L.toArray(p.allowed_ips).filter((a) => a.indexOf(':') >= 0)));
 
 				set.put('network', sid, 'description', v.name);
 				set.put('network', sid, 'preshared_key', v.psk);
@@ -361,8 +412,8 @@ return view.extend({
 		const pub = await wg.pub(s.private_key || '');
 		const host = s.cortex_endpoint || this.wanIp;
 		const gw = wg.v4(s).split('/')[0];
-		const a6 = s.cortex_ip6share == '1' ? wg.v6addr(this.pfx6, c.id6) : '';
-		const gw6 = a6 ? `${this.pfx6}::f:0:0` : '';
+		const a6 = s.cortex_ip6share == '1' ? wg.v6addr(this.pfx6, c.id6) : peerUla(s, c.address);
+		const gw6 = !a6 ? '' : ula6(s) ? `${ula6(s)}::1` : `${this.pfx6}::f:0:0`;
 		const node = !pub ? set.info(_('The server\'s public key is not available yet. Apply the changes and open this client again.')) :
 			!host ? set.info(_('Enter the server\'s Public Address first: the WAN has no address now.')) :
 			wg.confNode(wg.conf({ priv: c.priv, address: [ c.address ].concat(a6 ? [ `${a6}/128` ] : []).join(', '),
