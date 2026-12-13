@@ -13,10 +13,13 @@ case "$dom" in ''|*[!A-Za-z0-9.-]*) exit 1 ;; esac
 
 old=$(uci -q get dhcp.@dnsmasq[0].cortex_webname)
 txt=$(uci -q get dhcp.@dnsmasq[0].extraconftext)
-want="interface-name=$dom,br-lan"
+# the LAN's own interface: br-lan, or br-lan.1 once a VLAN network exists
+lan=$(uci -q get network.lan.device)
+case "$lan" in ''|*[!A-Za-z0-9._-]*) lan=br-lan ;; esac
+want="interface-name=$dom,$lan"
 [ "$old" = "$dom" ] && printf '%s' "$txt" | sed 's/\n/\n/g' | grep -qxF "$want" && exit 0
 
-new=$( { printf '%s' "$txt" | sed 's/\n/\n/g' | { [ -n "$old" ] && grep -vxF "interface-name=$old,br-lan" || cat; }; echo "$want"; } |
+new=$( { printf '%s' "$txt" | sed 's/\n/\n/g' | { [ -n "$old" ] && grep -v "^interface-name=$(printf '%s' "$old" | sed 's/[.]/[.]/g')," || cat; }; echo "$want"; } |
 	grep -v '^$' | awk '{ printf "%s%s", (NR > 1 ? "\n" : ""), $0 }')
 uci set dhcp.@dnsmasq[0].extraconftext="$new"
 uci set dhcp.@dnsmasq[0].cortex_webname="$dom"

@@ -1,0 +1,123 @@
+#!/bin/sh
+# neophoenix-vpnaccess: "Internet Only" clients of the WireGuard VPN Server
+# (Settings > VPN > VPN Server > Clients, option cortex_access 'internet' on
+# the wireguard_<server> peer).
+#
+# A VPN server sits in the LAN firewall zone, so its clients reach
+# everything (All Access, the default). An Internet Only client, matched by
+# its own VPN addresses (allowed_ips: its /32 and, with the LAN's IPv6, its
+# /128, which cortex-ip6share rewrites when the prefix changes):
+#   - may leave only by an Internet device: an interface of a masquerading
+#     firewall zone (WAN, USB, repeater, a VPN client tunnel), not Tailscale;
+#     the LAN, other networks (IoT, Guest), other VPN clients and the
+#     tailnet are rejected;
+#   - may ask the router for DNS (its configuration points there) and ping
+#     it; nothing else on the router (web page, SSH, terminal).
+#
+# Own table inet neophoenix_vpnacc, before fw4 (priority filter - 1): its
+# rejects are final, what it lets through still meets fw4's rules. Rebuilt on
+# every interface event (hotplug 66-neophoenix-vpnaccess) and when network
+# or firewall settings are applied (/etc/init.d/neophoenix-vpnaccess).
+#
+#   neophoenix-vpnaccess apply | off | status
+T=neophoenix_vpnacc
+
+. /lib/functions.sh
+
+log() { logger -t vpnaccess "$*"; }
+
+A4= A6=
+peer() {
+	local s=$1 acc dis a
+	config_get acc "$s" cortex_access
+	config_get dis "$s" disabled 0
+	[ "$acc" = internet ] && [ "$dis" != 1 ] || return 0
+	config_get ips "$s" allowed_ips
+	for a in $ips; do
+		case "$a" in
+		*:*) A6="$A6${A6:+, }$a" ;;
+		*.*) A4="$A4${A4:+, }$a" ;;
+		esac
+	done
+}
+
+server() {
+	[ "$(uci -q get "network.$1.proto")" = wireguard ] || return 0
+	config_foreach peer "wireguard_$1"
+}
+
+# Internet devices: the interfaces of masquerading zones, Tailscale's aside
+inet_devs() {
+	local z n k d st
+	for z in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+		[ "$(uci -q get "firewall.$z.masq")" = 1 ] || continue
+		[ "$(uci -q get "firewall.$z.name")" = tailscale ] && continue
+		for d in $(uci -q get "firewall.$z.device"); do echo "$d"; done
+		for n in $(uci -q get "firewall.$z.network"); do
+			st=$(ifstatus "$n" 2>/dev/null) || continue
+			for k in l3_device device; do
+				d=$(echo "$st" | jsonfilter -e "@.$k" 2>/dev/null)
+				[ -n "$d" ] && echo "$d"
+			done
+		done
+	done | grep -v '^tailscale' | sort -u
+}
+
+off() { nft delete table inet $T 2>/dev/null; rm -f /var/run/neophoenix-vpnacc.sig; }
+
+apply() {
+	config_load network
+	config_foreach server interface
+	if [ -z "$A4$A6" ]; then
+		nft list table inet $T >/dev/null 2>&1 && { off; log "off"; }
+		return 0
+	fi
+	devs=$(inet_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
+	sig="$A4|$A6|$devs"
+	[ "$sig" = "$(cat /var/run/neophoenix-vpnacc.sig 2>/dev/null)" ] && nft list table inet $T >/dev/null 2>&1 && return 0
+	# the set's braces stay out of a ${var:+...} expansion (see neophoenix-killswitch)
+	inet=
+	[ -n "$devs" ] && inet="elements = { $devs }; "
+	{
+		echo "table inet $T {"
+		echo "	set inet { type ifname; ${inet}}"
+		[ -n "$A4" ] && echo "	set c4 { type ipv4_addr; flags interval; elements = { $A4 }; }"
+		[ -n "$A6" ] && echo "	set c6 { type ipv6_addr; flags interval; elements = { $A6 }; }"
+		echo "	chain forward {"
+		echo "		type filter hook forward priority filter - 1; policy accept;"
+		[ -n "$A4" ] && echo "		ip saddr @c4 oifname != @inet counter reject with icmpx admin-prohibited comment \"VPN client: Internet Only\""
+		[ -n "$A6" ] && echo "		ip6 saddr @c6 oifname != @inet counter reject with icmpx admin-prohibited comment \"VPN client: Internet Only\""
+		echo "	}"
+		echo "	chain input {"
+		echo "		type filter hook input priority filter - 1; policy accept;"
+		for f in 4 6; do
+			eval "a=\$A$f"
+			[ -n "$a" ] || continue
+			ipx=ip; [ $f = 6 ] && ipx=ip6
+			echo "		$ipx saddr @c$f meta l4proto { tcp, udp } th dport 53 return"
+			if [ $f = 4 ]; then
+				echo "		ip saddr @c4 icmp type echo-request return"
+			else
+				echo "		ip6 saddr @c6 icmpv6 type { echo-request, nd-neighbor-solicit, nd-neighbor-advert } return"
+			fi
+			echo "		$ipx saddr @c$f counter reject with icmpx admin-prohibited comment \"VPN client: Internet Only\""
+		done
+		echo "	}"
+		echo "}"
+	} > /var/run/neophoenix-vpnacc.nft
+	# one transaction: never a moment without the rules
+	if { nft list table inet $T >/dev/null 2>&1 && echo "delete table inet $T"; cat /var/run/neophoenix-vpnacc.nft; } | nft -f -; then
+		echo "$sig" > /var/run/neophoenix-vpnacc.sig
+		log "Internet Only VPN clients: ${A4:-}${A4:+ }${A6:-}"
+	else
+		log "could not load /var/run/neophoenix-vpnacc.nft"
+		return 1
+	fi
+}
+
+case "$1" in
+	apply) apply ;;
+	off) off ;;
+	status) nft list table inet $T 2>/dev/null || echo "off" ;;
+	*) sed -n '2,22p' "$0"; exit 1 ;;
+esac

@@ -169,7 +169,7 @@ return view.extend({
 		const [ lanIp, lanBits ] = (cidr || '').split('/');
 		const dhcp = uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == 'lan')[0];
 		const fwd = uci.sections('firewall', 'defaults')[0];
-		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == (lan?.device || 'br-lan'))[0];
+		const br = uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == String(lan?.device || 'br-lan').replace(/\.\d+$/, ''))[0];	/* br-lan.1 once VLANs exist */
 		const globals = uci.sections('network', 'globals')[0];
 		const langs = uci.get('luci', 'languages') || {};
 		const ping = uci.sections('firewall', 'rule').filter((r) => r.name == 'Allow-Ping')[0];

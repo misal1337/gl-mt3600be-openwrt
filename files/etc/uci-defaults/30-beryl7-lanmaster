@@ -1,0 +1,18 @@
+#!/bin/sh
+# NeoPhoenix 1.6: the LAN is never odhcpd's relay "master". 1.5's "Share
+# LAN /64" (Networks page) made it one, and odhcpd serves no router adverts
+# and no DHCPv6 on a master interface, so the LAN's own devices lost IPv6
+# as soon as another network (IoT, Guest) shared its /64. The NDP relay
+# that sharing needs works without a master (ndp relay stays). IPv6
+# Passthrough makes the WAN the master (beryl7-ip6mode), never the LAN.
+
+changed=
+for s in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.=]*\)=dhcp$/\1/p"); do
+	i=$(uci -q get "dhcp.$s.interface")
+	[ "${i:-$s}" = lan ] || continue
+	[ "$(uci -q get "dhcp.$s.master")" = 1 ] || continue
+	uci -q delete "dhcp.$s.master"
+	changed=1
+done
+[ -n "$changed" ] && { uci commit dhcp; logger -t neophoenix "LAN is no longer odhcpd's relay master (its own IPv6 works again)"; }
+exit 0

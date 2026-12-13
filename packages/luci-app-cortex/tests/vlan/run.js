@@ -160,7 +160,10 @@ const CASES = {
 		const m2 = V.model(io);
 
 		check('migrated: filtering', m2.filtering);
-		check('migrated: kernel VLAN state identical (no-op for traffic)', eq(V.netifd(m2), before), JSON.stringify(V.netifd(m2)));
+		/* the ports keep their VLANs; the LAN moves from the bare bridge to br-lan.1
+		   (25.12's netifd: the bridge is only a tagged member of VLAN 1) */
+		check('migrated: port VLAN state identical (no-op for traffic)', eq(V.netifd(m2).members, before.members), JSON.stringify(V.netifd(m2)));
+		check('migrated: lan on br-lan.1', io.sections('network', 'interface').filter((x) => x['.name'] == 'lan')[0]?.device == 'br-lan.1');
 		check('migrated: profiles unchanged', eq(V.profiles(m2), V.profiles(m)));
 
 		const n = io.changes.length;

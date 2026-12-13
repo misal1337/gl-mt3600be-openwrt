@@ -54,8 +54,18 @@ fi
 
 br=$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='br-lan'$/\1/p" | head -n 1)
 [ -n "$br" ] || { [ -n "$fixed" ] && uci commit network; exit 0; }
-uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" && [ -z "$fixed" ] && exit 0
+# with VLAN filtering (a VLAN network exists) a port needs a bridge-vlan
+# entry: the adapter joins the LAN's VLAN (br-lan.N) untagged, as its PVID
+vsec=
+lvid=$(uci -q get network.lan.device | sed -n 's/^br-lan\.\([0-9][0-9]*\)$/\1/p')
+[ -n "$lvid" ] && for s in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=bridge-vlan$/\1/p"); do
+	[ "$(uci -q get network.$s.device)" = br-lan ] && [ "$(uci -q get network.$s.vlan)" = "$lvid" ] && { vsec=$s; break; }
+done
+vok=1
+[ -n "$vsec" ] && ! uci -q get "network.$vsec.ports" | tr ' ' '\n' | grep -q "^$I\(:\|$\)" && vok=
+uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" && [ -n "$vok" ] && [ -z "$fixed" ] && exit 0
 uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" || uci add_list "network.$br.ports=$I"
+[ -z "$vok" ] && uci add_list "network.$vsec.ports=$I:u*"
 uci commit network
 # Multi-WAN is rebuilt from the interfaces there are (neophoenix-tools apply)
 (/etc/init.d/network reload; [ -n "$fixed" ] && { /etc/init.d/firewall reload; /usr/sbin/neophoenix-tools apply; }) >/dev/null 2>&1 &

@@ -1,0 +1,70 @@
+#!/bin/sh
+# NeoPhoenix 1.6: PPPoE IPv6 on a named "<name>6" interface (DHCPv6 on
+# "@<name>", "ipv6 1" on the PPPoE side), as GL.iNet firmware does, instead
+# of "ipv6 auto", where netifd made a dynamic "<name>_6" that is not in the
+# config (DDNS, the firewall and the WAN follower could not name it).
+# The prefix size and IPv6 DNS servers move along; DDNS entries on
+# "<name>_6" move to "<name>6". PPPoE with IPv6 off or static is left alone.
+
+changed=
+for n in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=interface$/\1/p"); do
+	[ "$(uci -q get "network.$n.proto")" = pppoe ] || continue
+	case "$(uci -q get "network.$n.ipv6")" in ''|auto) ;; *) continue ;; esac
+	six=${n}6
+	if uci -q get "network.$six" >/dev/null; then
+		# only a DHCPv6 interface of this connection is reused (on its port,
+		# where it never got anything over PPPoE); anything else: leave all
+		[ "$(uci -q get "network.$six.proto")" = dhcpv6 ] || continue
+		case "$(uci -q get "network.$six.device")" in "@$n"|"$(uci -q get "network.$n.device")") ;; *) continue ;; esac
+	else
+		uci set "network.$six=interface"
+		uci set "network.$six.proto=dhcpv6"
+	fi
+	uci set "network.$six.device=@$n"
+	pd=$(uci -q get "network.$n.reqprefix")
+	if [ "$pd" = no ]; then
+		uci set "network.$six.reqaddress=none"
+		uci set "network.$six.reqprefix=no"
+	else
+		uci -q get "network.$six.reqaddress" >/dev/null || uci set "network.$six.reqaddress=try"
+		uci set "network.$six.reqprefix=${pd:-auto}"
+	fi
+	uci set "network.$n.ipv6=1"
+	uci -q delete "network.$n.reqprefix"
+
+	# IPv6 DNS servers given by hand: to the IPv6 interface
+	v4= v6=
+	for a in $(uci -q get "network.$n.dns"); do
+		case "$a" in *:*) v6="$v6 $a" ;; *) v4="$v4 $a" ;; esac
+	done
+	if [ -n "$v6" ]; then
+		uci -q delete "network.$n.dns"
+		for a in $v4; do uci add_list "network.$n.dns=$a"; done
+		uci -q delete "network.$six.dns"
+		for a in $v6; do uci add_list "network.$six.dns=$a"; done
+		uci set "network.$six.peerdns=0"
+		# peerdns 0 was only for these: IPv4 DNS from the ISP again
+		[ -z "$v4" ] && uci -q delete "network.$n.peerdns"
+	fi
+
+	# the firewall zones of the connection take the IPv6 interface too
+	for z in $(uci -q show firewall | sed -n "s/^firewall\.\([^.=]*\)=zone$/\1/p"); do
+		l=" $(uci -q get "firewall.$z.network") "
+		case "$l" in *" $n "*) case "$l" in *" $six "*) ;; *) uci add_list "firewall.$z.network=$six" ;; esac ;; esac
+	done
+
+	# DDNS on the dynamic interface: to the named one
+	for s in $(uci -q show ddns | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
+		for k in interface ip_network; do
+			[ "$(uci -q get "ddns.$s.$k")" = "${n}_6" ] && uci set "ddns.$s.$k=$six"
+		done
+	done
+	changed="$changed $n"
+done
+
+[ -n "$changed" ] || exit 0
+uci commit network
+uci commit firewall
+[ -f /etc/config/ddns ] && uci commit ddns
+logger -t neophoenix "PPPoE IPv6 now on its own interface for:$changed"
+exit 0

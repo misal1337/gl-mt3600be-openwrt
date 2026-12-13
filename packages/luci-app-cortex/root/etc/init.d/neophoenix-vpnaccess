@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# Internet Only VPN server clients (/usr/sbin/neophoenix-vpnaccess): set up
+# early at boot and again whenever network or firewall settings are applied.
+START=19
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/neophoenix-vpnaccess apply
+}
+
+reload_service() {
+	/usr/sbin/neophoenix-vpnaccess apply
+}
+
+stop_service() {
+	/usr/sbin/neophoenix-vpnaccess off
+}
+
+service_triggers() {
+	procd_add_reload_trigger "network" "firewall"
+}

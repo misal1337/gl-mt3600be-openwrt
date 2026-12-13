@@ -27,6 +27,27 @@ function bridges() {
 	return filter(lsdir('/sys/class/net') || [], (n) => match(n, /^br-lan/) && stat(`/sys/class/net/${n}/brforward`) != null);
 }
 
+/* where a magic packet goes out: the bare bridge while it does not filter
+   VLANs; with VLAN filtering (a VLAN network exists) the bridge itself is
+   only a tagged member (OpenWrt 25.12 netifd), so untagged frames sent on it
+   are dropped: then every VLAN device on it (br-lan.1 = the LAN, br-lan.N) */
+function senders() {
+	const out = [];
+
+	for (let br in bridges()) {
+		if (trim(readfile(`/sys/class/net/${br}/bridge/vlan_filtering`) || '0') != '1') {
+			push(out, br);
+			continue;
+		}
+
+		for (let n in (lsdir('/sys/class/net') || []))
+			if (index(n, br + '.') == 0 && match(substr(n, length(br) + 1), /^[0-9]+$/))
+				push(out, n);
+	}
+
+	return out;
+}
+
 /* a wired port: not a Wi-Fi interface (no phy80211 / wireless dir) */
 function wired(dev) {
 	return stat(`/sys/class/net/${dev}/phy80211`) == null && stat(`/sys/class/net/${dev}/wireless`) == null;
@@ -164,7 +185,7 @@ const methods = {
 
 			let sent = 0;
 
-			for (let br in bridges()) {
+			for (let br in senders()) {
 				const s = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
 
 				if (!s) continue;

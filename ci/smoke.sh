@@ -239,6 +239,22 @@ grep -q 'elements = {.*"' "$W/ks.txt" || bad "kill switch: no WAN device in the 
 S 'uci set network.kstest.disabled=1; uci commit network; /usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks 2>&1' | grep -q 'kill switch' && bad "kill switch stays on for a disabled tunnel"
 S 'uci -q delete network.kstest; while uci -q delete network.@wireguard_kstest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-killswitch apply'
 
+log "VPN server client Internet Only: its addresses are rejected towards anything but the Internet and the router (DNS aside); All Access removes it"
+S 'uci -q batch <<EOB
+set network.vatest=interface
+set network.vatest.proto=wireguard
+add network wireguard_vatest
+set network.@wireguard_vatest[-1].allowed_ips=192.168.77.2/32 2001:db8:77::f:0:2/128
+set network.@wireguard_vatest[-1].cortex_access=internet
+commit network
+EOB
+/usr/sbin/neophoenix-vpnaccess apply; nft list table inet neophoenix_vpnacc' > "$W/va.txt" 2>&1; cat "$W/va.txt"
+grep -q '192.168.77.2' "$W/va.txt" && grep -q '2001:db8:77::f:0:2' "$W/va.txt" || bad "Internet Only: the client's addresses are not in the sets"
+grep -q 'oifname != @inet .*reject' "$W/va.txt" || bad "Internet Only: no forward reject"
+grep -q 'dport 53 return' "$W/va.txt" || bad "Internet Only: DNS to the router not let through"
+S 'uci -q delete network.@wireguard_vatest[-1].cortex_access; uci commit network; /usr/sbin/neophoenix-vpnaccess apply; nft list table inet neophoenix_vpnacc 2>&1' | grep -q 'Internet Only' && bad "Internet Only: the rules stay for an All Access client"
+S 'uci -q delete network.vatest; while uci -q delete network.@wireguard_vatest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-vpnaccess apply'
+
 log "own certificate upload: a matching certificate and key for a Dynamic DNS name are installed, kept off acme.sh and exportable"
 S 'apk add openssl-util >/dev/null 2>&1; uci -q set ddns.np_t=service; uci set ddns.np_t.lookup_host=np.example.com; uci commit ddns
 	cd /tmp && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=np.example.com -addext subjectAltName=DNS:np.example.com -keyout t.key -out t.crt 2>/dev/null
@@ -380,6 +396,12 @@ EOS
 cat "$W/pbr.txt"
 grep -q 'ether saddr 02:00:00:00:00:09 return' "$W/pbr.txt" || grep -q 'ether saddr { 02:00:00:00:00:09 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's MAC"
 grep -q 'ip saddr 192.168.1.9 return' "$W/pbr.txt" || grep -q 'ip saddr { 192.168.1.9 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's address"
+
+log "VLAN networks: DHCP through a VLAN-filtering bridge on the base's real netifd (1.5 lost the LAN here)"
+S 'sh -s' < "$TOP/ci/vlan-dhcp-test.sh" > "$W/vlandhcp.txt" 2>&1; cat "$W/vlandhcp.txt"
+grep -q '^L1 yes' "$W/vlandhcp.txt" || bad "VLAN DHCP test: no lease even on a plain bridge (test setup broken)"
+grep -q '^L3 yes' "$W/vlandhcp.txt" || bad "VLAN layout: a network on br-x.1 gets no DHCP lease"
+grep -q '^L2 no' "$W/vlandhcp.txt" || echo "note: the 1.5 layout (local_pvid) got a lease in the VM: its netifd is not 25.12's?"
 
 log "Router Mode: Access Point and back (the VM's LAN is DHCP already, so SSH stays)"
 S 'ubus call cortex.tools mode_set "{\"mode\":\"ap\"}"' > "$W/ap.txt" 2>&1; cat "$W/ap.txt"

@@ -1,0 +1,82 @@
+#!/usr/bin/ucode -S
+/*
+ * neophoenix-ddns-ip6 <uplink>: the IPv6 address a DDNS AAAA record should
+ * get for this uplink (ddns-scripts ip_source 'script').
+ *
+ * 1. A global address on the uplink itself (DHCPv6 IA_NA or SLAAC).
+ * 2. Many ISPs delegate only a prefix and give the WAN no global address:
+ *    then the router's own address in a LAN-side slice of that uplink's
+ *    delegated prefix (odhcpd's "local-address", e.g. 2001:db8:0:100::1),
+ *    which reaches the router just the same. Only prefixes delegated by
+ *    this uplink count, so with two ISPs the other one's never shows up.
+ *
+ * Prints the address, or nothing (exit 1) when there is none yet.
+ */
+import { connect } from 'ubus';
+
+const up = ARGV[0];
+
+if (!up || !match(up, /^[A-Za-z0-9_.-]+$/))
+	exit(2);
+
+const u = connect();
+const st = u?.call(`network.interface.${up}`, 'status');
+
+if (!st)
+	exit(1);
+
+/* global unicast: 2000::/3 (no ULA, link-local, mapped) */
+function isGlobal(a) {
+	const b = iptoarr(a ?? '');
+
+	return b != null && length(b) == 16 && (b[0] & 0xe0) == 0x20;
+}
+
+for (let a in st['ipv6-address'] ?? [])
+	if (isGlobal(a.address)) {
+		print(a.address, '\n');
+		exit(0);
+	}
+
+/* is address a inside prefix p/m */
+function inside(a, p, m) {
+	const x = iptoarr(a), y = iptoarr(p);
+
+	if (x == null || y == null || length(x) != 16 || length(y) != 16)
+		return false;
+
+	for (let i = 0; i < 16 && m > 0; i++, m -= 8) {
+		const mask = m >= 8 ? 0xff : (0xff << (8 - m)) & 0xff;
+
+		if ((x[i] & mask) != (y[i] & mask))
+			return false;
+	}
+
+	return true;
+}
+
+const pfx = filter(st['ipv6-prefix'] ?? [], (p) => isGlobal(p.address));
+
+if (!length(pfx))
+	exit(1);
+
+/* the LAN first, then any other network with a slice of the prefix */
+const ifs = sort(u.call('network.interface', 'dump')?.interface ?? [], (a, b) => (a.interface != 'lan') - (b.interface != 'lan'));
+
+for (let x in ifs) {
+	if (x.interface == up || !x.up)
+		continue;
+
+	for (let pa in x['ipv6-prefix-assignment'] ?? []) {
+		const la = pa['local-address']?.address;
+
+		if (isGlobal(la))
+			for (let p in pfx)
+				if (inside(la, p.address, p.mask)) {
+					print(la, '\n');
+					exit(0);
+				}
+	}
+}
+
+exit(1);

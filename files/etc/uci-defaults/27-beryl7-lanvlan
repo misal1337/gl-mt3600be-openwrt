@@ -1,0 +1,36 @@
+#!/bin/sh
+# NeoPhoenix 1.6: a router where a VLAN network (IoT, Guest, ...) was made
+# with 1.5 or older lost its LAN: the Networks page kept lan on the bare
+# br-lan and marked VLAN 1 "local_pvid", an option OpenWrt 25.12's netifd
+# does not have. Its netifd makes the bridge a tagged-only member of every
+# VLAN, so untagged LAN frames never reached lan (no DHCP, no access).
+# Repair: lan moves to br-lan.<that VLAN> (the usual OpenWrt layout, what
+# the Networks page now writes) and local_pvid goes. Routers without
+# bridge VLANs are not touched.
+
+lan=$(uci -q get network.lan.device)
+[ -n "$lan" ] || exit 0
+[ "$(uci -q get "network.$(uci -q show network | sed -n "s/^network\.\([^.=]*\)\.name='$lan'$/\1/p" | head -n 1).type")" = bridge ] || exit 0
+
+vid=
+for s in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=bridge-vlan$/\1/p"); do
+	[ "$(uci -q get "network.$s.device")" = "$lan" ] || continue
+	if [ "$(uci -q get "network.$s.local_pvid")" = 1 ]; then
+		[ -n "$vid" ] || vid=$(uci -q get "network.$s.vlan")
+		uci -q delete "network.$s.local_pvid"
+	fi
+done
+[ -n "$vid" ] || exit 0
+
+uci set "network.lan.device=$lan.$vid"
+# the lan_rescue address of AP mode sits on the LAN's device too
+[ "$(uci -q get network.lan_rescue.device)" = "$lan" ] && uci set "network.lan_rescue.device=$lan.$vid"
+uci commit network
+
+# services bound to the LAN's own interface follow it
+[ "$(uci -q get minidlna.config.interface)" = "$lan" ] && { uci set "minidlna.config.interface=$lan.$vid"; uci commit minidlna; }
+dom=$(uci -q get dhcp.@dnsmasq[0].cortex_webname)
+[ -n "$dom" ] && [ -x /usr/libexec/neophoenix-webname ] && /usr/libexec/neophoenix-webname "$dom" --no-reload
+
+logger -t neophoenix "LAN moved from $lan to $lan.$vid (VLAN networks need it on OpenWrt 25.12)"
+exit 0

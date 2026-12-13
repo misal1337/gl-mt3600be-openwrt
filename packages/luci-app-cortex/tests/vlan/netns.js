@@ -10,8 +10,8 @@
  *   node netns.js expected/port-profiles.uci > /tmp/vlan-netns.sh
  *
  * Hosts h1..hN sit behind lan1..lanN; two more stand in for Wi-Fi: hw20
- * joins through br-lan.20 (netifd: untagged PVID member of 20) and hwlan
- * joins the bare bridge (untagged member of the bridge's local PVID VLAN).
+ * joins through br-lan.20 (netifd: untagged PVID member of 20). The router
+ * itself is on brt.N for every VLAN (25.12 netifd: a tagged bridge member).
  * Every host gets an address in every VLAN subnet (10.66.<vid>.<n>), on the
  * untagged interface for its native VLAN and on <if>.<vid> for the others;
  * the expected result of each ping follows from the generated port lists.

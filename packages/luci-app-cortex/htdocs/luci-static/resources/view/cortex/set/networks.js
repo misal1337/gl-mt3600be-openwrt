@@ -551,7 +551,7 @@ return view.extend({
 		}
 
 		/* Share LAN /64: RA of the shared prefix, not on-link (hosts send everything
-		   to the router), and odhcpd's NDP relay with the LAN as master */
+		   to the router), and odhcpd's NDP relay between this network and the LAN */
 		const share = v.v6 == 'share';
 
 		put('dhcp', sid, 'ra', (v.v6 == 'pd' && v.ra) || share ? 'server' : 'disabled');
@@ -560,16 +560,28 @@ return view.extend({
 		put('dhcp', sid, 'ra_offlink', share ? '1' : null);
 		put('dhcp', sid, 'ndp', share ? 'relay' : (d?.ndp == 'relay' ? null : d?.ndp ?? null));
 
-		/* the LAN is the relay master while any network shares its prefix */
+		/* the LAN relays neighbour discovery too while any network shares its
+		   prefix. NOT as odhcpd "master": odhcpd serves no RA and no DHCPv6
+		   on a master interface (router.c, dhcpv6.c), so in 1.5 the LAN's own
+		   devices lost IPv6 as soon as a network shared its /64. The relay
+		   works between all interfaces with ndp relay; a master is only for an
+		   upstream (IPv6 Passthrough makes the WAN one, beryl7-ip6mode). */
 		const lanD = this.dhcpOf('lan');
-		const others = uci.sections('network', 'interface').some((x) => x['.name'] != name && x['.name'] != 'lan' && x.cortex_ip6share == '1' && x.proto != 'wireguard');
 
-		if (lanD && name != 'lan') {
-			const on = share || others;
+		if (lanD && name != 'lan')
+			this.lanRelay(lanD, share ? null : name);
+	},
 
-			put('dhcp', lanD['.name'], 'master', on ? '1' : null);
-			put('dhcp', lanD['.name'], 'ndp', on ? 'relay' : (lanD.ndp == 'relay' ? null : lanD.ndp ?? null));
-		}
+	/* the LAN's NDP relay: on while a network shares its /64 (skip: the
+	   network being changed, whose new state the caller knows is off), or
+	   while IPv6 Passthrough relays the WAN to the LAN (lan ra relay) */
+	lanRelay(lanD, skip) {
+		const on = uci.sections('network', 'interface').some((x) => x['.name'] != skip && x['.name'] != 'lan' &&
+			x.cortex_ip6share == '1' && x.proto != 'wireguard');
+		const pass = lanD.ra == 'relay';
+
+		set.put('dhcp', lanD['.name'], 'master', null);
+		set.put('dhcp', lanD['.name'], 'ndp', on || pass ? 'relay' : (lanD.ndp == 'relay' ? null : lanD.ndp ?? null));
 	},
 
 	remove(n) {
@@ -584,6 +596,13 @@ return view.extend({
 			vlan.write(vui.io, vm, { vids: vm.managed.filter((x) => x != vid) });
 
 		uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n).forEach((d) => uci.remove('dhcp', d['.name']));
+
+		/* the LAN's NDP relay follows the networks that still share its /64 */
+		const lanD = this.dhcpOf('lan');
+
+		if (lanD && n != 'lan')
+			this.lanRelay(lanD, n);
+
 		uci.sections('firewall', 'zone').forEach((z) => {
 			const l = L.toArray(z.network);
 

@@ -1,0 +1,8 @@
+#!/bin/sh
+# The LAN came up, maybe on another device (br-lan -> br-lan.1 when the
+# first VLAN network is made): the web page's DNS name follows it
+# (neophoenix-webname changes nothing when it is already right).
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = lan ] || exit 0
+dom=$(uci -q get dhcp.@dnsmasq[0].cortex_webname)
+[ -n "$dom" ] && [ -x /usr/libexec/neophoenix-webname ] && /usr/libexec/neophoenix-webname "$dom"
+exit 0

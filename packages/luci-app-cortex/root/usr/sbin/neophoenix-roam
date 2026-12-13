@@ -7,23 +7,29 @@
 # After a failed attempt it also puts that access point on its ignore list
 # and never takes it off, so after a Wi-Fi restart the repeater can sit on a
 # far one at -80 dBm with a strong one right next to it. Every 20 s, while
-# the link is weaker than -67 dBm, this scans and moves to an access point
-# of the same network that is at least 8 dB stronger (clearing the ignore
-# list first), at most once a minute:
-#   - normally only on the same channel: one radio carries the uplink and the
-#     router's own 5 GHz network, so a channel change would drop its clients
-#     (and a radar channel would keep them off for a minute);
-#   - other channels too once the link has been below -80 dBm twice in a row.
+# the link is weaker than -67 dBm, this looks for an access point of the
+# same network and moves to it (clearing the ignore list first):
+#   - on the same channel: 8 dB stronger, at most once a minute;
+#   - on another channel: one radio carries the uplink and the router's own
+#     network, so a channel change briefly drops the router's Wi-Fi clients
+#     and a full scan takes the radio off its channel for a moment. So all
+#     channels are scanned at most every 5 minutes (every minute once the
+#     link has been below -80 dBm twice in a row), a move needs 12 dB, comes
+#     at most once in 10 minutes, and goes to a radar (DFS) channel, where
+#     the router's own network waits a minute, only below -80 dBm.
+#   Mesh homes and hotels mostly run their access points on different
+#   channels: with the same-channel rule alone (1.5) a far one at -75 dBm
+#   was never left (50-70 Mbps instead of 700+).
 # Roaming keeps the address on the same network (hotel portals stay logged
 # in). Logged with the tag neophoenix-roam.
-IV=20 WEAK=-67 GAIN=8 BAD=-80 COOL=60
-last=0 badn=0
+IV=20 WEAK=-67 GAIN=8 XGAIN=12 BAD=-80 COOL=60 SCANCOOL=300 XCOOL=600
+last=0 badn=0 lastscan=0 lastx=0
 
 log() { logger -t neophoenix-roam "$*"; }
 ctl() { ubus call "wpa_supplicant.$1" control "{\"command\":\"$2\"}" 2>/dev/null | jsonfilter -e '@.result' 2>/dev/null; }
 
 roam() {
-	local ifc=$1 link cur sig freq ssid now any best
+	local ifc=$1 link cur sig freq ssid now any best xok dfsok
 	link=$(iw dev "$ifc" link 2>/dev/null)
 	cur=$(echo "$link" | awk '/^Connected to/ { print $3 }')
 	[ -n "$cur" ] || { badn=0; return; }
@@ -35,17 +41,28 @@ roam() {
 	if [ "$sig" -lt $BAD ]; then badn=$((badn + 1)); else badn=0; fi
 	now=$(cut -d. -f1 /proc/uptime)
 	[ $((now - last)) -ge $COOL ] || return
-	any=0; [ $badn -ge 2 ] && any=1
+	# all channels: every 5 minutes, every minute when the link is very bad
+	any=0
+	if [ $badn -ge 2 ] || [ $((now - lastscan)) -ge $SCANCOOL ]; then any=1; lastscan=$now; fi
+	xok=0; [ $badn -ge 2 ] || [ $((now - lastx)) -ge $XCOOL ] && xok=1
+	dfsok=0; [ $badn -ge 2 ] && dfsok=1
 	if [ $any = 1 ]; then ctl "$ifc" SCAN >/dev/null; else ctl "$ifc" "SCAN freq=$freq" >/dev/null; fi
 	sleep 4
-	best=$(ctl "$ifc" SCAN_RESULTS | awk -F'\t' -v s="$ssid" -v cur="$cur" -v f="$freq" -v sig="$sig" -v g=$GAIN -v any=$any '
-		NR > 1 && $5 == s && $1 != cur && $3 + 0 >= sig + g && (any || $2 + 0 == f) {
-			if (b == "" || $3 + 0 > bs) { b = $1; bs = $3 + 0; bf = $2 }
+	# same channel: +GAIN; another one (if allowed now): +XGAIN, a radar
+	# channel (5260-5720 MHz) only when the link is very bad
+	best=$(ctl "$ifc" SCAN_RESULTS | awk -F'\t' -v s="$ssid" -v cur="$cur" -v f="$freq" -v sig="$sig" -v g=$GAIN -v xg=$XGAIN -v xok=$xok -v dfsok=$dfsok '
+		NR > 1 && $5 == s && $1 != cur {
+			fr = $2 + 0; lv = $3 + 0
+			if (fr == f) ok = lv >= sig + g
+			# never to another band (the Beryl scans 2.4 and 5 GHz on one phy)
+			else ok = xok && lv >= sig + xg && (fr >= 4900) == (f >= 4900) && (dfsok || fr < 5260 || fr > 5720)
+			if (ok && (b == "" || lv > bs)) { b = $1; bs = lv; bf = fr }
 		}
 		END { if (b != "") print b, bs, bf }')
 	[ -n "$best" ] || return
 	set -- $best
 	last=$now
+	[ "$3" != "$freq" ] && lastx=$now
 	log "$ifc: $ssid at $sig dBm ($cur, $freq MHz) -> $1 at $2 dBm ($3 MHz)"
 	[ "$(ctl "$ifc" 'BSSID_IGNORE clear')" = OK ] || ctl "$ifc" 'BLACKLIST clear' >/dev/null
 	ctl "$ifc" "ROAM $1" >/dev/null

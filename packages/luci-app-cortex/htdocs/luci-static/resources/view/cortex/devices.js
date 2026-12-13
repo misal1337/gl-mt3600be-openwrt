@@ -389,7 +389,7 @@ return view.extend({
 	settingsForm(rad) {
 		const sys = uci.sections('system', 'system')[0] || {};
 		const lan = uci.get('network', 'lan') || {};
-		const devsec = uci.sections('network', 'device').filter((d) => d.name == (lan.device || 'br-lan'))[0];
+		const devsec = uci.sections('network', 'device').filter((d) => d.name == String(lan.device || 'br-lan').replace(/\.\d+$/, ''))[0];	/* br-lan.1 once VLANs exist */
 		const f = new set.Form();
 
 		/* The router's own address stays in the Networks editor, which owns

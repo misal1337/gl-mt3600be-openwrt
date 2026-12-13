@@ -408,6 +408,8 @@ const sec = (conf, sid) => uci.get(conf, sid);
 			{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: 'lan4' } ], [ 'wan', 'wan6' ]),
 		static: base([ { '.name': 'wan', '.type': 'interface', proto: 'static', device: 'lan4', ipaddr: '203.0.113.2/24', gateway: '203.0.113.1', dns: [ '1.1.1.1' ] },
 			{ '.name': 'wan6', '.type': 'interface', proto: 'static', device: 'lan4', ip6addr: '2001:db8::2/64', ip6gw: '2001:db8::1', ip6prefix: '2001:db8:1::/48' } ], [ 'wan', 'wan6' ]),
+		ppp6: base([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4', username: 'u', password: 'p', ipv6: '1' },
+			{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: '@wan', reqaddress: 'try', reqprefix: '56' } ], [ 'wan', 'wan6' ]),
 		vlan: base([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'lan4.100', username: 'u', password: 'p', mtu: '1500' },
 			{ '.name': 'd4', '.type': 'device', name: 'lan4', mtu: '1508' }, { '.name': 'd4v', '.type': 'device', name: 'lan4.100', mtu: '1508' } ], [ 'wan' ])
 	};
@@ -438,29 +440,30 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	expect('pppoe', { lcpadaptive: false }, [ 'set network wan keepalive_adaptive 0' ], 'adaptive LCP off');
 	expect('pppoe', { ac: '' }, [ 'unset network wan ac' ], 'access concentrator cleared');
 	expect('pppoe', { macaddr: '' }, [ 'unset network wan macaddr' ], 'MAC clone off');
-	expect('pppoe', { pdsize: '60' }, [ 'set network wan reqprefix 60' ], 'prefix size');
-	expect('pppoe', { pdauto: true, pdsize: '' }, [ 'set network wan reqprefix auto' ], 'prefix size auto');
-	expect('pppoe', { v6mode: 'slaac' }, [ 'set network wan reqprefix no' ], 'IPv6 SLAAC');
-	expect('pppoe', { v6mode: 'off' }, [ 'set network wan ipv6 0', 'unset network wan reqprefix' ], 'IPv6 off');
+	expect('pppoe', { pdsize: '60' }, [ 'set network wan ipv6 1', 'unset network wan reqprefix', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto dhcpv6', 'set network wan6 device @wan', 'set network wan6 reqprefix 60' ], 'prefix size');
+	expect('pppoe', { pdauto: true, pdsize: '' }, [ 'set network wan ipv6 1', 'unset network wan reqprefix', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto dhcpv6', 'set network wan6 device @wan' ], 'prefix size auto');
+	expect('pppoe', { v6mode: 'slaac' }, [ 'set network wan ipv6 1', 'unset network wan reqprefix', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto dhcpv6', 'set network wan6 device @wan', 'set network wan6 reqaddress none', 'set network wan6 reqprefix no' ], 'IPv6 SLAAC');
+	expect('pppoe', { v6mode: 'off' }, [ 'set network wan ipv6 0', 'unset network wan reqprefix', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server' ], 'IPv6 off');
 	expect('pppoe', { mtu1500: true, mtu: '1500' }, [ 'set network wan mtu 1500', 'add network device', 'set network new1 name lan4', 'set network new1 mtu 1508' ], '1500 MTU');
 	expect('pppoe', { extraips: [ '203.0.113.7/32' ] }, [ 'add network interface wan_ip', zone([ 'wan', 'wan_ip' ]), 'set network wan_ip proto static',
 		'set network wan_ip device @wan', 'set network wan_ip ipaddr ["203.0.113.7/32"]' ], 'additional address');
 	expect('pppoe', { dns6auto: false, dns6a: '2606:4700:4700::1111' }, [ 'set network wan peerdns 0', 'set network wan dns ["2606:4700:4700::1111"]' ], 'manual IPv6 DNS');
 	expect('pppoe', { dns4auto: false, dns1: '1.1.1.1', dns2: '8.8.8.8' }, [ 'set network wan peerdns 0', 'set network wan dns ["1.1.1.1","8.8.8.8"]' ], 'manual IPv4 DNS');
-	expect('pppoe', { v6mode: 'static', ip6addr: '2001:db8::2/64', ip6gw: '2001:db8::1' }, [ 'set network wan ipv6 1', 'unset network wan reqprefix',
-		'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto static', 'set network wan6 device @wan',
-		'set network wan6 ip6addr 2001:db8::2/64', 'set network wan6 ip6gw 2001:db8::1' ], 'static IPv6 companion');
-	expect('pppoe', { proto: 'dhcp' }, [ 'set network wan proto dhcp', 'unset network wan username', 'unset network wan password', 'unset network wan ipv6',
-		'unset network wan reqprefix', 'unset network wan service', 'unset network wan ac', 'unset network wan keepalive',
-		'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto dhcpv6', 'set network wan6 device lan4', 'set network wan6 reqprefix 56' ], 'PPPoE to DHCP keeps the prefix size');
+	expect('pppoe', { v6mode: 'static', ip6addr: '2001:db8::2/64', ip6gw: '2001:db8::1' }, [ 'set network wan ipv6 1', 'unset network wan reqprefix', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto static', 'set network wan6 device @wan', 'set network wan6 ip6addr 2001:db8::2/64', 'set network wan6 ip6gw 2001:db8::1' ], 'static IPv6 companion');
+	expect('pppoe', { proto: 'dhcp' }, [ 'set network wan proto dhcp', 'unset network wan username', 'unset network wan password', 'unset network wan ipv6', 'unset network wan reqprefix', 'unset network wan service', 'unset network wan ac', 'unset network wan keepalive', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'add network interface wan6', zone([ 'wan', 'wan6' ]), 'set network wan6 proto dhcpv6', 'set network wan6 device lan4', 'set network wan6 reqprefix 56' ], 'PPPoE to DHCP keeps the prefix size');
 
+	/* PPPoE with wan6 on @wan (GL.iNet layout): IPv6 lives on wan6 */
+	expect('ppp6', { pdsize: '60' }, [ 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'set network wan6 reqprefix 60' ], 'PPPoE wan6: prefix size');
+	expect('ppp6', { dns6auto: false, dns6a: '2606:4700:4700::1111' }, [ 'set network wan6 peerdns 0', 'set network wan6 dns ["2606:4700:4700::1111"]' ], 'PPPoE wan6: manual IPv6 DNS on wan6');
+	expect('ppp6', { dns4auto: false, dns1: '1.1.1.1', dns2: '' }, [ 'set network wan peerdns 0', 'set network wan dns ["1.1.1.1"]' ], 'PPPoE wan6: manual IPv4 DNS stays on wan');
+	expect('ppp6', { v6mode: 'off' }, [ 'set network wan ipv6 0', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'remove network wan6', zone([ 'wan' ]) ], 'PPPoE wan6: IPv6 off drops wan6');
 	expect('dhcp', { sendopts: [ '77:abc', '124:x' ] }, [ 'set network wan sendopts ["77:abc","124:x"]' ], 'DHCP client option added');
 	expect('dhcp', { vendorid: '' }, [ 'unset network wan vendorid' ], 'vendor class cleared');
 	expect('dhcp', { hostname: 'gw' }, [ 'set network wan hostname gw' ], 'hostname');
 	expect('dhcp', { clientid: '01aabbccddeeff' }, [ 'set network wan clientid 01aabbccddeeff' ], 'client ID');
-	expect('dhcp', { v6mode: 'slaac' }, [ 'set network wan6 reqaddress none', 'set network wan6 reqprefix no' ], 'IPv6 SLAAC companion');
-	expect('dhcp', { v6mode: 'off' }, [ 'remove network wan6', zone([ 'wan' ]) ], 'IPv6 off drops the companion');
-	expect('dhcp', { pdauto: false, pdsize: '56' }, [ 'set network wan6 reqprefix 56' ], 'prefix size on the companion');
+	expect('dhcp', { v6mode: 'slaac' }, [ 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'set network wan6 reqaddress none', 'set network wan6 reqprefix no' ], 'IPv6 SLAAC companion');
+	expect('dhcp', { v6mode: 'off' }, [ 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'remove network wan6', zone([ 'wan' ]) ], 'IPv6 off drops the companion');
+	expect('dhcp', { pdauto: false, pdsize: '56' }, [ 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'set network wan6 reqprefix 56' ], 'prefix size on the companion');
 	expect('dhcp', { v6opts: [ '16:abc' ] }, [ 'set network wan6 sendopts ["16:abc"]' ], 'DHCPv6 client option');
 	expect('dhcp', { dns6auto: false, dns6a: '2001:4860:4860::8888' }, [ 'set network wan6 peerdns 0', 'set network wan6 dns ["2001:4860:4860::8888"]' ], 'IPv6 DNS on the companion');
 	expect('dhcp', { tagged: true, vlan: '7' }, [ 'set network wan device lan4.7', 'set network wan6 device lan4.7' ], 'VLAN moves the companion too');
@@ -468,7 +471,7 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	expect('static', { gateway: '203.0.113.254' }, [ 'set network wan gateway 203.0.113.254' ], 'gateway only');
 	expect('static', { dns2: '9.9.9.9' }, [ 'set network wan dns ["1.1.1.1","9.9.9.9"]' ], 'secondary DNS');
 	expect('static', { ip6gw: '2001:db8::fe' }, [ 'set network wan6 ip6gw 2001:db8::fe' ], 'IPv6 gateway');
-	expect('static', { v6mode: 'dhcpv6' }, [ 'set network wan6 proto dhcpv6', 'unset network wan6 ip6addr', 'unset network wan6 ip6gw', 'unset network wan6 ip6prefix' ], 'static IPv6 to DHCPv6');
+	expect('static', { v6mode: 'dhcpv6' }, [ 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server', 'set network wan6 proto dhcpv6', 'unset network wan6 ip6addr', 'unset network wan6 ip6gw', 'unset network wan6 ip6prefix' ], 'static IPv6 to DHCPv6');
 
 	expect('vlan', { mtu1500: false, mtu: '' }, [ 'unset network wan mtu', 'remove network d4', 'remove network d4v' ], '1500 MTU off releases both devices');
 	expect('vlan', { mtu: '1492', mtu1500: false }, [ 'set network wan mtu 1492', 'remove network d4', 'remove network d4v' ], 'custom MTU replaces 1500');
@@ -491,11 +494,11 @@ const sec = (conf, sid) => uci.get(conf, sid);
 			v6: s.proto == 'pppoe' ? s.ipv6 == 'auto' || s.ipv6 == '1' : uci.get('network', 'wan6')?.proto == 'dhcpv6', mtu: s.mtu || '', name: 'wan' }, over), [ 'lan1', 'lan2', 'lan3', 'lan4' ]);
 	});
 	/* as before: the wizard reads an unset PPPoE "ipv6" as off */
-	check(JSON.stringify(wiz('vlan')) == JSON.stringify([ 'set network wan ipv6 0' ]), 'wizard: unset PPPoE ipv6 is written as 0, as before');
+	check(JSON.stringify(wiz('vlan')) == JSON.stringify([ 'set network wan ipv6 0', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server' ]), 'wizard: unset PPPoE ipv6 is written as 0, as before');
 	for (const fix of [ 'pppoe', 'dhcp', 'static' ])
 		check(wiz(fix).length == 0, `wizard re-save of ${fix} stages nothing (${JSON.stringify(wiz(fix))})`);
-	check(JSON.stringify(wiz('pppoe', { v6: false })) == JSON.stringify([ 'set network wan ipv6 0', 'unset network wan reqprefix' ]), 'wizard: PPPoE IPv6 off');
-	check(JSON.stringify(wiz('dhcp', { user: 'n', pass: 'x', proto: 'pppoe' })).indexOf('set network wan ipv6 auto') > 0, 'wizard: new PPPoE writes ipv6 auto');
+	check(JSON.stringify(wiz('pppoe', { v6: false })) == JSON.stringify([ 'set network wan ipv6 0', 'unset network wan reqprefix', 'set dhcp lan ra server', 'set dhcp lan dhcpv6 server' ]), 'wizard: PPPoE IPv6 off');
+	check(JSON.stringify(wiz('dhcp', { user: 'n', pass: 'x', proto: 'pppoe' })).indexOf('set network wan ipv6 1') > 0 && JSON.stringify(wiz('dhcp', { user: 'n', pass: 'x', proto: 'pppoe' })).indexOf('set network wan6 device @wan') > 0, 'wizard: new PPPoE writes ipv6 1 and moves wan6 onto @wan');
 }
 
 print(`setup wizard smoke test: ${passed} passed, ${failed} failed`);

@@ -564,7 +564,7 @@ share_apply() {
 			uci set minidlna.config.friendly_name="$(uci -q get system.@system[0].hostname || echo NeoPhoenix)"
 			uci -q delete minidlna.config.media_dir
 			uci add_list minidlna.config.media_dir="$path"
-			uci set minidlna.config.interface=br-lan
+			uci set minidlna.config.interface="$(uci -q get network.lan.device || echo br-lan)"
 			uci set minidlna.config.db_dir=/var/run/minidlna
 			[ -n "$(uci changes minidlna)" ] && uci commit minidlna
 			/etc/init.d/minidlna enabled || /etc/init.d/minidlna enable

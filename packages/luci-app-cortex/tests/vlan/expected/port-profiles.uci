@@ -14,7 +14,7 @@ config device
 	list cortex_tagged 'lan4:none'
 
 config interface 'lan'
-	option device 'br-lan'
+	option device 'br-lan.1'
 	option proto 'static'
 	option ipaddr '192.168.1.254'
 	option netmask '255.255.255.0'
@@ -36,7 +36,6 @@ config bridge-vlan
 	option vlan '1'
 	list ports 'lan1:u*'
 	list ports 'lan4:u*'
-	option local_pvid '1'
 
 config bridge-vlan
 	option device 'br-lan'

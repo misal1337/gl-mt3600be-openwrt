@@ -54,6 +54,10 @@ while IFS= read -r f; do
 	# executable scripts start with a shebang ucode skips; libraries do not have one
 	ucheck "$f" "" || bad=1
 done < <(find "$TOP/packages" "$TOP/files" -name '*.uc' -not -path '*/tests/*')
+# ucode scripts without the .uc extension (#!/usr/bin/ucode)
+while IFS= read -r f; do
+	head -n 1 "$f" | grep -q '^#!/usr/bin/ucode' && { ucheck "$f" "" || bad=1; }
+done < <(find "$TOP/packages" "$TOP/files" -type f -path '*/usr/*' ! -name '*.uc' ! -name '*.ut' -not -path '*/tests/*' -not -path '*/htdocs/*')
 
 # LuCI views are function bodies (they "return" at top level): compile as one
 while IFS= read -r f; do

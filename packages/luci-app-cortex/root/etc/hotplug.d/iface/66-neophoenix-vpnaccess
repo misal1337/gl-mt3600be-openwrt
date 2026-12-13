@@ -1,0 +1,5 @@
+#!/bin/sh
+# Internet Only VPN clients: the Internet devices or the VPN server can have changed
+case "$ACTION" in ifup|ifdown|ifupdate) ;; *) exit 0 ;; esac
+[ -x /usr/sbin/neophoenix-vpnaccess ] && /usr/sbin/neophoenix-vpnaccess apply
+exit 0

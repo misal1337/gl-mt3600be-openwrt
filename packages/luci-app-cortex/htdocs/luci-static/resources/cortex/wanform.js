@@ -473,7 +473,7 @@ return baseclass.extend({
 		const needs6 = (v) => v.v6mode != 'off' && (!ppp(v) || v.v6mode == 'static');
 		const custom = [ r.macaddr, r.mtu1500 ? '' : r.mtu, r.service, r.ac, r.hostuniq, r.demand, r.padiattempts, r.paditimeout, r.pppdopts, r.hostname, r.vendorid, r.clientid ].some(Boolean) ||
 			r.proto == 'pppoe' && (r.lcpfail != '5' || r.lcpint != '1' || !r.lcpadaptive) || x.sqm || x.upnp ||
-			this.have.ddns && !!n && uci.sections('ddns', 'service').some((d) => [ n, `${n}6` ].some((i) => d.interface == i || d.ip_network == i));
+			this.have.ddns && !!n && uci.sections('ddns', 'service').some((d) => [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i));
 		let last = r.mtu1500;
 		const f = new set.Form(() => {
 			const box = c1500.ctl.querySelector('input');
@@ -735,6 +735,10 @@ return baseclass.extend({
 			set.put('ddns', sid, 'interface', net);
 			set.put('ddns', sid, 'ip_network', net);
 			set.put('ddns', sid, 'use_ipv6', d.ipv == '6' ? '1' : null);
+			/* IPv6: the uplink's own global address, else the router's LAN address
+			   from that uplink's delegated prefix (many ISPs give the WAN none) */
+			set.put('ddns', sid, 'ip_source', d.ipv == '6' ? 'script' : 'network');
+			set.put('ddns', sid, 'ip_script', d.ipv == '6' ? `/usr/libexec/neophoenix-ddns-ip6 ${net}` : null);
 			if (d.service !== was.service) set.put('ddns', sid, 'service_name', d.service);
 			if (cf) {
 				const pre = d.host == d.zone ? '' : d.host.slice(0, -(d.zone.length + 1));

@@ -1,0 +1,23 @@
+#!/bin/sh
+# NeoPhoenix 1.6: IPv6 DDNS entries made by the WAN editor (ip_source
+# network on an uplink) take the router's IPv6 from neophoenix-ddns-ip6:
+# the uplink's own global address, else the router's LAN address from that
+# uplink's delegated prefix. With ip_source network an ISP that delegates
+# only a prefix (the WAN has no global address) left the AAAA record empty.
+# Runs after 28-beryl7-pppoe-wan6 (wan_6 entries are on wan6 by then).
+
+[ -f /etc/config/ddns ] || exit 0
+changed=
+for s in $(uci -q show ddns | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
+	[ "$(uci -q get "ddns.$s.use_ipv6")" = 1 ] || continue
+	[ "$(uci -q get "ddns.$s.ip_source")" = network ] || continue
+	net=$(uci -q get "ddns.$s.ip_network")
+	# only entries on an uplink's IPv6 interface (wan6, wan_6, usb6, ...)
+	case "$net" in *6) ;; *) continue ;; esac
+	case "$net" in lan*|*[!A-Za-z0-9_.-]*) continue ;; esac
+	uci set "ddns.$s.ip_source=script"
+	uci set "ddns.$s.ip_script=/usr/libexec/neophoenix-ddns-ip6 $net"
+	changed=1
+done
+[ -n "$changed" ] && uci commit ddns
+exit 0

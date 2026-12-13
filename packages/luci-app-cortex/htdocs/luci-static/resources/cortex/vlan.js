@@ -8,12 +8,16 @@
  * LAN bridge ('lan1:u*' = untagged + PVID, 'lan2:t' = tagged) and VLAN
  * networks on `br-lan.N`.
  *
- * The Default network (lan) stays on the bare bridge. Its VLAN (1) gets
- * `local_pvid 1`, so the bridge itself stays the untagged PVID member of
- * VLAN 1 (netifd >= 2026-10) and nothing about lan changes when VLAN
- * filtering is turned on. Wi-Fi on lan joins VLAN 1 untagged through that
- * PVID; Wi-Fi on a VLAN network joins through br-lan.N as an untagged PVID
- * member of N (netifd's vlan device hotplug).
+ * The Default network (lan) sits on the bare bridge while VLAN filtering is
+ * off. The first bridge VLAN moves it to br-lan.<its VLAN> (br-lan.1), the
+ * usual OpenWrt DSA layout: OpenWrt 25.12's netifd (2026-02-26) deletes the
+ * bridge's default VLAN 1 and adds every bridge-vlan to the bridge itself as
+ * a tagged member only, so untagged LAN frames never reached a network left
+ * on the bare bridge (no DHCP, no access). `local_pvid` (netifd 2026-10-28)
+ * is not in 25.12 and is no longer written; a section that has it is
+ * migrated (uci-defaults 27-beryl7-lanvlan, and here on the next write).
+ * Wi-Fi on lan or on a VLAN network joins through br-lan.N as an untagged
+ * PVID member of N (netifd's vlan device hotplug).
  *
  * This file is pure logic. It reads with `io.sections(conf, type)` and writes
  * with `io.add(conf, type) -> sid`, `io.put(conf, sid, opt, val)` (only stages
@@ -239,9 +243,16 @@ function write(io, m, want) {
 		io.put('network', sid, 'vlan', String(vid));
 		io.put('network', sid, 'ports', list);
 
-		if (vid == m.defVid && m.defOnBare)
-			io.put('network', sid, 'local_pvid', '1');
+		/* 25.12's netifd has no local_pvid (see the top of this file) */
+		io.put('network', sid, 'local_pvid', null);
 	});
+
+	/* the Default network leaves the bare bridge for br-lan.<vid> */
+	if (m.defOnBare && vids.indexOf(m.defVid) >= 0) {
+		const def = io.sections('network', 'interface').filter((s) => s['.name'] == m.defNet)[0];
+
+		if (def) io.put('network', def['.name'], 'device', `${m.bridge.name}.${m.defVid}`);
+	}
 
 	/* managed VLANs that are gone */
 	m.managed.forEach((vid) => {
@@ -427,7 +438,8 @@ function netifd(m) {
 		out.members[p] = l.map((x) => ({ vid: x.vid, pvid: x.vid == pv, untagged: x.untagged }));
 	});
 
-	out.self = vl.map((v) => ({ vid: v.vid, pvid: v.local_pvid, untagged: v.local_pvid }));
+	/* 25.12's netifd: the bridge is a tagged member of each VLAN, never its PVID */
+	out.self = vl.map((v) => ({ vid: v.vid, pvid: false, untagged: false }));
 
 	return out;
 }

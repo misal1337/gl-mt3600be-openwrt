@@ -219,7 +219,10 @@ return baseclass.extend({
 		const c6 = comp?.ours ? comp.s : null;
 		const dns = L.toArray(s?.dns);
 		const d4 = ppp ? dns.filter((a) => a.indexOf(':') < 0) : dns;
-		const d6 = ppp ? dns.filter((a) => a.indexOf(':') >= 0) : L.toArray(c6?.dns);
+		/* PPPoE: IPv6 DNS on "<n>6" (wan6 on @wan, like GL.iNet); an old PPPoE on
+		   "ipv6 auto" (the dynamic <n>_6) kept them on the connection itself */
+		const d6w = ppp ? dns.filter((a) => a.indexOf(':') >= 0) : [];
+		const d6 = d6w.concat(L.toArray(c6?.dns));
 		const ka = String(s?.keepalive || '').split(/[\s,]+/).filter(Boolean);
 		const [ addr, bits ] = proto == 'static' ? (set.cidr(s) || '').split('/') : [];
 		const pd = String((ppp && !c6 ? s?.reqprefix : c6?.reqprefix) || '');
@@ -246,12 +249,12 @@ return baseclass.extend({
 			lcpfail: ka[0] ?? '5', lcpint: ka[1] ?? (ka.length ? '5' : '1'), lcpadaptive: s?.keepalive_adaptive != '0',
 			demand: s?.demand || '', padiattempts: s?.padi_attempts || '', paditimeout: s?.padi_timeout || '', pppdopts: s?.pppd_options || '',
 			hostname: s?.hostname || '', vendorid: s?.vendorid || '', clientid: s?.clientid || '', sendopts: L.toArray(s?.sendopts),
-			dns4auto: proto != 'static' && !(d4.length || s?.peerdns == '0' && !(ppp && d6.length)),
+			dns4auto: proto != 'static' && !(d4.length || s?.peerdns == '0' && !(ppp && d6w.length)),
 			dns1: d4[0] || '', dns2: d4.slice(1).join(' '),
 			extraips: n ? this.aliasIps(this.alias(n)) : [],
 			v6mode: mode, v6opts: L.toArray(c6?.proto == 'dhcpv6' ? c6.sendopts : null),
 			pdauto: !/^\d+$/.test(pd), pdsize: /^\d+$/.test(pd) ? pd : '',
-			dns6auto: !(d6.length || !ppp && c6?.peerdns == '0'),
+			dns6auto: !(d6.length || c6?.peerdns == '0'),
 			dns6a: d6[0] || '', dns6b: d6.slice(1).join(' '),
 			ip6addr: L.toArray(c6?.proto == 'static' ? c6.ip6addr : null).join(' '),
 			ip6gw: c6?.proto == 'static' ? c6.ip6gw || '' : '',
@@ -367,14 +370,30 @@ return baseclass.extend({
 			newDevs.forEach((d) => this.devMtu(d, true, name));
 		}
 
-		/* DNS: IPv4 servers on the interface; over PPPoE the IPv6 ones too */
 		const mode = val('v6mode');
+		/* IPv6: "<name>6", also over PPPoE (DHCPv6 on "@<name>" with "ipv6 1" on
+		   the PPPoE side, as GL.iNet does): a named interface for DDNS, the
+		   firewall and failover, not netifd's dynamic "<name>_6" */
+		const six = `${name}6`;
+		const cs = c6?.ours ? c6.s : null;
+		const csProto = cs?.proto;
+		const csDev = cs?.device;
+		const pass = mode == 'passthrough';
+		const want = mode == 'off' ? null : mode == 'static' ? 'static' : 'dhcpv6';
+		const v6ch = ch('v6mode', 'pdauto', 'pdsize');
+		const pd = val('pdauto') ? 'auto' : String(val('pdsize'));
+		/* an old PPPoE on "ipv6 auto" (uci-defaults converts it at upgrade) changes
+		   only when its IPv6 settings or the protocol do */
+		const oldAuto = ppp && !cs && !v6ch && !protoCh;
+
+		/* DNS: IPv4 servers on the interface, IPv6 ones on "<name>6" (an old
+		   PPPoE on "ipv6 auto" keeps them on the interface) */
 		const l4 = [ val('dns1'), ...dnsServers(val('dns2')) ].filter(Boolean);
 		const l6 = [ val('dns6a'), ...dnsServers(val('dns6b')) ].filter(Boolean);
 		const man4 = v.proto == 'static' || !val('dns4auto');
 
 		if (ppp && ch('dns4auto', 'dns1', 'dns2', 'dns6auto', 'dns6a', 'dns6b', 'v6mode')) {
-			const man6 = mode != 'off' && l6.length > 0 && (mode == 'static' || !val('dns6auto'));
+			const man6 = oldAuto && mode != 'off' && l6.length > 0 && !val('dns6auto');
 
 			putEq(name, 'peerdns', man4 || man6 ? '0' : null, '1');
 			putEq(name, 'dns', (man4 ? l4 : []).concat(man6 ? l6 : []));
@@ -387,20 +406,10 @@ return baseclass.extend({
 		/* additional IPv4 addresses */
 		if (ch('extraips')) this.aliasSave(name, val('extraips'), al, join);
 
-		/* IPv6: PPPoE runs DHCPv6 itself (ipv6 auto); otherwise "<name>6" */
-		const six = `${name}6`;
-		const cs = c6?.ours ? c6.s : null;
-		const csProto = cs?.proto;
-		const csDev = cs?.device;
-		const pass = mode == 'passthrough';
-		const want = ppp ? (mode == 'static' ? 'static' : pass ? 'dhcpv6' : null) : (mode == 'off' ? null : mode == 'static' ? 'static' : 'dhcpv6');
-		const v6ch = ch('v6mode', 'pdauto', 'pdsize');
-		const pd = val('pdauto') ? 'auto' : String(val('pdsize'));
 
 		if (ppp && (v6ch || protoCh)) {
-			/* written out for a new PPPoE connection, as the wizard always did */
-			(protoCh ? (sid, k, x) => put(sid, k, x) : putEq)(name, 'ipv6', mode == 'off' ? '0' : mode == 'static' || pass ? '1' : 'auto', 'auto');
-			putEq(name, 'reqprefix', mode == 'slaac' ? 'no' : mode == 'dhcpv6' ? pd : null, 'auto');
+			put(name, 'ipv6', mode == 'off' ? '0' : '1');
+			put(name, 'reqprefix', null);
 		}
 
 		if (v6ch || protoCh) {
@@ -409,6 +418,9 @@ return baseclass.extend({
 
 		if (c6 && !c6.ours) {
 			/* another interface has the name: left alone (the editor refuses) */
+		}
+		else if (oldAuto) {
+			/* left as it is */
 		}
 		else if (!want) {
 			if (cs && (v6ch || protoCh)) this.drop(six);
@@ -442,7 +454,7 @@ return baseclass.extend({
 				putEq(six, 'ip6gw', val('ip6gw'));
 				putEq(six, 'ip6prefix', one(dnsServers(val('ip6prefix'))));
 			}
-			if (!ppp && (fresh || v6ch || ch('dns6auto', 'dns6a', 'dns6b'))) {
+			if (fresh || v6ch || ch('dns6auto', 'dns6a', 'dns6b')) {
 				const man6 = want == 'static' || !val('dns6auto');
 
 				if (want != 'static') putEq(six, 'peerdns', man6 ? '0' : null, '1');

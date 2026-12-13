@@ -472,7 +472,7 @@ const methods = {
 			const out = [];
 			/* the LAN bridge: network.lan.device (OpenWrt 21.02+), else br-lan */
 			const c = cursor();
-			let br = c.get('network', 'lan', 'device') ?? 'br-lan';
+			let br = replace(c.get('network', 'lan', 'device') ?? 'br-lan', /\.[0-9]+$/, '');	/* br-lan.1 once VLANs exist */
 			if (!match(br, DEV)) br = 'br-lan';
 			for (let n in sort(lsdir('/sys/class/net') ?? [])) {
 				const dev = realpath(`/sys/class/net/${n}/device`);

@@ -10,7 +10,8 @@
 #  - wired/wireless networks: the router puts a ::1-style address of the
 #    prefix on the network (noprefixroute) so odhcpd announces the /64 by
 #    RA there (SLAAC, "not on-link": hosts send everything to the router),
-#    and odhcpd's NDP relay (ndp 'relay', LAN as master) learns each host,
+#    and odhcpd's NDP relay (ndp 'relay' on the LAN and the network; no
+#    master: odhcpd serves no RA/DHCPv6 on a master interface) learns each host,
 #    routes its /128 to its network and answers neighbour discovery for it
 #    on the other networks;
 #  - WireGuard servers (no neighbour discovery): each client gets a fixed

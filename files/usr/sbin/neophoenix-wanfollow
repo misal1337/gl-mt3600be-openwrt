@@ -59,8 +59,12 @@ v6of() {
 	done
 }
 
+# an IPv6 address, or only a delegated prefix (many ISPs give the WAN no
+# address of its own; DDNS then uses the router's LAN address from it)
 has_v6() {
-	[ -n "$(ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)" ]
+	local st
+	st=$(ubus -S call "network.interface.$1" status 2>/dev/null) || return 1
+	[ -n "$(echo "$st" | jsonfilter -e '@["ipv6-address"][0].address' -e '@["ipv6-prefix"][0].address' 2>/dev/null)" ]
 }
 
 # enabled WireGuard / AmneziaWG interfaces: "name tool"
@@ -141,14 +145,20 @@ is_repeater() {
 }
 
 ddns_follow() {
-	local p=$1 p6 s v6 net want changed=0
+	local p=$1 p6 s v6 net want src changed=0
 	[ -f /etc/config/ddns ] || return 0
 	# the repeater carries the traffic: DDNS stays on the last wired uplink
 	is_repeater "$p" && return 0
 	p6=$(v6of "$p")
 	for s in $(uci show ddns 2>/dev/null | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
 		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] || continue
-		[ "$(uci -q get "ddns.$s.ip_source")" = network ] || continue
+		# ip_source network, or our IPv6 finder (script neophoenix-ddns-ip6 <uplink>)
+		src=$(uci -q get "ddns.$s.ip_source")
+		case "$src" in
+		network) ;;
+		script) case "$(uci -q get "ddns.$s.ip_script")" in /usr/libexec/neophoenix-ddns-ip6\ *) ;; *) continue ;; esac ;;
+		*) continue ;;
+		esac
 		net=$(uci -q get "ddns.$s.ip_network")
 		v6=$(uci -q get "ddns.$s.use_ipv6")
 		# only services on an uplink (not ones the user put on the LAN or a tunnel)
@@ -162,6 +172,7 @@ ddns_follow() {
 		[ "$net" = "$want" ] && continue
 		uci set "ddns.$s.ip_network=$want"
 		uci set "ddns.$s.interface=$want"
+		[ "$src" = script ] && uci set "ddns.$s.ip_script=/usr/libexec/neophoenix-ddns-ip6 $want"
 		changed=1
 		log "DDNS $s now from $want"
 	done

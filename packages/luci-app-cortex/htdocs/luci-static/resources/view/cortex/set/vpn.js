@@ -139,6 +139,7 @@ return view.extend({
 					[ _('Name'), (r) => set.status(r.p.disabled != '1', r.p.description || _('Unnamed')) ],
 					[ _('VPN Server'), (r) => r.srv ],
 					[ _('Address'), (r) => L.toArray(r.p.allowed_ips).join(', ') || '-' ],
+					[ _('Access'), (r) => r.p.cortex_access == 'internet' ? _('Internet Only') : _('All Access') ],
 					[ _('Preshared Key'), (r) => r.p.preshared_key ? _('On') : _('Off') ],
 					[ _('Last Handshake'), (r) => this.handshake(r.srv, r.p.public_key) ]
 				], peers, (r) => this.editPeer(r.srv, r.p), _('No clients yet. Add one to get its configuration.'))
@@ -271,6 +272,11 @@ return view.extend({
 		if (!p)
 			f.select('server', _('VPN Server'), srvName, servers.map((s) => [ s['.name'], s['.name'] ]));
 		f.check('enabled', _('Enabled'), p ? p.disabled != '1' : true);
+		/* Internet Only: neophoenix-vpnaccess rejects the client's addresses towards
+		   the LAN, other networks, other clients, the tailnet and the router (DNS aside) */
+		f.radios('access', _('Access'), p?.cortex_access == 'internet' ? 'internet' : 'all',
+			[ [ 'all', _('All Access') ], [ 'internet', _('Internet Only') ] ], {
+				help: _('All Access: the client reaches the Internet, the LAN, the other networks and this router, as if at home. Internet Only: the client uses this connection for the Internet (and the router for DNS) but cannot reach any device at home, the other VPN clients or the settings of this router.') });
 		f.input('addr', _('Address'), cur.replace(/\/32$/, ''), { placeholder: _('Automatic'),
 			help: _('The client\'s address in the VPN subnet.'),
 			validate: (v, all) => {
@@ -332,6 +338,7 @@ return view.extend({
 				set.put('network', sid, 'description', v.name);
 				set.put('network', sid, 'preshared_key', v.psk);
 				set.put('network', sid, 'disabled', enVal(p, v.enabled));
+				set.put('network', sid, 'cortex_access', v.access == 'internet' ? 'internet' : null);
 			},
 			remove: p ? () => uci.remove('network', p['.name']) : null,
 			removeLabel: _('Remove Client')

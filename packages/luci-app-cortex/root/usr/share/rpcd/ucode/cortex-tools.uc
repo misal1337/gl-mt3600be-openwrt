@@ -93,9 +93,9 @@ function lan_addr() {
 	} catch (e) { return null; }
 }
 
-/* the bridge device section named br-lan (or the LAN's device) */
+/* the bridge device section named br-lan (or the LAN's device; br-lan.1 -> br-lan) */
 function bridge(c) {
-	const dev = c.get('network', 'lan', 'device') ?? 'br-lan';
+	const dev = replace(c.get('network', 'lan', 'device') ?? 'br-lan', /\.[0-9]+$/, '');
 	let sid = null;
 	c.foreach('network', 'device', (s) => { if (s.name == dev && s.type == 'bridge') sid = s['.name']; });
 	return sid;
