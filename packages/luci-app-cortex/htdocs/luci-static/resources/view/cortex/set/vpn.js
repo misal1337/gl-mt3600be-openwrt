@@ -51,13 +51,12 @@ return view.extend({
 
 		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
 		this.cgnat = unreachable;
-		this.tab = [ 'client', 's2s', 'tailscale', 'amnezia', 'routes' ].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'server';
-		/* #wg=<interface> (the Networks page): the tab that lists this WireGuard tunnel */
-		const wgn = /^#wg=([\w.-]+)$/.exec(location.hash)?.[1];
-		if (wgn) {
-			this.tab = wg.servers().some((x) => x['.name'] == wgn) ? 'server' : wg.peers(wgn).some(full) ? 'client' : 's2s';
-			history.replaceState(null, '', `#${this.tab}`);
-		}
+		/* one tab per VPN; WireGuard holds its servers, clients and tunnels
+		   (#server, #client and #s2s were tabs of their own: old links and
+		   the Networks page's #wg=<interface> open the WireGuard tab) */
+		const h = location.hash.slice(1);
+		this.tab = [ 'tailscale', 'amnezia', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		if (h != this.tab && h) history.replaceState(null, '', `#${this.tab}`);
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 
@@ -65,10 +64,9 @@ return view.extend({
 	},
 
 	draw() {
-		/* each VPN's own logo (the WireGuard tabs: these are WireGuard tunnels) */
+		/* each VPN's own logo */
 		const lg = (n) => () => vpnlogos.logo(n);
-		const tabs = [ { id: 'server', label: _('VPN Server'), logo: lg('wireguard') }, { id: 'client', label: _('VPN Client'), logo: lg('wireguard') },
-			{ id: 's2s', label: _('Site-to-Site VPN'), logo: lg('wireguard') },
+		const tabs = [ { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
 			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
 		if (this.tab != 'tailscale') tailscale.stop();
@@ -76,8 +74,10 @@ return view.extend({
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs u-cap-ol'),
 			this.vpnLine(),
-			...(this.tab == 'server' ? this.serverTab() : this.tab == 'tailscale' ? tailscale.render(this) :
-				this.tab == 'amnezia' ? awg.render(this) : this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] : this.tunnelTab(this.tab == 'client'))
+			...(this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) :
+				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :
+				/* WireGuard: the server and its clients, then client and Site-to-Site tunnels */
+				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])
 		]);
 	},
 
