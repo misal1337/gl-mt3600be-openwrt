@@ -48,7 +48,8 @@ JOBS=$(nproc)
 # our packages, in the order they are compiled
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
-	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor)
+	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor
+	ustream-ssl ttyd)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -345,6 +346,7 @@ log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
+	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
@@ -358,7 +360,8 @@ if [ -n "$WIFI_STORE" ]; then
 	fi
 fi
 ls -l "$OUT/packages"
-missing=$(for p in $(ourpkgs); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || echo "$p"; done)
+# (a library with an ABI version carries it in the name: libustream-mbedtls20201210-<version>.apk)
+missing=$(for p in $(ourpkgs); do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
 if [ "$WIFI" = backport ]; then
 	for p in kmod-cfg80211 kmod-mac80211 kmod-mt7996e; do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || missing="$missing $p"; done
 fi
