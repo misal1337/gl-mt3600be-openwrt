@@ -232,6 +232,7 @@ button.u-zc:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2
 .u-ptype .u-fradios { align-items: center; }
 .u-ptype .u-fradios > strong { color: var(--u-t1); font-size: 13px; font-weight: 600; }
 .u-slinks .u-link.u-bad { color: var(--u-red); }
+.u-slinks .u-link:disabled { color: var(--u-t3); cursor: not-allowed; }
 .u-zbox .u-stbl-wrap + .u-slinks { margin-top: 10px; }
 .u-set .u-tbl-pagesize select { width: auto; }
 /* security.js links: a wrapped line never starts with a separator (it is clipped) */

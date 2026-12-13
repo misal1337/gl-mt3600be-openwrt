@@ -253,6 +253,11 @@ return baseclass.extend({
 			it.was = Object.assign({}, it);
 			return it;
 		});
+		/* why an address family is not offered: a private IPv4 (another
+		   router or CGNAT in front), or no public IPv6 */
+		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 is not available: this connection has %s, a private address (behind another router or the provider\'s CGNAT), so Dynamic DNS and SSL certificates cannot use IPv4.').format(pub.addr) :
+			_('IPv4 is not available: this connection has no public IPv4 address.');
+		const why6 = pub.v6 ? null : _('IPv6 is not available: this connection has no public IPv6 address.');
 		const wrap = E('div', { 'class': 'u-wddns' });
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
 		const label = (s) => s == CF ? 'Cloudflare' : s;
@@ -270,7 +275,9 @@ return baseclass.extend({
 					_('Dynamic DNS and SSL certificates are offered once this connection is up with a public IP address.') ]),
 				/* a failed certificate request, until clicked away */
 				...shown.map((i) => this.sslFail(i, draw)).filter(Boolean),
-				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ] ]) : ''
+				pub.v4 && pub.v6 || !(pub.v4 || pub.v6) ? '' : E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ why4 || why6 ]),
+				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ] ]) :
+					E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '' }, [ _('Create New') ]) ])
 			]);
 			/* while a request runs, ask again every 5 s */
 			window.clearTimeout(this.sslTimer);
@@ -292,8 +299,11 @@ return baseclass.extend({
 			const cf = (v) => v.service == CF;
 			const dnsOk = (v) => !!SSL_DNS[v.service];
 			const ssl = (v) => dnsOk(v) && v.ssl;
-			const ipvs = [ pub.v4 || it?.ipv == '4' ? [ '4', 'IPv4' ] : null, pub.v6 || it?.ipv == '6' ? [ '6', 'IPv6' ] : null,
-				!it && pub.v4 && pub.v6 ? [ 'both', _('IPv4 + IPv6') ] : null ].filter(Boolean);
+			/* every family listed; one without a public address greyed out */
+			const ok4 = !!pub.v4 || it?.ipv == '4';
+			const ok6 = !!pub.v6 || it?.ipv == '6';
+			const ipvs = [ [ '4', 'IPv4', !ok4 ], [ '6', 'IPv6', !ok6 ], it ? null : [ 'both', _('IPv4 + IPv6'), !(ok4 && ok6) ] ].filter(Boolean);
+			const ipHelp = [ _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).'), ok4 ? null : why4, ok6 ? null : why6 ].filter(Boolean).join(' ');
 
 			m.select('service', _('Service'), it?.service || CF, provs.map((p) => [ p, label(p) ]),
 				{ validate: (v) => v || it?.url ? null : _('Select a provider.') });
@@ -308,8 +318,7 @@ return baseclass.extend({
 				validate: (v, all) => !cf(all) || v ? null : _('Enter the API token.') });
 			m.input('user', _('Username'), it?.user || '', { show: (v) => !cf(v) });
 			m.input('pass', _('Password'), it?.pass || '', { show: (v) => !cf(v), password: true, trim: false });
-			m.radios('ipv', _('Address'), it?.ipv || (pub.v4 ? '4' : '6'), ipvs, { show: () => ipvs.length > 1,
-				help: _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).') });
+			m.radios('ipv', _('Address'), it?.ipv || (ok4 ? '4' : '6'), ipvs, { help: ipHelp });
 			m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
 
 			m.head(_('SSL Certificate'), { show: dnsOk });
