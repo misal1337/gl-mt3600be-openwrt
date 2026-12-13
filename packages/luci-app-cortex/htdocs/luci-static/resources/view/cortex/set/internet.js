@@ -1118,7 +1118,8 @@ return view.extend({
 	 * a WAN: its Wi-Fi network is picked on the Repeater page, the rest is
 	 * here: DHCP or a static address, its DNS servers (a hotel's broken DNS
 	 * can be replaced), and under Manual the speed limits (Smart Queues),
-	 * MTU, the DHCP hostname and Dynamic DNS with SSL certificates. Its IPv6
+	 * MTU and the DHCP hostname. No Dynamic DNS or SSL certificates: a
+	 * repeated network's own router never lets connections in. Its IPv6
 	 * half ("<n>6", trm_wwan6 on "@<n>") is set as on a WAN: Disabled, SLAAC,
 	 * DHCPv6, Static or Passthrough, with its own DNS servers.
 	 */
@@ -1134,8 +1135,7 @@ return view.extend({
 		const comp = wan.companion(n);
 		const vd = wanform.valid;
 		const v6 = (...m) => (v) => m.indexOf(v.v6mode) >= 0;
-		const hasDdns = wanform.have.ddns && uci.sections('ddns', 'service').some((d) => [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i));
-		const custom = !!(r.mtu || r.hostname || x.sqm || hasDdns);
+		const custom = !!(r.mtu || r.hostname || x.sqm);
 		const f = new set.Form();
 
 		f.text(_('WiFi Network'), E('span', {}, [ ssid || _('Not connected'), ' · ',
@@ -1173,7 +1173,7 @@ return view.extend({
 		f.input('dns6b', _('Secondary Server'), r.dns6b, { show: dns6, placeholder: '2001:4860:4860::8888', validate: vd.vIp6s(false) });
 
 		f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
-			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below, except Dynamic DNS.') });
+			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below.') });
 		if (wanform.have.sqm && dev) {
 			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
 				help: _('Set the rates to about 90% of the speeds measured through the repeater.') });
@@ -1182,8 +1182,6 @@ return view.extend({
 			f.input('sqmup', _('Upload (Mbit/s)'), x.sqmup, { show: (v) => man(v) && v.sqm, placeholder: '20',
 				validate: (v) => /^\d+(\.\d+)?$/.test(v) && +v > 0 ? null : _('Enter a rate in Mbit/s.') });
 		}
-		if (wanform.have.ddns)
-			wanform.ddns(f, n, man);
 		f.input('mtu', _('MTU'), r.mtu, { show: man, placeholder: '1500',
 			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 2304) ? null : _('Enter 576-2304.') });
 		f.input('hostname', _('Hostname'), r.hostname, { show: (v) => man(v) && !stat(v), placeholder: uci.sections('system', 'system')[0]?.hostname || '',
@@ -1209,8 +1207,8 @@ return view.extend({
 				put('mtu', auto ? null : v.mtu);
 				put('hostname', auto || st ? null : v.hostname);
 				this.saveRepeater6(n, v, r, comp);
-				/* the queue only with a station up; Dynamic DNS always */
-				wanform.saveExtras(n, Object.assign({}, v, { proto: 'dhcp', sqm: auto || !dev ? undefined : v.sqm, upnp: undefined }), x, dev || n);
+				if (dev)
+					wanform.saveExtras(n, Object.assign({}, v, { proto: 'dhcp', sqm: auto ? false : v.sqm, upnp: undefined }), x, dev);
 			}
 		}));
 	},
