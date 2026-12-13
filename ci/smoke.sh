@@ -244,7 +244,8 @@ S 'uci -q batch <<EOB
 set network.vatest=interface
 set network.vatest.proto=wireguard
 add network wireguard_vatest
-set network.@wireguard_vatest[-1].allowed_ips=192.168.77.2/32 2001:db8:77::f:0:2/128
+add_list network.@wireguard_vatest[-1].allowed_ips=192.168.77.2/32
+add_list network.@wireguard_vatest[-1].allowed_ips=2001:db8:77::f:0:2/128
 set network.@wireguard_vatest[-1].cortex_access=internet
 commit network
 EOB
