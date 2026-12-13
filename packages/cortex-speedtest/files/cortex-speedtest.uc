@@ -79,7 +79,19 @@ function read_status() {
 	return type(s) == 'object' ? s : null;
 }
 
+/* the worker: its pid, and the phase last logged (logread shows where a
+   test stalled) */
+let MYPID = 0, LOGGED = null;
+
 function write_status(s) {
+	/* reaped as stuck (st.reap) while it could not be killed: another test
+	   may own the files now; leave without touching them */
+	if (MYPID && +(fs.readfile(`${RUN}/pid`) ?? 0) != MYPID)
+		exit(1);
+	if (MYPID && s.phase != LOGGED) {
+		LOGGED = s.phase;
+		system(`logger -t cortex-speedtest 'test ${s.job} ${s.phase}${s.iface ? ` via ${s.iface}` : ''}' 2>/dev/null`);
+	}
 	s.updated = time();
 	fs.writefile(`${RUN}/status.json.tmp`, sprintf('%J', s));
 	fs.rename(`${RUN}/status.json.tmp`, `${RUN}/status.json`);
@@ -136,8 +148,12 @@ function cmd_start(o) {
 		const age = time() - (fs.stat(lock)?.mtime ?? 0);
 
 		/* a worker that is still starting has no pid file yet */
-		if (alive(pid) || (age < 15 && !pid))
-			return { ok: false, error: 'running', job: read_status()?.job };
+		const cur = read_status();
+
+		if (alive(pid) && st.stuck(cur))
+			st.reap(RUN, cur, pid);
+		else if (alive(pid) || (age < 15 && !pid))
+			return { ok: false, error: 'running', job: cur?.job };
 
 		fs.unlink(`${RUN}/pid`);
 		fs.rmdir(lock);
@@ -223,7 +239,8 @@ function cmd_run(o) {
 	let sock = null;
 
 	fs.mkdir(RUN);
-	fs.writefile(`${RUN}/pid`, split(fs.readfile('/proc/self/stat') ?? '0', ' ')[0]);
+	MYPID = +split(fs.readfile('/proc/self/stat') ?? '0', ' ')[0];
+	fs.writefile(`${RUN}/pid`, `${MYPID}`);
 	write_status(S);
 
 	const cancelled = () => fs.access(`${RUN}/cancel`);
@@ -245,6 +262,8 @@ function cmd_run(o) {
 		}
 
 		write_status(S);
+		if (err) system(`logger -t cortex-speedtest 'test ${S.job} ${state}: ${replace(err, "'", "")}' 2>/dev/null`);
+		MYPID = 0;
 		fs.unlink(`${RUN}/pid`);
 		fs.unlink(`${RUN}/cancel`);
 		fs.rmdir(`${RUN}/lock`);

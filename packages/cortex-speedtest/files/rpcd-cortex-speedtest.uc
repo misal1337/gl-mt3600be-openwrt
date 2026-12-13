@@ -45,6 +45,10 @@ function status() {
 	if (s.state == 'running') {
 		const pid = +(readfile(`${RUN}/pid`) ?? 0);
 
+		/* stuck: killed and unlocked here, so a new test can start (no reboot) */
+		if (alive(pid) && st.stuck(s))
+			return st.reap(RUN, s, pid);
+
 		/* started less than 15 s ago without a pid yet: still coming up */
 		if (!alive(pid) && !(pid == 0 && time() - (s.updated ?? 0) < 15)) {
 			s.state = 'failed';

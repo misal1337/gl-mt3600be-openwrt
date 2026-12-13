@@ -9,8 +9,11 @@
  * luci-theme-bootstrap, Copyright 2012 Nut & Bolt / 2011 Twitter, Inc,
  * Apache-2.0.
  *
- * Font: Google Sans (googlefonts/googlesans), SIL Open Font License 1.1,
- * see fonts/OFL.txt; served as "Cortex Sans".
+ * Fonts, all SIL Open Font License 1.1: Inter (rsms/inter, the default;
+ * fonts/OFL-Inter.txt) as "Cortex Inter", Geist (vercel/geist-font;
+ * fonts/OFL-Geist.txt) as "Cortex Geist", and Google Sans
+ * (googlefonts/googlesans; fonts/OFL.txt) as "Cortex Sans". Management >
+ * Font picks one (html[data-cx-font]); a browser only fetches the one in use.
  * Icons: Lucide, ISC License, see icons.svg.
  */
 
@@ -39,6 +42,44 @@
 	font-display: swap;
 }
 
+/* Inter (Google Fonts v21 build, Windows hinting): latin-ext, then latin */
+@font-face {
+	font-family: "Cortex Inter";
+	src: url("fonts/Inter-LatinExt.woff2?v=21") format("woff2");
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+	font-weight: 400 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Cortex Inter";
+	src: url("fonts/Inter-Latin.woff2?v=21") format("woff2");
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+	font-weight: 400 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+/* Geist (Google Fonts build): latin-ext, then latin */
+@font-face {
+	font-family: "Cortex Geist";
+	src: url("fonts/Geist-LatinExt.woff2?v=1") format("woff2");
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+	font-weight: 400 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Cortex Geist";
+	src: url("fonts/Geist-Latin.woff2?v=1") format("woff2");
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+	font-weight: 400 700;
+	font-style: normal;
+	font-display: swap;
+}
+
 /* country flags (regional indicator pairs) for the WiFi country picker:
    Windows has no flag emoji; the range keeps every other glyph as it was */
 @font-face {
@@ -53,7 +94,9 @@
  * ------------------------------------------------------------------ */
 
 :root {
-	--u-font: "Twemoji Country Flags", "Cortex Sans", "Google Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	/* Inter by default; a character Inter lacks (arrows, check mark) falls
+	   back to Google Sans */
+	--u-font: "Twemoji Country Flags", "Cortex Inter", "Cortex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 	--u-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 	--u-ease: cubic-bezier(.4, 0, .2, 1);
 	--u-ease-out: cubic-bezier(.2, .65, .35, 1);
@@ -180,6 +223,15 @@
 	--disabled-opacity: .5;
 
 	color-scheme: light;
+}
+
+/* Management > Font: Geist; Google Sans (the 1.0-1.5 look) */
+:root[data-cx-font="geist"] {
+	--u-font: "Twemoji Country Flags", "Cortex Geist", "Cortex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+:root[data-cx-font="google"] {
+	--u-font: "Twemoji Country Flags", "Cortex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 
 :root[data-darkmode="true"] {

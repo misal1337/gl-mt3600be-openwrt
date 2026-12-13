@@ -167,6 +167,9 @@
 	/* as shown: the default names Beryl7 / BerylAX as GL.iNet writes them
 	   ("Beryl 7", "Beryl AX"; a hostname cannot hold a space) */
 	const hostlabel = ((m) => m ? `Beryl ${uc(m[1])}` : hostname)(match(hostname, /^Beryl(7|AX)$/i));
+	/* Management > Font: inter (default), geist or google */
+	const CXFONTS = { inter: "Inter-Latin.woff2?v=21", geist: "Geist-Latin.woff2?v=1", google: "GoogleSans-Latin.woff2?v=77-win" };
+	const cxfont = ((f) => CXFONTS[f] ? f : "inter")(require("uci").cursor().get("cortex", "ui", "font"));
 	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
 
 	/* Page kind, decided on the server so the frame does not jump once the
@@ -197,7 +200,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}">
+<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}" data-cx-font="{{ cxfont }}">
 	<head>
 		<meta charset="utf-8">
 		<title>{{ striptags(`${hostlabel}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
@@ -333,7 +336,7 @@
 			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
 		})('{{ cxv }}', '{{ resource }}/', {{ sprintf('%J', preload) }}, {{ sprintf('%J', blank_page ? null : url('admin/menu')) }}, {{ sprintf('%J', ctx.authsession ?? '') }});
 		</script>
-		<link rel="preload" href="{{ media }}/fonts/GoogleSans-Latin.woff2?v=77-win" as="font" type="font/woff2" crossorigin>
+		<link rel="preload" href="{{ media }}/fonts/{{ CXFONTS[cxfont] }}" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
 		{% if (cxfav?.type == 'file'): %}
 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">

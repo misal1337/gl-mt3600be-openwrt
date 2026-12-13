@@ -10,6 +10,7 @@
 'require cortex.update as upd';
 'require cortex.brand as brand';
 'require cortex.voice as voice';
+'require cortex.speedtest as speedtest';
 
 /*
  * Settings > Management (11.1 layout): memory, one staged form (name, time
@@ -53,11 +54,14 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
 			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
-			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null), set.quiet(uci.load('cortex'), null) ]);
+			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null), set.quiet(uci.load('cortex'), null),
+			speedtest.history(100) ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools, , , hist ]) {
 		this.tools = tools || {};
+		this.stHist = hist || [];
+		this.stConn = '';
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -164,6 +168,14 @@ return view.extend({
 		f.check('clock', _('Clock'), uci.get('cortex', 'ui', 'clock') != '0', _('Show the router time in the top bar'));
 		f.select('clock_24h', _('Clock Format'), uci.get('cortex', 'ui', 'clock_24h') == '1' ? '1' : '0',
 			[ [ '0', _('12-hour (AM/PM)') ], [ '1', _('24-hour') ] ], { show: (v) => v.clock });
+		/* the interface font (luci-theme-cortex: html[data-cx-font]); shown at once, kept with Save */
+		const FONTS = [ [ 'inter', 'Inter' ], [ 'geist', 'Geist' ], [ 'google', 'Google Sans' ] ];
+		const fontOk = (v) => FONTS.some(([ k ]) => k == v) ? v : 'inter';
+		const fontNow = fontOk(uci.get('cortex', 'ui', 'font'));
+		const showFont = (v) => document.documentElement.setAttribute('data-cx-font', fontOk(v));
+		const fontF = f.select('font', _('Font'), fontNow, FONTS,
+			{ help: _('The font of this web interface. A choice shows at once; Save keeps it for every browser.') });
+		fontF.ctl.addEventListener('change', () => showFont(fontF.ctl.value));
 		if (radios.length && cl.length)
 			f.select('country', _('Country/Region'), cc, [ [ '', _('Not set') ] ].concat(cc == '*' ? [ [ cc, _('Different on each radio') ] ] : [],
 				cc && cc != '*' && !cl.some(([ k ]) => k == cc) ? [ [ cc, cc ] ] : [], cl),
@@ -183,7 +195,7 @@ return view.extend({
 		const general = set.editor({
 			flat: true,
 			form: f,
-			back: () => { [ 'system', 'dropbear', 'luci', 'wireless' ].forEach((c) => uci.unload(c)); Promise.all([ uci.load('system'), set.quiet(uci.load('dropbear'), null),
+			back: () => { showFont(fontNow); [ 'system', 'dropbear', 'luci', 'wireless' ].forEach((c) => uci.unload(c)); Promise.all([ uci.load('system'), set.quiet(uci.load('dropbear'), null),
 				set.quiet(uci.load('luci'), null), set.quiet(uci.load('wireless'), null) ]).then(() => this.draw()); },
 			save: (v) => {
 				const sid = sys['.name'];
@@ -200,6 +212,7 @@ return view.extend({
 					uci.add('cortex', 'ui', 'ui');
 				set.put('cortex', 'ui', 'tz_auto', v.zonename == 'auto' ? '1' : '0');
 				set.put('cortex', 'ui', 'clock', v.clock ? null : '0');
+				set.put('cortex', 'ui', 'font', fontOk(v.font) == 'inter' ? null : v.font);
 				if (v.clock_24h != null)
 					set.put('cortex', 'ui', 'clock_24h', v.clock_24h == '1' ? '1' : null);
 
@@ -224,11 +237,53 @@ return view.extend({
 			this.memory(),
 			general,
 			this.section('backups', null, this.backups()),
+			this.section('speedtests', _('Speed Test History'), this.speedtests()),
 			this.section('advanced', _('Advanced'), this.advanced()),
 			this.section('cwmp', _('TR-069'), this.cwmp()),
 			this.section('schedules', _('Schedules and Side Switch'), this.schedules()),
 			this.section('controls', _('Controls'), this.controls())
 		]);
+	},
+
+	/*
+	 * Every stored speed test (cortex-speedtest keeps the last 100), newest
+	 * first, with the connection it ran on: a test from the dashboard's
+	 * connection picker (Internet 1, 2, ...) names it; one without took the
+	 * router's primary route (Automatic). A filter shows one connection.
+	 */
+	speedtests() {
+		const f = speedtest.fmt, all = this.stHist;
+		const conn = (r) => r.conn || '';
+		const name = (k) => k ? k.toUpperCase() : _('Automatic');
+		const conns = [ ...new Set(all.map(conn)) ];
+		const wrap = E('div');
+		const draw = () => {
+			const rows = this.stConn == '' ? all : all.filter((r) => conn(r) == this.stConn.slice(1));
+			const ok = rows.filter((r) => !r.error && r.down != null);
+			const avg = (k) => ok.length ? f.mbps(ok.reduce((a, r) => a + (+r[k] || 0), 0) / ok.length) : '-';
+
+			dom.content(wrap, [
+				ok.length ? E('p', { 'class': 'u-muted' }, [ _('%d tests · average ↓ %s ↑ %s').format(ok.length, avg('down'), avg('up')) ]) : '',
+				set.table([
+					[ _('Time'), (r) => E('span', { 'title': new Date(r.time * 1000).toLocaleString() }, [ f.when(r.time) ]) ],
+					[ _('Connection'), (r) => name(conn(r)) ],
+					[ _('Download'), (r) => r.error ? E('span', { 'class': 'u-bad' }, [ _('Failed') ]) : E('span', { 'class': 'u-down' }, [ '↓ ', f.mbps(r.down) ]) ],
+					[ _('Upload'), (r) => r.error ? E('span', { 'class': 'u-muted' }, [ r.error ]) : E('span', { 'class': 'u-up' }, [ '↑ ', f.mbps(r.up) ]) ],
+					[ _('Latency'), (r) => r.latency != null ? `${r.latency} ms` : '-' ],
+					[ _('Server'), (r) => f.server(r.server), 'hide-sm' ],
+					[ _('Path'), (r) => f.path(r) || '-', 'hide-sm' ],
+					[ _('Started By'), (r) => r.trigger == 'schedule' ? _('Schedule') : _('Manual'), 'hide-sm' ]
+				], rows, null, _('No speed tests yet. Run one from the dashboard.'))
+			]);
+		};
+		const pick = conns.length > 1 ? E('select', { 'class': 'cbi-input-select', 'aria-label': _('Connection'),
+			'change': (ev) => { this.stConn = ev.target.value; draw(); } },
+			[ E('option', { 'value': '' }, [ _('All connections') ]) ].concat(conns.map((k) =>
+				E('option', { 'value': `=${k}`, 'selected': this.stConn == `=${k}` ? '' : null }, [ name(k) ])))) : null;
+
+		draw();
+
+		return [ pick ? this.row(_('Connection'), pick) : '', wrap ];
 	},
 
 	/*

@@ -23,6 +23,41 @@ export const CHUNK = 32768;		/* upload send size */
 export const PHASE_MAX_MS = 60000;	/* hard cap per phase */
 export const SAMPLE_MS = 250;
 
+/* a running test that has not rewritten its status for STALL_S seconds
+   (it does every 250 ms while transferring; each phase is capped at
+   PHASE_MAX_MS) or has run for RUN_MAX_S in all is stuck: it is killed and
+   its lock released, so the next test (any connection) can start without
+   a reboot */
+export const STALL_S = 60, RUN_MAX_S = 300;
+
+export function stuck(s, t) {
+	t ??= time();
+
+	return s?.state == 'running' && (t - (s.updated ?? s.started ?? t) > STALL_S || t - (s.started ?? t) > RUN_MAX_S);
+}
+
+/* kill a stuck worker (pid) and record why; returns the failed status */
+export function reap(run, s, pid) {
+	const why = sprintf('stopped: no progress for %d s (%s)', time() - (s.updated ?? s.started ?? time()), s.phase ?? 'start');
+
+	if (pid > 0)
+		system(sprintf('kill -9 %d 2>/dev/null', pid));
+	system(sprintf("logger -t cortex-speedtest %s 2>/dev/null", "'" + replace('test ' + (s.job ?? '?') + ' ' + why, "'", "") + "'"));
+
+	s.state = 'failed';
+	s.error = why;
+	s.mbps = null;
+	s.finished = time();
+	s.updated = time();
+	fs.writefile(`${run}/status.json.tmp`, sprintf('%J', s));
+	fs.rename(`${run}/status.json.tmp`, `${run}/status.json`);
+	fs.unlink(`${run}/pid`);
+	fs.unlink(`${run}/cancel`);
+	fs.rmdir(`${run}/lock`);
+
+	return s;
+}
+
 /* monotonic milliseconds (float) */
 export function now() {
 	const c = clock(true);
