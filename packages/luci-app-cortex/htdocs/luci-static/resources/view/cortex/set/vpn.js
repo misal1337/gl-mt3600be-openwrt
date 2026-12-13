@@ -8,6 +8,7 @@
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
+'require cortex.vpnpro as vpnpro';
 'require cortex.page.vpnroutes as vpnroutes';
 'require cortex.vpnlogos as vpnlogos';
 
@@ -25,7 +26,7 @@ const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
-	`${{ wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
+	`${{ proton: 'Proton VPN', nord: 'NordVPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : null) : '1';
 
@@ -55,7 +56,10 @@ return view.extend({
 		   (#server, #client and #s2s were tabs of their own: old links and
 		   the Networks page's #wg=<interface> open the WireGuard tab) */
 		const h = location.hash.slice(1);
-		this.tab = [ 'tailscale', 'amnezia', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		this.tab = [ 'proton', 'nord', 'tailscale', 'amnezia', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		/* a Proton VPN or NordVPN tunnel from the Networks page: its own tab */
+		const wgn = /^wg=([\w.-]+)$/.exec(h)?.[1], pro = wgn && uci.get('network', wgn, 'cortex_provider');
+		if (pro == 'proton' || pro == 'nord') this.tab = pro;
 		if (h != this.tab && h) history.replaceState(null, '', `#${this.tab}`);
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
@@ -67,6 +71,7 @@ return view.extend({
 		/* each VPN's own logo */
 		const lg = (n) => () => vpnlogos.logo(n);
 		const tabs = [ { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
+			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
 			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
 		if (this.tab != 'tailscale') tailscale.stop();
@@ -74,7 +79,7 @@ return view.extend({
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs u-cap-ol'),
 			this.vpnLine(),
-			...(this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) :
+			...(this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) :
 				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :
 				/* WireGuard: the server and its clients, then client and Site-to-Site tunnels */
 				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])
@@ -141,7 +146,11 @@ return view.extend({
 					[ _('Address'), (r) => L.toArray(r.p.allowed_ips).join(', ') || '-' ],
 					[ _('Access'), (r) => r.p.cortex_access == 'internet' ? _('Internet Only') : _('All Access') ],
 					[ _('Preshared Key'), (r) => r.p.preshared_key ? _('On') : _('Off') ],
-					[ _('Last Handshake'), (r) => this.handshake(r.srv, r.p.public_key) ]
+					[ _('Last Handshake'), (r) => this.handshake(r.srv, r.p.public_key) ],
+					/* pause a client: its peer is left out of the interface (netifd skips
+					   disabled peers) until turned on again; its keys stay */
+					[ _('Active'), (r) => set.vpnSwitch(_('Active'), _('Turn off to pause this client: it cannot connect until you turn it on again. Its configuration stays valid.'),
+						r.p.disabled != '1', (v) => set.put('network', r.p['.name'], 'disabled', v ? null : '1')) ]
 				], peers, (r) => this.editPeer(r.srv, r.p), _('No clients yet. Add one to get its configuration.'))
 			], [ [ _('Create New'), () => this.editPeer(servers[0]['.name'], null) ] ]) : ''
 		];
@@ -149,7 +158,8 @@ return view.extend({
 
 	/* VPN Client: a tunnel whose peer takes all traffic; Site-to-Site: one routing remote subnets */
 	tunnelTab(client) {
-		const rows = wg.tunnels().filter((s) => wg.peers(s['.name']).some(full) == client);
+		/* Proton VPN and NordVPN tunnels are on their own tabs */
+		const rows = wg.tunnels().filter((s) => !s.cortex_provider && wg.peers(s['.name']).some(full) == client);
 		const peer = (s) => wg.peers(s['.name'])[0] || {};
 		/* live: the peer as the kernel sees it (endpoint, handshake, bytes) */
 		const lp = (s) => (this.live[s['.name']]?.peers || []).filter((x) => x.public_key == peer(s).public_key)[0] || (this.live[s['.name']]?.peers || [])[0];
