@@ -250,8 +250,9 @@ set network.@wireguard_vatest[-1].cortex_access=internet
 commit network
 EOB
 /usr/sbin/neophoenix-vpnaccess apply; nft list table inet neophoenix_vpnacc' > "$W/va.txt" 2>&1; cat "$W/va.txt"
-grep -q '192.168.77.2' "$W/va.txt" && grep -q '2001:db8:77::f:0:2' "$W/va.txt" || bad "Internet Only: the client's addresses are not in the sets"
-grep -q 'oifname != @inet .*reject' "$W/va.txt" || bad "Internet Only: no forward reject"
+grep -q 'Error' "$W/va.txt" && bad "Internet Only: nft refused the rules"
+grep -q 'set clients4 .*' "$W/va.txt" && grep -q '192.168.77.2' "$W/va.txt" && grep -q '2001:db8:77::f:0:2' "$W/va.txt" || bad "Internet Only: the client's addresses are not in the sets"
+grep -q 'oifname != @uplinks .*reject' "$W/va.txt" || bad "Internet Only: no forward reject"
 grep -q 'dport 53 return' "$W/va.txt" || bad "Internet Only: DNS to the router not let through"
 S 'uci -q delete network.@wireguard_vatest[-1].cortex_access; uci commit network; /usr/sbin/neophoenix-vpnaccess apply; nft list table inet neophoenix_vpnacc 2>&1' | grep -q 'Internet Only' && bad "Internet Only: the rules stay for an All Access client"
 S 'uci -q delete network.vatest; while uci -q delete network.@wireguard_vatest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-vpnaccess apply'
