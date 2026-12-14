@@ -3,7 +3,8 @@
 # configuration was stored as the tunnel's MTU, so neophoenix-vpnmtu never
 # fitted it to the connection. It becomes the ceiling (cortex_mtu_max).
 # Those tunnels have no MTU field of their own: an mtu there came from the
-# import. Once.
+# import. Once; commits only when it moved one (never anything else
+# that waits in the page's unsaved changes).
 . /lib/functions.sh
 
 move() {
@@ -15,9 +16,11 @@ move() {
 	[ "$proto" = amneziawg ] || { [ "$proto" = wireguard ] && [ -n "$prov" ]; } || return 0
 	[ -n "$(uci -q get "network.$1.cortex_mtu_max")" ] || uci set "network.$1.cortex_mtu_max=$mtu"
 	uci -q delete "network.$1.mtu"
+	moved=1
 }
 
+moved=
 config_load network
 config_foreach move interface
-uci commit network
+[ -n "$moved" ] && uci commit network
 exit 0
