@@ -392,6 +392,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 /* switch at the end of a line (set.js Form.check, o.toggle) */
 .u-ftoggle { display: flex; justify-content: space-between; gap: 16px; width: 100%; }
 .u-ftoggle > span { flex: 1; }
+/* a switch with no text beside it (Internet: Enabled) sits under its label, not at the far end */
+.u-ftoggle > span:empty { display: none; }
 
 /* choice cards (set.js Form.cards) */
 /* the row of choice cards uses the whole width, not the 345 px field column */
