@@ -122,7 +122,9 @@ vpn_follow() {
 		for ep in $($t show "$i" endpoints 2>/dev/null | awk '{print $2}' | sed -E 's/^\[?([^]]*)\]?:[0-9]+$/\1/'); do
 			case "$ep" in *:*|"(none)"|"") continue ;; esac	# IPv4 servers (IPv6 ones keep netifd's route)
 			cur=$(ip route show "$ep/32" 2>/dev/null)
-			[ -n "$cur" ] || continue	# no host route: the tunnel does not route everything
+			# no host route: only a tunnel that routes everything needs one (it was
+			# missing: every packet for the server went back into the tunnel)
+			[ -n "$cur" ] || $t show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' || continue
 			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] && continue
 			while ip route del "$ep/32" 2>/dev/null; do :; done
 			ip route add "$ep/32" ${gw:+via "$gw"} dev "$pdev" proto static ${pm:+metric "$pm"} 2>/dev/null
@@ -286,10 +288,10 @@ wg_mtu() {
 
 if [ "$1" = vpnfw ]; then
 	vpn_fw
-	# a VPN server came up: its clients' private IPv6 needs its route, and
-	# a tunnel its MTU
+	# a tunnel came up: its MTU and its server's route through the Primary;
+	# a VPN server's clients' private IPv6 its route
 	p=$(primary)
-	[ -n "$p" ] && { nat6_follow "$p"; wg_mtu "$p"; }
+	[ -n "$p" ] && { nat6_follow "$p"; wg_mtu "$p"; vpn_follow "$p" 0; }
 	exit 0
 fi
 
