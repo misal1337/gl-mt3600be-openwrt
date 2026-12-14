@@ -439,7 +439,8 @@ if [ "$WIFI" = snapshot ] || [ "$WIFI" = backport ]; then
 	# the version our mt76 Makefile pins (date~short hash-release), never a fixed one
 	MK=$TOP/packages-snapshot/mt76/Makefile
 	mtv="$(sed -n 's/^PKG_SOURCE_DATE:=//p' $MK | tr - .)~$(sed -n 's/^PKG_SOURCE_VERSION:=//p' $MK | cut -c1-8)-r$(sed -n 's/^PKG_RELEASE:=//p' $MK)"
-	grep -qF "kmod-mt7996e - $mtv" "$OUT"/*.manifest || {
+	# a kmod's version starts with the kernel's (6.12.112.2026.12.09~…): the end must match
+	grep -h '^kmod-mt7996e - ' "$OUT"/*.manifest | awk -v v="$mtv" '{ if (substr($3, length($3) - length(v) + 1) == v) f = 1 } END { exit !f }' || {
 		echo "expected kmod-mt7996e $mtv"
 		echo "the image does not have our mt76:"; grep '^kmod-mt7996e' "$OUT"/*.manifest; exit 1; }
 fi
