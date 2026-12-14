@@ -1,0 +1,14 @@
+#!/bin/sh
+# travelmate fetches through /usr/libexec/cortex-trm-fetch (curl with
+# Multi-WAN's default mark; see that file): its Internet and captive portal
+# check works again. The file is travelmate's own, from the image: this runs
+# after every flash, and changes nothing if travelmate's line is different.
+F=/usr/lib/travelmate-functions.sh
+[ -f "$F" ] || exit 0
+grep -q 'cortex-trm-fetch' "$F" && exit 0
+if grep -q '^trm_fetchcmd="$(f_cmd curl)"$' "$F"; then
+	sed -i 's|^trm_fetchcmd="$(f_cmd curl)"$|trm_fetchcmd="$(f_cmd /usr/libexec/cortex-trm-fetch curl)"|' "$F"
+else
+	logger -t cortex-repeater "travelmate's fetch line changed: portal check left as it is"
+fi
+exit 0

@@ -7,7 +7,9 @@
 #                    of the check bound to the Wi-Fi device) cut the link,
 #                    and after trm_maxretry cuts the uplink stayed disabled.
 #                    Whether a connection carries traffic is Multi-WAN's
-#                    job (mwan3 tracking); captive portals are still found.
+#                    job (mwan3 tracking); captive portals are still found
+#                    (since 1.12: the check fetches with mwan3's default
+#                    mark, cortex-trm-fetch; before, it always failed).
 #   trm_minquality 20   a weak hotel signal (25-35 %) no longer counts as
 #                    "out of range" and drops the link on a short dip
 #   trm_maxretry 10  more tries before a failing uplink is given up

@@ -1,0 +1,17 @@
+#!/bin/sh
+# cortex-trm-fetch: the curl travelmate fetches with (its Internet and
+# captive portal check). travelmate binds the check to the hotel Wi-Fi's
+# device (curl --interface), but with Multi-WAN, mwan3 marks the router's
+# own packets for the connection its policy picks, the rule of that mark
+# finds no route through the bound device, and every check failed (curl
+# exit 7): "net nok" while the Wi-Fi worked, and a hotel login page was
+# never found (no rebind allowance for the portal's domain, no portal shown
+# on the Repeater page). With mwan3's default mark, as "mwan3 use" sets it,
+# the packets keep the bound device's route.
+if [ -x /usr/sbin/mwan3 ] && [ -f /lib/mwan3/libwrap_mwan3_sockopt.so.1.0 ]; then
+	. /lib/functions.sh
+	. /lib/mwan3/common.sh
+	mwan3_init >/dev/null 2>&1
+	[ -n "$MMX_DEFAULT" ] && export FWMARK="$MMX_DEFAULT" LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0
+fi
+exec curl "$@"
