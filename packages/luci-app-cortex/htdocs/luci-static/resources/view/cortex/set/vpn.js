@@ -98,16 +98,24 @@ return view.extend({
 		/* one tab per VPN; WireGuard holds its servers, clients and tunnels
 		   (#server, #client and #s2s were tabs of their own: old links and
 		   the Networks page's #wg=<interface> open the WireGuard tab) */
-		const h = location.hash.slice(1);
+		/* the switches apply at once, and LuCI reloads the page without its
+		   #tab: the tab last open in this browser tab comes back */
+		let h = location.hash.slice(1);
+		if (!h) try { h = sessionStorage.getItem('cortex-vpn-tab') || ''; } catch (e) {}
 		this.tab = [ 'proton', 'nord', 'tailscale', 'amnezia', 'openvpn', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
 		/* a Proton VPN or NordVPN tunnel from the Networks page: its own tab */
 		const wgn = /^wg=([\w.-]+)$/.exec(h)?.[1], pro = wgn && uci.get('network', wgn, 'cortex_provider');
 		if (pro == 'proton' || pro == 'nord') this.tab = pro;
-		if (h != this.tab && h) history.replaceState(null, '', `#${this.tab}`);
+		if (h != this.tab && h || location.hash.slice(1) != this.tab) history.replaceState(null, '', `#${this.tab}`);
+		this.keepTab();
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 
 		return this.root;
+	},
+
+	keepTab() {
+		try { sessionStorage.setItem('cortex-vpn-tab', this.tab); } catch (e) {}
 	},
 
 	draw() {
@@ -121,7 +129,7 @@ return view.extend({
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
-			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs u-cap-ol'),
+			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.keepTab(); this.draw(); }, 'u-stabs u-cap-ol'),
 			this.vpnLine(),
 			...(this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
 				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :
