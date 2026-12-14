@@ -69,6 +69,12 @@ done < <(find "$TOP/packages" "$TOP/files" -type f -path '*/usr/*' ! -name '*.uc
 printf 'function a() { return b(); }\nfunction b() { return 1; }\n' > "$WORK/order-bad.uc"
 node "$TOP/ci/ucorder.js" "$WORK/order-bad.uc" >/dev/null && { echo "lint: order check misses a late declaration"; exit 1; }
 node "$TOP/ci/ucorder.js" "${UCF[@]}" || bad=1
+# an exported function must end with "};": the x86 25.12.6 ucode refuses the
+# module without it, although the compiler above and the Beryl's ucode pass
+# it (cortex.speedtest in the first dev-1.10 overlay smoke test)
+for f in "${UCF[@]}"; do
+	awk -v F="$f" '/^export function /{e=1; next} /^(function|const|let|export) /{e=0} e && /^}[ \t]*$/{print "== " F ":" NR ": exported function ends with } (needs };)"; x=1; e=0} e && /^};/{e=0} END{exit x}' "$f" || bad=1
+done
 
 # LuCI views are function bodies (they "return" at top level): compile as one
 while IFS= read -r f; do

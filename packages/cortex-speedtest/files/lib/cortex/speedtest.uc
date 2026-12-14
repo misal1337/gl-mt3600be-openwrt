@@ -34,7 +34,7 @@ export function stuck(s, t) {
 	t ??= time();
 
 	return s?.state == 'running' && (t - (s.updated ?? s.started ?? t) > STALL_S || t - (s.started ?? t) > RUN_MAX_S);
-}
+};
 
 /* kill a stuck worker (pid) and record why; returns the failed status */
 export function reap(run, s, pid) {
@@ -56,7 +56,7 @@ export function reap(run, s, pid) {
 	fs.rmdir(`${run}/lock`);
 
 	return s;
-}
+};
 
 /* monotonic milliseconds (float) */
 export function now() {
