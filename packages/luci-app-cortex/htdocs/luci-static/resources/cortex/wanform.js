@@ -550,7 +550,7 @@ return baseclass.extend({
 		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: '1-4094',
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') }).ctl.setAttribute('aria-label', _('VLAN ID'));
 
-		const adv = f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
+		const adv = f.radios('advmode', _('Advanced'), custom || ctx?.manual ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
 			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below, except Dynamic DNS.') });
 
 		f.check('macclone', _('MAC Address Clone'), !!r.macaddr, _('Use a different MAC address on this port'), { show: (v) => man(v) && !tun(v) });

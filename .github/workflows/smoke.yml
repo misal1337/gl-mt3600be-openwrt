@@ -1,10 +1,16 @@
 name: smoke (packages of an earlier build)
+# by hand: any build run, with or without the current source over it.
+# every push to a dev-* branch: the current source over the packages of the
+# newest green tag build (about 6 minutes instead of a 55-minute firmware
+# build), so a script that fails only on the router shows before tagging
 on:
+  push:
+    branches: [ "dev-*" ]
   workflow_dispatch:
     inputs:
       run_id:
-        description: build run whose packages to test
-        required: true
+        description: build run whose packages to test (empty = newest green tag build)
+        default: ""
       overlay:
         description: put the current source over the packages (1) or not (empty)
         default: "1"
@@ -13,7 +19,7 @@ on:
         default: ""
       openwrt:
         description: "OpenWrt base of that build: 25.12-SNAPSHOT, 25.12.6 or snapshot"
-        default: "25.12-SNAPSHOT"
+        default: "25.12.6"
 jobs:
   smoke:
     runs-on: ubuntu-24.04
@@ -22,10 +28,23 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - name: Packages to test
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --status success -L 30 \
+              --json databaseId,headBranch -q '[.[] | select(.headBranch | test("^v[0-9]"))][0].databaseId')
+          fi
+          [ -n "$RUN_ID" ] || { echo "no green tag build found"; exit 1; }
+          echo "packages of build run $RUN_ID"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ steps.base.outputs.run_id }}
           github-token: ${{ github.token }}
           path: art
           merge-multiple: true
@@ -36,8 +55,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 >/dev/null
       - name: Smoke test
         env:
-          OVERLAY: ${{ inputs.overlay }}
-          OPENWRT: ${{ inputs.openwrt }}
+          OVERLAY: ${{ github.event_name == 'push' && '1' || inputs.overlay }}
+          OPENWRT: ${{ inputs.openwrt || '25.12.6' }}
           SHOT: ${{ inputs.shot }}
         run: mkdir -p out && bash ci/smoke.sh art/packages
       - name: Screenshot

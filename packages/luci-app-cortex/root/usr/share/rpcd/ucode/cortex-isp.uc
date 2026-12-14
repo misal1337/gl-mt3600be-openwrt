@@ -6,6 +6,10 @@
 //                                       wans: { iface: { asn, name, country, nat4, error } } }
 //                                       (nat4: the IPv4 the Internet sees is not the WAN's own)
 //   set_settings { enabled: bool } -> { enabled }
+//   refresh { iface? }             -> { started, pending }: look the connection
+//                                     (all of them without iface) up again at the
+//                                     next status, without the retry wait; the
+//                                     known name stays shown meanwhile
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"). Each connection's
 // ISP is kept on its own (/tmp/cortex/isp.json, and every good answer also
@@ -158,6 +162,27 @@ const methods = {
 
 			return { enabled: true, iface: length(ups) ? ups[0][0] : null, asn: top?.asn ?? null, name: top?.name ?? null, country: top?.country ?? null,
 				time: c?.time ?? null, error: top?.error ?? null, pending, wans };
+		}
+	},
+
+	refresh: {
+		args: { iface: 'iface' },
+		call: function(req) {
+			if (!enabled())
+				return { started: false, pending: false };
+
+			const want = req.args?.iface ? safe(req.args.iface) : null;
+			const c = cached();
+
+			/* an answer of time 0 is older than a day: status asks again */
+			if (type(c?.wans) == 'object') {
+				for (let k in c.wans)
+					if (!want || k == want) c.wans[k].time = 0;
+				writefile(CACHE, sprintf('%J', c));
+			}
+			unlink(TRY);
+
+			return running() ? { started: false, pending: true } : { started: true, pending: false };
 		}
 	},
 

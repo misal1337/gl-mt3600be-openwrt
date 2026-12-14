@@ -1,10 +1,14 @@
 name: lint
+# every push to a dev-* branch: ucode, templates and LuCI JavaScript are
+# checked in about two minutes, long before a tag's firmware build ends
 on:
   workflow_dispatch:
+  push:
+    branches: [ "dev-*" ]
 jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake libjson-c-dev >/dev/null
       - run: bash ci/lint.sh

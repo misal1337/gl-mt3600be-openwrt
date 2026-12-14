@@ -473,7 +473,16 @@ return view.extend({
 				dns: s.cortex_dns || [ gw ].concat(gw6 ? [ gw6 ] : []).join(', '), pub, psk: c.psk, host, port: s.listen_port }),
 				`${(c.name || 'client').replace(/[^\w.-]+/g, '_').slice(0, 32)}.conf`);
 
-		cui.drawer(_('Configuration of %s').format(c.name || _('Client')), () => node);
+		/* the router picked a bare address (no Public Address typed, no Dynamic
+		   DNS name): it changes when the connection comes back (Airtel PPPoE
+		   hands out a new IPv6 address) and the client stops connecting */
+		const bare = pub && host && !s.cortex_endpoint && !this.ddnsName && (set.IP4.test(host) || host.indexOf(':') >= 0);
+		const warn = bare ? E('div', {}, [
+			set.info(_('This configuration connects to %s, the address the router has now. It can change when the Internet connection reconnects or your provider changes it, and the client then stops connecting until you send it a new configuration. A Dynamic DNS name follows the address: set one up for the WAN, then open this client again (if your provider gives you a fixed address, you can ignore this).').format(host)),
+			set.links([ [ _('Set Up Dynamic DNS'), L.url('admin/settings/internet') + '#ddns=wan' ] ])
+		]) : '';
+
+		cui.drawer(_('Configuration of %s').format(c.name || _('Client')), () => warn ? E('div', {}, [ warn, node ]) : node);
 	},
 
 	handleSave: null,

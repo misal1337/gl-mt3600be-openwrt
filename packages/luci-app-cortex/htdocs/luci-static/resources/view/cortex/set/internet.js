@@ -82,6 +82,14 @@ return view.extend({
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null); else this.list();
+		/* #ddns=<wan>: that connection's pane, Advanced on, at Dynamic DNS
+		   (the VPN page links here when clients get a bare address) */
+		const ddnsFor = /^#ddns=([\w.-]+)$/.exec(location.hash)?.[1];
+		const ddnsSec = ddnsFor ? uci.get('network', ddnsFor) : null;
+		if (ddnsSec?.['.type'] == 'interface') {
+			this.edit(ddnsSec, true);
+			setTimeout(() => document.querySelector('.u-wddns')?.scrollIntoView({ block: 'center' }), 300);
+		}
 
 		if (fibre || speed || accel || latHash)
 			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : latHash ? 'u-latency' : 'u-offload')?.scrollIntoView());
@@ -1103,7 +1111,7 @@ return view.extend({
 		return E('span', {}, [ val, btn ]);
 	},
 
-	edit(s) {
+	edit(s, manual) {
 		const n = s ? s['.name'] : null;
 
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
@@ -1125,7 +1133,8 @@ return view.extend({
 			/* no fibre port on the Beryl 7: the Wi-Fi repeater is offered instead */
 			repeater: this.repeaters().length ? 'set' : 'new',
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
-			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null
+			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null,
+			manual: !!manual
 		});
 
 		if (n) {

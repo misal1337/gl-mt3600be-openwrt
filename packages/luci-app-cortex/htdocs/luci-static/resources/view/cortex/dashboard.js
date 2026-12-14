@@ -41,6 +41,7 @@ const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expec
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+const callIspRefresh = rpc.declare({ object: 'cortex.isp', method: 'refresh', params: [ 'iface' ], expect: { '': {} } });
 /* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
 /* the chart list's "All ISPs": every Internet connection's download, a line each */
 const ALL = '__all';
@@ -867,6 +868,32 @@ return view.extend({
 	},
 
 	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
+	/* the provider, and Check Again: a new lookup through this connection
+	   now, without the retry wait (after a modem or SIM change) */
+	ispCell(isp, iface) {
+		const busy = !!this.ispChecking?.[iface];
+
+		return E('span', {}, [ isp ? this.ispTag(isp, true) : '-', ' ',
+			this.isp?.enabled ? E('button', { 'type': 'button', 'class': 'u-link', 'disabled': busy ? '' : null,
+				'data-tip': _('Look up this connection\'s provider again now'), 'click': () => this.ispRecheck(iface) },
+				[ busy ? _('Checking…') : _('Check Again') ]) : '' ]);
+	},
+
+	async ispRecheck(iface) {
+		(this.ispChecking ??= {})[iface] = true;
+		this.slaRepaint?.(iface);
+		await L.resolveDefault(callIspRefresh(iface), null);
+		/* status starts the lookup; three connections take well under a minute */
+		for (let i = 0; i < 15; i++) {
+			await new Promise((r) => window.setTimeout(r, i ? 4000 : 500));
+			const r = await L.resolveDefault(callIsp(), null);
+			if (r) this.isp = r;
+			if (i && r && !r.pending) break;
+		}
+		delete this.ispChecking[iface];
+		this.slaRepaint?.(iface);
+	},
+
 	ispTag(isp, fresh) {
 		/* kept between redraws so the logo does not reload; fresh: a copy of
 		   its own (the side panel: one element cannot be in two places) */
@@ -1602,6 +1629,12 @@ return view.extend({
 		/* the connection's own ISP (each WAN is looked up through itself) */
 		const own = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
 		const isp = own?.name ? own : isAct ? this.ispTop(ui?.interface) : null;
+		/* the answer now (Check Again repaints with the new one) */
+		const ispNow = () => {
+			const o = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
+
+			return o?.name ? o : isAct ? this.ispTop(ui?.interface) : null;
+		};
 		const title = `${isp?.name || _('Internet')} (${fibre ? _('Fibre') : data.connName(ui.interface)})`;
 		const body = E('div');
 		const dev = s.devices?.[ui.l3_device || ui.device] || {};
@@ -1649,8 +1682,8 @@ return view.extend({
 			dom.content(body, [
 				cui.section(rep ? _('Wireless Connectivity Details') : _('Wired Connectivity Details'), cui.kv([
 					[ _('Connection Status'), ui.up ? ok(_('Online')) : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('Service Provider'), isp ? this.ispTag(isp, true) : '-' ],
-					[ _('ASN'), +isp?.asn ? E('span', { 'data-tip': isp.org || null }, [ `AS${+isp.asn}` ]) : '-' ],
+					[ _('Service Provider'), this.ispCell(ispNow(), ui.interface) ],
+					[ _('ASN'), +ispNow()?.asn ? E('span', { 'data-tip': ispNow().org || null }, [ `AS${+ispNow().asn}` ]) : '-' ],
 					[ _('Interface'), data.connName(ui.interface) ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
