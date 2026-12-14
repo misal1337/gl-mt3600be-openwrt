@@ -15,7 +15,10 @@
 #   - forged resets are dropped: IPv6 resets with flow label 0, IPv4
 #     resets in the first packets of a connection's reply
 #   - QUIC (UDP 443) is refused while on, so browsers use TCP, which nfqws
-#     can change
+#     can change. Only a QUIC connection's start is refused: a long header
+#     (first two bits set) with QUIC version 1 or 2. A VPN whose server
+#     listens on UDP 443 (WireGuard, AmneziaWG, OpenVPN: the port guest and
+#     hotel networks leave open) sends none of these and gets through
 #   - the hardware fast path (flow offloading) takes a connection over after
 #     its handshake, before the site name is sent, past nfqws: the first 12
 #     packets of port 80/443 connections are kept out of it by a rule at the
@@ -149,11 +152,11 @@ table inet $T {
 	}
 	chain zfwd {
 		type filter hook forward priority filter - 1; policy accept;
-		oifname @wan udp dport 443 reject
+		oifname @wan udp dport 443 @th,64,2 3 @th,72,32 { 0x00000001, 0x6b3343cf } reject
 	}
 	chain zout {
 		type filter hook output priority filter - 1; policy accept;
-		oifname @wan udp dport 443 reject
+		oifname @wan udp dport 443 @th,64,2 3 @th,72,32 { 0x00000001, 0x6b3343cf } reject
 	}
 }
 NFT

@@ -47,7 +47,14 @@ function parse(text) {
 		return { ok: false, error: 'The configuration is empty or too large.' };
 
 	const out = { ok: true, addresses: [], dns: [], mtu: null, endpoint: null, allowed_ips: [], obfuscation: [] };
-	let lines = [], section = null, peers = 0, haveKey = false;
+	let lines = [], section = null, peers = 0, haveKey = false, keepalive = true;
+
+	/* a peer without PersistentKeepalive gets 25 s: mobile carriers and
+	   hotel networks drop an idle UDP mapping within a minute or two, and
+	   the tunnel goes quiet until the router sends again */
+	const endPeer = () => {
+		if (section == 'peer' && !keepalive) push(lines, 'PersistentKeepalive = 25');
+	};
 
 	for (let raw in split(replace(text, /\r/g, ''), '\n')) {
 		const l = trim(replace(raw, /#.*$/, ''));
@@ -57,10 +64,11 @@ function parse(text) {
 		const sec = match(l, /^\[([A-Za-z]+)\]$/);
 
 		if (sec) {
+			endPeer();
 			section = lc(sec[1]);
 			if (section != 'interface' && section != 'peer')
 				return { ok: false, error: `Unknown section [${sec[1]}].` };
-			if (section == 'peer') peers++;
+			if (section == 'peer') { peers++; keepalive = false; }
 			push(lines, `[${section == 'peer' ? 'Peer' : 'Interface'}]`);
 			continue;
 		}
@@ -83,9 +91,12 @@ function parse(text) {
 		if (section == 'interface' && match(k, OBFS)) push(out.obfuscation, kv[1]);
 		if (section == 'peer' && k == 'endpoint' && !out.endpoint) out.endpoint = v;
 		if (section == 'peer' && k == 'allowedips') out.allowed_ips = [ ...out.allowed_ips, ...words(v) ];
+		if (section == 'peer' && k == 'persistentkeepalive') keepalive = true;
 
 		push(lines, `${kv[1]} = ${v}`);
 	}
+
+	endPeer();
 
 	if (!haveKey) return { ok: false, error: 'The [Interface] section has no PrivateKey.' };
 	if (!peers) return { ok: false, error: 'The configuration has no [Peer].' };

@@ -146,13 +146,17 @@ return baseclass.extend({
 		return null;
 	},
 
-	/* the client's wg-quick configuration */
+	/* the client's wg-quick configuration. MTU 1280: a phone or laptop
+	   connects from anywhere, and hotel, guest and mobile networks often
+	   carry less than the 1500 bytes wg-quick's default 1420 assumes; big
+	   packets would then vanish and pages stall after connecting */
 	conf(o) {
 		return [
 			'[Interface]',
 			`PrivateKey = ${o.priv}`,
 			`Address = ${o.address}`,
 			o.dns ? `DNS = ${o.dns}` : null,
+			'MTU = 1280',
 			'',
 			'[Peer]',
 			`PublicKey = ${o.pub}`,
