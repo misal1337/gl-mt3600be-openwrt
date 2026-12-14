@@ -158,7 +158,7 @@ grep -q HELPER_OK "$W/isp.txt" || bad "cortex-isp helper wrote no per-connection
 # turn off, a bad name refused) and the server lookup's helper runs and
 # stores its answer (no Internet in the VM: a failure, but stored)
 log "Dashboard VPN switch: vpn, vpn_off, cortex.isp server"
-S 'ubus call cortex.extra vpn | jsonfilter -e "@.running" >/dev/null && echo VPN_OK
+S 'ubus call cortex.extra vpn | grep -q "\"running\"" && echo VPN_OK
    echo "off=$(ubus call cortex.extra vpn_off "{\"kind\":\"wireguard\",\"name\":\"nope\"}" | jsonfilter -e "@.ok")"
    echo "bad=$(ubus call cortex.extra vpn_off "{\"kind\":\"x\",\"name\":\"a;b\"}" | jsonfilter -e "@.error")"
    echo "addr=$(ubus call cortex.isp server "{\"addr\":\"1.2.3.4;x\"}" | jsonfilter -e "@.error")"
@@ -171,7 +171,12 @@ grep -q "bad=invalid VPN" "$W/vpnsw.txt" || bad "vpn_off took a bad VPN name"
 grep -q "addr=invalid address" "$W/vpnsw.txt" || bad "cortex.isp server took a bad address"
 grep -q SERVER_OK "$W/vpnsw.txt" || bad "cortex-isp server stored no answer"
 grep -q TSWAN_OK "$W/vpnsw.txt" || bad "neophoenix-vpnguard tswan failed"
-grep -q "via_wan=true" "$W/vpnsw.txt" || bad "Tailscale always via the WAN is not on after a fresh install"
+# a fresh install has it on; OVERLAY installs over an older build (an update: off)
+if [ -n "${OVERLAY:-}" ]; then
+	grep -qE "via_wan=(true|false)" "$W/vpnsw.txt" || bad "Tailscale always via the WAN: no setting"
+else
+	grep -q "via_wan=true" "$W/vpnsw.txt" || bad "Tailscale always via the WAN is not on after a fresh install"
+fi
 
 for o in cortex.update cortex.repeater cortex.tailscale; do
 	out=$(S "ubus call $o status" 2>&1)
