@@ -3,6 +3,7 @@
 'require rpc';
 'require dom';
 'require uci';
+'require poll';
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.wg as wg';
@@ -22,6 +23,7 @@
  */
 
 const RULE = (n) => `Allow-WireGuard-${n}`;
+const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
@@ -58,25 +60,40 @@ const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : n
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load(),
-			L.resolveDefault(callVpn(), null) ]);
+			L.resolveDefault(callVpn(), null), L.resolveDefault(callIsp(), null), L.resolveDefault(uci.load('ddns'), null) ]);
 	},
 
-	render([ , , live, ifaces, routes, vpn ]) {
+	render([ , , live, ifaces, routes, vpn, isp ]) {
 		this.routes = routes;
 		this.vpn = vpn;
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
 		this.pfx6 = wg.lanPrefix(ifaces);
-		/* behind CGNAT (100.64.0.0/10) or a private WAN address nobody can
-		   reach the IPv4 address: clients connect to the router's IPv6 */
+		/* behind CGNAT (100.64.0.0/10), a private WAN address, or an address
+		   the ISP NATs again (the ISP lookup saw another one: Airtel PPPoE's
+		   97.50.x) nobody can reach the IPv4 address: clients connect over IPv6 */
 		const v4 = wan?.['ipv4-address']?.[0]?.address || '';
 		const n = set.ip2n(v4);
 		const unreachable = n != null && ((n >>> 22) == (set.ip2n('100.64.0.0') >>> 22) || (n >>> 24) == 10 ||
-			(n >>> 20) == (set.ip2n('172.16.0.0') >>> 20) || (n >>> 16) == (set.ip2n('192.168.0.0') >>> 16));
+			(n >>> 20) == (set.ip2n('172.16.0.0') >>> 20) || (n >>> 16) == (set.ip2n('192.168.0.0') >>> 16) ||
+			isp?.wans?.wan?.nat4 === true);
+		/* the router's Dynamic DNS name for that address family, if any */
+		const ddns = (six) => uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (d.use_ipv6 == '1') == six &&
+			[ 'wan', 'wan6', 'wan_6' ].some((i) => d.interface == i || d.ip_network == i)).map((d) => {
+			const dom = String(d.domain || ''), at = dom.indexOf('@');
 
-		this.wanIp = unreachable && this.pfx6 ? `${this.pfx6}::1` : v4;
+			return d.lookup_host || (d.service_name == 'cloudflare.com-v4' && at >= 0 ? (at > 0 ? `${dom.slice(0, at)}.${dom.slice(at + 1)}` : dom.slice(1)) : dom);
+		}).filter((h) => /^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(h))[0] || '';
+
+		this.ddnsName = unreachable ? (this.pfx6 ? ddns(true) : '') : ddns(false) || ddns(true);
+		this.wanIp = this.ddnsName || (unreachable && this.pfx6 ? `${this.pfx6}::1` : v4);
 		this.cgnat = unreachable;
+		/* Last Handshake and Traffic follow the router every 5 seconds */
+		if (!this.polling) {
+			this.polling = true;
+			poll.add(() => wg.instances().then((l) => { this.live = l || {}; this.liveCells(); }), 5);
+		}
 		/* one tab per VPN; WireGuard holds its servers, clients and tunnels
 		   (#server, #client and #s2s were tabs of their own: old links and
 		   the Networks page's #wg=<interface> open the WireGuard tab) */
@@ -142,11 +159,48 @@ return view.extend({
 			_('Only one VPN can run at a time: %s is running. Turn it off first, then turn this one on.').format(vpnName(r.kind, r.name)) : null;
 	},
 
-	handshake(iface, key) {
-		const p = (this.live[iface]?.peers || []).filter((x) => x.public_key == key)[0];
+	/* a peer as the kernel sees it now (endpoint, handshake, bytes) */
+	livePeer(iface, key) {
+		const l = this.live[iface]?.peers || [];
+
+		return l.filter((x) => x.public_key == key)[0] || (key ? null : l[0]);
+	},
+
+	hsText(p) {
 		const t = +(p?.latest_handshake || 0);
 
 		return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never');
+	},
+
+	trText(p) {
+		const b = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
+
+		return p ? `↓ ${b(+p.transfer_rx || 0)} ↑ ${b(+p.transfer_tx || 0)}` : '-';
+	},
+
+	/* a cell the 5-second poll keeps up to date: what = hs (Last Handshake,
+	   endpoint in the tooltip) or tr (Traffic) */
+	liveCell(what, iface, key) {
+		const el = E('span', { 'class': 'u-wglive', 'data-what': what, 'data-if': iface, 'data-key': key || '' });
+
+		this.fillCell(el);
+		return el;
+	},
+
+	fillCell(el) {
+		const p = this.livePeer(el.dataset.if, el.dataset.key);
+		const ep = p?.endpoint && p.endpoint != '(none)' ? p.endpoint : '';
+
+		el.textContent = el.dataset.what == 'tr' ? this.trText(p) : this.hsText(p);
+		if (el.dataset.what == 'hs') el.setAttribute('data-tip', ep ? _('From %s').format(ep) : null);
+	},
+
+	liveCells() {
+		this.root?.querySelectorAll('.u-wglive').forEach((el) => this.fillCell(el));
+	},
+
+	handshake(iface, key) {
+		return this.liveCell('hs', iface, key);
 	},
 
 	serverTab() {
@@ -173,6 +227,7 @@ return view.extend({
 					[ _('Access'), (r) => r.p.cortex_access == 'internet' ? _('Internet Only') : _('All Access') ],
 					[ _('Preshared Key'), (r) => r.p.preshared_key ? _('On') : _('Off') ],
 					[ _('Last Handshake'), (r) => this.handshake(r.srv, r.p.public_key) ],
+					[ _('Traffic'), (r) => this.liveCell('tr', r.srv, r.p.public_key) ],
 					/* pause a client: its peer is left out of the interface (netifd skips
 					   disabled peers) until turned on again; its keys stay */
 					[ _('Active'), (r) => set.vpnSwitch(_('Active'), _('Turn off to pause this client: it cannot connect until you turn it on again. Its configuration stays valid.'),
@@ -189,7 +244,6 @@ return view.extend({
 		const peer = (s) => wg.peers(s['.name'])[0] || {};
 		/* live: the peer as the kernel sees it (endpoint, handshake, bytes) */
 		const lp = (s) => (this.live[s['.name']]?.peers || []).filter((x) => x.public_key == peer(s).public_key)[0] || (this.live[s['.name']]?.peers || [])[0];
-		const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 
 		return [ set.box(client ? _('VPN Client') : _('Site-to-Site VPN'), client ? 'globe' : 'waypoints', [
 			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
@@ -199,9 +253,8 @@ return view.extend({
 				[ _('Server'), (s) => (lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
 					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-') ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
-				[ _('Last Handshake'), (s) => { const t = +(lp(s)?.latest_handshake || 0);
-					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
-				[ _('Traffic'), (s) => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-' ],
+				[ _('Last Handshake'), (s) => this.liveCell('hs', s['.name'], peer(s).public_key) ],
+				[ _('Traffic'), (s) => this.liveCell('tr', s['.name'], peer(s).public_key) ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], client ? () => this.vpnBusy('wireguard', s['.name']) : null) ],
 				/* a Site-to-Site tunnel routes only its subnets: no Route All */
 				client ? [ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.vpnBusy('wireguard', s['.name'])) ] : null,
@@ -236,8 +289,8 @@ return view.extend({
 			help: _('Given to clients in their configuration.'),
 			validate: (v) => !v || v.split(/[\s,]+/).every((x) => set.IP4.test(x) || /^[0-9a-fA-F:]+$/.test(x)) ? null : _('Enter IP addresses.') });
 		f.input('endpoint', _('Public Address'), s?.cortex_endpoint || '', { placeholder: this.wanIp || 'vpn.example.com',
-			help: this.cgnat ? _('The WAN\'s IPv4 address is behind the ISP\'s NAT (CGNAT) and cannot be reached from the Internet, so clients connect over IPv6 to the router\'s address. That address changes if the ISP changes the prefix: a Dynamic DNS name is better.')
-				: _('The address or host name clients connect to. Empty: the current WAN address.'),
+			help: (this.ddnsName ? _('Empty: the Dynamic DNS name %s. ').format(this.ddnsName) : '') + (this.cgnat ? _('The WAN\'s IPv4 address is behind the ISP\'s NAT (CGNAT) and cannot be reached from the Internet, so clients connect over IPv6 to the router\'s address. That address changes if the ISP changes the prefix: a Dynamic DNS name is better.')
+				: _('The address or host name clients connect to. Empty: the current WAN address.')),
 			validate: (v) => !v || /^[A-Za-z0-9.:-]+$/.test(v) ? null : _('Enter an address or host name.') });
 
 		const done = (close) => () => { close(); this.draw(); };

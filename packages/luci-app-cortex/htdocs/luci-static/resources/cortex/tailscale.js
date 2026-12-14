@@ -27,7 +27,7 @@ const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', 
 const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', params: [ 'ipv4' ] });
 const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
-const callNetcheck = rpc.declare({ object: 'cortex.tailscale', method: 'netcheck', expect: { '': {} } });
+const callNetcheck = rpc.declare({ object: 'cortex.tailscale', method: 'netcheck', params: [ 'fresh' ], expect: { '': {} } });
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 /* the default Tailscale name: the router's hostname in lower case (beryl7,
    berylax), read once */
@@ -361,18 +361,18 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Network check (tailscale netcheck, about 5 s): the home relay, what
-	 * the connection allows for direct links, the router's public
-	 * addresses and endpoints, and the two nearest other relays. Run when
-	 * the tab opens and by Check Again, not on every status poll.
+	 * Network check (tailscale netcheck, about 5 s): the home relay, the
+	 * two nearest other relays, UDP and the router's public addresses.
+	 * The router keeps the last result 10 minutes, so the tab shows it at
+	 * once; Check Again always measures afresh.
 	 */
-	netcheck() {
+	netcheck(fresh) {
 		if (this.ncBusy) return;
 		this.ncBusy = true;
 		this.ncRedraw?.();
-		L.resolveDefault(callNetcheck(), { error: _('No answer from the router.') }).then((r) => {
+		L.resolveDefault(callNetcheck(!!fresh), { error: _('No answer from the router.') }).then((r) => {
 			this.nc = r;
-			this.ncTime = Date.now();
+			this.ncTime = r?.time ? r.time * 1000 : Date.now();
 		}).finally(() => {
 			this.ncBusy = false;
 			this.ncRedraw?.();
@@ -398,7 +398,6 @@ return baseclass.extend({
 			}
 
 			const near = (n.relays || []).filter((r) => r.code != n.home?.code).slice(0, 2);
-			const maps = [ n.upnp && 'UPnP', n.pmp && 'NAT-PMP', n.pcp && 'PCP' ].filter(Boolean);
 
 			dom.content(body, [ E('div', { 'class': 'u-ts-nc' }, [
 				kv(_('Home Relay'), n.home ? `${n.home.name} (${n.home.code}) · ${msF(n.home.ms)}` : '-',
@@ -408,13 +407,7 @@ return baseclass.extend({
 				kv(_('UDP'), yes(n.udp), _('Direct connections need UDP.')),
 				kv(_('IPv4'), yes(n.ipv4, n.ipv4 ? (n.public_v4 || _('Yes')) : _('No'))),
 				kv(_('IPv6'), yes(n.ipv6, n.ipv6 ? (n.public_v6 || _('Yes')) : _('No'))),
-				kv(_('NAT'), n.varies == null ? '-' : n.varies ? _('Changes the port for each destination (harder NAT: some devices may go through a relay)') : _('Keeps the same port (easy NAT)'),
-					_('Whether the router in front gives a different public port for each destination.')),
-				kv(_('Port Mapping'), maps.length ? yes(true, maps.join(', ')) : yes(false, _('None (UPnP, NAT-PMP, PCP)')),
-					_('Port mapping on the router in front lets other devices reach this one directly.')),
-				n.captive ? kv(_('Captive Portal'), yes(false, _('Detected: log in to the network first'))) : '',
-				kv(_('Endpoints'), (n.endpoints || []).length ? E('span', { 'class': 'u-ts-ep' }, n.endpoints.map((e) => E('span', {}, [ e ]))) : '-',
-					_('The addresses and ports other devices try for a direct connection.'))
+				n.captive ? kv(_('Captive Portal'), yes(false, _('Detected: log in to the network first'))) : ''
 			]), E('p', { 'class': 'u-muted' }, [ _('Checked at %s.').format(new Date(this.ncTime).toLocaleTimeString()) ]) ]);
 
 		};
@@ -423,7 +416,7 @@ return baseclass.extend({
 		if (!this.nc && !this.ncBusy) this.netcheck();
 
 		return set.box(_('Network Check'), 'activity', [ body ], [
-			[ this.ncBusy ? _('Checking…') : _('Check Again'), () => { this.nc = null; this.netcheck(); } ]
+			[ this.ncBusy ? _('Checking…') : _('Check Again'), () => { this.nc = null; this.netcheck(true); } ]
 		], 'ts-netcheck');
 	},
 

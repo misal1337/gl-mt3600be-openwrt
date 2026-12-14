@@ -1,0 +1,10 @@
+#!/bin/sh
+# nlbwmon: ask for an 8 MiB netlink buffer (sysctl.d/91-neophoenix-rmem.conf
+# allows it); its default 512 KiB overflows on a busy network.
+[ -f /etc/config/nlbwmon ] || exit 0
+cur=$(uci -q get nlbwmon.@nlbwmon[0].netlink_buffer_size)
+[ "${cur:-0}" -ge 8388608 ] 2>/dev/null || {
+	uci -q set nlbwmon.@nlbwmon[0].netlink_buffer_size=8388608
+	uci -q commit nlbwmon
+}
+exit 0

@@ -17,7 +17,7 @@
 				"cortex.clientid": [ "list", "history", "get_settings" ],
 				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
 				"cortex.brand": [ "logo" ],
-				"cortex.extra": [ "certs", "leds", "region", "health", "vpn", "hints", "usbports", "portchips", "onu" ],
+				"cortex.extra": [ "certs", "leds", "region", "health", "vpn", "hints", "usbports", "portchips", "onu", "wanlog" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ],
 				"cortex.tools": [ "status", "zapret", "sla" ],
@@ -44,7 +44,7 @@
 				"/usr/share/ddns/custom/*": [ "read" ],
 				"/usr/share/ddns/list": [ "read" ]
 			},
-			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab", "mwan3" ],
+			"uci": [ "network", "dhcp", "firewall", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab", "mwan3", "neophoenix-labels" ],
 			"cgi-io": [ "exec" ]
 		},
 		"write": {
@@ -61,7 +61,7 @@
 				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find", "root_password" ],
 				"cortex.wol": [ "wake" ]
 			},
-			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab" ]
+			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab", "neophoenix-labels" ]
 		}
 	},
 	"luci-app-cortex-setup": {

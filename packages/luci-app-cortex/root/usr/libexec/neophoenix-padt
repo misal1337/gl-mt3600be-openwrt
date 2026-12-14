@@ -1,0 +1,104 @@
+#!/usr/bin/ucode
+// neophoenix-padt: close a PPPoE session the provider still holds.
+//
+// pppd ends a session with a PADT packet, but when the cable or the fibre
+// box drops the link first, that PADT goes nowhere: the provider's server
+// keeps the old session and ignores the router's reconnect requests (PADI)
+// until it times out (Airtel: about 2 minutes of "Timeout waiting for PADO").
+// So each connected session is remembered (save, at ifup), and once the link
+// is back after a drop (close, from ifdown, or at boot) a PADT for that old
+// session is sent; the provider frees it and answers the next PADI at once.
+//
+//   neophoenix-padt save IFACE    remember IFACE's live session
+//   neophoenix-padt close IFACE   wait up to 2 min for the link, then send
+//                                 the PADT unless that session is live again
+//   neophoenix-padt boot          close for every remembered session
+//
+// The session id is taken from /proc/net/pppoe, which prints the id in
+// network byte order read as a host integer (Airtel's 19834 = 0x4D7A shows
+// as 7A4D on this little-endian CPU).
+'use strict';
+
+import { readfile, writefile, unlink, mkdir, glob, popen } from 'fs';
+import * as socket from 'socket';
+import { syslog, LOG_NOTICE } from 'log';
+
+const DIR = '/etc/cortex/pppoe';
+
+function log(m) { syslog(LOG_NOTICE, `neophoenix-padt: ${m}`); }
+
+/* live sessions: [ { sid, mac, dev } ] */
+function live() {
+	const out = [];
+	for (let l in split(readfile('/proc/net/pppoe') ?? '', '\n')) {
+		const m = match(l, /^([0-9A-Fa-f]{8}) ([0-9a-fA-F:]{17}) +([^ ]+)$/);
+		if (!m) continue;
+		const raw = hex(m[1]) & 0xffff;
+		/* network order read on a little-endian host (both Beryls, and the
+		   x86 test VM): swap the bytes back */
+		push(out, { sid: ((raw & 0xff) << 8) | (raw >> 8), mac: lc(m[2]), dev: m[3] });
+	}
+	return out;
+}
+
+function devOf(iface) {
+	let st = null;
+	try { st = json(popen(`ubus -S call network.interface.${iface} status 2>/dev/null`)?.read('all') ?? ''); } catch (e) {}
+	return st?.device;
+}
+
+function carrier(dev) {
+	return trim(readfile(`/sys/class/net/${dev}/carrier`) ?? '') == '1';
+}
+
+function padt(s) {
+	const sk = socket.create(socket.AF_PACKET, socket.SOCK_DGRAM, 0);
+	if (!sk) { log(`no packet socket: ${socket.error()}`); return false; }
+	/* PPPoE discovery: version/type 0x11, code 0xA7 (PADT), session, length 0 */
+	const pkt = chr(0x11, 0xa7, s.sid >> 8, s.sid & 0xff, 0, 0);
+	let ok = false;
+	for (let i = 0; i < 3; i++) {
+		if (sk.send(pkt, 0, { family: socket.AF_PACKET, interface: s.dev, address: s.mac, protocol: 0x8863 }) != null) ok = true;
+		sleep(200);
+	}
+	sk.close();
+	return ok;
+}
+
+const SAFE = /^[A-Za-z0-9_]+$/;
+const cmd = ARGV[0], iface = ARGV[1];
+
+function close(name) {
+	let s = null;
+	try { s = json(readfile(`${DIR}/${name}`) ?? ''); } catch (e) {}
+	if (!s?.sid || !s?.dev || !s?.mac) return;
+
+	/* the link has to be back, else the PADT would be lost too */
+	for (let i = 0; i < 120 && !carrier(s.dev); i++) sleep(1000);
+	if (!carrier(s.dev)) return;
+
+	/* a session on that link already: reconnected, or never lost */
+	if (length(filter(live(), (l) => l.dev == s.dev))) return;
+
+	if (padt(s)) log(`closed the old ${name} session ${s.sid} at ${s.mac}, so the provider answers the reconnect at once`);
+	unlink(`${DIR}/${name}`);
+}
+
+if (cmd == 'save' && match(iface ?? '', SAFE)) {
+	const dev = devOf(iface);
+	const s = filter(live(), (l) => l.dev == dev)[0];
+	if (s) {
+		mkdir('/etc/cortex'); mkdir(DIR);
+		const txt = sprintf('%J', s);
+		if (readfile(`${DIR}/${iface}`) != txt) writefile(`${DIR}/${iface}`, txt);
+	}
+}
+else if (cmd == 'close' && match(iface ?? '', SAFE))
+	close(iface);
+else if (cmd == 'boot')
+	for (let f in glob(`${DIR}/*`) ?? [])
+		close(replace(f, /^.*\//, ''));
+else {
+	warn('usage: neophoenix-padt save|close IFACE | boot\n');
+	exit(1);
+}

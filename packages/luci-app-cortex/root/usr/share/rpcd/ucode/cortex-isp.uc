@@ -3,7 +3,8 @@
 // browser loads from static.ui.com).
 //
 //   status                         -> { enabled, iface, asn, name, country, time, error, pending,
-//                                       wans: { iface: { asn, name, country, error } } }
+//                                       wans: { iface: { asn, name, country, nat4, error } } }
+//                                       (nat4: the IPv4 the Internet sees is not the WAN's own)
 //   set_settings { enabled: bool } -> { enabled }
 //
 // "ISP lookup" (uci cortex.ui.isp_lookup, on unless "0"). Each connection's
@@ -115,7 +116,7 @@ const methods = {
 			   device and gateway, or one older than a day */
 			const need = filter(ups, (u) => {
 				const e = c?.wans?.[u[0]];
-				return !good(e) || e.id != id(u) || now - (e.time ?? 0) > MAX_AGE || !('timezone' in e);
+				return !good(e) || e.id != id(u) || now - (e.time ?? 0) > MAX_AGE || !('timezone' in e) || !('nat4' in e);
 			});
 			const needKey = join('@', sort(map(need, id)));
 			let tries = null;
@@ -141,7 +142,7 @@ const methods = {
 				const e = c?.wans?.[u[0]], m = k[u[0]];
 				const r = good(e) && e.id == id(u) ? e : good(m) && m.id == id(u) ? m : (e?.id == id(u) ? e : null);
 				if (r) wans[u[0]] = { asn: r.asn ?? null, name: r.name ?? null, org: r.org ?? null, country: r.country ?? null,
-					timezone: r.timezone ?? null, source: r.source ?? null, error: good(r) ? null : (r.error ?? null) };
+					timezone: r.timezone ?? null, source: r.source ?? null, nat4: r.nat4 ?? null, error: good(r) ? null : (r.error ?? null) };
 			}
 
 			/* automatic time zone: a known zone that is not the router's (cortex-tz picks the non-VPN one) */

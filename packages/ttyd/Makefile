@@ -7,7 +7,9 @@
 
 # NeoPhoenix: the packages feed's ttyd with Server Name Indication: the web
 # terminal answers each name with /etc/ssl/sni/NAME.crt/.key, like the web
-# page (patches/200-sni-certificates.patch). PKG_RELEASE 100 so the image takes it.
+# page (patches/200-sni-certificates.patch), and no captive portal check to
+# connectivitycheck.android.com (patches/300-no-captive-portal-check.patch).
+# PKG_RELEASE 100 so the image takes it.
 
 include $(TOPDIR)/rules.mk
 

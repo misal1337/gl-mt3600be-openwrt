@@ -1105,3 +1105,5 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-pw { flex-wrap: wrap; }
 .u-wf-p { padding: 0 12px; font-family: inherit; }
 .u-wf-w:disabled { opacity: .45; cursor: default; }
+/* a long connection name (Internet page label) stays on one line */
+.u-dwsw-b { overflow: hidden; text-overflow: ellipsis; }

@@ -619,3 +619,4 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-pick-img { flex: none; width: 20px; height: 20px; object-fit: contain; }
 .u-pick-t { flex: none; white-space: nowrap; }
 .u-pick-d { min-width: 0; overflow: hidden; color: var(--u-t3); white-space: nowrap; text-overflow: ellipsis; }
+

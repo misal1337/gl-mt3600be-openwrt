@@ -1,0 +1,4 @@
+# Names given to Internet connections on the Internet page (shown there and
+# on the dashboard instead of WAN / Repeater / Internet 1, 2, 3). Labels
+# only: nothing reloads when this file changes; WAN Priority is unaffected.
+config labels 'wan'

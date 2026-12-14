@@ -182,7 +182,7 @@ return view.extend({
 		const css = document.querySelector('link[data-cortex-dash]') || document.head.appendChild(
 			E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/dash.css')}?v=${L.env.resource_version}`, 'data-cortex-dash': '' }));
 
-		return Promise.all([ data.useStyles(), data.load(), slot.status(),
+		return Promise.all([ data.useStyles(), data.labels().then(() => data.load()), slot.status(),
 			L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'periods' ], 'json'), null),
 			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null),
 			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
@@ -1295,7 +1295,7 @@ return view.extend({
 			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i) =>
 				/* UniFi: no box, the chosen one only turns blue */
 				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget) },
-					[ E('i', { 'class': 'u-dwsw-d' }), _('Internet %d').format(num.get(i.interface)) ])));
+					[ E('i', { 'class': 'u-dwsw-d' }), data.wanLabel(i.interface) || _('Internet %d').format(num.get(i.interface)) ])));
 		}
 		wl.forEach((i) => {
 			const btn = this.wswEl.querySelector(`[data-iface="${CSS.escape(i.interface)}"]`);

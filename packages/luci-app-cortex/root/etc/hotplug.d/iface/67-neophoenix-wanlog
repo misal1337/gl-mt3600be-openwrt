@@ -1,0 +1,46 @@
+#!/bin/sh
+# Connection History (Internet page): each Internet connection going down
+# or up, and mwan3's Internet check failing or passing (its hotplug events
+# connected / disconnected), one line each in RAM (/tmp/cortex/wanlog, the
+# last 200): "<unix time> <connection> <event> <cause>".
+#   down link   the cable, the modem/fibre box or the Wi-Fi link was lost
+#   down drop   the connection itself ended (the provider, a lease, a restart)
+#   up | offline | online
+# Only the IPv4 half of each connection (wan, not wan6), no LAN or VPNs.
+case "$ACTION" in ifup|ifdown|connected|disconnected) ;; *) exit 0 ;; esac
+case "$INTERFACE" in wan|wan[0-9]|wan[0-9][0-9]|usb|mobile|trm_*) ;; *) exit 0 ;; esac
+case "$INTERFACE" in *[!A-Za-z0-9_]*|*6) exit 0 ;; esac
+
+LOG=/tmp/cortex/wanlog
+mkdir -p /tmp/cortex
+cause=-
+# the port under the connection (eth0.1339 for PPPoE on a VLAN): its kernel
+# link-down count, kept at ifup, tells at ifdown whether the link dropped in
+# between, even when it is already back by then (the cable or the fibre box
+# came back before pppd gave up)
+dev=$(uci -q get "network.$INTERFACE.device")
+[ -n "$dev" ] || dev=$DEVICE
+case "$dev" in @*) dev= ;; esac
+CDC=/tmp/cortex/wanlog.$INTERFACE.cdc
+cdc() { cat "/sys/class/net/$dev/carrier_down_count" 2>/dev/null; }
+
+case "$ACTION" in
+ifup) ev=up; [ -n "$dev" ] && cdc > "$CDC" ;;
+connected) ev=online ;;
+disconnected) ev=offline ;;
+ifdown)
+	ev=down cause=drop
+	if [ -n "$dev" ]; then
+		now=$(cdc); was=$(cat "$CDC" 2>/dev/null)
+		{ [ "$(cat "/sys/class/net/$dev/carrier" 2>/dev/null)" != 1 ] ||
+			{ [ -n "$now" ] && [ -n "$was" ] && [ "$now" -gt "$was" ]; }; } && cause=link
+	fi
+	# the repeater: its Wi-Fi link (no station device left) counts as the link
+	case "$INTERFACE" in trm_*) [ -e "/sys/class/net/$DEVICE" ] || cause=link ;; esac ;;
+esac
+
+exec 9>"$LOG.lock"
+flock -x 9
+echo "$(date +%s) $INTERFACE $ev $cause" >> "$LOG"
+[ "$(wc -l < "$LOG")" -gt 200 ] && { tail -n 200 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
+exit 0

@@ -1,0 +1,30 @@
+diff --git a/src/server.c b/src/server.c
+index 524208e..d4f21ad 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -301,6 +301,17 @@ static int calc_command_start(int argc, char **argv) {
+   return start;
+ }
+ 
++/*
++ * No captive portal check: libwebsockets otherwise asks
++ * connectivitycheck.android.com whenever the router's addresses change. A
++ * terminal server has no use for it; answer "Internet OK" at once instead.
++ */
++static int no_cpd(struct lws_context *cx) {
++  lws_system_cpd_set(cx, LWS_CPD_INTERNET_OK);
++  return 0;
++}
++static const lws_system_ops_t system_ops = { .captive_portal_detect_request = no_cpd };
++
+ int main(int argc, char **argv) {
+   if (argc == 1) {
+     print_help();
+@@ -329,6 +340,7 @@ int main(int argc, char **argv) {
+   info.extensions = extensions;
+ #endif
+   info.max_http_header_data = 65535;
++  info.system_ops = &system_ops;
+ 
+   int debug_level = LLL_ERR | LLL_WARN | LLL_NOTICE;
+   char iface[128] = "";

@@ -1,0 +1,10 @@
+#!/bin/sh
+# cron: log only failures. The default level writes a "cron.err ... cmd"
+# line for every job it starts (one a minute for neophoenix-tools tick),
+# which buries the useful lines in the system log.
+[ "$(uci -q get system.@system[0].cronloglevel)" = 9 ] || {
+	uci -q set system.@system[0].cronloglevel=9
+	uci -q commit system
+	/etc/init.d/cron restart 2>/dev/null
+}
+exit 0

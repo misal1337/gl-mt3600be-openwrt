@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require poll';
+'require uci';
 
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls
@@ -918,6 +919,11 @@ return baseclass.extend({
 	   trm_wwan (travelmate's repeater link) -> Repeater, wan/wan6 -> WAN,
 	   usb -> USB Tethering, mobile -> Mobile; short others in capitals */
 	connName(iface) {
+		return this.wanLabel(iface) || this.baseName(iface);
+	},
+
+	/* the built-in name, whatever label the user gave it */
+	baseName(iface) {
 		const n = String(iface || '').replace(/_?6$/, '');
 
 		if (/^trm_/.test(n)) return _('Repeater');
@@ -929,6 +935,20 @@ return baseclass.extend({
 		if (n == 'lan') return _('LAN');
 
 		return n.length <= 4 ? n.toUpperCase() : n.charAt(0).toUpperCase() + n.slice(1);
+	},
+
+	/* The name the user gave an Internet connection on the Internet page
+	   (/etc/config/neophoenix-labels, section wan, one option per
+	   connection), or null. Loaded once per page by labels(). */
+	wanLabel(iface) {
+		const n = String(iface || '').replace(/_?6$/, '');
+		const v = /^[A-Za-z0-9_]+$/.test(n) ? uci.get('neophoenix-labels', 'wan', n) : null;
+
+		return v ? String(v).trim() || null : null;
+	},
+
+	labels() {
+		return this._labels ??= L.resolveDefault(uci.load('neophoenix-labels'), null);
 	},
 
 	/* The device whose counters represent "internet" traffic. */

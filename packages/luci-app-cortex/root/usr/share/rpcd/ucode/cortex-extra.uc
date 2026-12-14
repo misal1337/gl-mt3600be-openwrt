@@ -494,6 +494,22 @@ const methods = {
 	/* each Ethernet port's chipset (Gateway Ports), on any board: a built-in
 	   port by its PHY driver's name ("RTL8221B-VB-CG 2.5Gbps PHY (C45)" ->
 	   "RTL8221B-VB-CG"), a USB adapter by its USB ID, else its driver */
+	/* Connection History (Internet page): the last events of each Internet
+	   connection, newest last, from hotplug.d/iface/67-neophoenix-wanlog
+	   (RAM: since the router started). Each: { time, iface, event (down,
+	   up, offline, online), cause (link, drop or null) } */
+	wanlog: {
+		call: function() {
+			const out = [];
+			for (let l in split(readfile('/tmp/cortex/wanlog') ?? '', '\n')) {
+				const m = match(l, /^([0-9]+) ([A-Za-z0-9_]+) (down|up|offline|online) (link|drop|-)$/);
+				if (m) push(out, { time: +m[1], iface: m[2], event: m[3], cause: m[4] == '-' ? null : m[4] });
+			}
+			const up = +(split(readfile('/proc/uptime') ?? '0', ' ')[0]);
+			return { events: out, boot: time() - int(up) };
+		}
+	},
+
 	portchips: {
 		call: function() {
 			const USB = {
@@ -523,7 +539,10 @@ const methods = {
 					if (match(chip, /^Generic/i)) chip = null;
 					else if (match(chip, /^RTL/)) chip = `Realtek ${chip}`;
 				}
-				out[n] = { chip: chip || null, driver: drv || null };
+				/* how often the link went down since the router started (the
+				   kernel's count: a loose cable or a fibre box restarting) */
+				const dc = trim(readfile(`/sys/class/net/${n}/carrier_down_count`) ?? '');
+				out[n] = { chip: chip || null, driver: drv || null, drops: length(dc) ? +dc : null };
 			}
 			return { ports: out };
 		}

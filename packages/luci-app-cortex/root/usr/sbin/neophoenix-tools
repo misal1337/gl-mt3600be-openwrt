@@ -684,6 +684,8 @@ boot)
 	dmz_apply
 	mwan_apply boot
 	wanweb_guard
+	# PPPoE session left open at the provider by a power cut: close it
+	( /usr/libexec/neophoenix-padt boot ) </dev/null >/dev/null 2>&1 &
 	share_apply ;;
 reboot)
 	up=$(cut -d. -f1 /proc/uptime)

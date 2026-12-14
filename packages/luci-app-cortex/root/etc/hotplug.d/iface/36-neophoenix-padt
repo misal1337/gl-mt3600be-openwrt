@@ -1,0 +1,12 @@
+#!/bin/sh
+# PPPoE: remember the session when it comes up; when it goes down, close it
+# at the provider once the link is back (see /usr/libexec/neophoenix-padt).
+case "$ACTION" in ifup|ifdown) ;; *) exit 0 ;; esac
+case "$INTERFACE" in ""|*[!A-Za-z0-9_]*) exit 0 ;; esac
+[ "$(uci -q get "network.$INTERFACE.proto")" = pppoe ] || exit 0
+if [ "$ACTION" = ifup ]; then
+	/usr/libexec/neophoenix-padt save "$INTERFACE"
+else
+	( /usr/libexec/neophoenix-padt close "$INTERFACE" ) </dev/null >/dev/null 2>&1 &
+fi
+exit 0

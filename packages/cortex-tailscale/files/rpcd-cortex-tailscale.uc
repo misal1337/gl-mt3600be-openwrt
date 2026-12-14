@@ -18,11 +18,11 @@
 //   keep     { on }                             keep the login through factory
 //                                               resets and flashes (a copy in
 //                                               the "log" flash partition)
-//   netcheck -> { udp, ipv4, ipv6, varies, upnp, pmp, pcp, captive,
-//                 public_v4, public_v6, home: { code, name, ms },
-//                 relays: [ { id, code, name, ms, v4, v6 } ] (fastest first),
-//                 endpoints: [ "ip:port" ] }   tailscale netcheck (~5 s) +
-//                                               the DERP map (cached a day)
+//   netcheck { fresh } -> { udp, ipv4, ipv6, captive, public_v4, public_v6,
+//                 home: { code, name, ms }, time,
+//                 relays: [ { id, code, name, ms, v4, v6 } ] (fastest 4) }
+//                 tailscale netcheck (~5 s) + the DERP map (cached a day);
+//                 the last result is kept 10 min unless fresh is true
 'use strict';
 
 import { readfile, writefile, popen, access, unlink } from 'fs';
@@ -33,6 +33,7 @@ const INST = '/usr/libexec/cortex-tailscale';
 const JOB = '/var/run/cortex-tailscale.job';
 const LATEST = '/var/run/cortex-tailscale.latest';
 const LOGIN_LOG = '/var/run/cortex-tailscale.login';
+const NETCHECK = '/var/run/cortex-tailscale.netcheck';
 const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
 const CIDR = /^[0-9a-fA-F:.]+\/[0-9]{1,3}$/;
 const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
@@ -156,8 +157,16 @@ const ms = (ns) => ns ? int(ns / 100000 + 0.5) / 10 : null;
 
 const methods = {
 	netcheck: {
-		call: function() {
+		args: { fresh: false },
+		call: function(req) {
 			if (!access(TS) || !running()) return { error: 'tailscaled is not running' };
+
+			/* the last result, if under 10 minutes old: the box fills in at once */
+			if (!req.args?.fresh) {
+				let c = null;
+				try { c = json(readfile(NETCHECK) ?? ''); } catch (e) {}
+				if (c?.time && time() - c.time < 600) return c;
+			}
 
 			const r = sh(`${TS} netcheck --format=json`);
 			let j = null;
@@ -172,18 +181,15 @@ const methods = {
 					v4: ms(j.RegionV4Latency?.[id]), v6: ms(j.RegionV6Latency?.[id]) });
 			sort(relays, (a, b) => a.ms - b.ms);
 
-			let endpoints = [];
-			try { endpoints = json(sh(`${TS} status --json`).out)?.Self?.Addrs ?? []; } catch (e) {}
-
 			const pref = j.PreferredDERP ? `${j.PreferredDERP}` : null;
-
-			return {
-				udp: !!j.UDP, ipv4: !!j.IPv4, ipv6: !!j.IPv6, varies: j.MappingVariesByDestIP,
-				upnp: !!j.UPnP, pmp: !!j.PMP, pcp: !!j.PCP, captive: j.CaptivePortal ?? null,
+			const out = {
+				udp: !!j.UDP, ipv4: !!j.IPv4, ipv6: !!j.IPv6, captive: j.CaptivePortal ?? null,
 				public_v4: j.GlobalV4 || null, public_v6: j.GlobalV6 || null,
 				home: pref ? { code: names[pref]?.code ?? pref, name: names[pref]?.name ?? pref, ms: ms(j.RegionLatency?.[pref]) } : null,
-				relays, endpoints
+				relays: slice(relays, 0, 4), time: time()
 			};
+			writefile(NETCHECK, sprintf('%J', out));
+			return out;
 		}
 	},
 

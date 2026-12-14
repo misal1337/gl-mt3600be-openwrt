@@ -16,14 +16,15 @@
 
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
 const callKeys = rpc.declare({ object: 'luci.wireguard', method: 'generateKeyPair', expect: { keys: {} } });
+const callInst = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'wireless', 'system' ]), set.ifaces(), set.leases(),
-			L.resolveDefault(data.wireless(), null) ]);
+			L.resolveDefault(data.wireless(), null), L.resolveDefault(callInst(), {}) ]);
 	},
 
-	render([ , , ifaces, leases, wireless ]) {
+	render([ , , ifaces, leases, wireless, wgLive ]) {
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
@@ -92,9 +93,10 @@ return view.extend({
 				[ _('Address'), (s) => (live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 				[ _('Port'), (s) => s.listen_port ],
 				[ _('Interface'), (s) => s['.name'] ],
-				[ _('Active Clients'), (s) => String(uci.sections('network', `wireguard_${s['.name']}`).filter((p) => p.disabled != '1').length) ]
+				/* connected now: a handshake in the last 3 minutes (WireGuard renews it every 2) */
+				[ _('Active Clients'), (s) => String((wgLive?.[s['.name']]?.peers || []).filter((p) => +p.latest_handshake && Date.now() / 1000 - p.latest_handshake < 180).length) ]
 			], wg, () => location.href = L.url('admin/network/network')), wg.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
-			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), L.url('admin/status/wireguard') ] ], 'ov-vpn')
+			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), `${S('vpn')}#wireguard` ] ], 'ov-vpn')
 		]);
 	},
 

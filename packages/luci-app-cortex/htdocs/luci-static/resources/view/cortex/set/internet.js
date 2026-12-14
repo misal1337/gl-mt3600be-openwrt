@@ -39,6 +39,7 @@ const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', 
 /* when each connection went down (hotplug 65-cortex-down), for the hour rule */
 const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
+const callWanlog = rpc.declare({ object: 'cortex.extra', method: 'wanlog', expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
@@ -49,7 +50,7 @@ return view.extend({
 		/* all at once: each .then() step would be another round trip, and the
 		   router answers the calls of each in turn */
 		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp' ]), set.quiet(uci.load('wireless'), null), set.quiet(uci.load('neophoenix'), null), wanform.load() ]),
-			set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
+			set.ifaces(), set.ports(), data.labels().then(() => data.load()), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), Promise.all([ set.quiet(uci.load('g2425g-gpon'), null), set.quiet(uci.load('sqm'), null) ]).then(([ g ]) => g),
 			L.resolveDefault(callIsp(), null), mode.load(),
 			/* Multi-WAN (WAN Priority) by its own config: in Router mode the
@@ -262,7 +263,14 @@ return view.extend({
 				[ _('WAN & LAN'), assign, 'u-gp-c2' ],
 				[ _('Speed'), (p) => this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
 				[ _('Connection'), conn, 'u-gp-c4' ],
-				[ _('Chipset'), (p) => this.chipOf(p), 'u-gp-c5' ]
+				[ _('Chipset'), (p) => this.chipOf(p), 'u-gp-c5' ],
+				/* the kernel's count since boot: a loose cable or a modem/fibre box restarting */
+				[ _('Link Drops'), (p) => {
+					const d = this.chips?.[p.device]?.drops;
+
+					return d == null ? '-' : E('span', { 'class': d ? 'u-gp-drops' : 'u-muted',
+						'data-tip': _('How often the link on this port went down since the router started: a loose cable, or the modem or fibre box restarting.') }, [ String(d) ]);
+				}, 'u-gp-c6' ]
 			], ports)
 		]) ]);
 	},
@@ -274,6 +282,43 @@ return view.extend({
 	 * setting as the Ports page). A USB adapter's USB link caps its
 	 * throughput: USB 2 is shown, since it holds any adapter to ~300 Mbps.
 	 */
+	/*
+	 * Connection History: when each connection went down and came back,
+	 * why (cable/modem link lost, or the connection itself ended), how
+	 * long it was down, and the Internet check failing or passing (mwan3).
+	 * Since the router started (kept in RAM); the newest 20, newest first.
+	 */
+	history() {
+		const body = E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ E('span', { 'class': 'spinning' }, [ _('Loading…') ]) ]) ]);
+		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+		const dur = (s) => s < 60 ? _('%d s').format(s) : s < 3600 ? _('%d min %d s').format(Math.floor(s / 60), s % 60) :
+			_('%d h %d min').format(Math.floor(s / 3600), Math.floor(s % 3600 / 60));
+		const what = (e) => e.event == 'down' ? (e.cause == 'link' ? _('Disconnected: the cable, modem or Wi-Fi link was lost') : _('Disconnected'))
+			: e.event == 'up' ? _('Connected') : e.event == 'offline' ? _('No Internet (the connection check failed)') : _('Internet back');
+		const bad = (e) => e.event == 'down' || e.event == 'offline';
+
+		L.resolveDefault(callWanlog(), null).then((r) => {
+			const ev = r?.events || [];
+			const last = {};
+			/* how long each one was down: from its down/offline to the next up/online */
+			ev.forEach((e) => {
+				if (bad(e)) last[e.iface] = e.time;
+				else if (last[e.iface] != null) { e.after = e.time - last[e.iface]; delete last[e.iface]; }
+			});
+			const rows = ev.slice(-20).reverse();
+
+			dom.content(body, rows.length ? [ set.table([
+				[ _('Time'), (e) => fmt.format(new Date(e.time * 1000)) ],
+				[ _('Connection'), (e) => this.connLabel(e.iface) ],
+				[ _('Event'), (e) => set.status(!bad(e), what(e)) ],
+				[ _('Down For'), (e) => e.after != null ? dur(e.after) : '-' ]
+			], rows) ] : [ E('div', { 'class': 'u-sempty' }, [ _('No connection has gone down since the router started.') ]) ]);
+		});
+
+		return set.box(_('Connection History'), 'history', [ body,
+			E('p', { 'class': 'u-muted' }, [ _('Since the router last started.') ]) ], null, 'internet-history');
+	},
+
 	/* the port's chipset (cortex.extra portchips), asked once a minute at most
 	   (a USB adapter plugged in later is picked up) */
 	chipOf(p) {
@@ -539,10 +584,11 @@ return view.extend({
 		const byPrio = wans.concat(reps).sort((a, b) => prio.indexOf(a['.name']) - prio.indexOf(b['.name']));
 		const cols = [
 			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])) ],
-			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, this.connLabel(s['.name'])) ],
+			/* UniFi's: Internet 1, 2, 3 (WAN Priority's order, as on the dashboard) or the name given in the pane */
+			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, this.inetName(s['.name'])) ],
 			/* the roles are set in WAN Priority below; VLAN only when a WAN uses one */
 			...(anyVlan ? [ [ _('VLAN'), (s) => vlanOf(s) || '-' ] ] : []),
-			[ _('Interface'), (s) => typeOf(s) ],
+			[ _('Interface'), (s) => E('span', { 'data-tip': typeOf(s) }, [ data.baseName(s['.name']) ]) ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
 				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
@@ -598,6 +644,7 @@ return view.extend({
 				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
 				return rows.length ? set.box(null, null, rows) : '';
 			})(),
+			this.histNode ??= this.history(),
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
@@ -1084,14 +1131,15 @@ return view.extend({
 		if (n) {
 			let gone = false;	/* only a removal changes the list behind the drawer */
 
-			cui.drawer(n.toUpperCase(), (close) => set.editor({
+			this.nameField(f, n);
+			cui.drawer(this.inetName(n), (close) => set.editor({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
-				save: (v) => this.save(n, v, before),
+				save: (v) => { this.setName(n, v.inetname); return this.save(n, v, before); },
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
-				removeText: _('Remove the Internet connection %s?').format(n.toUpperCase())
+				removeText: _('Remove the Internet connection %s?').format(this.inetName(n))
 			}));
 			return;
 		}
@@ -1111,6 +1159,47 @@ return view.extend({
 
 	save(n, v, before) {
 		return wanform.save(n, v, this.ports, before);
+	},
+
+	/*
+	 * A connection's name, UniFi's: "Internet 1, 2, 3" by its place in WAN
+	 * Priority (as the dashboard numbers them), or the one typed in the
+	 * pane's Name field. That one is only a label in its own config
+	 * (neophoenix-labels): no service reloads, the order stays as it is.
+	 */
+	inetNum(n) {
+		const i = this.mwOrder(this.wans().concat(this.repeaters()).map((x) => x['.name'])).indexOf(n);
+
+		return i < 0 ? null : i + 1;
+	},
+
+	inetName(n) {
+		const k = this.inetNum(n);
+
+		return data.wanLabel(n) || (k ? _('Internet %d').format(k) : data.baseName(n));
+	},
+
+	/* the pane's Name field, first in the form */
+	nameField(f, n) {
+		const fld = f.input('inetname', _('Name'), this.inetName(n), { placeholder: _('Internet %d').format(this.inetNum(n) || 1),
+			validate: (v) => v.length > 24 ? _('Use up to 24 characters.') : /[<>"\\]/.test(v) ? _('Do not use < > " or \\.') : null });
+
+		f.node.insertBefore(fld.row, f.node.firstChild);
+	},
+
+	/* staged with the pane's other changes; the default name is not stored */
+	setName(n, v) {
+		const C = 'neophoenix-labels';
+		const k = this.inetNum(n);
+
+		v = String(v ?? '').trim();
+		if (!v || (k && v == _('Internet %d').format(k)) || v == data.baseName(n)) {
+			if (uci.get(C, 'wan', n) != null) uci.unset(C, 'wan', n);
+			return;
+		}
+		if (!uci.get(C, 'wan'))
+			uci.add(C, 'labels', 'wan');
+		uci.set(C, 'wan', n, v);
 	},
 
 	/*
@@ -1138,6 +1227,7 @@ return view.extend({
 		const custom = !!(r.mtu || r.hostname || x.sqm);
 		const f = new set.Form();
 
+		this.nameField(f, n);
 		f.text(_('WiFi Network'), E('span', {}, [ ssid || _('Not connected'), ' · ',
 			E('a', { 'href': L.url('admin/settings/repeater') }, [ _('Change on the Repeater page') ]) ]));
 
@@ -1188,11 +1278,12 @@ return view.extend({
 			help: _('The name sent to the network. Empty: this router\'s name; * sends none.'),
 			validate: (v) => !v || /^(\*|[A-Za-z0-9][A-Za-z0-9.-]{0,62})$/.test(v) ? null : _('Use letters, digits, dots and hyphens.') });
 
-		cui.drawer(this.connLabel(n), (close) => set.editor({
+		cui.drawer(this.inetName(n), (close) => set.editor({
 			form: f,
 			back: close,
 			saved: () => { close(); this.list(); },
 			save: (v) => {
+				this.setName(n, v.inetname);
 				const put = (o, val) => set.put('network', n, o, val);
 				const auto = v.advmode != 'manual';
 				const st = v.proto == 'static';

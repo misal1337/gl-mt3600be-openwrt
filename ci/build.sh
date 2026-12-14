@@ -95,6 +95,8 @@ IMAGE_PACKAGES=(
 	# IPv4 over IPv6 (Internet › WAN editor): DS-Lite, MAP-E and MAP-T
 	ds-lite map kmod-nat46
 	https-dns-proxy luci-app-https-dns-proxy adblock-fast luci-app-adblock-fast
+	# adblock-fast works faster with these (it warns at every start without them)
+	grep sed coreutils-sort
 	# Region Blocking (CyberSecure): banIP country sets in nftables
 	banip
 	# Multi-WAN (failover / load balancing over Ethernet, repeater, USB, modem)
