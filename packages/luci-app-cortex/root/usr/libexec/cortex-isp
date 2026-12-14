@@ -298,13 +298,6 @@ function nat4(iface, dev, multi) {
 	return null;
 }
 
-function lookup(iface, dev, multi) {
-	const r = ask_isp(iface, dev, multi);
-
-	if (r.asn) r.nat4 = nat4(iface, dev, multi);
-	return r;
-}
-
 function ask_isp(iface, dev, multi) {
 	let d = null;
 
@@ -332,6 +325,14 @@ function ask_isp(iface, dev, multi) {
 	return asn > 0
 		? { asn, name: pick_name(asn, d.asOrganization, holder, owner), org: d.asOrganization ?? null, holder, country: d.country ?? null, timezone: tzname(d.timezone), source: 'cloudflare', error: null }
 		: { asn: null, name: null, org: null, country: null, error: d == null ? 'no answer' : 'no AS number in the answer' };
+}
+
+/* after ask_isp: ucode resolves names when it reaches them, no hoisting */
+function lookup(iface, dev, multi) {
+	const r = ask_isp(iface, dev, multi);
+
+	if (r.asn) r.nat4 = nat4(iface, dev, multi);
+	return r;
 }
 
 const list = filter(map(slice(ARGV, 1), (a) => split(a, '=')), (x) => length(x) >= 2 && match(x[0], SAFE) && match(x[1], SAFE) && (x[2] == null || match(x[2], SAFE)));
