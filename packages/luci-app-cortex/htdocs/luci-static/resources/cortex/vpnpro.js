@@ -186,7 +186,9 @@ return baseclass.extend({
 		uci.set('network', sid, 'private_key', c.key);
 		uci.set('network', sid, 'addresses', c.addresses);
 		if (c.dns.length) uci.set('network', sid, 'dns', c.dns);
-		if (c.mtu) uci.set('network', sid, 'mtu', String(c.mtu));
+		/* the file's MTU is a ceiling: neophoenix-vpnmtu fits the tunnel to the
+		   connection below it (a set mtu would never be measured) */
+		if (c.mtu) uci.set('network', sid, 'cortex_mtu_max', String(c.mtu));
 		uci.set('network', sid, 'cortex_provider', this.kind);
 		uci.set('network', sid, 'cortex_label', label || sid);
 		if (server) uci.set('network', sid, 'cortex_server', server);

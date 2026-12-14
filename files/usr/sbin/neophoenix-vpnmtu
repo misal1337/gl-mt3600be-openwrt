@@ -20,7 +20,9 @@
 #      bytes over IPv4, 80 over IPv6); a VPN Server: the same, and at most
 #      1380 for clients anywhere
 #
-# An MTU set by hand (uci network.<if>.mtu) is never touched. Results are
+# An MTU set by hand (uci network.<if>.mtu) is never touched; one from an
+# imported configuration (cortex_mtu_max: Proton VPN, NordVPN, AmneziaWG)
+# is the most it gets. Results are
 # kept per tunnel and Primary for 6 hours (a tunnel restarted gets its
 # value back at once); measured again when the Primary changes (force), a
 # tunnel comes up (its result dropped) or they are older. Run in the
@@ -168,10 +170,13 @@ for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wiregua
 	$tool show "$i" endpoints 2>/dev/null | grep -q '\]:[0-9]*$' && ov=80
 	[ "$tool" = neophoenix-ovpn ] && [ "$(neophoenix-ovpn proto "$i")" = tcp ] && ov=$((ov + 20))
 	max=$((pm - ov)); [ $max -gt 1420 ] && max=1420; [ $max -lt 1000 ] && max=1000
+	cap=$(uci -q get "network.$i.cortex_mtu_max")
+	case "$cap" in [0-9][0-9][0-9]*) [ "$max" -gt "$cap" ] && max=$cap ;; esac
 
 	set -- $(cat "$RUN/vpnmtu-$i" 2>/dev/null)
 	if [ -z "$FORCE" ] && [ "$1" = "$p" ] && [ -n "$3" ] && [ $((now - $3)) -lt "$AGE" ]; then
-		apply "$i" "$2" "measured on $p"
+		w=$2; [ "$w" -gt "$max" ] && w=$max
+		apply "$i" "$w" "measured on $p"
 		continue
 	fi
 

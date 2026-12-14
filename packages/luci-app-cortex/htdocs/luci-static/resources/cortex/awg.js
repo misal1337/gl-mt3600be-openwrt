@@ -219,7 +219,9 @@ return baseclass.extend({
 					}
 					set.put('network', sid, 'addresses', p.addresses);
 					set.put('network', sid, 'dns', p.dns?.length ? p.dns : null);
-					set.put('network', sid, 'mtu', p.mtu ? String(p.mtu) : null);
+					/* the file's MTU is a ceiling for the measured one (neophoenix-vpnmtu) */
+					set.put('network', sid, 'mtu', null);
+					set.put('network', sid, 'cortex_mtu_max', p.mtu ? String(p.mtu) : null);
 				}
 				else if (!s)
 					throw new Error(_('Paste or load a configuration.'));
