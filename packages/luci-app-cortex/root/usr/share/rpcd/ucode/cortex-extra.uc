@@ -494,7 +494,7 @@ const methods = {
 	/* each Ethernet port's chipset (Gateway Ports), on any board: a built-in
 	   port by its PHY driver's name ("RTL8221B-VB-CG 2.5Gbps PHY (C45)" ->
 	   "RTL8221B-VB-CG"), a USB adapter by its USB ID, else its driver */
-	/* Connection History (Internet page): the last events of each Internet
+	/* Connection History (Logs): the last events of each Internet
 	   connection, newest last, from hotplug.d/iface/67-neophoenix-wanlog
 	   (RAM: since the router started). Each: { time, iface, event (down,
 	   up, offline, online), cause (link, drop or null) } */
@@ -507,6 +507,16 @@ const methods = {
 			}
 			const up = +(split(readfile('/proc/uptime') ?? '0', ' ')[0]);
 			return { events: out, boot: time() - int(up) };
+		}
+	},
+
+	/* Logs > Connection History > Clear History: empties the list (the link
+	   counters the hotplug script keeps per connection stay) */
+	wanlog_clear: {
+		call: function() {
+			const f = '/tmp/cortex/wanlog';
+
+			return { ok: access(f) ? writefile(f, '') != null : true };
 		}
 	},
 

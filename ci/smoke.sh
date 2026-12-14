@@ -142,6 +142,14 @@ S 'for f in /usr/share/rpcd/ucode/*.uc; do
 	done
 done' | tee "$W/objects.txt"
 grep -q MISSING "$W/objects.txt" && bad "rpcd objects did not load (see above)"
+
+log "Connection History (Logs): read, then Clear History empties it"
+S 'mkdir -p /tmp/cortex && echo "1797000000 wan down link" >> /tmp/cortex/wanlog
+   n1=$(ubus call cortex.extra wanlog | jsonfilter -e "@.events[*].event" | wc -l)
+   ok=$(ubus call cortex.extra wanlog_clear | jsonfilter -e "@.ok")
+   n2=$(ubus call cortex.extra wanlog | jsonfilter -e "@.events[*].event" | wc -l)
+   echo "before=$n1 ok=$ok after=$n2"' | tee "$W/wanlog.txt"
+grep -q "ok=true after=0" "$W/wanlog.txt" && ! grep -q "before=0 " "$W/wanlog.txt" || bad "Connection History: wanlog_clear did not empty the list"
 # the ISP lookup reports each connection (UniFi shows every WAN's ISP) and its helper parses
 S 'ubus call cortex.isp status; sleep 1; /usr/libexec/cortex-isp 1 lo=lo; grep -q "\"lo\"" /tmp/cortex/isp.json && echo HELPER_OK; cat /tmp/cortex/isp.json' > "$W/isp.txt" 2>&1; cat "$W/isp.txt"
 grep -q '"wans"' "$W/isp.txt" || bad "cortex.isp status has no per-connection ISP (wans)"
@@ -427,7 +435,8 @@ U=http://127.0.0.1:$HTTPP/cgi-bin/luci
 curl -s -c "$W/jar" -o /dev/null -d 'luci_username=root&luci_password=' "$U/"
 for page in admin admin/settings/updates admin/system/neophoenix-updates admin/settings/vpn admin/settings/repeater admin/settings/internet \
 	admin/settings/management admin/settings/terminal admin/services/tailscale admin/network/amneziawg admin/status/overview \
-	admin/settings/multiwan admin/settings/mode admin/settings/vpnroutes admin/settings/parental admin/settings/sharing; do
+	admin/settings/multiwan admin/settings/mode admin/settings/vpnroutes admin/settings/parental admin/settings/sharing \
+	admin/status/logs/events admin/status/logs/connections; do
 	for look in cortex classic; do
 		ck=; [ $look = classic ] && ck="-b cortex_classic=1"
 		code=$(curl -s -b "$W/jar" $ck -o "$W/page.html" -w '%{http_code}' "$U/$page")

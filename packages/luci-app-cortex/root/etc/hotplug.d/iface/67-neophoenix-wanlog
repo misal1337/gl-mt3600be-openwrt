@@ -1,5 +1,5 @@
 #!/bin/sh
-# Connection History (Internet page): each Internet connection going down
+# Connection History (Logs > Connection History): each Internet connection going down
 # or up, and mwan3's Internet check failing or passing (its hotplug events
 # connected / disconnected), one line each in RAM (/tmp/cortex/wanlog, the
 # last 200): "<unix time> <connection> <event> <cause>".
