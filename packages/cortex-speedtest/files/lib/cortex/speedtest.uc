@@ -417,7 +417,7 @@ let FAMILY = null;
 
 export function family(f) {
 	FAMILY = f == 'inet' ? socket.AF_INET : f == 'inet6' ? socket.AF_INET6 : null;
-}
+};
 
 /* connect and greet; returns the socket or null */
 export function open(hostport, tmo) {
