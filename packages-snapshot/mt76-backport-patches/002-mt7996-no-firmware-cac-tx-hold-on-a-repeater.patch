@@ -1,0 +1,91 @@
+NeoPhoenix: mt76 d51a5f8 (2026-12-09), mt7996: no CAC TX hold of the firmware on
+a band with an associated station link (a repeater).
+
+7c85920a ("start a CAC that follows the in-service state") starts the CAC of
+the firmware also where a band in service moves to a CAC. The CAC mode of the
+firmware holds the TX of the whole band. On a repeater, the AP of the band
+follows its station link onto the channel of the upstream AP; where that
+channel's AP width needs a CAC (5 GHz, 160 MHz on 36-64), the station link
+then sends nothing for 60 s, the upstream AP drops it (DISASSOC_LOW_ACK), the
+AP follows the next association into the next CAC, and neither stays up.
+
+With an associated station link on the band, start only the radar detector.
+The AP of the band still sends no beacon until its CAC ends (hostapd and
+mac80211 hold it), and a radar found in the CAC is reported as before.
+
+diff --git a/mt7996/mac.c b/mt7996/mac.c
+index 2d87b7ba..3752c400 100644
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -3515,6 +3515,48 @@ static int mt7996_dfs_start_rdd(struct mt7996_dev *dev, int rdd_idx)
+ 	return mt7996_mcu_rdd_cmd(dev, RDD_START, rdd_idx, region);
+ }
+ 
++struct mt7996_assoc_sta_data {
++	struct mt7996_dev *dev;
++	struct mt7996_phy *phy;
++	bool found;
++};
++
++static void mt7996_assoc_sta_iter(void *priv, u8 *mac, struct ieee80211_vif *vif)
++{
++	struct mt7996_assoc_sta_data *data = priv;
++	unsigned long links = vif->active_links ?: BIT(0);
++	unsigned int link_id;
++
++	if (data->found || vif->type != NL80211_IFTYPE_STATION ||
++	    !vif->cfg.assoc)
++		return;
++
++	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
++		struct mt7996_vif_link *link;
++
++		link = mt7996_vif_link(data->dev, vif, link_id);
++		if (link && mt7996_vif_link_phy(link) == data->phy) {
++			data->found = true;
++			return;
++		}
++	}
++}
++
++/* a station link of the band is associated: the band is a repeater */
++static bool mt7996_phy_has_assoc_sta(struct mt7996_phy *phy)
++{
++	struct mt7996_assoc_sta_data data = {
++		.dev = phy->dev,
++		.phy = phy,
++	};
++
++	ieee80211_iterate_active_interfaces_atomic(phy->mt76->hw,
++						   IEEE80211_IFACE_ITER_RESUME_ALL,
++						   mt7996_assoc_sta_iter, &data);
++
++	return data.found;
++}
++
+ static int mt7996_dfs_start_radar_detector(struct mt7996_phy *phy)
+ {
+ 	struct mt7996_dev *dev = phy->dev;
+@@ -3524,10 +3566,18 @@ static int mt7996_dfs_start_radar_detector(struct mt7996_phy *phy)
+ 	if (rdd_idx < 0)
+ 		return -EINVAL;
+ 
+-	/* start CAC */
+-	err = mt7996_mcu_rdd_cmd(dev, RDD_CAC_START, rdd_idx, 0);
+-	if (err < 0)
+-		return err;
++	/* start CAC. The CAC mode of the firmware holds the TX of the whole
++	 * band. A station link of the band (a repeater) is on the channel of
++	 * its AP, which runs the radar detection of that channel, and must
++	 * keep sending: with one, only detect. The AP of the band sends no
++	 * beacon in its CAC either way (hostapd and mac80211 hold it), and a
++	 * radar found in the CAC is reported as before.
++	 */
++	if (!mt7996_phy_has_assoc_sta(phy)) {
++		err = mt7996_mcu_rdd_cmd(dev, RDD_CAC_START, rdd_idx, 0);
++		if (err < 0)
++			return err;
++	}
+ 
+ 	err = mt7996_dfs_start_rdd(dev, rdd_idx);
+ 

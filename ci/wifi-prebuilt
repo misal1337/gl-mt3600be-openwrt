@@ -1,0 +1,6 @@
+# The build run whose compiled Wi-Fi stack (mac80211 + mt76) the firmware
+# build reuses: "<run id> <artifact name>" on the first line that is not a
+# comment. Used only when that run was built from the same pins (its
+# packages/WIFI_KEY), else the stack is compiled (~40 minutes).
+# Empty: always compile. Releases 0.4-1.9: 47823863534 beryl7-neophoenix-43
+# (v0.2, mt76 2026-11-27). dev-wifi-test: empty, to compile the new pins.

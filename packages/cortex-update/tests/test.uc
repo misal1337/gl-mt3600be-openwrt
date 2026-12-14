@@ -28,6 +28,8 @@ eq(up.compare('v2026.12', 'v2026.12.0'), 0, 'missing part is 0');
 eq(up.compare('v2026.12.2', 'v2026.12.2'), 0, 'equal');
 eq(up.compare('v2027.1.1', 'v2026.12.31'), 1, 'year wins');
 eq(up.compare('dev-abc', 'v2026.12.2'), null, 'dev compares as unknown');
+eq(up.compare('v1.9.5', 'v1.10'), -1, 'a test build 1.9.5 is older than 1.10');
+eq(up.classify('v1.9.5', 'v1.9'), 'newer', '1.9.5 is never offered 1.9 again');
 eq(up.classify('v2026.12.1', 'v2026.12.2'), 'upgrade', 'classify upgrade');
 eq(up.classify('v2026.12.2', 'v2026.12.2'), 'current', 'classify current');
 eq(up.classify('v2026.12.3', 'v2026.12.2'), 'newer', 'classify newer');

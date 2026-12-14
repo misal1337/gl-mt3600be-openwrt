@@ -18,8 +18,8 @@ set -euo pipefail
 # build). 25.12-SNAPSHOT builds OpenWrt's nightly of the 25.12 branch.
 VER=${OPENWRT:-25.12.6}
 WIFI=${WIFI:-backport}
-# OpenWrt main as of the 2026-12-06 snapshot (r38812): its mac80211 and mt76
-OWRT_MAIN=9a7dadf52f6f056e2b44f8eec4d930204bcfb424
+# OpenWrt main as of 2026-12-14 (bce80a4): its mac80211 and mt76 (2026-12-09)
+OWRT_MAIN=bce80a4b28e4d5cbf42b99433bf2d1563764ee4f
 TARGET=mediatek/filogic
 # DEVICE=beryl7 (GL-MT3600BE, default) or berylax (GL-MT3000): one source,
 # two images. The Beryl AX keeps OpenWrt's own mt7915e Wi-Fi driver (the
@@ -310,15 +310,20 @@ if [ "$WIFI" = backport ]; then
 	} | sha256sum | cut -c1-16)
 	WIFI_STORE=$WORK/wifi-store/$key
 	find "$WORK/wifi-store" -mindepth 1 -maxdepth 1 ! -name "$key" -exec rm -rf {} + 2>/dev/null || true
-	# WIFI_PREBUILT: a released build's compiled Wi-Fi packages (the workflow
-	# fetches v0.2's), used as they are when built for this SDK's kernel: the
-	# same driver bytes as that release, and nothing to compile
+	# WIFI_PREBUILT: an earlier run's compiled Wi-Fi packages (the workflow
+	# fetches the run in ci/wifi-prebuilt), used as they are when built from
+	# the same pins for this SDK's kernel: the same driver bytes, nothing to compile
 	if [ ! -f "$WIFI_STORE/ok" ] && [ -n "${WIFI_PREBUILT:-}" ] && [ -d "$WIFI_PREBUILT" ]; then
 		# (the SDK has it in target/linux/generic; a missing file must not end
 		# the build under set -e, it only means: compile)
 		kv=$(cat target/linux/generic/kernel-6.12 include/kernel-6.12 2>/dev/null |
 			sed -n 's/^LINUX_VERSION-6\.12 = \(\.[0-9]*\)$/6.12\1/p' | head -n 1) || true
-		if [ -n "$kv" ] && ls "$WIFI_PREBUILT"/kmod-mac80211-"$kv".*.apk "$WIFI_PREBUILT"/kmod-mt7996e-"$kv".*.apk >/dev/null 2>&1; then
+		# built from other pins (its WIFI_KEY differs): never used. v0.2's
+		# packages have no WIFI_KEY (the 2026-11-27 driver).
+		pk=$(cat "$WIFI_PREBUILT/WIFI_KEY" 2>/dev/null) || true
+		if [ -n "$pk" ] && [ "$pk" != "$key" ]; then
+			echo "Wi-Fi stack: prebuilt packages are from other pins ($pk, now $key), compiling"
+		elif [ -n "$kv" ] && ls "$WIFI_PREBUILT"/kmod-mac80211-"$kv".*.apk "$WIFI_PREBUILT"/kmod-mt7996e-"$kv".*.apk >/dev/null 2>&1; then
 			mkdir -p "$WIFI_STORE"
 			cp "$WIFI_PREBUILT"/kmod-mt7*.apk "$WIFI_PREBUILT"/kmod-cfg80211*.apk "$WIFI_PREBUILT"/kmod-mac80211*.apk "$WIFI_STORE/"
 			touch "$WIFI_STORE/ok"
@@ -368,6 +373,9 @@ if [ -n "$WIFI_STORE" ]; then
 			ls "$WIFI_STORE"/kmod-mac80211-*.apk "$WIFI_STORE"/kmod-mt7996e-*.apk >/dev/null 2>&1 && touch "$WIFI_STORE/ok"
 	fi
 fi
+# the Wi-Fi stack's key goes with the packages: a later build reuses them
+# (ci/wifi-prebuilt) only when its pins give the same key
+[ -z "$WIFI_STORE" ] || echo "$key" > "$OUT/packages/WIFI_KEY"
 ls -l "$OUT/packages"
 # (a library with an ABI version carries it in the name: libustream-mbedtls20201210-<version>.apk)
 missing=$(for p in $(ourpkgs); do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
