@@ -620,3 +620,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-pick-t { flex: none; white-space: nowrap; }
 .u-pick-d { min-width: 0; overflow: hidden; color: var(--u-t3); white-space: nowrap; text-overflow: ellipsis; }
 
+
+/* a switch that cannot be changed here (the Primary connection's Enabled) */
+input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
+.u-ftoggle:has(input.u-toggle:disabled) { cursor: not-allowed; }

@@ -98,19 +98,27 @@ proto_amneziawg_setup() {
 		done
 	fi
 
-	# The server is kept routed through a real connection. Left to guess
-	# (no tunlink), netifd picked the best route it knew, which once the
-	# tunnel had been up was the tunnel's own default route (metric 0):
-	# "185.x dev awg0", every packet for the server back into the tunnel,
-	# or no route at all; the handshake got out, nothing after it (a
-	# NeoPhoenix 1.9 router). So the connection is named: tunlink, else the
-	# Primary neophoenix-wanfollow keeps, else the one routing the server
-	# now if that is not this tunnel (for an IPv6 server, its IPv6 half).
+	# The server is kept routed through a real connection. Left to netifd
+	# (a host dependency without tunlink) it picked the best route it knew,
+	# once the tunnel had been up the tunnel's own default route: "185.x dev
+	# awg0", every packet for the server back into the tunnel, or no route
+	# at all (the handshake got out, nothing after it). And a host
+	# dependency ties the tunnel to that one connection: when it went down,
+	# netifd took the tunnel down with it, even with another connection up
+	# (failover from Internet 1 to 2 stopped the VPN until 1 came back).
+	# So the route is set here, through tunlink or the Primary, and
+	# neophoenix-wanfollow moves it when the Primary changes (the tunnel
+	# stays up, WireGuard roams); teardown removes it. An IPv6 server, or
+	# one whose connection is not known, keeps netifd's host dependency.
 	if [ "$nohostroute" != 1 ]; then
 		$AWG show "$config" endpoints | sed -E 's/\[?([0-9.:a-f]+)\]?:([0-9]+)/\1 \2/' |
 		while IFS=$'\t ' read -r key address port; do
 			[ -n "$port" ] || continue
-			proto_add_host_dependency "$config" "$address" "$(awg_link "$config" "$address" "$tunlink")"
+			link=$(awg_link "$config" "$address" "$tunlink")
+			case "$address" in
+			*:*) proto_add_host_dependency "$config" "$address" "$link" ;;
+			*) awg_hostroute "$address" "$link" || proto_add_host_dependency "$config" "$address" "$link" ;;
+			esac
 		done
 	fi
 
@@ -137,11 +145,34 @@ awg_link() {
 	echo "$link"
 }
 
+# route the IPv4 server $1 through the logical interface $2 (its gateway
+# and metric); 1 when $2 has no device or no default route
+awg_hostroute() {
+	local st dev gw m
+	[ -n "$2" ] || return 1
+	st=$(ubus -S call "network.interface.$2" status 2>/dev/null) || return 1
+	dev=$(echo "$st" | jsonfilter -e '@.l3_device' 2>/dev/null)
+	gw=$(echo "$st" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+	[ -n "$dev" ] && [ -n "$gw" ] || return 1
+	# a point-to-point link (PPPoE) has no gateway: 0.0.0.0
+	[ "$gw" = 0.0.0.0 ] && gw=
+	m=$(ip -4 route show default dev "$dev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
+	while ip -4 route del "$1/32" 2>/dev/null; do :; done
+	ip -4 route add "$1/32" ${gw:+via "$gw"} dev "$dev" proto static ${m:+metric "$m"}
+}
+
 proto_amneziawg_renew() {
 	proto_amneziawg_setup "$1"
 }
 
 proto_amneziawg_teardown() {
+	local key address port
+	# the server's route set at setup (IPv4; netifd removes its own)
+	[ "$(uci -q get "network.$1.nohostroute")" = 1 ] ||
+	$AWG show "$1" endpoints 2>/dev/null | sed -E 's/\[?([0-9.:a-f]+)\]?:([0-9]+)/\1 \2/' |
+	while IFS=$'\t ' read -r key address port; do
+		case "$address" in *:*|"") ;; *) while ip -4 route del "$address/32" 2>/dev/null; do :; done ;; esac
+	done
 	ip link del dev "$1" >/dev/null 2>&1
 }
 
