@@ -230,6 +230,19 @@ function cmd_run(o) {
 
 	if (!(mode in [ 'auto', 'kernel', 'userspace' ])) mode = 'auto';
 
+	/* no connection named, and the router's IPv4 goes through a tunnel (a
+	   VPN that carries all traffic: WireGuard, AmneziaWG, a Tailscale exit
+	   node): the test measures the VPN, so IPv4 only. The router's own IPv6
+	   leaves outside it, and a server with both addresses was reached over
+	   IPv6, straight through the ISP (831 Mbit/s "through the VPN") */
+	if (!o.iface) {
+		const d = route('1.1.1.1').iface;
+		const kind = d ? fs.readfile(`/sys/class/net/${d}/uevent`) ?? '' : '';
+
+		if (d && (match(kind, /DEVTYPE=(wireguard|amneziawg)/) || match(d, /^tailscale/) || fs.access(`/sys/class/net/${d}/tun_flags`)))
+			st.family('inet');
+	}
+
 	const S = {
 		job: o.job, state: 'running', phase: 'select', progress: 0, trigger: o.trigger ?? 'manual',
 		started: time(), mbps: null, down: null, up: null, latency: null, jitter: null,

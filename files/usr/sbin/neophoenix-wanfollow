@@ -15,7 +15,7 @@
 #   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
 #   - VPN Server clients' private IPv6: their /64's own default route
 #     through the Primary (nat6_follow).
-#   - WireGuard / AmneziaWG MTU: fits the Primary (wg_mtu).
+#   - WireGuard / AmneziaWG MTU: measured (neophoenix-vpnmtu).
 # Tailscale: while a VPN carries all traffic and "Tailscale always via the
 # WAN" is on, its own packets take the Primary (neophoenix-vpnguard tswan).
 #
@@ -284,23 +284,13 @@ is_server() {
 	return 0
 }
 
+# WireGuard / AmneziaWG MTU: measured on the Primary and through each
+# tunnel by neophoenix-vpnmtu, in the background (it keeps its results:
+# cheap on every event and every minute). force: the Primary changed.
+# The lock this script holds (fd 9) is not passed on.
 wg_mtu() {
-	local p=$1 dev pm want i cur max w
-	dev=$(dev_of "$p")
-	pm=$(cat "/sys/class/net/$dev/mtu" 2>/dev/null)
-	[ -n "$pm" ] || return 0
-	want=$((pm - 80))
-	[ "$want" -gt 1420 ] && want=1420
-	[ "$want" -lt 1280 ] && want=1280
-	for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
-		[ -n "$(uci -q get "network.$i.mtu")" ] && continue
-		w=$want max=
-		is_server "$i" && { max=1380; [ "$w" -gt 1380 ] && w=1380; }
-		cur=$(cat "/sys/class/net/$i/mtu" 2>/dev/null)
-		[ -n "$cur" ] && [ "$cur" != "$w" ] || continue
-		ip link set dev "$i" mtu "$w" 2>/dev/null &&
-			log "VPN $i: MTU $w (fits $p, $dev: $pm${max:+; a VPN Server, at most $max for clients anywhere})"
-	done
+	[ -x /usr/sbin/neophoenix-vpnmtu ] || return 0
+	( /usr/sbin/neophoenix-vpnmtu $1 </dev/null >/dev/null 2>&1 9>&- & )
 }
 
 if [ "$1" = vpnfw ]; then
@@ -308,7 +298,7 @@ if [ "$1" = vpnfw ]; then
 	# a tunnel came up: its MTU and its server's route through the Primary;
 	# a VPN server's clients' private IPv6 its route
 	p=$(primary)
-	[ -n "$p" ] && { nat6_follow "$p"; wg_mtu "$p"; vpn_follow "$p" 0; }
+	[ -n "$p" ] && { nat6_follow "$p"; vpn_follow "$p" 0; wg_mtu; }
 	exit 0
 fi
 
@@ -323,14 +313,14 @@ fi
 	# switch (it changes nothing when the service is already right)
 	ddns_follow "$p"
 	nat6_follow "$p"
-	wg_mtu "$p"
 	vpn_follow "$p" 0
 	last=$(cat "$RUN/primary" 2>/dev/null)
-	[ "$p" = "$last" ] && [ "$1" != force ] && exit 0
+	if [ "$p" = "$last" ] && [ "$1" != force ]; then wg_mtu; exit 0; fi
 	echo "$p" > "$RUN/primary"
 	[ -n "$last" ] && log "Primary connection: $last -> $p"
 	vpn_follow "$p" 1
 	vpn_revive
+	wg_mtu force
 ) 9>/tmp/neophoenix-wanfollow.lock
 [ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard tswan
 # a WAN coming up starts DDNS (its own hotplug): stopped again if a VPN carries all traffic

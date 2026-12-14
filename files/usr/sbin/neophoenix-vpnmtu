@@ -1,0 +1,204 @@
+#!/bin/sh
+# neophoenix-vpnmtu [force]: every WireGuard / AmneziaWG tunnel's MTU fits
+# what the way to its server really carries, measured, not guessed.
+#
+# A connection's own MTU says little: a 5G modem (IPv4 over an IPv6-only
+# network), PPPoE, a phone's hotspot, hotel Wi-Fi or a narrow route further
+# on all carry less than the 1500 their link reports, and drop what does
+# not fit without a word. A tunnel sized from the link (1500 - 80 = 1420)
+# then lost its big packets: pages opened, uploads crawled (a Jio 5G line:
+# 1500 on the link, 1372 to the Internet, about 1200 through the tunnel to
+# its server; 0.2 Mbit/s upload through the VPN).
+#
+#   1. the Primary's path MTU: the largest "don't fragment" ping that gets
+#      to 1.1.1.1 (else 8.8.8.8, 9.9.9.9), at most the link's MTU
+#   2. a tunnel that carries all traffic (a client with 0.0.0.0/0) and has
+#      a handshake: the largest ping through the tunnel itself that gets
+#      through without loss (8 of 8, the result checked with 20, less a
+#      margin): it covers the whole way to the server, whatever it is
+#   3. any other client tunnel: the path MTU less WireGuard's overhead (60
+#      bytes over IPv4, 80 over IPv6); a VPN Server: the same, and at most
+#      1380 for clients anywhere
+#
+# An MTU set by hand (uci network.<if>.mtu) is never touched. Results are
+# kept per tunnel and Primary for 6 hours (a tunnel restarted gets its
+# value back at once); measured again when the Primary changes (force), a
+# tunnel comes up (its result dropped) or they are older. Run in the
+# background by neophoenix-wanfollow (every event and every minute), one at
+# a time; TCP follows the tunnel's MTU through the firewall's MSS clamping.
+
+RUN=/var/run/neophoenix
+AGE=21600
+mkdir -p "$RUN"
+log() { logger -t neophoenix "$*"; }
+
+# one at a time; a forced run (the Primary changed) waits for one in progress
+exec 8>/tmp/neophoenix-vpnmtu.lock
+if [ "$1" = force ]; then flock 8; else flock -n 8 || exit 0; fi
+
+PING=
+for x in /usr/bin/ping /bin/ping /usr/sbin/ping; do
+	[ -x "$x" ] && "$x" -M do -c 1 -W 1 -s 100 127.0.0.1 >/dev/null 2>&1 && { PING=$x; break; }
+done
+
+FORCE=
+[ "$1" = force ] && FORCE=1
+now=$(date +%s)
+
+# replies to $4 "don't fragment" pings of $3 bytes (IP packet) through $1 to $2
+got() {
+	local n
+	n=$("$PING" -q -n -M do -c "$4" -i 0.2 -W 2 -I "$1" -s $(($3 - 28)) "$2" 2>/dev/null |
+		sed -n 's/.* \([0-9]*\) received.*/\1/p')
+	echo "${n:-0}"
+}
+
+# the first of 1.1.1.1, 8.8.8.8, 9.9.9.9 that answers small pings through $1
+target() {
+	local t
+	for t in 1.1.1.1 8.8.8.8 9.9.9.9; do
+		[ "$(got "$1" "$t" 576 3)" -ge "${2:-1}" ] && { echo "$t"; return 0; }
+	done
+	return 1
+}
+
+# the largest packet leaving device $1 unfragmented, at most $2; nothing
+# when no target answers (a captive portal before its login)
+path_mtu() {
+	local dev=$1 hi=$2 lo=576 t mid
+	t=$(target "$dev") || return 0
+	# one reply is enough: too big is never answered, a loss is chance
+	if [ "$(got "$dev" "$t" "$hi" 3)" -gt 0 ]; then echo "$hi"; return 0; fi
+	while [ $((hi - lo)) -gt 4 ]; do
+		mid=$(((lo + hi) / 2))
+		if [ "$(got "$dev" "$t" "$mid" 3)" -gt 0 ]; then lo=$mid; else hi=$mid; fi
+	done
+	echo "$lo"
+}
+
+# the largest packet tunnel $1 carries without loss, at most $2 (the
+# tunnel's MTU is raised to $2 meanwhile); nothing when even 1000 loses
+tun_mtu() {
+	local i=$1 hi=$2 lo=1000 t mid n=0
+	t=$(target "$i" 3) || return 0
+	[ "$(got "$i" "$t" "$lo" 8)" = 8 ] || return 0
+	if [ "$(got "$i" "$t" "$hi" 8)" = 8 ]; then
+		lo=$hi
+	else
+		while [ $((hi - lo)) -gt 8 ]; do
+			mid=$(((lo + hi) / 2))
+			if [ "$(got "$i" "$t" "$mid" 8)" = 8 ]; then lo=$mid; else hi=$mid; fi
+		done
+	fi
+	# some routes lose a share of the packets above a size rather than all
+	# of them: confirmed with 20, else a step down (three times at most)
+	while [ $n -lt 3 ] && [ "$(got "$i" "$t" "$lo" 20)" != 20 ]; do
+		lo=$((lo - 24)); n=$((n + 1))
+		[ "$lo" -le 1000 ] && return 0
+	done
+	echo "$lo"
+}
+
+up_of() {
+	ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null
+}
+
+# a VPN Server (as neophoenix-wanfollow): WireGuard that listens, and no
+# peer of its own has a server to call
+is_server() {
+	local s
+	[ "$(uci -q get "network.$1.proto")" = wireguard ] && [ -n "$(uci -q get "network.$1.listen_port")" ] || return 1
+	for s in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=wireguard_$1$/\1/p"); do
+		[ -n "$(uci -q get "network.$s.endpoint_host")" ] && return 1
+	done
+	return 0
+}
+
+# set $1's MTU to $2 (and say why: $3) when it differs
+apply() {
+	local cur
+	cur=$(cat "/sys/class/net/$1/mtu" 2>/dev/null)
+	[ -n "$cur" ] && [ "$cur" != "$2" ] || return 0
+	ip link set dev "$1" mtu "$2" 2>/dev/null && log "VPN $1: MTU $2 ($3)"
+}
+
+p=$(cat "$RUN/primary" 2>/dev/null)
+[ -n "$p" ] || exit 0
+dev=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+[ -n "$dev" ] || exit 0
+lm=$(cat "/sys/class/net/$dev/mtu" 2>/dev/null)
+[ -n "$lm" ] || exit 0
+
+# 1. the Primary's path MTU (kept like the tunnels' results)
+pm=
+if [ -n "$PING" ]; then
+	set -- $(cat "$RUN/pathmtu-$p" 2>/dev/null)
+	if [ -z "$FORCE" ] && [ "$1" = "$lm" ] && [ -n "$3" ] && [ $((now - $3)) -lt "$AGE" ]; then
+		pm=$2
+	else
+		pm=$(path_mtu "$dev" "$lm")
+		if [ -n "$pm" ]; then
+			echo "$lm $pm $now" > "$RUN/pathmtu-$p"
+			[ "$pm" != "$2" ] && [ "$pm" -lt "$lm" ] && log "Path MTU of $p ($dev): $pm (the link says $lm)"
+		else
+			# no answer (a portal before its login): again in 10 minutes
+			echo "$lm $lm $((now - AGE + 600))" > "$RUN/pathmtu-$p"
+		fi
+	fi
+fi
+[ -n "$pm" ] || pm=$lm
+
+for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+	[ "$(uci -q get "network.$i.disabled")" = 1 ] && continue
+	[ -n "$(uci -q get "network.$i.mtu")" ] && continue
+	[ "$(up_of "$i")" = true ] && [ -d "/sys/class/net/$i" ] || continue
+	tool=wg
+	[ "$(uci -q get "network.$i.proto")" = amneziawg ] && tool=awg
+	command -v $tool >/dev/null || continue
+
+	if is_server "$i"; then
+		w=$((pm - 80)); [ $w -gt 1380 ] && w=1380; [ $w -lt 1280 ] && w=1280
+		apply "$i" "$w" "fits $p, path $pm; a VPN Server, at most 1380 for clients anywhere"
+		continue
+	fi
+
+	# WireGuard's overhead: 60 bytes over IPv4, 80 over IPv6
+	ov=60
+	$tool show "$i" endpoints 2>/dev/null | grep -q '\]:[0-9]*$' && ov=80
+	max=$((pm - ov)); [ $max -gt 1420 ] && max=1420; [ $max -lt 1000 ] && max=1000
+
+	set -- $(cat "$RUN/vpnmtu-$i" 2>/dev/null)
+	if [ -z "$FORCE" ] && [ "$1" = "$p" ] && [ -n "$3" ] && [ $((now - $3)) -lt "$AGE" ]; then
+		apply "$i" "$2" "measured on $p"
+		continue
+	fi
+
+	# 2. a tunnel carrying all traffic, with a recent handshake: through it
+	full=
+	$tool show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' && full=1
+	hs=$($tool show "$i" latest-handshakes 2>/dev/null | awk '{ if ($2 > m) m = $2 } END { print m + 0 }')
+	if [ -n "$full" ] && [ -n "$PING" ] && [ $((now - hs)) -lt 180 ]; then
+		old=$(cat "/sys/class/net/$i/mtu")
+		ip link set dev "$i" mtu "$max" 2>/dev/null
+		w=$(tun_mtu "$i" "$max")
+		if [ -n "$w" ]; then
+			# a margin below the largest clean size, on a 4-byte step
+			[ "$w" -lt "$max" ] && w=$(( (w - 16) / 4 * 4 ))
+			[ $w -lt 1000 ] && w=1000
+			echo "$p $w $now" > "$RUN/vpnmtu-$i"
+			ip link set dev "$i" mtu "$old" 2>/dev/null
+			apply "$i" "$w" "measured through the tunnel on $p ($dev), path $pm"
+		else
+			# no clean answer through it now: the path's size meanwhile, again in 10 minutes
+			echo "$p $max $((now - AGE + 600))" > "$RUN/vpnmtu-$i"
+			ip link set dev "$i" mtu "$old" 2>/dev/null
+			apply "$i" "$max" "fits $p ($dev), path $pm"
+		fi
+		continue
+	fi
+
+	# 3. any other client tunnel (or no handshake yet: measured later)
+	[ -n "$full" ] || echo "$p $max $now" > "$RUN/vpnmtu-$i"
+	apply "$i" "$max" "fits $p ($dev), path $pm"
+done
+exit 0
