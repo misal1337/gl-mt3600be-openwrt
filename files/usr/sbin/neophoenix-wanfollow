@@ -13,6 +13,8 @@
 #     companion for IPv6 services) and updated at once; never at a Wi-Fi
 #     repeater uplink (DDNS then stays on the last wired one).
 #   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
+#   - VPN Server clients' private IPv6: their /64's own default route
+#     through the Primary (nat6_follow).
 # Tailscale: while a VPN carries all traffic and "Tailscale always via the
 # WAN" is on, its own packets take the Primary (neophoenix-vpnguard tswan).
 #
@@ -184,8 +186,64 @@ ddns_follow() {
 	/etc/init.d/ddns restart >/dev/null 2>&1
 }
 
+# VPN Server, IPv6 "Private": the clients' private /64 (fd..) is masqueraded
+# out of the WAN (firewall nat "WireGuard-IPv6-<server>"), but OpenWrt's IPv6
+# default routes only take the ISP's addresses ("default from <prefix>"): a
+# client's packet found no route at all (Network unreachable) before the NAT
+# could change its address, so the clients had IPv4 Internet only (1.9 on a
+# Beryl AX). Each such /64 gets a default route of its own through the
+# Primary's IPv6 gateway (else any IPv6 connection's); none without IPv6.
+nat6_follow() {
+	local p=$1 v6 d line gw dev i a u want have cur
+	v6=$(v6of "$p")
+	line= dev=
+	for d in $(dev_of "${v6:-$p}") $(dev_of "$p"); do
+		line=$(ip -6 route show default dev "$d" 2>/dev/null | grep '^default from ' | grep -v ' from f[cd]' | head -n1)
+		# (shown for one device, the lines leave "dev" out)
+		[ -n "$line" ] && { dev=$d; break; }
+	done
+	if [ -z "$line" ]; then
+		line=$(ip -6 route show default 2>/dev/null | grep '^default from ' | grep -v ' from f[cd]' | head -n1)
+		dev=$(echo "$line" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+	fi
+	gw=$(echo "$line" | sed -n 's/.* via \([^ ]*\).*/\1/p')
+	# the servers now, and those routed before (one deleted: its route goes)
+	for i in $( { uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='wireguard'$/\1/p"
+			ls "$RUN" 2>/dev/null | sed -n 's/^nat6-//p'; } | sort -u); do
+		u=
+		if [ "$(uci -q get "network.$i.proto")" = wireguard ] && [ "$(uci -q get "network.$i.disabled")" != 1 ] && uci -q show firewall | grep -q "\.name='WireGuard-IPv6-$i'$"; then
+			for a in $(uci -q get "network.$i.addresses"); do
+				case "$a" in f[cd]*::1/64) u="${a%::1/64}::/64"; break ;; esac
+			done
+		fi
+		# the server's last /64 (Private turned off, or another prefix)
+		have=$(cat "$RUN/nat6-$i" 2>/dev/null)
+		if [ -n "$have" ] && [ "$have" != "$u" ]; then
+			while ip -6 route del default from "$have" 2>/dev/null; do :; done
+			rm -f "$RUN/nat6-$i"
+		fi
+		[ -n "$u" ] || continue
+		want=
+		[ -n "$dev" ] && want="via $gw dev $dev"
+		[ -n "$gw" ] || want=${dev:+"dev $dev"}
+		cur=$(ip -6 route show default from "$u" 2>/dev/null)
+		if [ -z "$want" ]; then
+			[ -n "$cur" ] && { while ip -6 route del default from "$u" 2>/dev/null; do :; done; log "VPN server $i: no IPv6 connection, its clients' IPv6 Internet waits"; }
+			continue
+		fi
+		echo "$cur" | grep -q " $want " && [ "$(echo "$cur" | wc -l)" = 1 ] && { echo "$u" > "$RUN/nat6-$i"; continue; }
+		while ip -6 route del default from "$u" 2>/dev/null; do :; done
+		ip -6 route add default from "$u" $want proto static metric 1024 2>/dev/null &&
+			log "VPN server $i: its clients' IPv6 ($u) leaves $want"
+		echo "$u" > "$RUN/nat6-$i"
+	done
+}
+
 if [ "$1" = vpnfw ]; then
 	vpn_fw
+	# a VPN server came up: its clients' private IPv6 needs its route
+	p=$(primary)
+	[ -n "$p" ] && nat6_follow "$p"
 	exit 0
 fi
 
@@ -199,6 +257,7 @@ fi
 	# DDNS every time too: an IPv6 address often arrives seconds after the
 	# switch (it changes nothing when the service is already right)
 	ddns_follow "$p"
+	nat6_follow "$p"
 	vpn_follow "$p" 0
 	last=$(cat "$RUN/primary" 2>/dev/null)
 	[ "$p" = "$last" ] && [ "$1" != force ] && exit 0

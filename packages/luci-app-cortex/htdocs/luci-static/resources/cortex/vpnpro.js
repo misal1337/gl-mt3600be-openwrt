@@ -123,7 +123,7 @@ return baseclass.extend({
 					set.status(s.disabled != '1' && !!live[s['.name']], s.cortex_label || s['.name']) ]) ],
 				[ _('Server'), (s) => { const pe = peerOf(s['.name']) || {};
 					const ep = lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : pe.endpoint_host ? `${pe.endpoint_host}:${pe.endpoint_port || 51820}` : '-';
-					return E('span', { 'data-tip': s.cortex_server || null }, [ ep ]); } ],
+					return E('span', { 'data-tip': s.cortex_server || null }, [ set.vpnServer(ep) ]); } ],
 				[ _('Last Handshake'), (s) => { const t = +(lp(s)?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
 				[ _('Traffic'), (s) => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-' ],

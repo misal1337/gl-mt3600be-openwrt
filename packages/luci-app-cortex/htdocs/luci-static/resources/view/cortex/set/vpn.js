@@ -250,8 +250,8 @@ return view.extend({
 			set.table([
 				/* the same columns as AmneziaWG */
 				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
-				[ _('Server'), (s) => (lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
-					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-') ],
+				[ _('Server'), (s) => set.vpnServer((lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
+					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-')) ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => this.liveCell('hs', s['.name'], peer(s).public_key) ],
 				[ _('Traffic'), (s) => this.liveCell('tr', s['.name'], peer(s).public_key) ],
