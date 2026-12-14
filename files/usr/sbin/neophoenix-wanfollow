@@ -15,6 +15,7 @@
 #   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
 #   - VPN Server clients' private IPv6: their /64's own default route
 #     through the Primary (nat6_follow).
+#   - WireGuard / AmneziaWG MTU: fits the Primary (wg_mtu).
 # Tailscale: while a VPN carries all traffic and "Tailscale always via the
 # WAN" is on, its own packets take the Primary (neophoenix-vpnguard tswan).
 #
@@ -239,11 +240,37 @@ nat6_follow() {
 	done
 }
 
+# WireGuard / AmneziaWG tunnels: netifd gives them MTU 1420, which fits a
+# 1500 connection only with IPv4 outside (60 bytes). Over IPv6 outside (80
+# bytes: a phone on mobile data reaching the VPN Server, or a tunnel to an
+# IPv6 server) or over PPPoE (1492, or less: 1480 on a Beryl AX) a full
+# packet came out too big and was fragmented, and mobile networks drop
+# IPv6 fragments: pages and downloads stalled while small packets got
+# through (1.9, VPN Server over PPPoE). Each tunnel without an MTU of its
+# own (option mtu) gets the Primary's MTU less 80, at most 1420.
+wg_mtu() {
+	local p=$1 dev pm want i cur
+	dev=$(dev_of "$p")
+	pm=$(cat "/sys/class/net/$dev/mtu" 2>/dev/null)
+	[ -n "$pm" ] || return 0
+	want=$((pm - 80))
+	[ "$want" -gt 1420 ] && want=1420
+	[ "$want" -lt 1280 ] && want=1280
+	for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+		[ -n "$(uci -q get "network.$i.mtu")" ] && continue
+		cur=$(cat "/sys/class/net/$i/mtu" 2>/dev/null)
+		[ -n "$cur" ] && [ "$cur" != "$want" ] || continue
+		ip link set dev "$i" mtu "$want" 2>/dev/null &&
+			log "VPN $i: MTU $want (fits $p, $dev: $pm)"
+	done
+}
+
 if [ "$1" = vpnfw ]; then
 	vpn_fw
-	# a VPN server came up: its clients' private IPv6 needs its route
+	# a VPN server came up: its clients' private IPv6 needs its route, and
+	# a tunnel its MTU
 	p=$(primary)
-	[ -n "$p" ] && nat6_follow "$p"
+	[ -n "$p" ] && { nat6_follow "$p"; wg_mtu "$p"; }
 	exit 0
 fi
 
@@ -258,6 +285,7 @@ fi
 	# switch (it changes nothing when the service is already right)
 	ddns_follow "$p"
 	nat6_follow "$p"
+	wg_mtu "$p"
 	vpn_follow "$p" 0
 	last=$(cat "$RUN/primary" 2>/dev/null)
 	[ "$p" = "$last" ] && [ "$1" != force ] && exit 0
