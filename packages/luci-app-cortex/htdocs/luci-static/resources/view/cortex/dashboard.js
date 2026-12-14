@@ -309,7 +309,7 @@ return view.extend({
 		   router's own default route may leave by another connection (with two
 		   uplinks up, Internet 1 was measured through the repeater) */
 		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; },
-			iface: () => (wanPicked(this.snap, this.wanSel) || this.snap?.uplink?.iface)?.interface || null });
+			iface: () => this.testIface() });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
@@ -354,7 +354,7 @@ return view.extend({
 			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
 		},
 		/* the console row's pings go through the connection shown (Internet 1 | 2 | 3) */
-		iface: () => (wanPicked(this.snap, this.wanSel) || this.snap?.uplink?.iface)?.interface || null,
+		iface: () => this.testIface(),
 		/* the SLA Monitor lists those services too: repainted with new values */
 		measured: (ifc) => this.slaRepaint?.(ifc) });
 		this.latency.load();
@@ -1401,6 +1401,13 @@ return view.extend({
 		return this.vswEl;
 	},
 
+	/* the connection the speed test and the console row's pings go through */
+	testIface() {
+		if (this.testVia !== undefined)
+			return this.testVia;
+		return (wanPicked(this.snap, this.wanSel) || this.snap?.uplink?.iface)?.interface || null;
+	},
+
 	vpnPickSel(id, btn) {
 		if (id == this.vpnSel || this.wanFading) return;
 		this.vswEl.querySelectorAll('.u-dwsw-b').forEach((b) => { b.classList.toggle('on', b == btn); b.setAttribute('aria-pressed', String(b == btn)); });
@@ -1641,6 +1648,10 @@ return view.extend({
 		const ui = vpnIf ? (this.vpnSel == 'wan' && via ? via : vpnIf) : wanPicked(s, this.wanSel) || act;
 		const onVpn = !!vpnIf && ui == vpnIf;
 		const isAct = !vpnIf && !!ui && ui.interface == act?.interface;
+		/* a VPN carrying all traffic: its button tests through it (no connection
+		   named: the router's default route is the tunnel), the ISP's button the
+		   ISP itself; without one the connection shown, as before */
+		this.testVia = !vpnIf ? undefined : onVpn ? null : ui?.interface || null;
 		vpnPick = vpnIf && ui ? { name: ui.l3_device || ui.device, label: onVpn ? vpnTitle : data.connName(ui.interface), facing: false } : null;
 		{
 			const nd = uplinkDev(s, this.wanSel);

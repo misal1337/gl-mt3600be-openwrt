@@ -410,10 +410,23 @@ function split_host(hp) {
 	return [ substr(hp, 0, i), +substr(hp, i + 1) ];
 }
 
+/* the address family servers are reached by: null (any), or
+   AF_INET after family('inet') (a VPN carries the router's IPv4 only, see
+   cortex-speedtest) */
+let FAMILY = null;
+
+export function family(f) {
+	FAMILY = f == 'inet' ? socket.AF_INET : f == 'inet6' ? socket.AF_INET6 : null;
+}
+
 /* connect and greet; returns the socket or null */
 export function open(hostport, tmo) {
 	const hp = split_host(hostport), h = hp[0], p = hp[1];
-	const s = socket.connect(h, p, { socktype: socket.SOCK_STREAM }, tmo ?? 3000);
+	const hints = { socktype: socket.SOCK_STREAM };
+
+	if (FAMILY != null) hints.family = FAMILY;
+
+	const s = socket.connect(h, p, hints, tmo ?? 3000);
 
 	if (!s) return null;
 
