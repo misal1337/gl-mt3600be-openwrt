@@ -93,6 +93,8 @@ option_builder() {
 PROTO_BOOLS='
 allow_deprecated
 ipv6
+route_allowed_ips
+cortex_route_all
 '
 
 PROTO_STRINGS='

@@ -185,6 +185,45 @@ for o in cortex.update cortex.repeater cortex.tailscale; do
 done
 S 'ubus call cortex.update status' | grep -q '"installed"' || bad "cortex.update status has no 'installed'"
 
+log "OpenVPN: cortex.ovpn checks of an .ovpn, stored file"
+# the router's openvpn (ours, with the netifd protocol) is aarch64: the build
+# checks it is in the image (r100); here the x86 one from the feed
+S 'apk add openvpn-openssl >/dev/null 2>&1; true'
+cat > "$W/t.ovpn" <<'OVPN'
+client
+dev tun
+proto udp
+remote vpn.example.com 1194
+remote 192.0.2.7 443 tcp
+auth-user-pass
+redirect-gateway def1
+up /tmp/evil.sh
+script-security 2
+<ca>
+-----BEGIN CERTIFICATE-----
+MIIB
+-----END CERTIFICATE-----
+</ca>
+OVPN
+J=$(node -e 'process.stdout.write(JSON.stringify({text:require("fs").readFileSync(process.argv[1],"utf8")}))' "$W/t.ovpn" 2>/dev/null || jq -Rs '{text: .}' "$W/t.ovpn")
+JN=$(printf '%s' "$J" | sed 's/^{/{"name":"ovpn9",/')
+S "/usr/sbin/openvpn --version | head -n 1
+   ubus call cortex.ovpn status | jsonfilter -e '@.installed'
+   ubus call cortex.ovpn parse '$J' | jsonfilter -e '@.ok' -e '@.auth' -e '@.all' -e '@.remotes[1].proto' -e '@.dropped[*]' | tr '\n' ' '; echo
+   ubus call cortex.ovpn parse '{\"text\":\"client\\nremote a 1\\nca /etc/ca.crt\\n\"}' | jsonfilter -e '@.error'
+   ubus call cortex.ovpn parse '{\"text\":\"mode server\\n\"}' | jsonfilter -e '@.error'
+   ubus call cortex.ovpn save '{\"name\":\"a;b\",\"text\":\"x\"}' | jsonfilter -e '@.error'
+   ubus call cortex.ovpn save '$JN' | jsonfilter -e '@.ok'
+   grep -c '^dev ovpn9\$' /etc/openvpn/ovpn9.ovpn; grep -c '^up \|^script-security' /etc/openvpn/ovpn9.ovpn
+   ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] || echo SWEPT" > "$W/ovpn.txt" 2>&1; cat "$W/ovpn.txt"
+grep -q "^OpenVPN 2\." "$W/ovpn.txt" || bad "openvpn did not install"
+grep -q "^true$" "$W/ovpn.txt" || bad "cortex.ovpn status: not installed"
+grep -q "^true true true tcp .*script-security.*up\|^true true true tcp .*up.*script-security" "$W/ovpn.txt" || bad "cortex.ovpn parse: wrong answer"
+grep -q "names a file on another computer" "$W/ovpn.txt" || bad "cortex.ovpn took a file outside the configuration"
+grep -q "server configuration" "$W/ovpn.txt" || bad "cortex.ovpn took a server configuration"
+grep -q "^invalid name$" "$W/ovpn.txt" || bad "cortex.ovpn save took a bad name"
+grep -q SWEPT "$W/ovpn.txt" || bad "cortex.ovpn kept the file of an unconfigured tunnel"
+
 log "cortex.extra: LEDs, certificates, MTU detection (answers, never hangs)"
 S 'apk add iputils-ping >/dev/null 2>&1; ubus call cortex.extra leds; ubus call cortex.extra certs; ubus -t 40 call cortex.extra mtu_probe "{\"iface\":\"wan\"}"' 2>&1 | tee "$W/extra.txt" | head -c 1500; echo
 [ "$(grep -c '^{' "$W/extra.txt")" -ge 3 ] || bad "cortex.extra did not answer all three calls"

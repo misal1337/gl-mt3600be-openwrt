@@ -41,8 +41,8 @@ return baseclass.extend({
 
 	/* where a route can go: VPN tunnels first, then the plain connections */
 	targets() {
-		const vpn = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg)$/.test(s.proto || '') || s['.name'] == 'tailscale')
-			.map((s) => [ s['.name'], s['.name'] == 'tailscale' ? _('Tailscale (exit node)') : `${s['.name']} (${s.proto == 'amneziawg' ? 'AmneziaWG' : 'WireGuard'})`, true ]);
+		const vpn = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg|openvpn)$/.test(s.proto || '') || s['.name'] == 'tailscale')
+			.map((s) => [ s['.name'], s['.name'] == 'tailscale' ? _('Tailscale (exit node)') : `${s['.name']} (${{ amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[s.proto] || 'WireGuard'})`, true ]);
 		const plain = set.wans().filter((s) => s.proto != 'dhcpv6').map((s) => [ s['.name'], _('%s (no VPN)').format(s['.name']), false ]);
 
 		return vpn.concat(plain);

@@ -111,7 +111,7 @@ function wanList(s) {
 	const rank = (n) => pos(n) * 10 + (n == 'wan' ? 0 : /^wan\d+$/.test(n) ? 1 : /^trm_/.test(n) ? 3 : 2);
 	/* a VPN tunnel that routes everything has a default route too: never an "Internet N" */
 	const all = (s.wans || []).filter((i) => i.interface && !/_6$/.test(i.interface) && i.proto != 'dhcpv6' &&
-		i.proto != 'wireguard' && i.proto != 'amneziawg' &&
+		i.proto != 'wireguard' && i.proto != 'amneziawg' && i.proto != 'openvpn' &&
 		!(/^(.+)6$/.test(i.interface) && (s.wans || []).some((x) => `${x.interface}6` == i.interface)));
 
 	return all.sort((a, b) => rank(a.interface) - rank(b.interface) || a.interface.localeCompare(b.interface, undefined, { numeric: true }));
@@ -1357,7 +1357,7 @@ return view.extend({
 	vpnTitle(vr) {
 		if (vr.kind == 'tailscale') return _('Tailscale Exit Node');
 		const p = { proton: 'Proton VPN', nord: 'NordVPN' }[vr.provider];
-		const k = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[vr.kind] || vr.kind;
+		const k = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[vr.kind] || vr.kind;
 		const n = vr.label || vr.name;
 
 		return p ? (vr.label ? `${p} · ${vr.label}` : p) : `${k} · ${n}`;
@@ -1393,7 +1393,7 @@ return view.extend({
 			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
 				b('wan', [ E('i', { 'class': `u-dwsw-d${via?.up ? ' up' : ''}` }), img, E('span', { 'class': 'u-dvpn-n' }, [ viaIsp?.name || viaName ]) ],
 					viaIsp?.name ? `${viaName} · ${viaIsp.name}` : viaName),
-				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
+				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), (vr.kind == 'openvpn' ? cui.icon('lock', 'u-dvpn-logo') : vpnlogos.logo(logoKey, 'u-dvpn-logo')), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
 					fb ? _('%s does not answer: the traffic uses %s until it does.').format(title, viaName) : title)
 			]),
 			tgl
@@ -1597,7 +1597,7 @@ return view.extend({
 			if (r?.vpn && !r.ok) {
 				const [ kind, name ] = r.vpn.split(' ');
 				const what = kind == 'tailscale' ? _('the Tailscale exit node')
-					: `${kind == 'amneziawg' ? 'AmneziaWG' : 'WireGuard'} (${name})`;
+					: `${{ amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[kind] || 'WireGuard'} (${name})`;
 				this.zapBusy = false;
 				this.draw();
 				return ui.showModal(_('Turn on Zapret Unblocking?'), [

@@ -64,11 +64,14 @@ np_hostroute() {
 	ip -4 route add "$1/32" ${gw:+via "$gw"} dev "$dev" proto static ${m:+metric "$m"}
 }
 
-# all traffic through the tunnel: cortex_route_all 1 (the VPN page sets it
-# from the configuration's redirect-gateway, or the user's Route All), 0
-# never; not set: OpenWrt's own rule (whenever the server names a gateway)
+# all traffic through the tunnel: never with route_allowed_ips 0 (the VPN
+# page's Route All switch, as for WireGuard); else cortex_route_all 1 (the
+# VPN page sets it on import), 0 never; not set: OpenWrt's own rule
+# (whenever the server names a gateway). Both are declared protocol options
+# (openvpn.sh PROTO_BOOLS): changing one restarts the tunnel.
 np_route_all() {
 	local ra
+	[ "$(uci_get network "$INTERFACE" route_allowed_ips)" = 0 ] && return 1
 	ra=$(uci_get network "$INTERFACE" cortex_route_all)
 	[ "$ra" = 1 ] || { [ "$ra" != 0 ] && [ -n "$1" ]; }
 }

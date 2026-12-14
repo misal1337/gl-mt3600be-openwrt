@@ -26,13 +26,15 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 /* the first value of DHCP option n in a dhcp section, its arguments joined with j */
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
-const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard' };
+const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
 const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard' };
 
 /* the VPNs' own logos (in colour), a generic network icon for the rest */
 function netIcon(n) {
 	const logo = /^tailscale/.test(n) ? 'tailscale' : VPN_LOGO[uci.get('network', n, 'proto')];
 
+	/* OpenVPN: the lock of its VPN page tab (no logo of its own here) */
+	if (uci.get('network', n, 'proto') == 'openvpn') return data.icon('lock', 'cx-icon u-nw-ic');
 	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
 }
 
@@ -131,9 +133,10 @@ return view.extend({
 	tail(s, fam) {
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
-		/* a WireGuard / AmneziaWG tunnel: its own address on the tunnel
-		   (option addresses, not ipaddr), live from netifd, else as set */
-		if (/^(wireguard|amneziawg)$/.test(s.proto || '')) {
+		/* a WireGuard / AmneziaWG / OpenVPN tunnel: its own address on the
+		   tunnel (option addresses, not ipaddr; OpenVPN's from its server),
+		   live from netifd, else as set */
+		if (/^(wireguard|amneziawg|openvpn)$/.test(s.proto || '')) {
 			const live = this.live[s['.name']]?.[fam == 4 ? 'ipv4-address' : 'ipv6-address'] || [];
 			const set6 = (x) => x.indexOf(':') >= 0;
 			const own = live.length ? live.map((x) => `${x.address}/${x.mask}`) :
@@ -152,7 +155,7 @@ return view.extend({
 	isTunnel(s) {
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
-		return /^(wireguard|amneziawg)$/.test(s.proto || '') || /^tailscale/.test(dev || '');
+		return /^(wireguard|amneziawg|openvpn)$/.test(s.proto || '') || /^tailscale/.test(dev || '');
 	},
 
 	/* where a tunnel's own settings are: Tailscale's page, the VPN page's
@@ -160,6 +163,7 @@ return view.extend({
 	   site-to-site: the VPN page works that out from #wg=) */
 	tunnelUrl(s) {
 		if (s.proto == 'amneziawg') return L.url('admin/settings/vpn') + '#amnezia';
+		if (s.proto == 'openvpn') return L.url('admin/settings/vpn') + '#openvpn';
 		if (s.proto == 'wireguard') return L.url('admin/settings/vpn') + `#wg=${encodeURIComponent(s['.name'])}`;
 
 		return L.url('admin/services/tailscale');

@@ -298,7 +298,7 @@ return view.extend({
 		const rb = uci.get('neophoenix', 'reboot') || {};
 		const ld = uci.get('neophoenix', 'leds') || {};
 		const sw = uci.get('neophoenix', 'switch') || {};
-		const vpns = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg)$/.test(s.proto || ''));
+		const vpns = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg|openvpn)$/.test(s.proto || ''));
 		const pos = this.tools.switch;
 		const f = new set.Form();
 
@@ -321,7 +321,7 @@ return view.extend({
 				help: _('Position now: %s. "On" is the position the switch is in when it shows On here; moving it applies the setting at once, and the position counts again at every start.')
 					.format(pos == 'on' ? _('On') : pos == 'off' ? _('Off') : _('not known')) });
 			if (vpns.length)
-				f.select('swif', _('Tunnel'), sw.iface || vpns[0]['.name'], vpns.map((s) => [ s['.name'], `${s['.name']} (${s.proto == 'amneziawg' ? 'AmneziaWG' : 'WireGuard'})` ]),
+				f.select('swif', _('Tunnel'), sw.iface || vpns[0]['.name'], vpns.map((s) => [ s['.name'], `${s['.name']} (${{ amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[s.proto] || 'WireGuard'})` ]),
 					{ show: (v) => v.sw == 'vpn' });
 		}
 

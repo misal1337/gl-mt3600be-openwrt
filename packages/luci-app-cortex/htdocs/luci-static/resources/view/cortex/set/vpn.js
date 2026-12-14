@@ -10,6 +10,7 @@
 'require cortex.tailscale as tailscale';
 'require cortex.awg as awg';
 'require cortex.vpnpro as vpnpro';
+'require cortex.ovpn as ovpn';
 'require cortex.page.vpnroutes as vpnroutes';
 'require cortex.vpnlogos as vpnlogos';
 
@@ -28,7 +29,7 @@ const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
-	`${{ proton: 'Proton VPN', nord: 'NordVPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
+	`${{ proton: 'Proton VPN', nord: 'NordVPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 /*
  * Private IPv6 for a VPN server's clients (as GL.iNet routers do): a ULA
@@ -98,7 +99,7 @@ return view.extend({
 		   (#server, #client and #s2s were tabs of their own: old links and
 		   the Networks page's #wg=<interface> open the WireGuard tab) */
 		const h = location.hash.slice(1);
-		this.tab = [ 'proton', 'nord', 'tailscale', 'amnezia', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		this.tab = [ 'proton', 'nord', 'tailscale', 'amnezia', 'openvpn', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
 		/* a Proton VPN or NordVPN tunnel from the Networks page: its own tab */
 		const wgn = /^wg=([\w.-]+)$/.exec(h)?.[1], pro = wgn && uci.get('network', wgn, 'cortex_provider');
 		if (pro == 'proton' || pro == 'nord') this.tab = pro;
@@ -115,13 +116,14 @@ return view.extend({
 		const tabs = [ { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
 			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
+			{ id: 'openvpn', label: _('OpenVPN'), icon: 'lock' },
 			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
 		if (this.tab != 'tailscale') tailscale.stop();
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.draw(); }, 'u-stabs u-cap-ol'),
 			this.vpnLine(),
-			...(this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) :
+			...(this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
 				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :
 				/* WireGuard: the server and its clients, then client and Site-to-Site tunnels */
 				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])

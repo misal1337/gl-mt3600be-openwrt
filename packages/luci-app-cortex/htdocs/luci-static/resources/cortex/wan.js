@@ -549,7 +549,7 @@ return baseclass.extend({
 		/* networks sharing the LAN's IPv6 (Share LAN /64) follow: in the relay
 		   while Passthrough is on (the LAN owns no prefix then), else the
 		   shared /64 by RA (the same as beryl7-ip6mode sync) */
-		const shared = uci.sections('network', 'interface').filter((s) => s.cortex_ip6share == '1' && !/^(wireguard|amneziawg)$/.test(s.proto || ''))
+		const shared = uci.sections('network', 'interface').filter((s) => s.cortex_ip6share == '1' && !/^(wireguard|amneziawg|openvpn)$/.test(s.proto || ''))
 			.map((s) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == s['.name'])[0]).filter(Boolean);
 
 		shared.forEach((d) => {

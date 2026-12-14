@@ -90,7 +90,7 @@ check_if() {
 	openvpn)
 		# the routes an OpenVPN server pushes are not known here: only a tunnel
 		# that carries all traffic (cortex_route_all) gets the kill switch
-		[ "$(uci -q get network.$n.cortex_route_all)" = 1 ] && ips="0.0.0.0/0 ::/0" || return 0
+		[ "$(uci -q get network.$n.cortex_route_all)" = 1 ] && [ "$(uci -q get network.$n.route_allowed_ips)" != 0 ] && ips="0.0.0.0/0 ::/0" || return 0
 		;;
 	*) return 0 ;;
 	esac

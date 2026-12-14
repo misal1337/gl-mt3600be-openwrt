@@ -93,6 +93,7 @@ return view.extend({
 
 		if (i >= 0) return `${_('WAN')} ${i + 1}`;
 		if (s.proto == 'amneziawg') return `AmneziaWG (${s.cortex_label || b})`;
+		if (s.proto == 'openvpn') return `OpenVPN (${s.cortex_label || b})`;
 		if (s.proto == 'wireguard') return `WireGuard (${s.cortex_label || b})`;
 
 		return data.connName(b);
