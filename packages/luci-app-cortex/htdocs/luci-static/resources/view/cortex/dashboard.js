@@ -14,6 +14,7 @@
 'require cortex.latency as latency';
 'require cortex.dashw as dashw';
 'require cortex.hw as hw';
+'require cortex.vpnlogos as vpnlogos';
 
 /*
  * Cortex dashboard (UniFi Network 11.1 layout): the console column (this
@@ -41,6 +42,9 @@ const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expec
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
+/* the VPN carrying all traffic (neophoenix-vpnguard), and the dashboard's switch to turn it off */
+const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn', expect: { '': {} } });
+const callVpnOff = rpc.declare({ object: 'cortex.extra', method: 'vpn_off', params: [ 'kind', 'name' ], expect: { '': {} } });
 const callIspRefresh = rpc.declare({ object: 'cortex.isp', method: 'refresh', params: [ 'iface' ], expect: { '': {} } });
 /* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
 /* the chart list's "All ISPs": every Internet connection's download, a line each */
@@ -104,7 +108,9 @@ function wanList(s) {
 	const order = L.toArray(uci.get('neophoenix', 'multiwan', 'order'));
 	const pos = (n) => order.indexOf(n) < 0 ? order.length : order.indexOf(n);
 	const rank = (n) => pos(n) * 10 + (n == 'wan' ? 0 : /^wan\d+$/.test(n) ? 1 : /^trm_/.test(n) ? 3 : 2);
+	/* a VPN tunnel that routes everything has a default route too: never an "Internet N" */
 	const all = (s.wans || []).filter((i) => i.interface && !/_6$/.test(i.interface) && i.proto != 'dhcpv6' &&
+		i.proto != 'wireguard' && i.proto != 'amneziawg' &&
 		!(/^(.+)6$/.test(i.interface) && (s.wans || []).some((x) => `${x.interface}6` == i.interface)));
 
 	return all.sort((a, b) => rank(a.interface) - rank(b.interface) || a.interface.localeCompare(b.interface, undefined, { numeric: true }));
@@ -144,6 +150,9 @@ function unplugged(s, w) {
    over an hour (set by the dashboard from cortex.extra health). The others
    keep their numbers: with Internet 1 hidden, "Internet 2" stays. */
 let hiddenWans = new Set();
+/* while a VPN carries all traffic: the device the throughput follows (the
+   VPN, or the WAN under it when that button is picked), set by draw() */
+let vpnPick = null;
 
 /* the dashboard opens on Internet 1 (the first in wanList), every time */
 const FIRST = '__first';
@@ -161,6 +170,7 @@ function wanPicked(s, sel) {
 /* the device whose counters stand for Internet traffic (see the header);
    sel: a connection picked on the dashboard */
 function uplinkDev(s, sel) {
+	if (vpnPick) return vpnPick;
 	const u = s.uplink;
 	const p = wanPicked(s, sel);
 	const w = p || (u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0]);
@@ -193,6 +203,7 @@ return view.extend({
 			L.resolveDefault(uci.load('sqm'), null).then((r) => L.resolveDefault(uci.load('neophoenix'), null).then(() => r)),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
+			L.resolveDefault(callVpn(), null).then((v) => { this.vpnSt = v; }),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
 
@@ -442,6 +453,13 @@ return view.extend({
 			this.draw();
 		}), 30);
 		poll.add(() => this.history(), 60);
+		/* a VPN turned on or off (here, on the VPN page or by the guard): the switch follows */
+		this.vpnKey = JSON.stringify([ this.vpnSt?.running ?? null, !!this.vpnSt?.fallback ]);
+		poll.add(() => L.resolveDefault(callVpn(), this.vpnSt).then((v) => {
+			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback ]);
+			this.vpnSt = v;
+			if (k != this.vpnKey && !this.vpnBusy) { this.vpnKey = k; this.vswEl = null; this.draw(); }
+		}), 10);
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
 		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
@@ -1334,6 +1352,108 @@ return view.extend({
 		return this.wswEl;
 	},
 
+	/* the VPN's name as the VPN page shows it (it cannot be renamed here) */
+	vpnTitle(vr) {
+		if (vr.kind == 'tailscale') return _('Tailscale Exit Node');
+		const p = { proton: 'Proton VPN', nord: 'NordVPN' }[vr.provider];
+		const k = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' }[vr.kind] || vr.kind;
+		const n = vr.label || vr.name;
+
+		return p ? (vr.label ? `${p} · ${vr.label}` : p) : `${k} · ${n}`;
+	},
+
+	/*
+	 * While a VPN carries all traffic, in place of the Internet 1 | 2 switch:
+	 * the WAN it goes over (its ISP's logo), the VPN (its logo and name),
+	 * and the switch that turns it off (after a warning). Picking a button
+	 * shows that one's addresses and the ISP it resolves to below.
+	 */
+	vpnSwitch(vr, vpnIf, via, title) {
+		const sel = this.vpnSel;
+		const viaIsp = via && this.isp?.enabled ? this.isp.wans?.[via.interface] : null;
+		const viaName = via ? (data.wanLabel(via.interface) || data.connName(via.interface)) : _('Internet');
+		const fb = !!this.vpnSt?.fallback;
+		const key = [ vr.kind, vr.name, title, via?.interface, viaIsp?.asn, viaIsp?.name, sel, !!via?.up, fb, !!this.vpnBusy ].join('|');
+
+		if (this.vswEl?.dataset.key == key) return this.vswEl;
+
+		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : vr.provider == 'proton' ? 'proton' : vr.provider == 'nord' ? 'nord' :
+			vr.kind == 'amneziawg' ? 'amnezia' : 'wireguard';
+		const img = viaIsp?.asn ? E('img', { 'class': 'u-dvpn-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 18, 'height': 18,
+			'src': `https://static.ui.com/asn/${+viaIsp.asn}_101x101.png` }) : cui.icon('globe');
+		if (img.tagName == 'IMG') img.addEventListener('error', () => img.replaceWith(cui.icon('globe')));
+		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),
+			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
+		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': '', 'disabled': this.vpnBusy ? '' : null,
+			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn the VPN off'),
+			'change': (ev) => this.vpnOffAsk(ev.target, vr, title, viaName) });
+
+		this.vswEl = E('div', { 'class': 'u-dvpn', 'data-key': key }, [
+			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
+				b('wan', [ E('i', { 'class': `u-dwsw-d${via?.up ? ' up' : ''}` }), img, E('span', { 'class': 'u-dvpn-n' }, [ viaIsp?.name || viaName ]) ],
+					viaIsp?.name ? `${viaName} · ${viaIsp.name}` : viaName),
+				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
+					fb ? _('%s does not answer: the traffic uses %s until it does.').format(title, viaName) : title)
+			]),
+			tgl
+		]);
+		return this.vswEl;
+	},
+
+	vpnPickSel(id, btn) {
+		if (id == this.vpnSel || this.wanFading) return;
+		this.vswEl.querySelectorAll('.u-dwsw-b').forEach((b) => { b.classList.toggle('on', b == btn); b.setAttribute('aria-pressed', String(b == btn)); });
+		const kv = btn.closest('.u-console')?.querySelector('.u-dwan-kv');
+		const swap = () => {
+			this.wanFading = false;
+			this.vpnSel = id;
+			this.vswEl = null;
+			this.samples = [];
+			this.last = {};
+			this.wanFadeIn = true;
+			this.draw();
+			this.latency?.pick();
+		};
+		if (!kv || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return swap();
+		this.wanFading = true;
+		kv.classList.add('out');
+		window.setTimeout(swap, 120);
+	},
+
+	/* the off switch: it stays on until the warning is confirmed */
+	vpnOffAsk(input, vr, title, viaName) {
+		input.checked = true;
+		ui.showModal(_('Turn off %s?').format(title), [
+			E('p', {}, [ _('All Internet traffic of this router and the devices behind it will then go through %s directly, without the VPN.').format(viaName) ]),
+			E('p', { 'class': 'u-dvpn-warn' }, [ _('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The VPN stays set up: turn it on again in Settings › VPN.') ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); this.vpnOff(vr, title); } }, [ _('Turn Off') ])
+			])
+		]);
+	},
+
+	vpnOff(vr, title) {
+		this.vpnBusy = true;
+		this.vswEl = null;
+		this.draw();
+
+		return L.resolveDefault(callVpnOff(vr.kind, vr.name), null).then((r) => {
+			if (!r?.ok)
+				ui.addNotification(null, E('p', {}, [ _('%s could not be turned off. Try again on the VPN page.').format(title) ]), 'danger');
+			return L.resolveDefault(callVpn(), this.vpnSt);
+		}).then((v) => {
+			this.vpnSt = v;
+			this.vpnKey = JSON.stringify([ v?.running ?? null, !!v?.fallback ]);
+			this.vpnBusy = false;
+			this.vpnSel = 'vpn';
+			this.vswEl = null;
+			this.samples = [];
+			this.last = {};
+			this.draw();
+		});
+	},
+
 	wanPick(iface, btn) {
 		/* the active one means "follow the traffic" (after a failover too) */
 		const sel = iface == this.wswAct ? null : iface;
@@ -1490,11 +1610,29 @@ return view.extend({
 		const wl = wanList(s);
 		hiddenWans = this.deadWans(s, wl);
 		const act = s.uplink?.iface;
-		const ui = wanPicked(s, this.wanSel) || act;
-		const isAct = !!ui && ui.interface == act?.interface;
-		const wname = (i) => data.connName(i.interface);
+		/* a VPN carrying all traffic: two buttons (the WAN under it, the VPN) and its off switch */
+		const vr = this.vpnSt?.running;
+		const vpnIf = !vr ? null : vr.kind == 'tailscale'
+			? { interface: 'tailscale', up: true, device: 'tailscale0', l3_device: 'tailscale0', proto: 'tailscale' }
+			: (s.wans || []).filter((i) => i.interface == vr.name)[0] || null;
+		const vpnTitle = vr ? this.vpnTitle(vr) : '';
+		const inWl = (i) => !!i && wl.some((x) => x.interface == i.interface);
+		/* the WAN the VPN goes over: the one carrying traffic, else the next one up */
+		const via = !vpnIf ? null : (inWl(act) ? act : null) ||
+			(s.uplink?.fallback || []).map((n) => wl.filter((i) => i.interface == n)[0]).filter((i) => i?.up)[0] || wl.filter((i) => i.up)[0] || null;
+		this.vpnSel ??= 'vpn';
+		const ui = vpnIf ? (this.vpnSel == 'wan' && via ? via : vpnIf) : wanPicked(s, this.wanSel) || act;
+		const onVpn = !!vpnIf && ui == vpnIf;
+		const isAct = !vpnIf && !!ui && ui.interface == act?.interface;
+		vpnPick = vpnIf && ui ? { name: ui.l3_device || ui.device, label: onVpn ? vpnTitle : data.connName(ui.interface), facing: false } : null;
+		{
+			const nd = uplinkDev(s, this.wanSel);
+			if (nd?.name != this.dev?.name) { this.dev = nd; this.samples = []; this.last = {}; }
+		}
+		const wname = (i) => i == vpnIf ? vpnTitle : data.connName(i.interface);
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
-		const ip6 = this.uplinkIp6(s, ui);
+		/* a tunnel's own IPv6 only (not the router's from the LAN prefix) */
+		const ip6 = onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
 		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */
@@ -1554,6 +1692,7 @@ return view.extend({
 					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
 					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
+				vpnIf ? this.vpnSwitch(vr, vpnIf, via, vpnTitle) :
 				wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? this.wanSwitch(wl, ui, act) : E('div', { 'class': 'u-dsep' }),
 				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */

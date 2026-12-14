@@ -26,6 +26,7 @@ const callSet = rpc.declare({ object: 'cortex.tailscale', method: 'set',
 const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', params: [ 'key' ] });
 const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', params: [ 'ipv4' ] });
 const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
+const callViaWan = rpc.declare({ object: 'cortex.tailscale', method: 'via_wan', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
 const callNetcheck = rpc.declare({ object: 'cortex.tailscale', method: 'netcheck', params: [ 'fresh' ], expect: { '': {} } });
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
@@ -247,13 +248,20 @@ return baseclass.extend({
 		f.check('ssh', _('Tailscale SSH'), p.ssh, _('Allow SSH to this router over Tailscale'));
 		f.check('shields_up', _('Shields Up'), p.shields_up, _('Block incoming connections from the tailnet'));
 		f.check('auto_update', _('Auto-Update'), p.auto_update, _('Let Tailscale update itself'));
+		/* NeoPhoenix: Tailscale's own packets stay on the WAN while a VPN carries all traffic */
+		if (this.s.via_wan != null)
+			f.check('via_wan', _('Always via the WAN'), this.s.via_wan, _('Keep Tailscale on the Internet connection while a VPN carries all traffic'),
+				{ help: _('You can still reach the router over Tailscale when the VPN server stops answering (also with the Kill Switch), and direct connections work. Tailscale and your tailnet devices then see your real address, not the VPN\'s; the traffic of the devices behind the router still goes through the VPN.') });
 
 		const apply = () => {
 			if (!f.validate()) return;
 			const v = f.values();
-			return this.act(callSet(v.exit_node, v.exit_node_allow_lan, v.advertise_exit_node,
+			const both = Promise.all([ callSet(v.exit_node, v.exit_node_allow_lan, v.advertise_exit_node,
 				v.advertise_routes.split(/[\s,]+/).filter(Boolean), v.accept_routes, v.accept_dns, v.hostname,
-				v.shields_up, v.ssh, v.auto_update), _('Tailscale settings applied.'));
+				v.shields_up, v.ssh, v.auto_update),
+				this.s.via_wan != null && !!v.via_wan != !!this.s.via_wan ? callViaWan(!!v.via_wan) : null ]).then(([ r ]) => r);
+
+			return this.act(both, _('Tailscale settings applied.'));
 		};
 
 		return set.box(_('Settings'), 'settings', [ f.node,

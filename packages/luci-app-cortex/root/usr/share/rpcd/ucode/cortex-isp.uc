@@ -65,7 +65,18 @@ function uplinks() {
 			push(out, [ i.interface, i.l3_device ?? i.device ?? '', r.nexthop ?? '', +(r.metric ?? i.metric ?? 0) ]);
 	}
 
-	return sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
+	/* a Tailscale exit node carries the traffic: its default route is in
+	   Tailscale's own table 52, not netifd's. Looked up through tailscale0
+	   (the dashboard's VPN button shows where the traffic leaves), listed
+	   last so the headline stays the WAN's */
+	const ts = popen('ip -4 route show table 52 default 2>/dev/null', 'r');
+	const tsd = ts?.read('all') ?? '';
+	ts?.close();
+	const srt = sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
+	if (match(tsd, /(^|\n)default dev tailscale0/))
+		push(srt, [ 'tailscale', 'tailscale0', 'exit', 1e9 ]);
+
+	return srt;
 }
 
 /* the router's zone, and whether it is automatic (cortex-tz: tz_auto "1",

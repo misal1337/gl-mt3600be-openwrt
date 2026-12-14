@@ -15,6 +15,10 @@
 //   set_ip   { ipv4 }                           Tailscale API (needs the key)
 //   api_key  { key }                            stored in UCI, never returned
 //   service  { enabled }
+//   via_wan  { on }                             NeoPhoenix: Tailscale always via
+//                                               the WAN while a VPN carries all
+//                                               traffic (neophoenix.tailscale.via_wan;
+//                                               status.via_wan: null without it)
 //   keep     { on }                             keep the login through factory
 //                                               resets and flashes (a copy in
 //                                               the "log" flash partition)
@@ -206,6 +210,7 @@ const methods = {
 				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
 				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
+				via_wan: access('/usr/sbin/neophoenix-vpnguard') ? cursor().get('neophoenix', 'tailscale', 'via_wan') == '1' : null,
 				keep_job: trim(readfile(KEEP_JOB) ?? '') || null,
 				backend: run ? backend() : null, prefs: run ? prefs() : null,
 				/* bytes through tailscale0 (the Traffic column, as for the other VPNs) */
@@ -366,6 +371,21 @@ const methods = {
 				return { ok: false, error: msg || (code == '401' || code == '403' ? 'The API access token was refused.' : `Tailscale API error (${code || 'no answer'}).`) };
 
 			/* the new address reaches this router with its next netmap */
+			return { ok: true };
+		}
+	},
+
+	via_wan: {
+		args: { on: false },
+		call: function(req) {
+			if (!access('/usr/sbin/neophoenix-vpnguard'))
+				return { ok: false };
+			const c = cursor();
+			if (!c.get('neophoenix', 'tailscale'))
+				c.set('neophoenix', 'tailscale', 'tailscale');
+			c.set('neophoenix', 'tailscale', 'via_wan', req.args?.on ? '1' : '0');
+			c.commit('neophoenix');
+			system('/usr/sbin/neophoenix-vpnguard tswan >/dev/null 2>&1');
 			return { ok: true };
 		}
 	},

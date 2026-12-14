@@ -1,6 +1,8 @@
 #!/bin/sh
 # /etc/config/neophoenix (neophoenix-tools): its sections, all off
+fresh=0
 if [ ! -f /etc/config/neophoenix ]; then
+	fresh=1
 	touch /etc/config/neophoenix
 	# first time: USB drives mount by themselves under /mnt (File Sharing)
 	[ -f /etc/config/fstab ] || touch /etc/config/fstab
@@ -26,6 +28,13 @@ uci -q get neophoenix.switch >/dev/null || {
 uci -q get neophoenix.dmz >/dev/null || {
 	uci set neophoenix.dmz=dmz
 	uci set neophoenix.dmz.enabled=0
+}
+# Tailscale always via the WAN while a VPN carries all traffic: on for new
+# installations and factory resets, off for routers updated from 1.9 or
+# older (their config file was kept) until it is turned on
+uci -q get neophoenix.tailscale >/dev/null || {
+	uci set neophoenix.tailscale=tailscale
+	uci set neophoenix.tailscale.via_wan=$fresh
 }
 uci commit neophoenix
 /etc/init.d/neophoenix-tools enable
