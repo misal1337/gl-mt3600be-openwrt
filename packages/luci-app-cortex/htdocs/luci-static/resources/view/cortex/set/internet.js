@@ -38,6 +38,8 @@ const typeOf = (s) => s.proto == 'dslite' ? _('IPv4 over IPv6 (DS-Lite)') : s.pr
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
 /* when each connection went down (hotplug 65-cortex-down), for the hour rule */
 const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
+/* the repeater on/off (travelmate), as the Repeater page's Turn On / Turn Off */
+const callRepEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable', params: [ 'on' ] });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
@@ -524,7 +526,7 @@ return view.extend({
 		const h = this.health;
 		const gone = (s) => {
 			const n = s['.name'], l = this.live[n];
-			if (this.showAll || l?.up) return false;
+			if (this.showAll || l?.up || this.isOff(s)) return false;
 			if (/^trm_/.test(n) || l?.available === false) return true;
 			if (h?.now && h.now - (h.down?.[n] ?? h.boot ?? h.now) > 3600) return true;
 			const dn = l?.l3_device || l?.device || String(s.device || '');
@@ -575,7 +577,8 @@ return view.extend({
 				}
 				const dev = uci.sections('network', 'device').filter((x) => x.name == s.device && x.ifname)[0]?.ifname || String(s.device || '').split('.')[0];
 				return dev ? wanform.portLabel(dev) : null; } ],
-			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
+			[ _('Uptime'), (s) => this.isOff(s) ? E('span', { 'class': 'u-muted' }, [ _('Off') ]) :
+				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
@@ -1101,12 +1104,12 @@ return view.extend({
 		if (n) {
 			let gone = false;	/* only a removal changes the list behind the drawer */
 
-			this.nameField(f, n);
+			this.enabledField(f, n, s, this.nameField(f, n));
 			cui.drawer(this.inetName(n), (close) => set.editor({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
-				save: (v) => { this.setName(n, v.inetname); return this.save(n, v, before); },
+				save: (v) => { this.setName(n, v.inetname); return Promise.resolve(this.save(n, v, before)).then(() => this.setEnabled(n, s, v.enabled)); },
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
 				removeText: _('Remove the Internet connection %s?').format(this.inetName(n))
@@ -1155,6 +1158,67 @@ return view.extend({
 			validate: (v) => v.length > 24 ? _('Use up to 24 characters.') : /[<>"\\]/.test(v) ? _('Do not use < > " or \\.') : null });
 
 		f.node.insertBefore(fld.row, f.node.firstChild);
+		return fld;
+	},
+
+	/*
+	 * On or off, a connection's switch in its pane, under its name. Off keeps
+	 * it with all its settings but unused (failover skips it); turned on
+	 * again here, it stays listed meanwhile. A WAN (also USB tethering): the
+	 * interface and its IPv6 half disabled. The repeater: travelmate off, as
+	 * the Repeater page's Turn Off (a disabled interface alone left
+	 * travelmate retrying and reloading the Wi-Fi). Never the Primary, the
+	 * first connection that is on in WAN Priority: the router's own Internet
+	 * goes through it; its switch is greyed out.
+	 */
+	isOff(s) {
+		const n = s?.['.name'] || '';
+
+		/* the repeater: turned off here and not up (the Repeater page may have turned it on again) */
+		if (/^trm_/.test(n))
+			return s.cortex_off == '1' && !this.live?.[n]?.up;
+		return s?.cortex_off == '1' || s?.disabled == '1';
+	},
+
+	primaryName() {
+		const all = this.wans().concat(this.repeaters());
+
+		return this.mwOrder(all.map((x) => x['.name'])).filter((k) => !this.isOff(all.filter((x) => x['.name'] == k)[0]))[0] || null;
+	},
+
+	enabledField(f, n, s, after) {
+		const on = !this.isOff(s);
+		const prim = on && n == this.primaryName();
+		const fld = f.check('enabled', _('Enabled'), on, '', { toggle: true,
+			help: prim ? _('This is the Primary connection, the first in WAN Priority: the router reaches the Internet through it, so it cannot be turned off. Move another connection to the top of WAN Priority first.') :
+				_('Off: the connection keeps its settings but is not used, and failover skips it.') });
+
+		if (prim) {
+			const c = fld.ctl.querySelector('input');
+			c.disabled = true;
+			c.setAttribute('aria-disabled', 'true');
+			fld.ctl.setAttribute('data-tip', _('The Primary connection cannot be turned off.'));
+		}
+		f.node.insertBefore(fld.row, after?.row?.nextSibling || f.node.firstChild);
+		return fld;
+	},
+
+	/* staged with the pane's other changes (the repeater: travelmate at once) */
+	setEnabled(n, s, on) {
+		if (on == null || on == !this.isOff(s))
+			return;
+		/* never the Primary, whatever the form sent */
+		if (!on && n == this.primaryName())
+			return;
+		if (/^trm_/.test(n)) {
+			set.put('network', n, 'cortex_off', on ? null : '1');
+			return callRepEnable(!!on);
+		}
+		const c = wan.companion(n);
+		for (const k of [ n ].concat(c?.ours ? [ c.s['.name'] ] : [])) {
+			set.put('network', k, 'disabled', on ? null : '1');
+			set.put('network', k, 'cortex_off', on ? null : '1');
+		}
 	},
 
 	/* staged with the pane's other changes; the default name is not stored */
@@ -1197,7 +1261,7 @@ return view.extend({
 		const custom = !!(r.mtu || r.hostname || x.sqm);
 		const f = new set.Form();
 
-		this.nameField(f, n);
+		this.enabledField(f, n, s, this.nameField(f, n));
 		f.text(_('WiFi Network'), E('span', {}, [ ssid || _('Not connected'), ' · ',
 			E('a', { 'href': L.url('admin/settings/repeater') }, [ _('Change on the Repeater page') ]) ]));
 
@@ -1270,6 +1334,7 @@ return view.extend({
 				this.saveRepeater6(n, v, r, comp);
 				if (dev)
 					wanform.saveExtras(n, Object.assign({}, v, { proto: 'dhcp', sqm: auto ? false : v.sqm, upnp: undefined }), x, dev);
+				return this.setEnabled(n, s, v.enabled);
 			}
 		}));
 	},

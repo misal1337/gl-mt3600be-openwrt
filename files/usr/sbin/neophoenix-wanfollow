@@ -112,6 +112,8 @@ vpn_follow() {
 	pdev=$(dev_of "$p")
 	[ -n "$pdev" ] || return 0
 	gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+	# a point-to-point link (PPPoE) has no gateway: 0.0.0.0 ("via 0.0.0.0" fails)
+	[ "$gw" = 0.0.0.0 ] && gw=
 	pm=$(ip route show default dev "$pdev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
 	vpn_list | while read -r i t; do
 		if [ "$moved" = 1 ]; then
@@ -130,6 +132,21 @@ vpn_follow() {
 			ip route add "$ep/32" ${gw:+via "$gw"} dev "$pdev" proto static ${pm:+metric "$pm"} 2>/dev/null
 			log "VPN $i: server $ep now through $p ($pdev)"
 		done
+	done
+}
+
+# A WireGuard tunnel (OpenWrt's proto) depends on the connection that
+# carried its server when it came up: netifd takes it down with that
+# connection and waits for it to come back, even with another one up. When
+# the Primary changes, every tunnel that should run (not disabled) and is
+# down is brought up again: it comes up through the new Primary.
+vpn_revive() {
+	local i t
+	vpn_list | while read -r i t; do
+		[ "$(ifstatus "$i" 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ] && continue
+		[ "$(ifstatus "$i" 2>/dev/null | jsonfilter -e '@.autostart' 2>/dev/null)" = false ] && continue
+		log "VPN $i: up again through the new Primary"
+		ifup "$i"
 	done
 }
 
@@ -313,6 +330,7 @@ fi
 	echo "$p" > "$RUN/primary"
 	[ -n "$last" ] && log "Primary connection: $last -> $p"
 	vpn_follow "$p" 1
+	vpn_revive
 ) 9>/tmp/neophoenix-wanfollow.lock
 [ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard tswan
 # a WAN coming up starts DDNS (its own hotplug): stopped again if a VPN carries all traffic
