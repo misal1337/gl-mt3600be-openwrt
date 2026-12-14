@@ -1167,9 +1167,10 @@ return view.extend({
 	 * again here, it stays listed meanwhile. A WAN (also USB tethering): the
 	 * interface and its IPv6 half disabled. The repeater: travelmate off, as
 	 * the Repeater page's Turn Off (a disabled interface alone left
-	 * travelmate retrying and reloading the Wi-Fi). Never the Primary, the
-	 * first connection that is on in WAN Priority: the router's own Internet
-	 * goes through it; its switch is greyed out.
+	 * travelmate retrying and reloading the Wi-Fi). Any connection may be
+	 * turned off, the Primary too (the next one in WAN Priority takes over),
+	 * but never the last one that is still on: the router would have no
+	 * Internet. Its switch is greyed out.
 	 */
 	isOff(s) {
 		const n = s?.['.name'] || '';
@@ -1180,24 +1181,25 @@ return view.extend({
 		return s?.cortex_off == '1' || s?.disabled == '1';
 	},
 
-	primaryName() {
-		const all = this.wans().concat(this.repeaters());
+	/* the connection n is the only one still on */
+	lastOn(n) {
+		const on = this.wans().concat(this.repeaters()).filter((x) => !this.isOff(x)).map((x) => x['.name']);
 
-		return this.mwOrder(all.map((x) => x['.name'])).filter((k) => !this.isOff(all.filter((x) => x['.name'] == k)[0]))[0] || null;
+		return on.length == 1 && on[0] == n;
 	},
 
 	enabledField(f, n, s, after) {
 		const on = !this.isOff(s);
-		const prim = on && n == this.primaryName();
+		const last = on && this.lastOn(n);
 		const fld = f.check('enabled', _('Enabled'), on, '', { toggle: true,
-			help: prim ? _('This is the Primary connection, the first in WAN Priority: the router reaches the Internet through it, so it cannot be turned off. Move another connection to the top of WAN Priority first.') :
-				_('Off: the connection keeps its settings but is not used, and failover skips it.') });
+			help: last ? _('This is the only connection that is on: the router reaches the Internet through it, so it cannot be turned off. Turn another connection on first.') :
+				_('Off: the connection keeps its settings but is not used, and failover skips it (the Primary: the next one in WAN Priority takes over).') });
 
-		if (prim) {
+		if (last) {
 			const c = fld.ctl.querySelector('input');
 			c.disabled = true;
 			c.setAttribute('aria-disabled', 'true');
-			fld.ctl.setAttribute('data-tip', _('The Primary connection cannot be turned off.'));
+			fld.ctl.setAttribute('data-tip', _('The last connection that is on cannot be turned off.'));
 		}
 		f.node.insertBefore(fld.row, after?.row?.nextSibling || f.node.firstChild);
 		return fld;
@@ -1207,8 +1209,8 @@ return view.extend({
 	setEnabled(n, s, on) {
 		if (on == null || on == !this.isOff(s))
 			return;
-		/* never the Primary, whatever the form sent */
-		if (!on && n == this.primaryName())
+		/* never the last one on, whatever the form sent */
+		if (!on && this.lastOn(n))
 			return;
 		if (/^trm_/.test(n)) {
 			set.put('network', n, 'cortex_off', on ? null : '1');
