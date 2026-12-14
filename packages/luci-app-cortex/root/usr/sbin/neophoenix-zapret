@@ -186,7 +186,7 @@ vpnoff() {
 	local k n
 	vpn | while read -r k n; do
 		case "$k" in
-		wireguard|amneziawg)
+		wireguard|amneziawg|openvpn)
 			uci set "network.$n.disabled=1"; uci commit network; ifdown "$n"
 			log "VPN $n turned off for Zapret Unblocking" ;;
 		tailscale)

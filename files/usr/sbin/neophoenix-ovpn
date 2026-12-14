@@ -1,0 +1,42 @@
+#!/bin/sh
+# neophoenix-ovpn show <interface> endpoints|allowed-ips|listen-port|latest-handshakes
+#
+# An OpenVPN tunnel (proto openvpn) answered the way "wg show" answers for
+# WireGuard, so NeoPhoenix's scripts (neophoenix-vpnguard, -wanfollow,
+# -vpnmtu, -killswitch) treat the three VPN kinds alike: t=wg, awg or
+# neophoenix-ovpn. From what openvpn-hotplug wrote when the tunnel came up
+# (/var/run/neophoenix/ovpn-<interface>): server, port, proto (udp, tcp,
+# tcp-client...), all (1: carries all traffic), up (its time).
+#   endpoints          "-<TAB>server:port" ([server]:port for IPv6)
+#   allowed-ips        "-<TAB>0.0.0.0/0 ::/0" when it carries all traffic
+#   listen-port        0 (a client's local port is not fixed)
+#   latest-handshakes  "-<TAB><now>" while the interface is up (OpenVPN's own
+#                      keepalive restarts a dead one), else nothing
+# Also: neophoenix-ovpn proto <interface> -> udp | tcp (the transport)
+
+[ "$1" = show ] || [ "$1" = proto ] || { echo "usage: $0 show <interface> endpoints|allowed-ips|listen-port|latest-handshakes" >&2; exit 2; }
+f=/var/run/neophoenix/ovpn-$2
+[ -f "$f" ] || exit 1
+get() { sed -n "s/^$1=//p" "$f" | head -n1; }
+
+if [ "$1" = proto ]; then
+	case "$(get proto)" in tcp*) echo tcp ;; *) echo udp ;; esac
+	exit 0
+fi
+
+case "$3" in
+endpoints)
+	s=$(get server); p=$(get port)
+	[ -n "$s" ] || exit 0
+	case "$s" in *:*) printf -- '-\t[%s]:%s\n' "$s" "${p:-1194}" ;; *) printf -- '-\t%s:%s\n' "$s" "${p:-1194}" ;; esac ;;
+allowed-ips)
+	[ "$(get all)" = 1 ] && printf -- '-\t0.0.0.0/0 ::/0\n' || printf -- '-\t\n' ;;
+listen-port)
+	echo 0 ;;
+latest-handshakes)
+	[ "$(ubus -S call "network.interface.$2" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ] &&
+		printf -- '-\t%s\n' "$(date +%s)" ;;
+*)
+	exit 2 ;;
+esac
+exit 0

@@ -30,7 +30,7 @@ log() { logger -t neophoenix "$*"; }
 # tunnel); proto from uci
 is_uplink() {
 	case "$1" in lan|lan*|loopback|tailscale*|"") return 1 ;; esac
-	case "$(uci -q get "network.$1.proto")" in wireguard|amneziawg|none|"") return 1 ;; esac
+	case "$(uci -q get "network.$1.proto")" in wireguard|amneziawg|openvpn|none|"") return 1 ;; esac
 	return 0
 }
 
@@ -73,10 +73,10 @@ has_v6() {
 # enabled WireGuard / AmneziaWG interfaces: "name tool"
 vpn_list() {
 	local s proto
-	for s in $(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+	for s in $(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
 		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
 		proto=$(uci -q get "network.$s.proto")
-		[ "$proto" = amneziawg ] && echo "$s awg" || echo "$s wg"
+		case "$proto" in amneziawg) echo "$s awg" ;; openvpn) echo "$s neophoenix-ovpn" ;; *) echo "$s wg" ;; esac
 	done
 }
 
@@ -116,6 +116,10 @@ vpn_follow() {
 	[ "$gw" = 0.0.0.0 ] && gw=
 	pm=$(ip route show default dev "$pdev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
 	vpn_list | while read -r i t; do
+		# an OpenVPN tunnel over TCP: its connection dies with the old one, so it
+		# reconnects at once (SIGUSR1, netifd's renew) rather than at its timeout
+		[ "$moved" = 1 ] && [ "$t" = neophoenix-ovpn ] && [ "$(neophoenix-ovpn proto "$i")" = tcp ] &&
+			ubus call "network.interface.$i" renew >/dev/null 2>&1 && log "VPN $i: OpenVPN over TCP reconnects through $p"
 		if [ "$moved" = 1 ]; then
 			port=$($t show "$i" listen-port 2>/dev/null)
 			[ -n "$port" ] && [ "$port" != 0 ] && conntrack -D -p udp --orig-port-src "$port" >/dev/null 2>&1

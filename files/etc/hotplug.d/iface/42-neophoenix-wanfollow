@@ -8,7 +8,7 @@ case "$(uci -q get "network.$INTERFACE.proto")" in
 	# a tunnel came up: only its Tailscale exception (see neophoenix-wanfollow)
 	# and one VPN at a time (neophoenix-vpnguard)
 	# its MTU is measured again (neophoenix-vpnmtu, from vpnfw)
-	wireguard|amneziawg) [ "$ACTION" = ifup ] && rm -f "/var/run/neophoenix/vpnmtu-$INTERFACE" && ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw
+	wireguard|amneziawg|openvpn) [ "$ACTION" = ifup ] && rm -f "/var/run/neophoenix/vpnmtu-$INTERFACE" && ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw
 		[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ) >/dev/null 2>&1 &
 		exit 0 ;;
 esac

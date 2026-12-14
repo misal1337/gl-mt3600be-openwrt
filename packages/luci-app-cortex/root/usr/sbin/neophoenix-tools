@@ -184,7 +184,7 @@ wan_devs() {
 		[ "$(uci -q get firewall.$z.name)" = wan ] || continue
 		for d in $(uci -q get firewall.$z.device); do echo "$d"; done
 		for n in $(uci -q get firewall.$z.network); do
-			case " $(uci -q get network.$n.proto) " in " wireguard "|" amneziawg "|" none ") continue ;; esac
+			case " $(uci -q get network.$n.proto) " in " wireguard "|" amneziawg "|" openvpn "|" none ") continue ;; esac
 			st=$(ifstatus "$n" 2>/dev/null) || continue
 			for k in l3_device device; do
 				d=$(echo "$st" | jsonfilter -e "@.$k" 2>/dev/null)

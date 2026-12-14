@@ -87,6 +87,11 @@ check_if() {
 		ips=$(sed -n 's/^[[:space:]]*[Aa]llowed[Ii][Pp][Ss][[:space:]]*=[[:space:]]*//p' "/etc/amneziawg/$n.conf" 2>/dev/null | tr ',' ' ')
 		[ "$all" = 1 ] || ips=$(echo $ips | tr ' ' '\n' | grep -v '^0\.0\.0\.0/0$\|^::/0$')
 		;;
+	openvpn)
+		# the routes an OpenVPN server pushes are not known here: only a tunnel
+		# that carries all traffic (cortex_route_all) gets the kill switch
+		[ "$(uci -q get network.$n.cortex_route_all)" = 1 ] && ips="0.0.0.0/0 ::/0" || return 0
+		;;
 	*) return 0 ;;
 	esac
 	NAMES="$NAMES $n"

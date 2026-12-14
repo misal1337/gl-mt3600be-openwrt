@@ -41,11 +41,11 @@ log() { logger -t neophoenix "$*"; }
 # the VPNs carrying all traffic now: "kind name" (kind: wireguard, amneziawg, tailscale)
 active() {
 	local s proto t
-	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
 		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
 		[ "$(uci -q get "network.$s.route_allowed_ips")" = 0 ] && continue
 		proto=$(uci -q get "network.$s.proto")
-		t=wg; [ "$proto" = amneziawg ] && t=awg
+		case "$proto" in amneziawg) t=awg ;; openvpn) t=neophoenix-ovpn ;; *) t=wg ;; esac
 		[ "$(ubus -S call "network.interface.$s" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ] || continue
 		$t show "$s" allowed-ips 2>/dev/null | grep -qE '(^|[[:space:]])(0\.0\.0\.0/0|::/0)([[:space:]]|$)' || continue
 		echo "$proto $s"
@@ -59,7 +59,7 @@ active() {
 stop_vpn() {
 	local k=$1 n=$2 rk=$3 rn=$4
 	case "$k" in
-	wireguard|amneziawg)
+	wireguard|amneziawg|openvpn)
 		uci set "network.$n.disabled=1"
 		uci commit network
 		ifdown "$n"
@@ -77,7 +77,7 @@ stop_vpn() {
 ddns_gate() {
 	[ -x /etc/init.d/ddns ] || return 0
 	case "$1" in
-	wireguard\ *|amneziawg\ *)
+	wireguard\ *|amneziawg\ *|openvpn\ *)
 		[ -f "$DDNS_OFF" ] && ! pgrep -f dynamic_dns_updater >/dev/null && return 0
 		/etc/init.d/ddns stop >/dev/null 2>&1
 		# hotplug can start an updater again (WAN up): stop it each time
@@ -105,7 +105,7 @@ ddns_gate() {
 # IPv4 only: Multi-WAN does not steer IPv6 here.
 vpn_rules() {
 	case "$1" in
-	wireguard\ *|amneziawg\ *)
+	wireguard\ *|amneziawg\ *|openvpn\ *)
 		ip rule show pref 990 | grep -q . || ip rule add pref 990 lookup 52 suppress_prefixlength 0
 		ip rule show pref 991 | grep -q . && return 0
 		ip rule add pref 991 lookup main
@@ -210,7 +210,7 @@ v6_block() {
 	local run=$1 n devs="" net d z
 	n=${run#* }
 	case "$run" in
-	wireguard\ *|amneziawg\ *)
+	wireguard\ *|amneziawg\ *|openvpn\ *)
 		if :; then
 			z=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)
 			for net in ${z:+$(uci -q get "firewall.$z.network")}; do
@@ -251,7 +251,7 @@ check() {
 	# traffic follows the VPN only while it answers (or the Kill Switch holds it)
 	eff=$run
 	case "$run" in
-	wireguard\ *|amneziawg\ *) [ "$(health "${run#* }" "${run% *}")" = down ] && eff="" ;;
+	wireguard\ *|amneziawg\ *|openvpn\ *) [ "$(health "${run#* }" "${run% *}")" = down ] && eff="" ;;
 	*) rm -f "$FAILS" "$FALLBACK" ;;
 	esac
 	vpn_rules "$eff"
@@ -289,7 +289,7 @@ off)
 		flock -x 9
 		active | grep -qxF "$2 $3" || exit 1
 		case "$2" in
-		wireguard|amneziawg)
+		wireguard|amneziawg|openvpn)
 			uci set "network.$3.disabled=1"
 			uci commit network
 			ifdown "$3" ;;

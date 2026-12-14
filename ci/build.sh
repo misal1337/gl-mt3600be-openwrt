@@ -49,7 +49,7 @@ JOBS=$(nproc)
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor
-	ustream-ssl ttyd)
+	ustream-ssl ttyd openvpn)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -66,6 +66,9 @@ IMAGE_PACKAGES=(
 	# hotel / café Wi-Fi as uplink, captive portal login on the clients
 	cortex-repeater travelmate luci-app-travelmate
 	cortex-amneziawg amneziawg-tools kmod-amneziawg
+	# OpenVPN as a network interface (proto openvpn: packages/openvpn, OpenWrt
+	# packages master's, on OpenSSL which the image has already)
+	openvpn-openssl
 	# Zapret Unblocking (Dashboard): DPI circumvention, no tunnel
 	zapret-nfqws kmod-nft-queue
 	# USB Internet (files/etc/hotplug.d/net/30-beryl7-usbwan sets it up):
@@ -214,8 +217,9 @@ cd "$SDK"
 [ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
 rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
 # our wireless-regdb (India DFS) replaces the SDK's own copy, and so do our
-# ustream-ssl and ttyd (a certificate per Dynamic DNS name: /etc/ssl/sni)
-for p in wireless-regdb ustream-ssl ttyd; do
+# ustream-ssl and ttyd (a certificate per Dynamic DNS name: /etc/ssl/sni),
+# and openvpn (master's, with its netifd protocol)
+for p in wireless-regdb ustream-ssl ttyd openvpn; do
 	find package -maxdepth 3 -name "$p" ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
 done
 rm -rf package/beryl7-backport
@@ -270,6 +274,9 @@ ourpkgs() { # the binary packages of packages/*
 	done | sort -u
 }
 ourpkgs | sed 's/.*/CONFIG_PACKAGE_&=m/' >> .config
+# openvpn names its packages with $(call ...): not found above; its OpenSSL
+# build only (DCO off: packages/openvpn/Config-openssl.in)
+printf 'CONFIG_PACKAGE_openvpn-openssl=m\n' >> .config
 # the Beryl's Wi-Fi driver and firmware, when we build it
 case $WIFI in snapshot|backport)
 	printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config ;;
@@ -348,7 +355,7 @@ log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
-	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' \
+	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
@@ -418,7 +425,7 @@ du -sh "$WORK"/*/ 2>/dev/null || true
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
 # our web server TLS and web terminal (a certificate per name, /etc/ssl/sni)
-for p in libustream-mbedtls20201210 ttyd; do
+for p in libustream-mbedtls20201210 ttyd openvpn-openssl; do
 	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
 		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
 done

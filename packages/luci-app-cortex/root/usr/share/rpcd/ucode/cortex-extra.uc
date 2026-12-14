@@ -470,7 +470,7 @@ const methods = {
 				   the dashboard shows it and its network in place of the tunnel's own */
 				r.running.server = null;
 				if (match(r.running.name, /^[A-Za-z0-9_.-]{1,32}$/)) {
-					const p = popen(`${r.running.kind == 'amneziawg' ? 'awg' : 'wg'} show '${r.running.name}' endpoints 2>/dev/null`, 'r');
+					const p = popen(`${r.running.kind == 'amneziawg' ? 'awg' : r.running.kind == 'openvpn' ? '/usr/sbin/neophoenix-ovpn' : 'wg'} show '${r.running.name}' endpoints 2>/dev/null`, 'r');
 					const ep = p?.read('all') ?? '';
 					p?.close();
 					r.running.server = match(ep, /\t\[?([0-9a-fA-F:.]+)\]?:[0-9]+/)?.[1] ?? null;
@@ -487,7 +487,7 @@ const methods = {
 		call: function(req) {
 			const k = req.args?.kind, n = req.args?.name;
 
-			if (!(k in [ 'wireguard', 'amneziawg', 'tailscale' ]) || !match(n ?? '', /^[A-Za-z0-9_.-]{1,32}$/))
+			if (!(k in [ 'wireguard', 'amneziawg', 'openvpn', 'tailscale' ]) || !match(n ?? '', /^[A-Za-z0-9_.-]{1,32}$/))
 				return { ok: false, error: 'invalid VPN' };
 
 			return { ok: system(`/usr/sbin/neophoenix-vpnguard off '${k}' '${n}' >/dev/null 2>&1`) == 0 };

@@ -148,12 +148,12 @@ if [ -n "$PING" ]; then
 fi
 [ -n "$pm" ] || pm=$lm
 
-for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
+for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
 	[ "$(uci -q get "network.$i.disabled")" = 1 ] && continue
 	[ -n "$(uci -q get "network.$i.mtu")" ] && continue
 	[ "$(up_of "$i")" = true ] && [ -d "/sys/class/net/$i" ] || continue
 	tool=wg
-	[ "$(uci -q get "network.$i.proto")" = amneziawg ] && tool=awg
+	case "$(uci -q get "network.$i.proto")" in amneziawg) tool=awg ;; openvpn) tool=neophoenix-ovpn ;; esac
 	command -v $tool >/dev/null || continue
 
 	if is_server "$i"; then
@@ -162,9 +162,11 @@ for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wiregua
 		continue
 	fi
 
-	# WireGuard's overhead: 60 bytes over IPv4, 80 over IPv6
+	# WireGuard's overhead: 60 bytes over IPv4, 80 over IPv6 (OpenVPN over UDP
+	# about the same; over TCP 20 more)
 	ov=60
 	$tool show "$i" endpoints 2>/dev/null | grep -q '\]:[0-9]*$' && ov=80
+	[ "$tool" = neophoenix-ovpn ] && [ "$(neophoenix-ovpn proto "$i")" = tcp ] && ov=$((ov + 20))
 	max=$((pm - ov)); [ $max -gt 1420 ] && max=1420; [ $max -lt 1000 ] && max=1000
 
 	set -- $(cat "$RUN/vpnmtu-$i" 2>/dev/null)
