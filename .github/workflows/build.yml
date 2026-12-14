@@ -48,17 +48,20 @@ jobs:
           path: work
           key: work-${{ env.OPENWRT }}-${{ github.run_id }}
           restore-keys: work-${{ env.OPENWRT }}-
-      # the v0.2 release's compiled Wi-Fi stack (mt76 2026-11-27, mac80211 7.2 for
-      # 25.12.6's kernel 6.12.112): v0.4 ships the same driver bytes and skips
-      # compiling it. Missing or expired artifact: the build compiles it.
-      - name: Fetch the v0.2 Wi-Fi packages
+      # an earlier run's compiled Wi-Fi stack (ci/wifi-prebuilt: run id and
+      # artifact): used as it is when it was built from the same pins (its
+      # WIFI_KEY) for this kernel, so the 40-minute compile is skipped. Empty,
+      # missing or expired artifact, or other pins: the build compiles it.
+      - name: Fetch the prebuilt Wi-Fi packages
         if: env.OPENWRT == '25.12.6' && env.WIFI == 'backport'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 47823863534 -R "$GITHUB_REPOSITORY" -n beryl7-neophoenix-43 -D v02 &&
-            echo "WIFI_PREBUILT=$PWD/v02/packages" >> "$GITHUB_ENV" && ls v02/packages | grep -E "^kmod-(mt7|mac80211|cfg80211)"
+          read -r run art _ < <(grep -v '^#' ci/wifi-prebuilt) || true
+          [ -n "${run:-}" ] || { echo "ci/wifi-prebuilt is empty: the Wi-Fi stack is compiled"; exit 0; }
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$art" -D wifi-prebuilt &&
+            echo "WIFI_PREBUILT=$PWD/wifi-prebuilt/packages" >> "$GITHUB_ENV" && ls wifi-prebuilt/packages | grep -E "^(kmod-(mt7|mac80211|cfg80211)|WIFI_KEY)"
       - name: Build firmware
         run: bash ci/build.sh
       - name: Save build cache
