@@ -25,6 +25,15 @@ const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPo
 const callPorts = () => callPortsRaw().then((l) => (Array.isArray(l) ? l : []).slice().sort((a, b) =>
 	String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true })));
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
+/* the network (logo by AS number) of a VPN server's address */
+const callIspServer = rpc.declare({ object: 'cortex.isp', method: 'server', params: [ 'addr' ], expect: { '': {} } });
+const srvCache = {};
+/* cortex.isp server, once per address and page load (asked again while the router looks it up) */
+function srvIsp(ip) {
+	const ask = (n) => L.resolveDefault(callIspServer(ip), null).then((r) =>
+		r?.pending && n < 8 ? new Promise((ok) => window.setTimeout(ok, 2500)).then(() => ask(n + 1)) : r);
+	return srvCache[ip] ??= ask(0);
+}
 
 const IP4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 let nextHelpId = 0;
@@ -773,8 +782,26 @@ return baseclass.extend({
 	 * /usr/sbin/neophoenix-killswitch): a switch for a table cell. A click
 	 * stages it (Save & Apply, with rollback) and does not open the row.
 	 */
-	/* a switch in a VPN table row (Enabled, Route All, Kill Switch): stages
-	   the change like any other (Save & Apply). guard(on) may return an error
+	/* a server's address with its network's logo in front (by AS number, as
+	   the dashboard shows ISPs; the tip names it). A host name is shown as it is */
+	vpnServer(text) {
+		const ip = (/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/.exec(text || '') || /^\[([0-9a-fA-F:]+)\](?::\d+)?$/.exec(text || '') || [])[1];
+		if (!ip) return text;
+		const slot = E('span', { 'class': 'u-vsrv-isp' });
+		srvIsp(ip).then((r) => {
+			if (!(+r?.asn > 0)) return;
+			const img = E('img', { 'class': 'u-vsrv-logo', 'alt': '', 'width': 16, 'height': 16, 'loading': 'lazy', 'referrerpolicy': 'no-referrer',
+				'src': `https://static.ui.com/asn/${+r.asn}_101x101.png` });
+			img.addEventListener('error', () => img.remove());
+			slot.setAttribute('data-tip', r.name ? `${r.name} · ASN ${+r.asn}` : `ASN ${+r.asn}`);
+			slot.appendChild(img);
+		});
+		return E('span', { 'class': 'u-vsrv' }, [ slot, text ]);
+	},
+
+	/* a switch in a VPN table row (Enabled, Route All, Kill Switch, Active):
+	   applied at once (Save & Apply with rollback, as the Apply button does:
+	   a VPN switched on must not wait for a second click). guard(on) may return an error
 	   text (another VPN runs): the switch goes back and the text shows */
 	vpnSwitch(label, tip, on, put, guard) {
 		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': label,
@@ -792,7 +819,7 @@ return baseclass.extend({
 					return;
 				}
 				put(v);
-				uci.save().then(() => ui.changes.init()).finally(() => { t.disabled = false; });
+				uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true)).finally(() => { t.disabled = false; });
 			} });
 
 		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c ]);

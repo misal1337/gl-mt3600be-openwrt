@@ -52,7 +52,12 @@ const SUFFIX = /^(limited|ltd|pvt|private|inc|incorporated|llc|corp|corporation|
 function short_name(org) {
 	let w = split(trim(replace(org ?? '', /[.,]/g, ' ')), /\s+/);
 
-	while (length(w) > 1 && (match(lc(w[-1]), SUFFIX) || match(lc(w[-1]), GENERIC)))
+	/* a lone letter is the rest of a dotted form ("G-Core Labs S.A.", "B.V."),
+	   unless after a number or among letters only ("Net 4 U", "U P") */
+	const dot = (w) => match(w[-1], /^[A-Za-z]$/) && !match(w[-2], /^[0-9]+$/) &&
+		length(filter(slice(w, 0, -1), (x) => match(x, /^[A-Za-z][A-Za-z-]{2,}$/))) > 0;
+
+	while (length(w) > 1 && (dot(w) || match(lc(w[-1]), SUFFIX) || match(lc(w[-1]), GENERIC)))
 		pop(w);
 
 	/* a lone short word in capitals is an acronym: BSNL, ACT */
@@ -333,6 +338,82 @@ function lookup(iface, dev, multi) {
 
 	if (r.asn) r.nat4 = nat4(iface, dev, multi);
 	return r;
+}
+
+/*
+ * "cortex-isp server <address>": the network of a VPN server (the
+ * dashboard's VPN button, the VPN page). Its AS number and AS name from
+ * Team Cymru's DNS service (asked through the router's DNS; only the
+ * server's address is in the question), named from the AS and its owner
+ * (a hosting block's registry holder is often a maintainer handle, not a
+ * company: "Gcl1-mnt" for G-Core). Kept in /tmp/cortex/isp-servers.json, failures too (the
+ * rpcd side asks again after 5 minutes).
+ */
+const SERVERS = `${DIR}/isp-servers.json`;
+
+/* asked twice: a DNS server reached through a tunnel (Tailscale DNS) sometimes times out */
+function txt(name) {
+	for (let i = 0; i < 2; i++) {
+		const t = match(ask_text(`nslookup -type=TXT '${name}' 2>/dev/null`) ?? '', /text = "([^"]*)"/)?.[1];
+		if (t != null) return t;
+	}
+	return null;
+}
+
+/* 2001:db8::1 -> "1.0.0.0. ... .8.b.d.0.1.0.0.2" (reverse nibbles) */
+function nibbles(a) {
+	const h = split(a, '::');
+	if (length(h) > 2) return null;
+	const l = length(h[0]) ? split(h[0], ':') : [];
+	const r = length(h) == 2 && length(h[1]) ? split(h[1], ':') : [];
+	const fill = length(h) == 2 ? 8 - length(l) - length(r) : 0;
+	if (fill < 0 || length(l) + fill + length(r) != 8) return null;
+	const g = [ ...l ];
+	for (let i = 0; i < fill; i++) push(g, '0');
+	push(g, ...r);
+	let hex = '';
+	for (let x in g) {
+		if (!match(x, /^[0-9a-fA-F]{1,4}$/)) return null;
+		while (length(x) < 4) x = `0${x}`;
+		hex += lc(x);
+	}
+	return join('.', reverse(split(hex, '')));
+}
+
+function server_isp(a) {
+	const q = match(a, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) ? `${join('.', reverse(split(a, '.')))}.origin.asn.cymru.com`
+		: index(a, ':') >= 0 && nibbles(a) ? `${nibbles(a)}.origin6.asn.cymru.com` : null;
+	const o = q ? txt(q) : null;
+	const asn = +(match(o ?? '', /^\s*([0-9]+)/)?.[1] ?? 0);
+
+	if (!(asn > 0))
+		return { asn: null, name: null, org: null, country: null, error: o == null ? 'no answer' : 'no AS number in the answer' };
+
+	/* "199524 | LU | ripencc | 2012-02-29 | GCORE, LU" */
+	const f = split(txt(`AS${asn}.asn.cymru.com`) ?? '', '|');
+	/* "GCORE - G-Core Labs S.A., LU": the company, without the AS handle and country */
+	const org = length(f) >= 5 ? replace(replace(trim(f[length(f) - 1]), /, [A-Z]{2}$/, ''), /^[A-Za-z0-9_-]+ - /, '') : null;
+	const cc = trim(split(o, '|')[2] ?? '') || null;
+
+	return { asn, name: pick_name(asn, org, null, rdap_as_owner(asn)) ?? org, org, country: cc, error: null };
+}
+
+if (ARGV[0] == 'server') {
+	const a = ARGV[1] ?? '';
+	let all = null;
+	try { all = json(readfile(SERVERS) ?? 'null'); } catch (e) { all = null; }
+	if (type(all) != 'object') all = {};
+	if (match(a, /^[0-9a-fA-F:.]{2,45}$/)) {
+		all[a] = { ...server_isp(a), time: time() };
+		/* the newest few only */
+		const ks = sort(keys(all), (x, y) => (all[y].time ?? 0) - (all[x].time ?? 0));
+		for (let i = 8; i < length(ks); i++) delete all[ks[i]];
+		mkdir(DIR);
+		writefile(`${SERVERS}.tmp`, sprintf('%J\n', all));
+		rename(`${SERVERS}.tmp`, SERVERS);
+	}
+	unlink(`${DIR}/isp-server.running`);
+	exit(0);
 }
 
 const list = filter(map(slice(ARGV, 1), (a) => split(a, '=')), (x) => length(x) >= 2 && match(x[0], SAFE) && match(x[1], SAFE) && (x[2] == null || match(x[2], SAFE)));

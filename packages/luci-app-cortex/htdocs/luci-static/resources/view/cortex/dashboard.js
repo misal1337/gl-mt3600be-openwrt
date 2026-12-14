@@ -44,6 +44,7 @@ const callDev = rpc.declare({ object: 'network.device', method: 'status', params
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 /* the VPN carrying all traffic (neophoenix-vpnguard), and the dashboard's switch to turn it off */
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn', expect: { '': {} } });
+const callIspServer = rpc.declare({ object: 'cortex.isp', method: 'server', params: [ 'addr' ], expect: { '': {} } });
 const callVpnOff = rpc.declare({ object: 'cortex.extra', method: 'vpn_off', params: [ 'kind', 'name' ], expect: { '': {} } });
 const callIspRefresh = rpc.declare({ object: 'cortex.isp', method: 'refresh', params: [ 'iface' ], expect: { '': {} } });
 /* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
@@ -1420,6 +1421,22 @@ return view.extend({
 		window.setTimeout(swap, 120);
 	},
 
+	/* the VPN server's network (cortex.isp server): asked again while the
+	   router looks it up, at most every 3 s and 10 times per address */
+	serverIsp(addr) {
+		const v = this.vpnIsp;
+		if (this.vpnIspBusy || (v?.addr == addr && (!v.pending || (v.tries ?? 0) >= 10))) return;
+		this.vpnIspBusy = true;
+		const tries = v?.addr == addr ? (v.tries ?? 0) + 1 : 1;
+		window.setTimeout(() => L.resolveDefault(callIspServer(addr), null).then((r) => {
+			this.vpnIspBusy = false;
+			const old = this.vpnIsp;
+			this.vpnIsp = { ...(r || { addr, pending: false }), addr, tries };
+			if (r && (r.name != old?.name || r.asn != old?.asn || addr != old?.addr)) this.draw();
+			else if (r?.pending) this.serverIsp(addr);
+		}), tries > 1 ? 3000 : 0);
+	},
+
 	/* the off switch: it stays on until the warning is confirmed */
 	vpnOffAsk(input, vr, title, viaName) {
 		input.checked = true;
@@ -1630,9 +1647,12 @@ return view.extend({
 			if (nd?.name != this.dev?.name) { this.dev = nd; this.samples = []; this.last = {}; }
 		}
 		const wname = (i) => i == vpnIf ? vpnTitle : data.connName(i.interface);
-		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
+		/* on the VPN's button: the server's address (the VPN page's Server), not
+		   the tunnel's own; its network as the ISP below */
+		const srv = onVpn ? vr.server || null : null;
+		const ip4 = srv ? (srv.indexOf(':') < 0 ? srv : null) : (ui?.['ipv4-address'] || [])[0]?.address;
 		/* a tunnel's own IPv6 only (not the router's from the LAN prefix) */
-		const ip6 = onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
+		const ip6 = srv ? (srv.indexOf(':') >= 0 ? srv : null) : onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
 		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */
@@ -1650,9 +1670,11 @@ return view.extend({
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
 		const isp = this.ispTop(ui?.interface);
 		/* the shown connection's own ISP (each WAN is looked up through itself) */
-		const own = this.isp?.enabled ? this.isp.wans?.[ui?.interface] : null;
+		const sIsp = srv && this.vpnIsp?.addr == srv && this.vpnIsp.name ? this.vpnIsp : null;
+		const own = srv ? sIsp : this.isp?.enabled ? this.isp.wans?.[ui?.interface] : null;
 		const wIsp = own?.name ? own : isAct ? isp : null;
-		if (!own?.name) this.ispNeed(ui?.interface);
+		if (srv) this.serverIsp(srv);
+		else if (!own?.name) this.ispNeed(ui?.interface);
 		const ai = (name) => (this.chanai?.radios || []).filter((x) => x.name == name)[0];
 		const widths = (r) => {
 			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];

@@ -7,7 +7,7 @@
 				"network.interface": [ "dump" ],
 				"network.device": [ "status" ],
 				"cortex.live": [ ":subscribe", "sample" ],
-				"cortex.isp": [ "status" ],
+				"cortex.isp": [ "status", "server" ],
 				"network.wireless": [ "status" ],
 				"luci-rpc": [ "getNetworkDevices", "getWirelessDevices", "getHostHints", "getDHCPLeases" ],
 				"luci": [ "getBuiltinEthernetPorts", "getTimezones", "getLEDs" ],

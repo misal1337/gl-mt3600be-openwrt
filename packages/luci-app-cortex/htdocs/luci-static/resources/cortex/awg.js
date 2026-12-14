@@ -91,7 +91,7 @@ return baseclass.extend({
 				/* the server's address; its city and provider (looked up through the tunnel) as the tip */
 				[ _('Server'), (s) => { const w = live[s['.name']]?.where, ep = peer(s['.name'])?.endpoint;
 					const tip = w ? [ w.city, w.isp ].filter(Boolean).join(' · ') : '';
-					return E('span', { 'data-tip': tip || null }, [ ep || '-' ]); } ],
+					return E('span', { 'data-tip': tip || null }, [ set.vpnServer(ep || '-') ]); } ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],

@@ -6,6 +6,9 @@
 //                                       wans: { iface: { asn, name, country, nat4, error } } }
 //                                       (nat4: the IPv4 the Internet sees is not the WAN's own)
 //   set_settings { enabled: bool } -> { enabled }
+//   server { addr }                -> { addr, asn, name, org, country, pending }: the
+//                                     network of a VPN server's address (the dashboard's
+//                                     VPN button; cortex-isp server, in the background)
 //   refresh { iface? }             -> { started, pending }: look the connection
 //                                     (all of them without iface) up again at the
 //                                     next status, without the retry wait; the
@@ -34,6 +37,7 @@ import { cursor } from 'uci';
 
 const DIR = '/tmp/cortex', CACHE = `${DIR}/isp.json`, RUN = `${DIR}/isp.running`, TRY = `${DIR}/isp.attempt`;
 const KNOWN = '/etc/cortex/isp-known.json';
+const SERVERS = `${DIR}/isp-servers.json`, SRUN = `${DIR}/isp-server.running`;
 const MAX_AGE = 86400, BACKOFF = [ 15, 30, 60, 120, 300 ];
 
 function enabled() {
@@ -173,6 +177,35 @@ const methods = {
 
 			return { enabled: true, iface: length(ups) ? ups[0][0] : null, asn: top?.asn ?? null, name: top?.name ?? null, country: top?.country ?? null,
 				time: c?.time ?? null, error: top?.error ?? null, pending, wans };
+		}
+	},
+
+	server: {
+		args: { addr: 'addr' },
+		call: function(req) {
+			const a = req.args?.addr ?? '';
+
+			if (!enabled())
+				return { enabled: false, addr: a, asn: null, name: null, pending: false };
+			if (!match(a, /^[0-9a-fA-F:.]{2,45}$/) || !(match(a, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) || index(a, ':') >= 0))
+				return { addr: a, asn: null, name: null, pending: false, error: 'invalid address' };
+
+			let all = null;
+			try { all = json(readfile(SERVERS) ?? 'null'); } catch (e) { all = null; }
+			const e = all?.[a], now = time();
+			/* a good answer lasts a day, a failed one 5 minutes */
+			const fresh = e != null && now - (e.time ?? 0) < (good(e) ? MAX_AGE : 300);
+			const st = stat(SRUN);
+			const busy = st != null && now - st.mtime < 60;
+
+			if (!fresh && !busy) {
+				mkdir(DIR);
+				writefile(SRUN, '');
+				system(`/usr/libexec/cortex-isp server '${a}' >/dev/null 2>&1 &`);
+			}
+
+			return { addr: a, asn: e?.asn ?? null, name: e?.name ?? null, org: e?.org ?? null, country: e?.country ?? null,
+				error: e?.error ?? null, pending: !fresh };
 		}
 	},
 
