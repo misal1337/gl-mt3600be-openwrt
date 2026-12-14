@@ -98,15 +98,43 @@ proto_amneziawg_setup() {
 		done
 	fi
 
+	# The server is kept routed through a real connection. Left to guess
+	# (no tunlink), netifd picked the best route it knew, which once the
+	# tunnel had been up was the tunnel's own default route (metric 0):
+	# "185.x dev awg0", every packet for the server back into the tunnel,
+	# or no route at all; the handshake got out, nothing after it (a
+	# NeoPhoenix 1.9 router). So the connection is named: tunlink, else the
+	# Primary neophoenix-wanfollow keeps, else the one routing the server
+	# now if that is not this tunnel (for an IPv6 server, its IPv6 half).
 	if [ "$nohostroute" != 1 ]; then
 		$AWG show "$config" endpoints | sed -E 's/\[?([0-9.:a-f]+)\]?:([0-9]+)/\1 \2/' |
 		while IFS=$'\t ' read -r key address port; do
 			[ -n "$port" ] || continue
-			proto_add_host_dependency "$config" "$address" "$tunlink"
+			proto_add_host_dependency "$config" "$address" "$(awg_link "$config" "$address" "$tunlink")"
 		done
 	fi
 
 	proto_send_update "$config"
+}
+
+# the logical interface the server at $2 is reached by (see the setup)
+awg_link() {
+	local config=$1 address=$2 link=$3 dev i
+	if [ -z "$link" ]; then
+		link=$(cat /var/run/neophoenix/primary 2>/dev/null)
+		if [ -z "$link" ]; then
+			case "$address" in *:*) dev=$(ip -6 route get "$address" 2>/dev/null) ;; *) dev=$(ip -4 route get "$address" 2>/dev/null) ;; esac
+			dev=$(echo "$dev" | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
+			[ -n "$dev" ] && [ "$dev" != "$config" ] &&
+				link=$(ubus -S call network.interface dump 2>/dev/null | jsonfilter -e "@.interface[@.l3_device='$dev'].interface" 2>/dev/null | head -n1)
+		fi
+		case "$address" in *:*)
+			for i in "${link}6" "${link}_6"; do
+				[ "$(uci -q get "network.$i.proto")" = dhcpv6 ] && { link=$i; break; }
+			done ;;
+		esac
+	fi
+	echo "$link"
 }
 
 proto_amneziawg_renew() {

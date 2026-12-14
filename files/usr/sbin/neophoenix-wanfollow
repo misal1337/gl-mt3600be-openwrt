@@ -122,7 +122,9 @@ vpn_follow() {
 		for ep in $($t show "$i" endpoints 2>/dev/null | awk '{print $2}' | sed -E 's/^\[?([^]]*)\]?:[0-9]+$/\1/'); do
 			case "$ep" in *:*|"(none)"|"") continue ;; esac	# IPv4 servers (IPv6 ones keep netifd's route)
 			cur=$(ip route show "$ep/32" 2>/dev/null)
-			[ -n "$cur" ] || continue	# no host route: the tunnel does not route everything
+			# no host route: only a tunnel that routes everything needs one (it was
+			# missing: every packet for the server went back into the tunnel)
+			[ -n "$cur" ] || $t show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' || continue
 			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] && continue
 			while ip route del "$ep/32" 2>/dev/null; do :; done
 			ip route add "$ep/32" ${gw:+via "$gw"} dev "$pdev" proto static ${pm:+metric "$pm"} 2>/dev/null
@@ -247,9 +249,26 @@ nat6_follow() {
 # packet came out too big and was fragmented, and mobile networks drop
 # IPv6 fragments: pages and downloads stalled while small packets got
 # through (1.9, VPN Server over PPPoE). Each tunnel without an MTU of its
-# own (option mtu) gets the Primary's MTU less 80, at most 1420.
+# own (option mtu; imported provider configurations bring theirs) gets the
+# Primary's MTU less 80, at most 1420. Set on the router only: the clients'
+# configurations stay as they are.
+# A VPN Server (a listen port, no peer with an endpoint) at most 1380: its
+# clients connect from anywhere, over paths the router cannot see (IPv6
+# behind PPPoE allows 1412, DS-Lite 1400). TCP follows the tunnel's MTU
+# anyway (fw4's MSS clamping); UDP (QUIC, calls) needs it to fit.
+# a VPN Server: a WireGuard interface with a listen port none of whose peers
+# has an endpoint (a client tunnel's peer is its server)
+is_server() {
+	local s
+	[ "$(uci -q get "network.$1.proto")" = wireguard ] && [ -n "$(uci -q get "network.$1.listen_port")" ] || return 1
+	for s in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=wireguard_$1$/\1/p"); do
+		[ -n "$(uci -q get "network.$s.endpoint_host")" ] && return 1
+	done
+	return 0
+}
+
 wg_mtu() {
-	local p=$1 dev pm want i cur
+	local p=$1 dev pm want i cur max w
 	dev=$(dev_of "$p")
 	pm=$(cat "/sys/class/net/$dev/mtu" 2>/dev/null)
 	[ -n "$pm" ] || return 0
@@ -258,19 +277,21 @@ wg_mtu() {
 	[ "$want" -lt 1280 ] && want=1280
 	for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\)'$/\1/p"); do
 		[ -n "$(uci -q get "network.$i.mtu")" ] && continue
+		w=$want max=
+		is_server "$i" && { max=1380; [ "$w" -gt 1380 ] && w=1380; }
 		cur=$(cat "/sys/class/net/$i/mtu" 2>/dev/null)
-		[ -n "$cur" ] && [ "$cur" != "$want" ] || continue
-		ip link set dev "$i" mtu "$want" 2>/dev/null &&
-			log "VPN $i: MTU $want (fits $p, $dev: $pm)"
+		[ -n "$cur" ] && [ "$cur" != "$w" ] || continue
+		ip link set dev "$i" mtu "$w" 2>/dev/null &&
+			log "VPN $i: MTU $w (fits $p, $dev: $pm${max:+; a VPN Server, at most $max for clients anywhere})"
 	done
 }
 
 if [ "$1" = vpnfw ]; then
 	vpn_fw
-	# a VPN server came up: its clients' private IPv6 needs its route, and
-	# a tunnel its MTU
+	# a tunnel came up: its MTU and its server's route through the Primary;
+	# a VPN server's clients' private IPv6 its route
 	p=$(primary)
-	[ -n "$p" ] && { nat6_follow "$p"; wg_mtu "$p"; }
+	[ -n "$p" ] && { nat6_follow "$p"; wg_mtu "$p"; vpn_follow "$p" 0; }
 	exit 0
 fi
 

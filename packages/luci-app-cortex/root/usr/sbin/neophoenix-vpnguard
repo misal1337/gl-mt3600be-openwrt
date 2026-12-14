@@ -123,9 +123,12 @@ vpn_rules() {
 }
 
 # Tailscale always via the WAN (Settings > VPN > Tailscale; option
-# neophoenix.tailscale.via_wan, on for new installations): while a VPN
-# carries all traffic, Tailscale's own packets (tailscaled marks them
-# 0x80000) take the Primary WAN, not the tunnel. Tailscale is the way into
+# neophoenix.tailscale.via_wan, on for new installations): Tailscale's own
+# packets (tailscaled marks them 0x80000) always take the Primary WAN, never
+# a VPN tunnel. Always, not only while a VPN runs: added when a VPN came up,
+# Tailscale's packets went into the tunnel for the seconds before (its
+# public address changed and the tailnet reconnected, also when the VPN was
+# turned on); now a VPN going up or down never moves it. Tailscale is the way into
 # the router from outside: a VPN server that stops answering (with the Kill
 # Switch on, nothing leaves by the WAN) must not take it down, and direct
 # connections work again (a VPN provider's NAT mostly forces a relay).
@@ -133,29 +136,25 @@ vpn_rules() {
 # IPv4 only: Tailscale finds an IPv4 path by itself.
 TSW_TABLE=98
 ts_wan() {
-	local run=$1 p dev gw
-	case "$run" in
-	wireguard\ *|amneziawg\ *)
-		if [ "$(uci -q get neophoenix.tailscale.via_wan)" = 1 ] && pidof tailscaled >/dev/null; then
-			p=$(cat "$RUN/primary" 2>/dev/null)
-			[ -n "$p" ] || p=wan
-			dev=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-			gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
-			if [ -n "$dev" ]; then
-				ip route replace default ${gw:+via "$gw"} dev "$dev" table $TSW_TABLE 2>/dev/null
-				ip rule show pref 989 | grep -q . || {
-					ip rule add pref 989 fwmark 0x80000/0xff0000 lookup $TSW_TABLE
-					log "VPN: Tailscale keeps using $p ($dev), not the VPN"
-				}
-				return 0
-			fi
+	local p dev gw
+	if [ "$(uci -q get neophoenix.tailscale.via_wan)" = 1 ]; then
+		p=$(cat "$RUN/primary" 2>/dev/null)
+		[ -n "$p" ] || p=wan
+		dev=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+		gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+		if [ -n "$dev" ]; then
+			ip route replace default ${gw:+via "$gw"} dev "$dev" table $TSW_TABLE 2>/dev/null
+			ip rule show pref 989 | grep -q . || {
+				ip rule add pref 989 fwmark 0x80000/0xff0000 lookup $TSW_TABLE
+				log "Tailscale always via $p ($dev), never a VPN"
+			}
+			return 0
 		fi
-		;;
-	esac
+	fi
 	ip rule show pref 989 | grep -q . || return 0
 	while ip rule del pref 989 2>/dev/null; do :; done
 	ip route flush table $TSW_TABLE 2>/dev/null
-	log "VPN: Tailscale follows the normal routes again"
+	log "Tailscale follows the normal routes"
 }
 
 # DNS: dnsmasq asks only the encrypted DNS proxies (no-resolv, DNS over
