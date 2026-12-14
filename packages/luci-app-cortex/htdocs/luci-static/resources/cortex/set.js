@@ -79,10 +79,28 @@ function inBand(fl, band) {
 /* The htmode family a radio's width is saved in: the newest its phy
    lists, so a width change never turns a WiFi 7 radio into WiFi 5. No VHT
    on 2.4 GHz (VHT is 5 GHz only). */
-function famOf(modes, band) {
-	const order = band == '2g' ? [ 'EHT', 'HE', 'HT' ] : [ 'EHT', 'HE', 'VHT', 'HT' ];
+function famsOf(modes, band) {
+	const order = band == '2g' ? [ 'EHT', 'HE', 'HT' ] : band == '6g' ? [ 'EHT', 'HE' ] : [ 'EHT', 'HE', 'VHT', 'HT' ];
 
-	return order.filter((p) => (modes || []).some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
+	return order.filter((p) => (modes || []).some((m) => new RegExp(`^${p}\\d+$`).test(m)));
+}
+
+function famOf(modes, band) {
+	return famsOf(modes, band)[0] || 'HT';
+}
+
+/* The family a radio is set to (Wi-Fi Mode: its htmode's prefix, when the
+   phy lists it for the band), else the newest */
+function famOfRadio(htmode, modes, band) {
+	const p = (/^([A-Z]+)\d+$/.exec(htmode || '') || [])[1];
+
+	return p && famsOf(modes, band).indexOf(p) >= 0 ? p : famOf(modes, band);
+}
+
+/* Wi-Fi Mode choices: [ family, label ], newest first */
+const FAM_LABEL = { EHT: 'WiFi 7 (BE)', HE: 'WiFi 6 (AX)', VHT: 'WiFi 5 (AC)', HT: 'WiFi 4 (N)' };
+function modeChoices(modes, band) {
+	return famsOf(modes, band).map((p) => [ p, FAM_LABEL[p] ]);
 }
 
 /* the widths (strings, as in htmode) a radio's band can use in that family:
@@ -471,6 +489,10 @@ return baseclass.extend({
 	freqs: (dev) => quiet(callFreqs(dev), []).then((fl) => inBand(fl, uci.get('wireless', dev, 'band'))),
 	inBand: inBand,
 	famOf: famOf,
+	famsOf: famsOf,
+	famOfRadio: famOfRadio,
+	modeChoices: modeChoices,
+	famLabel: (p) => FAM_LABEL[p] || p,
 	widthsOf: widthsOf,
 	powers: (dev) => quiet(callPowers(dev), []),
 	ports: () => quiet(callPorts(), []),

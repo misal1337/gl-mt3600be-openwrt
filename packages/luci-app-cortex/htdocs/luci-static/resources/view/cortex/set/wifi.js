@@ -170,10 +170,10 @@ return view.extend({
 	 * A wider configured value is kept, so saving the form never changes it
 	 * silently. -> [ '20', '40', '80' ] (strings, as in htmode)
 	 */
-	widths(d) {
+	widths(d, family) {
 		const info = this.rinfo[d['.name']]?.iwinfo || {};
 		const modes = info.htmodes || [ 'HT20' ];
-		const fam = this.fam(d);
+		const fam = family || this.fam(d);
 		const cur = widthOf(d.htmode);
 		const w160 = !!this.caps(d)?.w160.available;
 		const out = set.widthsOf(modes, fam, d.band).filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
@@ -183,10 +183,12 @@ return view.extend({
 		return out.sort((a, b) => a - b);
 	},
 
+	/* the radio's Wi-Fi Mode (htmode family): the one it is set to, else the
+	   newest its phy lists, so a width change never changes the mode */
 	fam(d) {
 		const modes = this.rinfo[d['.name']]?.iwinfo?.htmodes || [ 'HT20' ];
 
-		return set.famOf(modes, d.band);
+		return set.famOfRadio(d.htmode, modes, d.band);
 	},
 
 	/* wifi-iface sections grouped by name (access points) */
@@ -979,7 +981,11 @@ return view.extend({
 		/* widths: see widths() for why 160 MHz is offered only when the phy check passes */
 		const fam = this.fam(d);
 		const curW = widthOf(d.htmode);
-		const widths = this.widths(d);
+		const hmodes = info.htmodes || [ 'HT20' ];
+		const newest = set.famOf(hmodes, d.band);
+		/* the newest mode's widths: the Width check refuses what the picked mode cannot do */
+		const widths = this.widths(d, newest);
+		const mchoices = set.modeChoices(hmodes, d.band);
 		const ai = this.aiRadio(name);
 		const caps = this.caps(d);
 		const dfsOk = chanai.dfsOk(ai);
@@ -1022,10 +1028,19 @@ return view.extend({
 			   many smart plugs and bulbs need to join reliably */
 			if (d.band == '2g') f.check('wifi4', _('IoT Mode'), d.htmode == 'HT20', _('Force WiFi 4 (802.11n, 20 MHz)'), {
 				help: _('For smart plugs, bulbs and other IoT devices that fail to join a WiFi 6/7 network. Every network on this radio uses it. For a fixed channel, pick 1, 6 or 11 above.') });
+			/* Wi-Fi Mode: the WiFi generation (htmode family); IoT Mode on
+			   2.4 GHz is WiFi 4 at 20 MHz, so the newest is shown under it */
+			if (mchoices.length > 1)
+				f.select('mode', _('WiFi Mode'), d.band == '2g' && d.htmode == 'HT20' ? newest : fam, mchoices, {
+					show: (v) => !v.wifi4, helpPopover: true,
+					help: _('The newest WiFi generation this radio offers. Pick an older one only for devices that fail to connect or misbehave on the newest: every network on this radio uses it, and older generations are slower. A repeater connection uses what both sides support either way.') });
 			f.chips('width', _('Channel Width (MHz)'), curW || widths[0], widths.map((w) => [ w, w ]), {
 				show: (v) => !v.wifi4,
 				cls: 'u-wf-wch', helpPopover: true, help: _('Available widths depend on the radio, its driver and the radio rules. 160 MHz is offered only when this radio can use it.'),
 				validate: (v, all) => {
+					const m = all.mode || fam, mw = set.widthsOf(hmodes, m, d.band);
+					if (!all.wifi4 && mw.length && mw.indexOf(v) < 0)
+						return _('%s goes up to %s MHz on this radio.').format(set.famLabel(m), mw[mw.length - 1]);
 					if (v != '160' || !all.enabled) return null;
 					if (!caps?.w160.available) return caps?.w160.text || _('160 MHz is not available on this radio.');
 					/* no block: usually the country (world rules allow no radar
@@ -1067,7 +1082,8 @@ return view.extend({
 
 					put('disabled', v.enabled ? (d.disabled == '0' ? '0' : null) : '1');
 					put('channel', v.channel);
-					put('htmode', v.wifi4 ? 'HT20' : v.width == curW && d.htmode != 'HT20' ? d.htmode : `${fam}${v.width}`);
+					const m = v.mode || fam;
+					put('htmode', v.wifi4 ? 'HT20' : m == fam && v.width == curW && d.htmode != 'HT20' ? d.htmode : `${m}${v.width}`);
 					put('txpower', v.txpower);
 					put('cell_density', v.density || null);
 					put('country', v.country);

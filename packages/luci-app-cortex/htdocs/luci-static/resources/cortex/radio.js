@@ -76,7 +76,10 @@ return baseclass.extend({
 		const k = (x) => `${name}.${x}`;
 		const iw = ctx.rinfo?.[name]?.iwinfo || {};
 		const modes = iw.htmodes || [ 'HT20' ];
-		const fam = set.famOf(modes, d.band);
+		/* the mode it is set to (Wi-Fi Mode); widths offered: the newest mode's */
+		const fam = set.famOfRadio(d.htmode, modes, d.band);
+		const newest = set.famOf(modes, d.band);
+		const mchoices = set.modeChoices(modes, d.band);
 		const ai = chanai.radio(ctx.ai, name);
 		const caps = chanai.caps(ai, iw, d.band, !!ctx.ai);
 		const dfsOk = chanai.dfsOk(ai);
@@ -86,7 +89,7 @@ return baseclass.extend({
 		const isDfs = (c) => d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz);
 
 		/* widths: the radio's own family, 160 only when the phy check allows it */
-		const widths = set.widthsOf(modes, fam, d.band)
+		const widths = set.widthsOf(modes, newest, d.band)
 			.filter((w) => +w <= 80 || (w == '160' && caps?.w160.available) || w == curW);
 		if (curW && widths.indexOf(curW) < 0) widths.push(curW);
 		widths.sort((a, b) => a - b);
@@ -100,8 +103,15 @@ return baseclass.extend({
 		const rssi = d.rssi_reject_assoc_rssi;
 
 		f.head(BAND[d.band] || name, { cls: 'u-rad-band' });
+		if (mchoices.length > 1)
+			f.select(k('mode'), _('WiFi Mode'), fam, mchoices, { show: (v) => v[k('tx')] != 'off', helpPopover: true,
+				help: _('Pick an older WiFi generation only for devices that fail to connect or misbehave on the newest: older ones are slower.') });
 		if (widths.length > 1)
-			f.chips(k('width'), _('Channel Width'), curW || widths[0], widths.map((w) => [ w, w ]), { cls: 'u-rad-w', show: (v) => v[k('tx')] != 'off' });
+			f.chips(k('width'), _('Channel Width'), curW || widths[0], widths.map((w) => [ w, w ]), { cls: 'u-rad-w', show: (v) => v[k('tx')] != 'off',
+				validate: (v, all) => {
+					const m = all[k('mode')] || fam, mw = set.widthsOf(modes, m, d.band);
+					return all[k('tx')] == 'off' || !mw.length || mw.indexOf(v) >= 0 ? null : _('%s goes up to %s MHz on this radio.').format(set.famLabel(m), mw[mw.length - 1]);
+				} });
 		f.select(k('channel'), _('Channel'), d.channel || 'auto', chans, { cls: widths.length > 1 ? 'u-rad-ch' : null, show: (v) => v[k('tx')] != 'off' });
 		f.chips(k('tx'), _('Transmit Power'), preset, [
 			[ 'auto', _('Auto') ], [ 'high', _('High') ], [ 'medium', _('Medium') ], [ 'low', _('Low') ], [ 'custom', _('Custom') ], [ 'off', _('Disabled') ]
@@ -136,8 +146,9 @@ return baseclass.extend({
 			if (tx == 'off')
 				return;
 
-			if (v[k('width')] != null)
-				put('htmode', v[k('width')] == curW ? d.htmode : `${fam}${v[k('width')]}`);
+			const m = v[k('mode')] || fam, w = v[k('width')] ?? curW;
+			if (w != null)
+				put('htmode', m == fam && w == curW ? d.htmode : `${m}${w}`);
 			put('channel', v[k('channel')]);
 			put('txpower', tx == 'auto' ? null : tx == 'custom' ? v[k('dbm')] : String(level(powers, tx)));
 			put('rssi_reject_assoc_rssi', v[k('rssi')] ? v[k('rssiv')] : null);
