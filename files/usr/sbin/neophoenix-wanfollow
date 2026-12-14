@@ -13,8 +13,8 @@
 #     companion for IPv6 services) and updated at once; never at a Wi-Fi
 #     repeater uplink (DDNS then stays on the last wired one).
 #   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
-# Tailscale needs nothing here: it finds its own way (neophoenix-tools only
-# guards its routes).
+# Tailscale: while a VPN carries all traffic and "Tailscale always via the
+# WAN" is on, its own packets take the Primary (neophoenix-vpnguard tswan).
 #
 # Called from hotplug.d/iface (up/down, mwan3 connected/disconnected) and
 # after every Multi-WAN change. Tunnels move only when the Primary changed.
@@ -206,5 +206,6 @@ fi
 	[ -n "$last" ] && log "Primary connection: $last -> $p"
 	vpn_follow "$p" 1
 ) 9>/tmp/neophoenix-wanfollow.lock
+[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard tswan
 # a WAN coming up starts DDNS (its own hotplug): stopped again if a VPN carries all traffic
 [ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ddns && /usr/sbin/neophoenix-vpnguard

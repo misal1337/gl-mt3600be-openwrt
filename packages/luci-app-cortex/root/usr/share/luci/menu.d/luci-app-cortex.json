@@ -93,6 +93,19 @@
 			]
 		}
 	},
+	"admin/status/logs/connections": {
+		"title": "Connection History",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "cortex/connlog"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex"
+			]
+		}
+	},
 	"admin/settings": {
 		"title": "Settings",
 		"order": 7,

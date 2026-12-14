@@ -18,6 +18,11 @@
 #
 #   neophoenix-vpnguard          check (hotplug: a tunnel came up; every minute)
 #   neophoenix-vpnguard status   JSON for the VPN page: { running, blocked }
+#   neophoenix-vpnguard off <kind> <name>
+#                                the dashboard's VPN switch: turns the running
+#                                VPN off (tunnels: disabled in the configuration,
+#                                as the VPN page does; Tailscale: exit node
+#                                cleared); exit 1 when it is not the running one
 #   neophoenix-vpnguard busy <kind> <name>
 #                                prints the running VPN ("kind name") when it
 #                                is another one; nothing when <name> may start
@@ -115,6 +120,42 @@ vpn_rules() {
 		dns_move
 		;;
 	esac
+}
+
+# Tailscale always via the WAN (Settings > VPN > Tailscale; option
+# neophoenix.tailscale.via_wan, on for new installations): while a VPN
+# carries all traffic, Tailscale's own packets (tailscaled marks them
+# 0x80000) take the Primary WAN, not the tunnel. Tailscale is the way into
+# the router from outside: a VPN server that stops answering (with the Kill
+# Switch on, nothing leaves by the WAN) must not take it down, and direct
+# connections work again (a VPN provider's NAT mostly forces a relay).
+#   989  fwmark 0x80000/0xff0000 -> table 98: the Primary's default only
+# IPv4 only: Tailscale finds an IPv4 path by itself.
+TSW_TABLE=98
+ts_wan() {
+	local run=$1 p dev gw
+	case "$run" in
+	wireguard\ *|amneziawg\ *)
+		if [ "$(uci -q get neophoenix.tailscale.via_wan)" = 1 ] && pidof tailscaled >/dev/null; then
+			p=$(cat "$RUN/primary" 2>/dev/null)
+			[ -n "$p" ] || p=wan
+			dev=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+			gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+			if [ -n "$dev" ]; then
+				ip route replace default ${gw:+via "$gw"} dev "$dev" table $TSW_TABLE 2>/dev/null
+				ip rule show pref 989 | grep -q . || {
+					ip rule add pref 989 fwmark 0x80000/0xff0000 lookup $TSW_TABLE
+					log "VPN: Tailscale keeps using $p ($dev), not the VPN"
+				}
+				return 0
+			fi
+		fi
+		;;
+	esac
+	ip rule show pref 989 | grep -q . || return 0
+	while ip rule del pref 989 2>/dev/null; do :; done
+	ip route flush table $TSW_TABLE 2>/dev/null
+	log "VPN: Tailscale follows the normal routes again"
 }
 
 # DNS: dnsmasq asks only the encrypted DNS proxies (no-resolv, DNS over
@@ -215,6 +256,7 @@ check() {
 	*) rm -f "$FAILS" "$FALLBACK" ;;
 	esac
 	vpn_rules "$eff"
+	ts_wan "$run"
 	v6_block "$eff"
 	ddns_gate "$run"
 	echo "$list" | while read -r k n; do
@@ -243,10 +285,34 @@ status)
 	done < "$BLK"
 	printf ']}\n'
 	;;
+off)
+	(
+		flock -x 9
+		active | grep -qxF "$2 $3" || exit 1
+		case "$2" in
+		wireguard|amneziawg)
+			uci set "network.$3.disabled=1"
+			uci commit network
+			ifdown "$3" ;;
+		tailscale) tailscale set --exit-node= >/dev/null 2>&1 ;;
+		*) exit 1 ;;
+		esac
+		log "VPN: $2 $3 turned off from the dashboard"
+		sleep 1
+		check
+	) 9>/tmp/neophoenix-vpnguard.lock || exit 1
+	;;
 busy)
 	run=$(active | head -n1)
 	[ -f "$CUR" ] && active | grep -qxF "$(cat "$CUR")" && run=$(cat "$CUR")
 	[ -n "$run" ] && [ "$run" != "$2 $3" ] && echo "$run"
+	;;
+tswan)
+	# the Primary changed (neophoenix-wanfollow) or the setting did: Tailscale's route follows
+	(
+		flock -x 9
+		ts_wan "$(cat "$CUR" 2>/dev/null)"
+	) 9>/tmp/neophoenix-vpnguard.lock
 	;;
 ddns)
 	# 0 (true) when DDNS is paused for a VPN: neophoenix-wanfollow then leaves it stopped

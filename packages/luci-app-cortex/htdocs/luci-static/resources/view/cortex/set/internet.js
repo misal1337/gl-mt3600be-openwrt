@@ -39,7 +39,6 @@ const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', 
 /* when each connection went down (hotplug 65-cortex-down), for the hour rule */
 const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
-const callWanlog = rpc.declare({ object: 'cortex.extra', method: 'wanlog', expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
@@ -82,6 +81,14 @@ return view.extend({
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null); else this.list();
+		/* #ddns=<wan>: that connection's pane, Advanced on, at Dynamic DNS
+		   (the VPN page links here when clients get a bare address) */
+		const ddnsFor = /^#ddns=([\w.-]+)$/.exec(location.hash)?.[1];
+		const ddnsSec = ddnsFor ? uci.get('network', ddnsFor) : null;
+		if (ddnsSec?.['.type'] == 'interface') {
+			this.edit(ddnsSec, true);
+			setTimeout(() => document.querySelector('.u-wddns')?.scrollIntoView({ block: 'center' }), 300);
+		}
 
 		if (fibre || speed || accel || latHash)
 			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : latHash ? 'u-latency' : 'u-offload')?.scrollIntoView());
@@ -282,43 +289,6 @@ return view.extend({
 	 * setting as the Ports page). A USB adapter's USB link caps its
 	 * throughput: USB 2 is shown, since it holds any adapter to ~300 Mbps.
 	 */
-	/*
-	 * Connection History: when each connection went down and came back,
-	 * why (cable/modem link lost, or the connection itself ended), how
-	 * long it was down, and the Internet check failing or passing (mwan3).
-	 * Since the router started (kept in RAM); the newest 20, newest first.
-	 */
-	history() {
-		const body = E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ E('span', { 'class': 'spinning' }, [ _('Loading…') ]) ]) ]);
-		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
-		const dur = (s) => s < 60 ? _('%d s').format(s) : s < 3600 ? _('%d min %d s').format(Math.floor(s / 60), s % 60) :
-			_('%d h %d min').format(Math.floor(s / 3600), Math.floor(s % 3600 / 60));
-		const what = (e) => e.event == 'down' ? (e.cause == 'link' ? _('Disconnected: the cable, modem or Wi-Fi link was lost') : _('Disconnected'))
-			: e.event == 'up' ? _('Connected') : e.event == 'offline' ? _('No Internet (the connection check failed)') : _('Internet back');
-		const bad = (e) => e.event == 'down' || e.event == 'offline';
-
-		L.resolveDefault(callWanlog(), null).then((r) => {
-			const ev = r?.events || [];
-			const last = {};
-			/* how long each one was down: from its down/offline to the next up/online */
-			ev.forEach((e) => {
-				if (bad(e)) last[e.iface] = e.time;
-				else if (last[e.iface] != null) { e.after = e.time - last[e.iface]; delete last[e.iface]; }
-			});
-			const rows = ev.slice(-20).reverse();
-
-			dom.content(body, rows.length ? [ set.table([
-				[ _('Time'), (e) => fmt.format(new Date(e.time * 1000)) ],
-				[ _('Connection'), (e) => this.connLabel(e.iface) ],
-				[ _('Event'), (e) => set.status(!bad(e), what(e)) ],
-				[ _('Down For'), (e) => e.after != null ? dur(e.after) : '-' ]
-			], rows) ] : [ E('div', { 'class': 'u-sempty' }, [ _('No connection has gone down since the router started.') ]) ]);
-		});
-
-		return set.box(_('Connection History'), 'history', [ body,
-			E('p', { 'class': 'u-muted' }, [ _('Since the router last started.') ]) ], null, 'internet-history');
-	},
-
 	/* the port's chipset (cortex.extra portchips), asked once a minute at most
 	   (a USB adapter plugged in later is picked up) */
 	chipOf(p) {
@@ -644,7 +614,6 @@ return view.extend({
 				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
 				return rows.length ? set.box(null, null, rows) : '';
 			})(),
-			this.histNode ??= this.history(),
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
@@ -1103,7 +1072,7 @@ return view.extend({
 		return E('span', {}, [ val, btn ]);
 	},
 
-	edit(s) {
+	edit(s, manual) {
 		const n = s ? s['.name'] : null;
 
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
@@ -1125,7 +1094,8 @@ return view.extend({
 			/* no fibre port on the Beryl 7: the Wi-Fi repeater is offered instead */
 			repeater: this.repeaters().length ? 'set' : 'new',
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
-			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null
+			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null,
+			manual: !!manual
 		});
 
 		if (n) {

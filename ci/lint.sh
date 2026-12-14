@@ -59,6 +59,23 @@ while IFS= read -r f; do
 	head -n 1 "$f" | grep -q '^#!/usr/bin/ucode' && { ucheck "$f" "" || bad=1; }
 done < <(find "$TOP/packages" "$TOP/files" -type f -path '*/usr/*' ! -name '*.uc' ! -name '*.ut' -not -path '*/tests/*' -not -path '*/htdocs/*')
 
+# a name used before its top-level declaration compiles, then fails on the
+# router ("access to undeclared variable"): cortex-isp in the first 1.9 build
+UCF=()
+while IFS= read -r f; do UCF+=("$f"); done < <(find "$TOP/packages" "$TOP/files" -name '*.uc' -not -path '*/tests/*')
+while IFS= read -r f; do
+	head -n 1 "$f" | grep -q '^#!/usr/bin/ucode' && UCF+=("$f")
+done < <(find "$TOP/packages" "$TOP/files" -type f -path '*/usr/*' ! -name '*.uc' ! -name '*.ut' -not -path '*/tests/*' -not -path '*/htdocs/*')
+printf 'function a() { return b(); }\nfunction b() { return 1; }\n' > "$WORK/order-bad.uc"
+node "$TOP/ci/ucorder.js" "$WORK/order-bad.uc" >/dev/null && { echo "lint: order check misses a late declaration"; exit 1; }
+node "$TOP/ci/ucorder.js" "${UCF[@]}" || bad=1
+# an exported function must end with "};": the x86 25.12.6 ucode refuses the
+# module without it, although the compiler above and the Beryl's ucode pass
+# it (cortex.speedtest in the first dev-1.10 overlay smoke test)
+for f in "${UCF[@]}"; do
+	awk -v F="$f" '/^export function /{e=1; next} /^(function|const|let|export) /{e=0} e && /^}[ \t]*$/{print "== " F ":" NR ": exported function ends with } (needs };)"; x=1; e=0} e && /^};/{e=0} END{exit x}' "$f" || bad=1
+done
+
 # LuCI views are function bodies (they "return" at top level): compile as one
 while IFS= read -r f; do
 	node -e '

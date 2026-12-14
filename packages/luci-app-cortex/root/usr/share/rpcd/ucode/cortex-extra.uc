@@ -459,7 +459,29 @@ const methods = {
 			let r = null;
 			try { r = json(p?.read('all') ?? 'null'); } catch (e) { r = null; }
 			p?.close();
-			return r ?? { running: null, blocked: [] };
+			r ??= { running: null, blocked: [] };
+			/* for the dashboard's VPN button: the name given on the VPN page
+			   and the provider (Proton VPN, NordVPN), which the page reads itself */
+			if (r.running && r.running.kind != 'tailscale') {
+				const c = cursor();
+				r.running.label = c.get('network', r.running.name, 'cortex_label') ?? null;
+				r.running.provider = c.get('network', r.running.name, 'cortex_provider') ?? null;
+			}
+			return r;
+		}
+	},
+
+	/* the dashboard's VPN switch, Off: the VPN carrying all traffic now, and
+	   only that one, is turned off (neophoenix-vpnguard off) */
+	vpn_off: {
+		args: { kind: 'kind', name: 'name' },
+		call: function(req) {
+			const k = req.args?.kind, n = req.args?.name;
+
+			if (!(k in [ 'wireguard', 'amneziawg', 'tailscale' ]) || !match(n ?? '', /^[A-Za-z0-9_.-]{1,32}$/))
+				return { ok: false, error: 'invalid VPN' };
+
+			return { ok: system(`/usr/sbin/neophoenix-vpnguard off '${k}' '${n}' >/dev/null 2>&1`) == 0 };
 		}
 	},
 
@@ -494,7 +516,7 @@ const methods = {
 	/* each Ethernet port's chipset (Gateway Ports), on any board: a built-in
 	   port by its PHY driver's name ("RTL8221B-VB-CG 2.5Gbps PHY (C45)" ->
 	   "RTL8221B-VB-CG"), a USB adapter by its USB ID, else its driver */
-	/* Connection History (Internet page): the last events of each Internet
+	/* Connection History (Logs): the last events of each Internet
 	   connection, newest last, from hotplug.d/iface/67-neophoenix-wanlog
 	   (RAM: since the router started). Each: { time, iface, event (down,
 	   up, offline, online), cause (link, drop or null) } */
@@ -507,6 +529,16 @@ const methods = {
 			}
 			const up = +(split(readfile('/proc/uptime') ?? '0', ' ')[0]);
 			return { events: out, boot: time() - int(up) };
+		}
+	},
+
+	/* Logs > Connection History > Clear History: empties the list (the link
+	   counters the hotplug script keeps per connection stay) */
+	wanlog_clear: {
+		call: function() {
+			const f = '/tmp/cortex/wanlog';
+
+			return { ok: access(f) ? writefile(f, '') != null : true };
 		}
 	},
 

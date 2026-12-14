@@ -412,6 +412,13 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 /* hover is the .hov class (set from JS, kept across redraws) */
 .u-dwsw-d { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--u-red, #f25858); }
 .u-dwsw-d.up { background: var(--u-green, #38cc65); }
+/* a VPN carrying all traffic: the WAN | VPN buttons, narrower, and its off switch beside them */
+.u-dvpn { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
+.u-dvpn > .u-dvpn-sw { flex: 0 1 80%; min-width: 0; margin: 0; }
+.u-dvpn > .u-toggle { flex: none; margin: 0 0 0 auto; }
+.u-dvpn-logo { flex: none; width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+.u-dvpn-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.u-dvpn-warn { color: var(--u-red, #f25858); }
 .u-dspark { display: block; width: 100%; height: 48px; }
 .u-console .u-kv > :first-child { color: var(--u-t2); }
 .u-console .u-kv > :last-child { color: var(--u-t3); }
