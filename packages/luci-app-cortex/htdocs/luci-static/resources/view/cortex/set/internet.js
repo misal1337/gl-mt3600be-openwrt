@@ -852,7 +852,8 @@ return view.extend({
 
 			[ 4, 6 ].forEach((n) => {
 				const want = v[`v${n}`], sid = rid[n];
-				if (!want) { if (uci.get('firewall', sid)) uci.remove('firewall', sid); return; }
+				/* switched off by a VPN (neophoenix-vpnguard): left for it to switch on again */
+				if (!want) { if (uci.get('firewall', sid) && on(n)) uci.remove('firewall', sid); return; }
 				if (!uci.get('firewall', sid)) uci.add('firewall', 'rule', sid);
 				set.put('firewall', sid, 'name', `Allow-NeoPhoenix-Web-WAN-IPv${n}`);
 				set.put('firewall', sid, 'src', 'wan');
@@ -862,6 +863,7 @@ return view.extend({
 				set.put('firewall', sid, 'family', `ipv${n}`);
 				set.put('firewall', sid, 'target', 'ACCEPT');
 				set.put('firewall', sid, 'enabled', null);
+				set.put('firewall', sid, 'cortex_vpnoff', null);
 			});
 
 			btn.disabled = true;
@@ -878,6 +880,9 @@ return view.extend({
 		return [
 			nopw ? E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('No administrator password is set: anyone could sign in from the Internet. Set one (Settings › Management) to allow WAN access.') ]) ]) : '',
 			set.info(_('Opens the HTTPS web page (port 443) and the web terminal (port 7681). Use a strong password; for regular remote use, Tailscale is safer.')),
+			set.info([ 4, 6 ].some((n) => uci.get('firewall', rid[n], 'cortex_vpnoff') == '1') ?
+				_('Switched off because a VPN carries all traffic. It comes back when the VPN is turned off. Switch it on here to keep it on with the VPN.') :
+				_('A VPN with Route All switches this off until the VPN is turned off (not WireGuard or Tailscale). You can switch it on again while the VPN runs. 10 wrong passwords lock an address out for an hour. Access over Tailscale is never switched off or locked.')),
 			f.node,
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
 		];

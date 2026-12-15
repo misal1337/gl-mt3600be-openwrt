@@ -1,0 +1,7 @@
+#!/bin/sh
+# JSON-RPC sign-in (/ubus session.login) logs no wrong password, so the
+# sign-in lock could not count it, and the web interface does not use it.
+f=/usr/share/rpcd/acl.d/unauthenticated.json
+[ -f "$f" ] && printf '{ "unauthenticated": { "description": "Access controls for unauthenticated requests", "read": { "ubus": { "session": [ "access" ] } } } }\n' > "$f"
+/etc/init.d/neophoenix-loginguard enable
+exit 0

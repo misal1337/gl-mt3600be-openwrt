@@ -1,0 +1,157 @@
+#!/usr/bin/ucode
+// neophoenix-loginguard: 10 wrong passwords from one address within an hour
+// lock that address out of every sign-in of this router for an hour: the web
+// page, the web terminal and SSH. Its Internet is not touched. A correct
+// password clears the count; Tailscale is never locked (the way in that must
+// always work); a restart of the router clears the locks.
+//
+// The log says who failed: LuCI (user names are URL-encoded there, so nothing
+// can be forged), dropbear, and the terminal's login, which knows no address:
+// ttyd logs the client and the pid of the login it starts for it.
+// JSON-RPC sign-in (/ubus session.login) logs nothing and nothing here uses
+// it: it is closed (uci-defaults 90_neophoenix-loginguard).
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import { popen } from 'fs';
+import { connect } from 'ubus';
+import { cursor } from 'uci';
+import * as uloop from 'uloop';
+
+const MAX = +(getenv('LG_MAX') ?? 10), SPAN = 3600, LOCK = +(getenv('LG_LOCK') ?? 3600);
+const ubus = connect();
+const fails = {}, waiting = [], pids = {};
+let last = -1;
+
+function log(m) { system([ 'logger', '-t', 'neophoenix', m ]); }
+
+function nft(text) {
+	const p = popen('nft -f - 2>/dev/null', 'w');
+	p.write(text);
+	return p.close() == 0;
+}
+
+// the ports with a password behind them, as configured
+function ports() {
+	const c = cursor(), r = { '22': true, '80': true, '443': true, '7681': true };
+	c.foreach('uhttpd', 'uhttpd', (s) => {
+		for (let k in [ 'listen_http', 'listen_https' ])
+			for (let l in (type(s[k]) == 'array' ? s[k] : [ s[k] ?? '' ])) {
+				const m = match(l, /([0-9]+)$/);
+				if (m) r[m[1]] = true;
+			}
+	});
+	c.foreach('dropbear', 'dropbear', (s) => { if (match(s.Port ?? '', /^[0-9]+$/)) r[s.Port] = true; });
+	c.foreach('ttyd', 'ttyd', (s) => { if (match(s.port ?? '', /^[0-9]+$/)) r[s.port] = true; });
+	return getenv('LG_PORTS') ?? join(', ', keys(r));
+}
+
+function setup() {
+	const p = ports();
+	return nft(`table inet np_login
+delete table inet np_login
+table inet np_login {
+	set lock4 { type ipv4_addr; flags timeout; }
+	set lock6 { type ipv6_addr; flags interval, timeout; }
+	chain in {
+		type filter hook input priority filter - 6; policy accept;
+		iifname "tailscale0" accept
+		ip saddr @lock4 tcp dport { ${p} } reject with tcp reset
+		ip6 saddr @lock6 tcp dport { ${p} } reject with tcp reset
+	}
+}
+`);
+}
+
+// IPv6 from the Internet: the whole /64 (one host has all of it); a device in
+// the router's own networks or in Tailscale: its address only
+function target(ip) {
+	if (!iptoarr(ip)) return null;
+	const r = popen(`ip route get ${ip} 2>/dev/null`, 'r'), via = r?.read('all') ?? '';
+	r?.close();
+	if (match(via, / dev tailscale0 /)) return null;
+	if (match(ip, /^[0-9.]+$/) && iptoarr(ip)) return ip;
+	const a = iptoarr(ip);
+	if (length(a) != 16) return null;
+	if (a[0] == 0xfe || (a[0] & 0xfe) == 0xfc) return ip;
+	const p = popen(`ip -6 neigh show ${ip}`, 'r'), near = trim(p?.read('all') ?? '');
+	p?.close();
+	if (match(near, /dev br-/)) return ip;
+	for (let i = 8; i < 16; i++) a[i] = 0;
+	return `${arrtoip(a)}/64`;
+}
+
+function norm(ip) {
+	ip = replace(ip ?? '', /^::ffff:/, '');
+	ip = replace(ip, /%.*$/, '');
+	return iptoarr(ip) && ip != '127.0.0.1' && ip != '::1' ? ip : null;
+}
+
+function failed(ip) {
+	const t = (ip = norm(ip)) ? target(ip) : null, now = time();
+	if (!t) return;
+	const l = filter(fails[t] ?? [], (x) => now - x < SPAN);
+	push(l, now);
+	fails[t] = l;
+	if (length(l) < MAX) return;
+	delete fails[t];
+	if (nft(`add element inet np_login ${index(t, ':') >= 0 ? 'lock6' : 'lock4'} { ${t} timeout ${LOCK}s }\n`))
+		log(`Sign-in locked for ${t} for ${int(LOCK / 60)} minutes: ${MAX} wrong passwords`);
+}
+
+function passed(ip) {
+	const t = (ip = norm(ip)) ? target(ip) : null;
+	if (t) delete fails[t];
+}
+
+function line(msg) {
+	let m;
+	if ((m = match(msg, /luci: (failed|accepted) login on [^ ]* for [^ ]* from ([0-9a-fA-F:.%a-z]+)$/)))
+		return m[1] == 'failed' ? failed(m[2]) : passed(m[2]);
+	if ((m = match(msg, /^dropbear\[[0-9]+\]: (Bad password attempt for '[^']*'|Login attempt for nonexistent user|Login attempt with wrong user [^ ]*) from ([0-9a-fA-F:.%a-z]+):[0-9]+$/)))
+		return failed(m[2]);
+	if ((m = match(msg, /^dropbear\[[0-9]+\]: (Password|Pubkey) auth succeeded for .* from ([0-9a-fA-F:.%a-z]+):[0-9]+$/)))
+		return passed(m[2]);
+	if ((m = match(msg, /^ttyd\[[0-9]+\]: .* WS +\/[^ ]* - ([0-9a-fA-F:.%a-z]+), clients: [0-9]+$/))) {
+		push(waiting, m[1]);
+		if (length(waiting) > 32) shift(waiting);
+		return;
+	}
+	if ((m = match(msg, /^ttyd\[[0-9]+\]: .* started process, pid: ([0-9]+)$/))) {
+		pids[m[1]] = shift(waiting);
+		if (length(pids) > 64) delete pids[keys(pids)[0]];
+		return;
+	}
+	if ((m = match(msg, /^login\[([0-9]+)\]: (invalid password|root login)/)) && pids[m[1]])
+		return m[2] == 'invalid password' ? failed(pids[m[1]]) : passed(pids[m[1]]);
+}
+
+// whole messages with their numbers, not the text of logread (a line break in
+// a message would look like a message of its own)
+function scan() {
+	const l = ubus.call('log', 'read', { lines: 200, stream: false, oneshot: true })?.log ?? [];
+	if (last < 0 || (length(l) && l[-1].id < last)) {	/* started, or the log was */
+		last = length(l) ? l[-1].id : 0;
+		return;
+	}
+	for (let e in l)
+		if (e.id > last) {
+			last = e.id;
+			line(trim(e.msg ?? ''));
+		}
+}
+
+uloop.init();
+if (!setup()) {
+	log('The sign-in lock could not be set up');
+	exit(1);
+}
+scan();
+
+const tail = popen('exec logread -f', 'r');
+uloop.handle(tail, () => {
+	if (!length(tail.read('line'))) exit(1);	/* logd restarted: procd starts this again */
+	scan();
+}, uloop.ULOOP_READ);
+uloop.run();

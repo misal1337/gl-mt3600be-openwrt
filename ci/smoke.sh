@@ -691,4 +691,15 @@ if [ "${SHOT:-}" = 1 ]; then
 	NODE_PATH="$W/node_modules" node "$TOP/ci/shots.js" "$U" shotpass1 "$TOP/out/shots/berylax" berylax || bad "Beryl AX screenshots failed"
 fi
 
+log "sign-in lock: 10 wrong passwords (last: it locks this host out, SSH too)"
+code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":"wrong"}]}' "http://127.0.0.1:$HTTPP/ubus")
+echo "$code" | grep -q -- -32002 || bad "/ubus session.login still answers: $code"
+S 'pgrep -f neophoenix-loginguard >/dev/null' || bad "neophoenix-loginguard is not running"
+S 'passwd -S root 2>/dev/null; printf "lockpass1\nlockpass1\n" | passwd root >/dev/null 2>&1; nft flush set inet np_login lock4; (sleep 40; nft list set inet np_login lock4 > /tmp/lock4.txt; nft flush set inet np_login lock4) >/dev/null 2>&1 </dev/null &'
+for i in $(seq 1 9); do curl -s -m 5 -o /dev/null -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 3
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" != 000 ] || bad "sign-in locked before 10 wrong passwords"
+curl -s -m 5 -o /dev/null -d 'luci_username=root&luci_password=wrong' "$U/"; sleep 3
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || bad "sign-in not locked after 10 wrong passwords"
+sleep 45; S 'cat /tmp/lock4.txt' | grep -q timeout || bad "the lock has no end"
+
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }
