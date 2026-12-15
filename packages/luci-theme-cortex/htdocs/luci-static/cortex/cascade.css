@@ -2642,8 +2642,7 @@ body.cx-blank {
 	:root { --u-strip-h: 45px; --u-rail-w: 0px; }
 
 	body.u-k-set { --u-side-w: 0px; }
-	body.u-k-side { --u-side-w: 277px; }
-	body.u-k-side.u-fold { --u-side-w: 0px; }
+	body.u-k-side, body.u-k-side.u-fold { --u-side-w: 0px; }
 
 	#indicators > span { padding: 0 8px; }
 
@@ -2664,23 +2663,22 @@ body.cx-blank {
 	}
 
 	#u-rail::-webkit-scrollbar { display: none; }
-	#u-rail ul { display: flex; flex: none; gap: 8px; }
-	#u-railbot { margin-left: 8px; }
+	/* every icon on the narrowest phones too */
+	#u-rail ul { display: flex; flex: none; gap: clamp(0px, calc((100vw - 330px) / 9), 8px); }
+	#u-railbot { margin-left: clamp(0px, calc((100vw - 330px) / 9), 8px); }
 
 	#u-railbot::before { width: 1px; height: 24px; margin: 0 7px 0 0; align-self: center; }
 
 	.u-rail-i,
-	#u-railbot li:last-child .u-rail-i { width: 32px; height: 32px; margin: 0; }
+	#u-railbot li:last-child .u-rail-i { width: clamp(28px, 9vw, 32px); height: 32px; margin: 0; }
 	.u-rail-i::after { display: none; }
 
 	#u-main { margin-left: var(--u-side-w); padding-top: calc(var(--u-head-h) + var(--u-strip-h)); }
 	#maincontent { padding: 12px 12px 24px; }
 	body.u-k-side #u-main { min-width: 0; overflow-x: auto; }
 
-	/* filter pages: the column stays in place, as on the desktop web */
-	body.u-k-side #u-side { top: calc(var(--u-head-h) + var(--u-strip-h)); left: 0; }
-
-	/* settings: the navigation opens over the page */
+	/* the filters and the settings' navigation open over the page */
+	body.u-k-side #u-side,
 	body.u-k-set #u-side {
 		top: calc(var(--u-head-h) + var(--u-strip-h));
 		left: 0;
@@ -2692,7 +2690,9 @@ body.cx-blank {
 		transition: transform .2s var(--u-ease), visibility .2s;
 	}
 
-	body.u-side-open #u-side { transform: none; visibility: visible; }
+	body.u-k-side #u-side { width: min(300px, 88vw); }
+	body.u-side-open #u-side,
+	body.u-k-side.u-side-open #u-side { transform: none; visibility: visible; }
 
 	#u-scrim {
 		position: fixed;
@@ -2705,28 +2705,46 @@ body.cx-blank {
 		transition: opacity .2s var(--u-ease), visibility .2s;
 	}
 
-	body.u-k-set.u-side-open #u-scrim { opacity: 1; visibility: visible; }
+	body.u-side-open #u-scrim { opacity: 1; visibility: visible; }
 
-	/* 48 x 48 menu button over the content's top-left corner */
+	/* the menu button, above the content */
 	.u-setbar {
-		position: fixed;
-		top: calc(var(--u-head-h) + var(--u-strip-h) + 16px);
-		left: 0;
-		z-index: 440;
-		display: grid;
-		place-items: center;
-		width: 48px;
-		height: 48px;
-		padding: 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		max-width: 100%;
+		min-height: 36px;
+		margin: 0 0 12px;
+		padding: 6px 12px;
 		border: 1px solid var(--u-div);
-		border-left: 0;
-		border-radius: 0 4px 4px 0;
-		background: var(--u-page);
-		color: var(--u-n07);
+		border-radius: 6px;
+		background: none;
+		color: var(--u-t1);
+		font-size: 13px;
+		text-align: left;
 	}
 
 	.u-setbar .cx-icon { width: 16px; height: 16px; }
-	body.u-k-set #maincontent { padding-left: 16px; }
+	body.u-k-set #maincontent { padding-left: 12px; }
+
+	/* tabs wrap */
+	ul.tabs { flex-wrap: wrap; height: auto; overflow: visible; }
+
+	/* a table that does not fit (menu-cortex.js, fitTables): a card per row */
+	.u-fit { overflow: visible !important; }
+	.u-fit > table, .u-fit > table > tbody { display: block; width: 100% !important; min-width: 0 !important; }
+	.u-fit > table > thead { display: none; }
+	.u-fit > table > tbody > tr { display: flex; flex-wrap: wrap; gap: 6px 12px; height: auto; padding: 10px 4px; border-bottom: 1px solid var(--u-div); }
+	.u-fit > table > tbody > tr > td {
+		display: block; flex: 1 1 calc(50% - 12px); width: auto !important; min-width: 0; max-width: 100% !important; height: auto;
+		padding: 0 !important; border: 0; line-height: 18px; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-align: left;
+	}
+	.u-fit > table > tbody > tr > td[data-th=""] { flex: 0 0 auto; }
+	.u-fit > table > tbody > tr > td[colspan] { flex: 1 1 100%; }
+	.u-fit > table > tbody > tr > td.u-first { flex: 1 1 calc(100% - 72px); color: var(--u-t1); }
+	.u-fit > table > tbody > tr > td.u-none { display: none; }
+	.u-fit > table > tbody > tr > td:not(.u-first):not([data-th=""])::before { content: attr(data-th); display: block; color: var(--u-t3); font-size: 11px; line-height: 14px; }
+	.u-fit > table > tbody > tr > td > * { max-width: 100%; white-space: normal; }
 
 	.cbi-page-actions { margin: 16px -12px -24px; padding: 8px 12px; }
 	.cbi-page-actions > * { flex: 1 1 auto; }

@@ -164,8 +164,48 @@ function fitTip(el) {
 	if (q.top - h < b.t && q.bottom + h <= b.b) el.classList.add('u-tip-below');
 }
 
+/* Phones: a table wider than its place turns into cards, one per row with
+   the column's name over each value (cascade.css, .u-fit), instead of
+   hiding columns off the screen. Measured, not guessed from the screen's
+   width: a narrow table stays a table. */
+function fitTables() {
+	const phone = window.matchMedia('(max-width: 768px)');
+	let due = false;
+
+	const label = (table) => {
+		const names = [ ...table.querySelectorAll(':scope > thead > tr:last-child > th') ].map((th) => th.textContent.trim());
+		table.querySelectorAll(':scope > tbody > tr').forEach((tr) => [ ...tr.children ].forEach((td, i) => {
+			const name = td.colSpan > 1 ? '' : names[i] || '', text = td.textContent.trim();
+			if (td.getAttribute('data-th') !== name) td.setAttribute('data-th', name);
+			td.classList.toggle('u-none', (text == '' || text == '-') && !td.querySelector('svg, img, button, input, select, i, .u-dot'));
+			td.classList.toggle('u-first', !!name && ![ ...tr.children ].slice(0, i).some((x, k) => names[k]));
+		}));
+	};
+	const run = () => {
+		due = false;
+		document.querySelectorAll('.u-stbl-wrap, .u-tbl-viewport').forEach((w) => {
+			const table = w.querySelector(':scope > table');
+			const was = w.classList.contains('u-fit');
+
+			if (!table || !phone.matches) { if (was) w.classList.remove('u-fit'); return; }
+			if (w.closest('.u-stlog') || !w.clientWidth) return;
+			w.classList.remove('u-fit');
+			if (table.scrollWidth > w.clientWidth + 1 || w.scrollWidth > w.clientWidth + 1) {
+				label(table);
+				w.classList.add('u-fit');
+			}
+		});
+	};
+	const ask = () => { if (!due && (phone.matches || document.querySelector('.u-fit'))) { due = true; requestAnimationFrame(run); } };
+
+	new MutationObserver((l) => { if (l.some((m) => !m.target.closest?.('svg'))) ask(); }).observe(document.body, { childList: true, subtree: true });
+	window.addEventListener('resize', ask, { passive: true });
+	ask();
+}
+
 return baseclass.extend({
 	__init__() {
+		fitTables();
 		this.bindChrome();
 		this.quietLinks();
 		this.quietApply();
@@ -573,9 +613,9 @@ return baseclass.extend({
 		draw('');
 		query?.addEventListener('input', () => draw(query.value));
 
-		/* Phone (10.6 web at 412 px): no bar above the page; a 48 px menu
-		   button in the content's top-left corner opens the navigation as
-		   a sheet over the page. */
+		/* Phone: a menu button with the page's name above the content opens
+		   the navigation as a sheet over the page (it floated over the
+		   content's corner and covered the first words). */
 		const main = byId('maincontent');
 
 		if (main) {
@@ -586,7 +626,7 @@ return baseclass.extend({
 				'class': 'u-setbar',
 				'aria-label': crumbs.length ? `${_('Settings')} › ${crumbs.join(' › ')}` : _('Settings'),
 				'click': () => document.body.classList.add('u-side-open')
-			}, [ icon('menu') ]), main.firstChild);
+			}, [ icon('menu'), E('span', {}, [ crumbs.length ? crumbs.join(' › ') : _('Settings') ]) ]), main.firstChild);
 		}
 
 		list.addEventListener('click', (ev) => {
