@@ -124,7 +124,7 @@ return view.extend({
 		const tabs = [ { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
 			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
-			{ id: 'openvpn', label: _('OpenVPN'), icon: 'lock' },
+			{ id: 'openvpn', label: _('OpenVPN'), logo: lg('openvpn') },
 			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
 		if (this.tab != 'tailscale') tailscale.stop();
 

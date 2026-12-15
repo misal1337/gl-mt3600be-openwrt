@@ -6,7 +6,8 @@
  * their own colours: WireGuard dark red with the white dragon, AmneziaWG
  * its multicolour emblem (without the wordmark); Tailscale's logo is one
  * colour: white dots on its black badge, as its app icon. Proton VPN: its
- * mark in green and violet on a dark badge; NordVPN: the white mountain on blue.
+ * mark in green and violet on a dark badge; NordVPN: the white mountain on blue;
+ * OpenVPN: its orange ring and blue keyhole on white (drawn for this page).
  * Paths: Tailscale, WireGuard, Proton VPN and NordVPN from Simple Icons (CC0 1.0); AmneziaWG
  * from the AmneziaVPN client (client/images/amneziaLogo.svg, GPL-3.0).
  * The names and logos belong to their owners and only name the VPN here.
@@ -33,6 +34,11 @@ const LOGOS = {
 		"vb": "0 0 24 24",
 		/* NordVPN's white mountain on its blue badge */
 		"svg": "<rect width=\"24\" height=\"24\" rx=\"5.5\" fill=\"#4687FF\"/><svg x=\"3.5\" y=\"3\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\"><path fill=\"#fff\" d=\"M2.2838 21.5414A11.9866 11.9866 0 010 14.4832C0 7.8418 5.3727 2.4586 12 2.4586c6.6279 0 12 5.3832 12 12.0246a11.9853 11.9853 0 01-2.2838 7.0582l-5.7636-9.3783-.5565.9419.5645 2.6186L12 8.9338l-2.45 4.1447.5707 2.6451-2.0764-3.5555-5.7605 9.3733z\"/></svg>"
+	},
+	"openvpn": {
+		"vb": "0 0 24 24",
+		/* OpenVPN's orange ring and blue keyhole on a white badge */
+		"svg": "<rect width=\"24\" height=\"24\" rx=\"5.5\" fill=\"#fff\"/><svg x=\"2\" y=\"2\" width=\"20\" height=\"20\" viewBox=\"0 0 512 512\"><path fill=\"#F58220\" d=\"M134 461A231 231 0 1 1 378 461L364 365A147 147 0 1 0 148 365Z\"/><path fill=\"#0B3464\" d=\"M256 174a72 72 0 0 1 71 72c0 22-8 38-20 49l-26 22 27 154H203l28-154-26-24c-14-13-21-29-21-49a72 72 0 0 1 72-70z\"/></svg>"
 	},
 	"amnezia": {
 		"vb": "0 0 24 24",

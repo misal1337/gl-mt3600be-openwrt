@@ -27,14 +27,11 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
 const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
-const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard' };
+const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard', openvpn: 'openvpn' };
 
 /* the VPNs' own logos (in colour), a generic network icon for the rest */
 function netIcon(n) {
 	const logo = /^tailscale/.test(n) ? 'tailscale' : VPN_LOGO[uci.get('network', n, 'proto')];
-
-	/* OpenVPN: the lock of its VPN page tab (no logo of its own here) */
-	if (uci.get('network', n, 'proto') == 'openvpn') return data.icon('lock', 'cx-icon u-nw-ic');
 	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
 }
 

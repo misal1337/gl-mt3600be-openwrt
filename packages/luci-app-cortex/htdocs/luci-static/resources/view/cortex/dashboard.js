@@ -1379,7 +1379,7 @@ return view.extend({
 		if (this.vswEl?.dataset.key == key) return this.vswEl;
 
 		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : vr.provider == 'proton' ? 'proton' : vr.provider == 'nord' ? 'nord' :
-			vr.kind == 'amneziawg' ? 'amnezia' : 'wireguard';
+			({ amneziawg: 'amnezia', openvpn: 'openvpn' })[vr.kind] || 'wireguard';
 		const img = viaIsp?.asn ? E('img', { 'class': 'u-dvpn-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 18, 'height': 18,
 			'src': `https://static.ui.com/asn/${+viaIsp.asn}_101x101.png` }) : cui.icon('globe');
 		if (img.tagName == 'IMG') img.addEventListener('error', () => img.replaceWith(cui.icon('globe')));
@@ -1393,7 +1393,7 @@ return view.extend({
 			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
 				b('wan', [ E('i', { 'class': `u-dwsw-d${via?.up ? ' up' : ''}` }), img, E('span', { 'class': 'u-dvpn-n' }, [ viaIsp?.name || viaName ]) ],
 					viaIsp?.name ? `${viaName} · ${viaIsp.name}` : viaName),
-				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), (vr.kind == 'openvpn' ? cui.icon('lock', 'u-dvpn-logo') : vpnlogos.logo(logoKey, 'u-dvpn-logo')), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
+				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
 					fb ? _('%s does not answer: the traffic uses %s until it does.').format(title, viaName) : title)
 			]),
 			tgl
