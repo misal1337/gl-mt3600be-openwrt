@@ -293,8 +293,10 @@ return view.extend({
 		f.input('addr', _('Gateway IP/Subnet'), s ? wg.v4(s) : wg.freeSubnet(), { placeholder: '192.168.7.1/24',
 			help: _('The router\'s address inside the VPN; clients get addresses from this subnet.'),
 			validate: (v) => set.vCidr(v) || wg.clash(v, name) });
-		f.radios('v6', _('IPv6'), s ? v6mode(s) : 'private', [ [ 'private', _('Private') ], [ 'lan', _('From the LAN\'s /64') ], [ 'off', _('Off') ] ], {
-			help: _('Private: each client gets its own private IPv6 address (fd…, from this router\'s ULA prefix) and reaches the IPv6 Internet through the router\'s address (NAT), as on GL.iNet routers. Works with every ISP, and the addresses never change. From the LAN\'s /64: each client gets a public address from the LAN\'s IPv6 prefix (no NAT; the router answers neighbour discovery for it on the LAN); it changes when the ISP changes the prefix. Off: IPv4 only.') });
+		f.radios('v6', _('IPv6'), s ? v6mode(s) : 'private', [ [ 'private', _('Private') ] ].concat(
+			/* no longer offered; a server that has it keeps it until it is changed */
+			s && v6mode(s) == 'lan' ? [ [ 'lan', _('From the LAN\'s /64') ] ] : [], [ [ 'off', _('Off') ] ]), {
+			help: _('Private: each client gets its own private IPv6 address (fd…, from this router\'s ULA prefix) and reaches the IPv6 Internet through the router\'s address (NAT), as on GL.iNet routers. Works with every ISP, and the addresses never change. Off: IPv4 only.') });
 		f.input('dns', _('DNS Server'), s?.cortex_dns || '', { placeholder: _('The router'),
 			help: _('Given to clients in their configuration.'),
 			validate: (v) => !v || v.split(/[\s,]+/).every((x) => set.IP4.test(x) || /^[0-9a-fA-F:]+$/.test(x)) ? null : _('Enter IP addresses.') });

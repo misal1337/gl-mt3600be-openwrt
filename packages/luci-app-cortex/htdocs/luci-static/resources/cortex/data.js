@@ -416,7 +416,8 @@ return baseclass.extend({
 					const w = wifaces[i];
 
 					if (x.ssid) w.ssid = x.ssid;
-					if (x.mode) w.mode = x.mode;
+					/* the configured mode ('ap', 'sta') stays: iwinfo says 'Master', 'Client' */
+					if (x.mode && !w.mode) w.mode = x.mode;
 					if (x.channel) w.radio.channel = x.channel;
 					if (x.txpower != null) w.radio.txpower = x.txpower;
 					if (x.hwmodes_text) w.radio.hwmodes = x.hwmodes_text;

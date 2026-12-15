@@ -14,14 +14,20 @@
 #  travelmate, f_scan: a scan of one radio lists the networks of all bands
 #    (one chip): the uplink's name on 2.4 GHz counted as "in range" for the
 #    5 GHz radio, and up to 10 tries restarted the radio. Only the radio's
-#    own band counts now.
+#    own band counts now. And the scan is asked for by the radio's own
+#    interface: by radio name, iwinfo takes the chip's first interface, the
+#    2.4 GHz one, and finds no 5 GHz network at all while there is no uplink.
 #  travelmate, f_check: the signal of a lost link reads 0, taken for 100 %,
 #    so the loss was noticed only after 30-60 s. 0 is no signal now; the
 #    link still gets 8 s to come back by itself.
+#  travelmate-service.sh: woken by the loss, it slept another 60 s if the
+#    router had any other Internet connection (a cable). It acts now when
+#    its own interface is down.
 H=/usr/share/hostap/hostapd.uc
 T=/usr/lib/travelmate-functions.sh
+M=/usr/bin/travelmate-service.sh
 log() { logger -t cortex-repeater "$*"; }
-[ -n "$1" ] && { H=$1/hostapd.uc; T=$1/travelmate-functions.sh; log() { echo "$*"; }; }
+[ -n "$1" ] && { H=$1/hostapd.uc; T=$1/travelmate-functions.sh; M=$1/travelmate-service.sh; log() { echo "$*"; }; }
 count() { grep -cF -- "$2" "$1"; }
 
 if [ -f "$H" ] && ! grep -q uplink_note "$H"; then
@@ -35,7 +41,9 @@ if [ -f "$H" ] && ! grep -q uplink_note "$H"; then
 			print "// is done), kept for the access point while the uplink is away"
 			print "function uplink_sig(config)"
 			print "{"
-			print "\treturn `${join(\"\\n\", config.radio.data)}\\n${config.radio.channel}`;"
+			print "\t// noscan differs with and without the uplink"
+			print "\tlet data = filter(config.radio.data, (l) => index(l, \"noscan=\") != 0);"
+			print "\treturn `${join(\"\\n\", data)}\\n${config.radio.channel}`;"
 			print "}"
 			print ""
 			print "function uplink_note(phy, config, status)"
@@ -91,13 +99,19 @@ if [ -f "$H" ] && ! grep -q uplink_note "$H"; then
 fi
 
 if [ -f "$T" ] && ! grep -q 'NeoPhoenix: band' "$T"; then
-	if [ "$(count "$T" '		json_get_var channel channel')" = 1 ] &&
+	SCAN='	result="$("${trm_ubuscmd}" -S call iwinfo scan "{\"device\":\"${radio}\"}" 2>/dev/null)"'
+	if [ "$(count "$T" '		json_get_var channel channel')" = 1 ] && [ "$(count "$T" "$SCAN")" = 1 ] &&
 	   [ "$(count "$T" '"${raw}" -ge "-120" ]; then')" = 1 ] &&
 	   [ "$(count "$T" '[ "${trm_ifstatus}" = "false" ]; } || [ "${wait_time}" -eq "${trm_maxwait}" ]; then')" = 1 ]; then
 		awk '
 		index($0, "\"${raw}\" -ge \"-120\" ]; then") { sub(/"-120" \]; then/, "\"-120\" ] \\&\\& [ \"${raw}\" -lt \"0\" ]; then") }
 		index($0, "[ \"${trm_ifstatus}\" = \"false\" ]; } || [ \"${wait_time}\" -eq \"${trm_maxwait}\" ]; then") {
 			sub(/= "false" \]; \} \|\|/, "= \"false\" ] \\&\\& [ \"${wait_time}\" -ge \"8\" ]; } ||")
+		}
+		index($0, "-S call iwinfo scan \"{\\\"device\\\":\\\"${radio}\\\"}\"") {
+			print "\t# NeoPhoenix: by the radio\047s own interface, the radio name can mean another band of the chip"
+			print "\tlocal scan_dev=\"$(ubus -S call network.wireless status \"{\\\"device\\\":\\\"${radio}\\\"}\" 2>/dev/null | jsonfilter -q -e \"@[\\\"${radio}\\\"].interfaces[*].ifname\" | head -n1)\""
+			sub(/\$\{radio\}/, "${scan_dev:-${radio}}")
 		}
 		{ print }
 		$0 == "\t\tjson_get_var channel channel" {
@@ -118,6 +132,26 @@ if [ -f "$T" ] && ! grep -q 'NeoPhoenix: band' "$T"; then
 		rm -f "$T.new"
 	else
 		log "travelmate's functions changed: band and signal checks left as they are"
+	fi
+fi
+if [ -f "$M" ] && ! grep -q 'NeoPhoenix' "$M"; then
+	WAKE='			[ "$(f_getgw)" = "false" ] && rc="0"'
+	if [ "$(count "$M" "$WAKE")" = 1 ]; then
+		awk '
+		{ print }
+		index($0, "[ \"$(f_getgw)\" = \"false\" ] && rc=\"0\"") {
+			print "\t\t\t# NeoPhoenix: another connection (a cable) is no reason to leave the own link down"
+			print "\t\t\t[ \"$(ubus -S call \"network.interface.${trm_iface}\" status 2>/dev/null | jsonfilter -q -e \"@.up\")\" = \"true\" ] || rc=\"0\""
+		}
+		' "$M" > "$M.new"
+		if [ -s "$M.new" ] && sh -n "$M.new" 2>/dev/null; then
+			cat "$M.new" > "$M"
+		else
+			log "travelmate-service.sh: the changed file has an error, left as it is"
+		fi
+		rm -f "$M.new"
+	else
+		log "travelmate-service.sh changed: a lost uplink is noticed within 60 s only"
 	fi
 fi
 exit 0
