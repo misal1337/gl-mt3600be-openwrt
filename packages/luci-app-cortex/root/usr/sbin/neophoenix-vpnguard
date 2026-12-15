@@ -241,6 +241,48 @@ v6_block() {
 	fi
 }
 
+# The VPN carrying all traffic must be in a firewall zone that the LAN
+# forwards to: without one, the router's own traffic uses the tunnel but
+# every device behind it gets nothing (a WireGuard client made under
+# Network > Interfaces without a zone, a tunnel set up by hand). Missing:
+# its own zone, as the VPN pages make it (masquerade, MSS clamping,
+# nothing in), and a LAN forwarding to it. A zone it is already in is
+# kept as it is (only the LAN forwarding is added); never the lan zone.
+# Committed from its own uci directory, so unsaved web changes stay unsaved.
+vpn_zone() {
+	local n=$1 z zn f found="" T=/tmp/neophoenix-vpnzone
+	[ -n "$n" ] || return 0
+	z=$(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.network=.*'$n'.*/\1/p" | head -n1)
+	rm -rf "$T"; mkdir -p "$T"
+	if [ -z "$z" ]; then
+		# (fw4 zone names: at most 11 characters)
+		zn=$(echo "$n" | cut -c1-11)
+		z=$(uci -t "$T" add firewall zone)
+		uci -t "$T" set "firewall.$z.name=$zn"
+		uci -t "$T" set "firewall.$z.input=REJECT"
+		uci -t "$T" set "firewall.$z.output=ACCEPT"
+		uci -t "$T" set "firewall.$z.forward=REJECT"
+		uci -t "$T" set "firewall.$z.masq=1"
+		uci -t "$T" set "firewall.$z.mtu_fix=1"
+		uci -t "$T" add_list "firewall.$z.network=$n"
+		log "VPN: $n was in no firewall zone (the devices had no traffic through it): zone $zn made"
+	else
+		zn=$(uci -q get "firewall.$z.name")
+		[ "$zn" = lan ] && { rm -rf "$T"; return 0; }
+		for f in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=forwarding$/\1/p'); do
+			[ "$(uci -q get "firewall.$f.src")" = lan ] && [ "$(uci -q get "firewall.$f.dest")" = "$zn" ] && { found=1; break; }
+		done
+		[ -n "$found" ] && { rm -rf "$T"; return 0; }
+	fi
+	f=$(uci -t "$T" add firewall forwarding)
+	uci -t "$T" set "firewall.$f.src=lan"
+	uci -t "$T" set "firewall.$f.dest=$zn"
+	uci -t "$T" commit firewall
+	rm -rf "$T"
+	log "VPN: the LAN forwards to zone $zn (for $n) again"
+	/etc/init.d/firewall reload >/dev/null 2>&1
+}
+
 check() {
 	local list run k n eff
 	list=$(active)
@@ -254,6 +296,7 @@ check() {
 	wireguard\ *|amneziawg\ *|openvpn\ *) [ "$(health "${run#* }" "${run% *}")" = down ] && eff="" ;;
 	*) rm -f "$FAILS" "$FALLBACK" ;;
 	esac
+	case "$run" in wireguard\ *|amneziawg\ *|openvpn\ *) vpn_zone "${run#* }" ;; esac
 	vpn_rules "$eff"
 	ts_wan "$run"
 	v6_block "$eff"
