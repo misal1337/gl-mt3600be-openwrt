@@ -10,6 +10,16 @@
 # its default route and on-link routes, and one rule per own global address
 # (from ADDR lookup TABLE, preference 900). LAN devices' addresses are not
 # touched: only what the router itself sends from that uplink's address.
+#
+# The other way round, a device in the LAN, a VPN Server client or a
+# Tailscale device that opens the router by its Internet address (the
+# Dynamic DNS name) must get the answer back where it came from, not over
+# the uplink: connections arriving on any other interface are marked
+# (bit 0x1000; mwan3 has 0xf00, Tailscale 0xff0000) and their answers look
+# for a route to the device first (preference 898, 899; never a default).
+# With IPv6 Passthrough the devices share the uplink's /64 and ask the LAN
+# for that address instead of sending to the router: it answers for it
+# there (a proxy neighbour entry).
 
 case "$ACTION" in ifup|ifupdate|ifdown) ;; *) exit 0 ;; esac
 case "$INTERFACE" in lan|loopback|"") exit 0 ;; esac
@@ -21,6 +31,39 @@ mkdir -p "$RUN"
 
 exec 9>"$RUN/v6src.lock"
 flock -x 9
+
+# the marking, for the uplinks that have a table now
+v6back() {
+	local f n d devs=""
+	for f in "$RUN"/v6src-*; do
+		[ -f "$f" ] || continue
+		n=${f##*/v6src-}
+		d=$(ubus -S call "network.interface.$n" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+		[ -n "$d" ] && devs="$devs${devs:+, }\"$d\""
+	done
+	while ip -6 rule del pref 898 2>/dev/null; do :; done
+	while ip -6 rule del pref 899 2>/dev/null; do :; done
+	if [ -z "$devs" ]; then
+		nft delete table ip6 np_v6back 2>/dev/null
+		return 0
+	fi
+	nft -f - <<-NFT || return 0
+	table ip6 np_v6back
+	delete table ip6 np_v6back
+	table ip6 np_v6back {
+		chain in {
+			type filter hook prerouting priority mangle + 5; policy accept;
+			iifname != { "lo", $devs } fib daddr type local ct direction original ct mark set ct mark or 0x1000
+		}
+		chain out {
+			type route hook output priority mangle + 5; policy accept;
+			ct direction reply ct mark and 0x1000 == 0x1000 meta mark set meta mark or 0x1000
+		}
+	}
+	NFT
+	ip -6 rule add pref 898 fwmark 0x1000/0x1000 lookup 52 suppress_prefixlength 0
+	ip -6 rule add pref 899 fwmark 0x1000/0x1000 lookup main suppress_prefixlength 0
+}
 
 T=$(cat "$RUN/v6src-$INTERFACE" 2>/dev/null)
 if [ -z "$T" ]; then
@@ -36,6 +79,11 @@ ip -6 rule show | sed -n "s/^$PREF:[[:space:]]*from \([^ ]*\) lookup $T.*/\1/p" 
 	while read -r a; do ip -6 rule del from "$a" lookup "$T" pref "$PREF"; done
 ip -6 route flush table "$T" 2>/dev/null
 
+v6back
+
+# the neighbour entries of the last run
+while read -r a d; do ip -6 neigh del proxy "$a" dev "$d" 2>/dev/null; done 2>/dev/null < "$RUN/v6nb-$INTERFACE"
+rm -f "$RUN/v6nb-$INTERFACE"
 [ "$ACTION" = ifdown ] && exit 0
 
 st=$(ubus -S call "network.interface.$INTERFACE" status 2>/dev/null)
@@ -50,6 +98,12 @@ ip -6 route show table main dev "$dev" | grep -vE '^(default|fe80|unreachable|an
 	while read -r r; do ip -6 route replace $r dev "$dev" table "$T" 2>/dev/null; done
 
 for a in $(echo "$st" | jsonfilter -e '@["ipv6-address"][*].address'); do
-	case "$a" in 2*|3*) ip -6 rule add from "$a" lookup "$T" pref "$PREF" ;; esac
+	case "$a" in 2*|3*) ;; *) continue ;; esac
+	ip -6 rule add from "$a" lookup "$T" pref "$PREF"
+	for n in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.]*\)\.ndp='relay'$/\1/p"); do
+		[ "$(uci -q get "dhcp.$n.master")" = 1 ] && continue
+		d=$(ubus -S call "network.interface.$(uci -q get "dhcp.$n.interface" || echo "$n")" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+		[ -n "$d" ] && [ "$d" != "$dev" ] && ip -6 neigh replace proxy "$a" dev "$d" && echo "$a $d" >> "$RUN/v6nb-$INTERFACE"
+	done
 done
 exit 0

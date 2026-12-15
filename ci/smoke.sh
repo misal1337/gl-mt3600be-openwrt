@@ -383,6 +383,27 @@ if ! grep -q '^SKIP' "$W/v6dns.txt"; then
 	grep -q '^took=[01]$' "$W/v6dns.txt" || bad "IPv6 DNS: the answer is slow"
 fi
 
+log "the router's Internet address (Dynamic DNS name) opens from the LAN: the answer goes back where the connection came from"
+S 'ip netns add npd && ip link add npu0 type veth peer name npu1 && ip link set npu1 netns npd && ip link add npl0 type veth peer name npl1 && ip link set npl1 netns npd || { echo SKIP; exit 0; }
+for i in npu0 npl0; do ip link set $i up; done; for i in lo npu1 npl1; do ip netns exec npd ip link set $i up; done
+ip -6 addr add 2001:db8:50::1/64 dev npu0 nodad; ip -6 addr add 2001:db8:60::1/64 dev npl0 nodad; ip netns exec npd ip -6 addr add 2001:db8:60::2/64 dev npl1 nodad
+ip netns exec npd ip -6 route add default via 2001:db8:60::1 dev npl1
+ip -6 route add default via 2001:db8:50::99 dev npu0 table 249; ip -6 rule add from 2001:db8:50::1 lookup 249 pref 900
+g() { nft list chain inet fw4 input | grep -q npl0 || nft insert rule inet fw4 input iifname npl0 accept; ip netns exec npd curl -gs --max-time 4 -o /dev/null -w "%{http_code}" "http://[2001:db8:50::1]/"; }
+echo "before=$(g)"
+mkdir -p /tmp/v6r; echo 249 > /tmp/v6r/v6src-npup; RUN=/tmp/v6r
+sed -n "/^v6back() {/,/^}/p" /etc/hotplug.d/iface/35-neophoenix-v6src > /tmp/v6back.sh
+ubus() { case "$3" in *.npup) echo "{\"l3_device\":\"npu0\"}" ;; *) command ubus "$@" ;; esac; }
+. /tmp/v6back.sh; v6back; nft list table ip6 np_v6back; ip -6 rule | grep -E "^89[89]:"
+echo "after=$(g)"; rm -f /tmp/v6r/*; v6back; nft list table ip6 np_v6back >/dev/null 2>&1 && echo LEFT; ip -6 rule | grep -cE "^89[89]:"
+ip -6 rule del pref 900 from 2001:db8:50::1; ip -6 route flush table 249; ip netns del npd; ip link del npu0 2>/dev/null; ip link del npl0 2>/dev/null
+for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto=.dhcpv6.$/\1/p"); do ACTION=ifupdate INTERFACE=$i sh /etc/hotplug.d/iface/35-neophoenix-v6src; done' > "$W/v6back.txt" 2>&1; cat "$W/v6back.txt"
+if ! grep -q '^SKIP' "$W/v6back.txt"; then
+	grep -q '^before=000' "$W/v6back.txt" || bad "Internet address from the LAN: it already opened without the fix (the test proves nothing)"
+	grep -qE '^after=(200|30[0-9]|403)' "$W/v6back.txt" || bad "Internet address from the LAN: no answer"
+	grep -q '^LEFT' "$W/v6back.txt" && bad "Internet address from the LAN: the marking stayed without an uplink"
+fi
+
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
 S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
 log() { echo "log: $*"; }
