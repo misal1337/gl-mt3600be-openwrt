@@ -638,3 +638,8 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vtab { position: relative; display: inline-flex; }
 .u-vtab > .u-vlight { position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--u-page); }
 .u-vtab > .u-vlight[hidden] { display: none; }
+/* narrow screens: the VPN tabs scroll inside their box, clear of the menu button */
+@media (max-width: 768px) {
+	.u-cap.u-stabs.u-cap-ol { max-width: calc(100% - 40px); margin-left: 40px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+	.u-cap.u-stabs.u-cap-ol > * { flex: none; }
+}

@@ -171,6 +171,13 @@ return view.extend({
 				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])
 		]);
 		this.lights();
+		/* the open tab in view where the bar scrolls (phones) */
+		window.requestAnimationFrame(() => {
+			const bar = this.root.querySelector('.u-stabs'), t = bar?.querySelector('.active');
+
+			if (t && bar.scrollWidth > bar.clientWidth)
+				bar.scrollLeft += t.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - t.offsetWidth) / 2;
+		});
 	},
 
 	/*
