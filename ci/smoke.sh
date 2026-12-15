@@ -694,6 +694,7 @@ if [ "${SHOT:-}" = 1 ]; then
 fi
 
 log "sign-in lock: 10 wrong passwords (last: it locks this host out, SSH too)"
+[ -n "${OVERLAY:-}" ] && S 'sh; /etc/init.d/rpcd restart; /etc/init.d/neophoenix-loginguard restart; sleep 4' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/90_neophoenix-loginguard"
 code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":"wrong"}]}' "http://127.0.0.1:$HTTPP/ubus")
 echo "$code" | grep -q -- -32002 || bad "/ubus session.login still answers: $code"
 S 'pgrep -f neophoenix-loginguard >/dev/null' || bad "neophoenix-loginguard is not running"
