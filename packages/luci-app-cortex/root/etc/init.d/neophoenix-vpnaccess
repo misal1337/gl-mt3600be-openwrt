@@ -10,6 +10,8 @@ start_service() {
 
 reload_service() {
 	/usr/sbin/neophoenix-vpnaccess apply
+	# clients added, changed or deleted: loaded now
+	/usr/sbin/neophoenix-wgpeers
 }
 
 stop_service() {

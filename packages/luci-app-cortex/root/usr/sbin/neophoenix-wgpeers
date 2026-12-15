@@ -1,0 +1,48 @@
+#!/bin/sh
+# neophoenix-wgpeers: the clients (peers) of a WireGuard interface are
+# sections of their own in /etc/config/network, and netifd reloads an
+# interface only when its own section changed. So after a save a new client
+# of a VPN server was not loaded, a changed one kept its old addresses, and
+# a deleted one could still connect, until the next restart. Here: when the
+# peers in the settings changed, netifd renews the interface (wg syncconf;
+# the other clients stay connected).
+#
+# Called when network settings are applied (/etc/init.d/neophoenix-vpnaccess),
+# and as "neophoenix-wgpeers up <interface>" when an interface came up, with
+# the peers it has just loaded (hotplug 66-neophoenix-vpnaccess).
+RUN=/var/run/neophoenix
+mkdir -p "$RUN"
+
+wg_ifaces() { uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='wireguard'$/\1/p"; }
+# the peers as saved
+saved() {
+	local i=0
+	while uci -q show "network.@wireguard_$1[$i]"; do i=$((i + 1)); done | md5sum | cut -d' ' -f1
+}
+# saved peers that are on, and peers loaded now
+n_saved() {
+	local i=0 n=0
+	while uci -q get "network.@wireguard_$1[$i]" >/dev/null; do
+		[ "$(uci -q get "network.@wireguard_$1[$i].disabled")" = 1 ] ||
+			[ -z "$(uci -q get "network.@wireguard_$1[$i].public_key")" ] || n=$((n + 1))
+		i=$((i + 1))
+	done
+	echo $n
+}
+n_live() { wg show "$1" peers 2>/dev/null | grep -c .; }
+
+if [ "$1" = up ]; then
+	[ "$(uci -q get "network.$2.proto")" = wireguard ] && saved "$2" > "$RUN/wgpeers.$2"
+	exit 0
+fi
+
+for i in $(wg_ifaces); do
+	f=$RUN/wgpeers.$i
+	ip link show dev "$i" >/dev/null 2>&1 || { rm -f "$f"; continue; }
+	h=$(saved "$i")
+	[ "$(cat "$f" 2>/dev/null)" = "$h" ] && [ "$(n_saved "$i")" = "$(n_live "$i")" ] && continue
+	ubus call "network.interface.$i" renew >/dev/null 2>&1 || continue
+	logger -t neophoenix "VPN $i: its clients changed, loaded ($(n_saved "$i"))"
+	echo "$h" > "$f"
+done
+exit 0

@@ -327,6 +327,31 @@ grep -q 'dport 53 return' "$W/va.txt" || bad "Internet Only: DNS to the router n
 S 'uci -q delete network.@wireguard_vatest[-1].cortex_access; uci commit network; /usr/sbin/neophoenix-vpnaccess apply; nft list table inet neophoenix_vpnacc 2>&1' | grep -q 'Internet Only' && bad "Internet Only: the rules stay for an All Access client"
 S 'uci -q delete network.vatest; while uci -q delete network.@wireguard_vatest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-vpnaccess apply'
 
+log "VPN server clients: added, changed and deleted ones are loaded by a normal save"
+S 'ip link add wgprobe type wireguard 2>/dev/null && ip link del wgprobe && command -v wg >/dev/null || { echo SKIP; exit 0; }
+uci -q batch <<EOB
+set network.wptest=interface
+set network.wptest.proto=wireguard
+set network.wptest.private_key=$(wg genkey)
+set network.wptest.listen_port=51998
+add_list network.wptest.addresses=192.168.98.1/24
+commit network
+EOB
+reload_config; sleep 8
+uci add network wireguard_wptest >/dev/null; uci set network.@wireguard_wptest[-1].public_key=$(wg genkey | wg pubkey)
+uci add_list network.@wireguard_wptest[-1].allowed_ips=192.168.98.2/32; uci commit network; reload_config; sleep 8
+echo "added=$(wg show wptest allowed-ips | cut -f2)"
+uci add_list network.@wireguard_wptest[-1].allowed_ips=fd98::2/128; uci commit network; reload_config; sleep 8
+echo "changed=$(wg show wptest allowed-ips | cut -f2)"
+uci delete network.@wireguard_wptest[0]; uci commit network; reload_config; sleep 8
+echo "deleted=$(wg show wptest peers | wc -l)"
+uci delete network.wptest; uci commit network; reload_config' > "$W/wp.txt" 2>&1; cat "$W/wp.txt"
+if ! grep -q SKIP "$W/wp.txt"; then
+	grep -q '^added=192.168.98.2/32$' "$W/wp.txt" || bad "VPN server: a new client is not loaded"
+	grep -q '^changed=192.168.98.2/32 fd98::2/128$' "$W/wp.txt" || bad "VPN server: a changed client is not loaded"
+	grep -q '^deleted=0$' "$W/wp.txt" || bad "VPN server: a deleted client can still connect"
+fi
+
 log "own certificate upload: a matching certificate and key for a Dynamic DNS name are installed, kept off acme.sh and exportable"
 S 'apk add openssl-util >/dev/null 2>&1; uci -q set ddns.np_t=service; uci set ddns.np_t.lookup_host=np.example.com; uci commit ddns
 	cd /tmp && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=np.example.com -addext subjectAltName=DNS:np.example.com -keyout t.key -out t.crt 2>/dev/null

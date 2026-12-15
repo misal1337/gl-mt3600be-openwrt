@@ -2,4 +2,6 @@
 # Internet Only VPN clients: the Internet devices or the VPN server can have changed
 case "$ACTION" in ifup|ifdown|ifupdate) ;; *) exit 0 ;; esac
 [ -x /usr/sbin/neophoenix-vpnaccess ] && /usr/sbin/neophoenix-vpnaccess apply
+# the clients the VPN server has just loaded (a later change is loaded by it)
+[ "$ACTION" = ifup ] && [ -x /usr/sbin/neophoenix-wgpeers ] && /usr/sbin/neophoenix-wgpeers up "$INTERFACE"
 exit 0
