@@ -531,12 +531,10 @@ return baseclass.extend({
 			}, [ data.icon('panel-left-close') ]));
 		}
 
-		/* phones: the column opens over the page from this button (the list had
-		   only a strip of the screen beside it); hidden on wider screens */
-		return E('div', { 'class': 'u-phonebar' }, [
-			E('button', { 'type': 'button', 'class': 'btn u-phonebar-b', 'aria-controls': 'u-side',
-				'click': () => document.body.classList.add('u-side-open') }, [ data.icon('panel-left-close'), _('Filters') ])
-		]);
+		/* G11: phones keep the filter column beside the list (10.6 web
+		   behaviour), so there is no Filters bar; views still place the
+		   returned node, which stays empty. */
+		return E('div', { 'class': 'u-phonebar', 'hidden': '' });
 	},
 
 	/* items: [{ id, label, icon }] */

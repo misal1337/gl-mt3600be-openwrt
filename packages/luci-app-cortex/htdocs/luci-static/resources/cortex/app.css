@@ -334,21 +334,17 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 .u-wide { width: 100%; }
 .u-actions { display: flex; flex-direction: column; gap: 8px; }
 
-/* phone: the list has the whole width, the filters open from a button above
-   it; a list that does not fit shows each row as a card (the theme's .u-fit) */
+/* G11 phone: the desktop web table policy at 412 px. The filter column
+   stays beside the list (theme frame), every default column is kept, rows
+   keep the 33 px density and the list scrolls sideways; no Filters bar. */
 @media (max-width: 768px) {
-	.u-list { padding: 0; }
-	.u-phonebar { display: block; margin: 0 0 12px; }
-	.u-phonebar-b { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
-	.u-phonebar-b .cx-icon { width: 16px; height: 16px; }
+	.u-list { padding: 12px 16px 0; }
 	.u-list .u-tbl-viewport { overflow-x: auto; }
 	.u-list .u-tbl-viewport > .u-tbl { width: max-content; min-width: 100%; }
 	.u-tbl th { top: 0; }
 	.u-pnl { z-index: 470; }
-	.u-fold-btn { display: none; }
-	/* settings' tabs wrap instead of widening the page */
-	.u-cap.u-stabs { display: flex; flex-wrap: wrap; height: auto; max-width: 100%; margin-left: 0 !important; }
-	.u-tbl-foot, .u-tbl-pager, .u-tbl-bar { flex-wrap: wrap; height: auto; }
+	.u-fold-btn { top: 107px; left: calc(var(--u-side-w) - 14px); }
+	body.u-fold .u-fold-btn { left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -900,7 +896,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-cap-off { pointer-events: none; opacity: .5; }
 .u-ins-side .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
 @media (max-width: 768px) {
-	.u-ins.u-card, .u-ins-flows { min-width: 0; }
+	/* G11: the content card keeps its desktop width and scrolls sideways */
+	.u-ins-page { overflow-x: auto; }
+	.u-ins.u-card, .u-ins-flows { min-width: 640px; }
 }
 
 /* Logs (LG01/LG05): search with refresh, General | Audit radios */
@@ -1121,44 +1119,3 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-w:disabled { opacity: .45; cursor: default; }
 /* a long connection name (Internet page label) stays on one line */
 .u-dwsw-b { overflow: hidden; text-overflow: ellipsis; }
-
-/* phone: pages laid out side by side go one under the other */
-@media (max-width: 768px) {
-	.u-topo-page, .u-ports { flex-direction: column; align-items: stretch; }
-	.u-ports-main { width: 100%; }
-	.u-topo-page > .u-topo { width: 100%; height: calc(100vh - 160px); height: calc(100dvh - 160px); flex: none; }
-}
-@media (max-width: 768px) {
-	.u-list, .u-topo-page > .u-phonebar { padding-inline: 12px; }
-	.u-list, .u-list > *, .u-tbl-bar, .u-tbl-foot { min-width: 0; max-width: 100%; }
-	.u-phonebar { margin-top: 12px; }
-	.u-cap.u-cap-ol.u-stabs { display: flex; flex-wrap: wrap; height: auto; max-width: 100%; overflow: visible; }
-	/* Ports: the ports first, the timeline under them */
-	.u-ports > .u-tl { position: static; order: 2; width: auto; margin: 12px 0; }
-	.u-ports > .u-ports-main { order: 1; }
-	.u-ports > .u-phonebar { order: 0; }
-	/* cards of the list pages (.u-fit, the theme): no line under each value */
-	.u-tbl-viewport.u-fit > .u-tbl > tbody > tr > td { height: auto !important; border: 0 !important; }
-	.u-logs .u-fit td.u-c-msg { order: 5; flex: 1 1 100% !important; white-space: normal !important; }
-	/* grids whose widest row (buttons, the channel chart) widened the box */
-	.u-wf-radios, .u-wf-radio { grid-template-columns: minmax(0, 1fr); }
-	.u-wf-radios > *, .u-sbox-inner, .u-sbox-inner > * { min-width: 0; max-width: 100%; }
-	.u-wf-ws { flex-wrap: wrap; }
-	#u-plan .u-sbox-inner { overflow-wrap: anywhere; }
-	/* long addresses wrap */
-	.u-ts-nc, .u-ts-nc * { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-	.u-cards > * { min-width: 0; max-width: 100%; }
-}
-@media (max-width: 768px) {
-	/* drop-downs never wider than their place */
-	#u-main select, #u-main input { max-width: 100%; min-width: 0; }
-	.u-tbl-pagesize { width: 100%; max-width: 100%; }
-	.u-tbl-pagesize select { flex: 0 1 auto; width: auto !important; min-width: 72px !important; }
-	.u-wf-radio, .u-wf-radio *, .u-cc, .u-cc * { min-width: 0; }
-	.u-cc-sel { width: 100%; }
-	.u-cp-sub { margin-top: 0; }
-	.u-cards .u-card { padding-right: 32px; }
-	.u-cards .u-card strong { white-space: normal; overflow-wrap: anywhere; }
-	/* a log line in full */
-	.u-logs .u-fit td.u-c-msg .u-tbl-action { display: block; height: auto; white-space: normal; text-align: left; overflow: visible; overflow-wrap: anywhere; line-height: 18px; }
-}
