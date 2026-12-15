@@ -352,6 +352,33 @@ if ! grep -q SKIP "$W/wp.txt"; then
 	grep -q '^deleted=0$' "$W/wp.txt" || bad "VPN server: a deleted client can still connect"
 fi
 
+log "VPN without IPv6: DNS a device sends to an IPv6 server is answered by the router (device address not in the router's network, as with Passthrough)"
+S 'apk add ip-full kmod-veth >/dev/null 2>&1; modprobe veth 2>/dev/null
+ip netns add npc && ip link add npt0 type veth peer name npt1 && ip link set npt1 netns npc || { echo SKIP; exit 0; }
+ip link set npt0 up; ip -6 addr add fd77::1/64 dev npt0 nodad; ip -6 route add 2001:db8:99::2/128 dev npt0
+ip netns exec npc ip link set lo up; ip netns exec npc ip link set npt1 up; ip netns exec npc ip -6 addr add 2001:db8:99::2/64 dev npt1 nodad
+L=$(ip -6 -o addr show dev npt0 scope link | sed "s/.*inet6 //;s,/.*,,"); ip netns exec npc ip -6 route add default via $L dev npt1
+nft insert rule inet fw4 input iifname npt0 accept
+uci add dhcp domain >/dev/null; uci set dhcp.@domain[-1].name=np.smoke; uci set dhcp.@domain[-1].ip=192.0.2.7; uci commit dhcp; /etc/init.d/dnsmasq restart; sleep 4
+grep -h local-service /var/etc/dnsmasq.conf.*
+q() { ip netns exec npc nslookup -type=a np.smoke 2606:4700:4700::1111 2>&1 | grep -c 192.0.2.7; }
+echo "before=$(q)"
+echo "direct=$(ip netns exec npc nslookup -type=a np.smoke fd77::1 2>&1 | grep -c 192.0.2.7)"
+sed -n "/^v6_dns() {/,/^}/p;/^v6_load() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/v6dns.sh; . /tmp/v6dns.sh
+v6_load eth9 "$(v6_dns eth9 wg9)" && v6_load eth9 "$(v6_dns eth9 wg9)" && echo LOADED; nft list table inet np_vpn6; echo "chains=$(nft list table inet np_vpn6 | grep -c "chain v6")"
+ip link add npt2 type dummy; ip link set npt2 up; ip -6 addr add 2001:db8:77::1/64 dev npt2 nodad
+v6_load eth9 "$(v6_dns eth9 wg9)"; echo "own=$(ip netns exec npc nslookup -type=a np.smoke 2001:db8:77::53 2>&1 | grep -c 192.0.2.7)"; ip link del npt2
+echo "after=$(q)"; s=$(cut -d. -f1 /proc/uptime); q >/dev/null; echo "took=$(($(cut -d. -f1 /proc/uptime) - s))"
+nft delete table inet np_vpn6; ip netns del npc; ip link del npt0 2>/dev/null; uci delete dhcp.@domain[-1]; uci commit dhcp; /etc/init.d/dnsmasq restart; /etc/init.d/firewall restart >/dev/null 2>&1; sleep 2' > "$W/v6dns.txt" 2>&1; cat "$W/v6dns.txt"
+if ! grep -q '^SKIP' "$W/v6dns.txt"; then
+	grep -q '^before=0$' "$W/v6dns.txt" || bad "IPv6 DNS: the test device reached the server without the rules"
+	grep -q '^LOADED$' "$W/v6dns.txt" || bad "IPv6 DNS: nft refused the rules"
+	grep -q '^chains=3$' "$W/v6dns.txt" || bad "IPv6 DNS: a reload did not leave exactly the block and the two DNS chains"
+	grep -q '^own=0$' "$W/v6dns.txt" || bad "IPv6 DNS: a DNS server in another own network was taken over"
+	grep -q '^after=1$' "$W/v6dns.txt" || bad "IPv6 DNS: the router does not answer for a blocked IPv6 server"
+	grep -q '^took=[01]$' "$W/v6dns.txt" || bad "IPv6 DNS: the answer is slow"
+fi
+
 log "own certificate upload: a matching certificate and key for a Dynamic DNS name are installed, kept off acme.sh and exportable"
 S 'apk add openssl-util >/dev/null 2>&1; uci -q set ddns.np_t=service; uci set ddns.np_t.lookup_host=np.example.com; uci commit ddns
 	cd /tmp && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=np.example.com -addext subjectAltName=DNS:np.example.com -keyout t.key -out t.crt 2>/dev/null
