@@ -104,7 +104,18 @@ prune() {
 }
 
 start_service() {
-	# at boot only the off state needs work: https-dns-proxy starts itself
+	# on: the image has https-dns-proxy off at boot, and a firmware update puts
+	# that back while dnsmasq's configuration, which is kept, asks only the
+	# proxy. Enabled again here, and its own boot start (it waits for a
+	# connection): its place in this boot's order has been passed over.
+	# Only when the switch was turned on: never set, it stays off.
+	if [ "$(uci -q get cortex.doh.enabled)" = 1 ] && [ -x "$HDP" ]; then
+		$HDP enabled && return 0
+		$HDP enable
+		$HDP running || $HDP boot
+		logger -t cortex-doh "Encrypted DNS is on: https-dns-proxy starts again (a firmware update had turned it off)"
+		return 0
+	fi
 	doh_on || apply
 }
 

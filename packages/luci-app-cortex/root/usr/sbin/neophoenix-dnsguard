@@ -165,6 +165,25 @@ function fallbackServers(d) {
 	return length(d.doh) && d.noresolv && !vpnOn() ? [ ...uplinkDns(), ...PUBLIC ] : PUBLIC;
 }
 
+/* Ad Blocking (adblock-fast) fetches its lists once at the start. Right
+   after a firmware update or a boot names may not resolve yet: the download
+   failed and nothing was blocked until someone pressed the switch. While it
+   is on and says it failed it is asked again: after 1 minute, then 5, 10,
+   20..., at most every hour (the lists are several MB). */
+let abNext = 0, abWait = 0;
+function adblock() {
+	const c = cursor(), now = time();
+	if (c.get('adblock-fast', 'config', 'enabled') != '1') { abWait = 0; return; }
+	const st = json(sh(`ubus -S call service list '{"name":"adblock-fast"}' 2>/dev/null`) || '{}')?.['adblock-fast']?.data?.status;
+	if (st != 'statusFail') { abWait = 0; return; }
+	if (!abWait) { abWait = 300; abNext = now + 60; return; }
+	if (now < abNext) return;
+	abNext = now + abWait;
+	abWait = min(abWait * 2, 3600);
+	log('Ad Blocking: its lists could not be fetched, trying again');
+	system('/etc/init.d/adblock-fast dl >/dev/null 2>&1 &');
+}
+
 let bad = 0, good = 0;
 while (true) {
 	const d = dnsmasq();
@@ -174,6 +193,7 @@ while (true) {
 			if (query('127.0.0.1', 53, 3000)) {
 				bad = 0;
 				fs.writefile(STATE, 'ok');
+				adblock();
 			}
 			else if (++bad >= 2) {
 				const srv = fallbackServers(d);

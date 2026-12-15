@@ -406,6 +406,28 @@ if ! grep -q '^SKIP' "$W/v6back.txt"; then
 	grep -q '^LEFT' "$W/v6back.txt" && bad "Internet address from the LAN: the marking stayed without an uplink"
 fi
 
+log "after an update: Encrypted DNS that was on starts again, Ad Blocking fetches its lists again"
+S 'apk add https-dns-proxy >/dev/null 2>&1; H=/etc/init.d/https-dns-proxy; [ -x $H ] || { echo SKIP; exit 0; }
+cp -p /etc/config/dhcp /tmp/dhcp.sm
+$H stop >/dev/null 2>&1; $H disable; uci set cortex.doh=doh; uci -q delete cortex.doh.enabled; uci commit cortex
+/etc/init.d/cortex-doh start; $H enabled && echo UNSET_ON
+uci set cortex.doh.enabled=1; uci commit cortex; $H stop >/dev/null 2>&1; $H disable
+/etc/init.d/cortex-doh start; $H enabled && echo DOH_ENABLED
+ubus call service event "{\"type\":\"interface.smoke.up\",\"data\":{}}"; sleep 12; pgrep https-dns-proxy >/dev/null && echo DOH_RUNS
+uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 3; $H enabled && echo OFF_ENABLED; pgrep https-dns-proxy >/dev/null && echo OFF_RUNS
+cp -p /tmp/dhcp.sm /etc/config/dhcp; /etc/init.d/dnsmasq restart; sleep 3
+[ -e /etc/init.d/adblock-fast ] && echo HAVE_AB
+printf "config adblock-fast config\n\toption enabled 1\n" > /etc/config/adblock-fast
+printf "#!/bin/sh\necho \$1 >> /tmp/ab.calls\n" > /etc/init.d/adblock-fast; chmod 755 /etc/init.d/adblock-fast
+ubus call service set "{\"name\":\"adblock-fast\",\"instances\":{},\"data\":{\"status\":\"statusFail\"}}"; ubus -S call service list "{\"name\":\"adblock-fast\"}"
+/etc/init.d/neophoenix-dnsguard restart; sleep 100; /usr/sbin/neophoenix-dnsguard status; echo; echo "calls=$(cat /tmp/ab.calls 2>/dev/null | tr "\n" ,)"
+ubus call service delete "{\"name\":\"adblock-fast\"}"; rm -f /etc/init.d/adblock-fast /etc/config/adblock-fast /tmp/ab.calls' > "$W/updon.txt" 2>&1; cat "$W/updon.txt"
+if ! grep -q '^SKIP' "$W/updon.txt"; then
+	grep -q '^UNSET_ON' "$W/updon.txt" && bad "Encrypted DNS: turned on though the switch was never used"
+	for t in DOH_ENABLED DOH_RUNS 'calls=dl,$'; do grep -qE "^$t" "$W/updon.txt" || bad "after an update: no '$t'"; done
+	grep -qE '^OFF_(ENABLED|RUNS)' "$W/updon.txt" && bad "Encrypted DNS: off left it on"
+fi
+
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
 S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
 log() { echo "log: $*"; }
