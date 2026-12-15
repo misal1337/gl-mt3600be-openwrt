@@ -63,6 +63,8 @@ stop_vpn() {
 		uci set "network.$n.disabled=1"
 		uci commit network
 		ifdown "$n"
+		# netifd must see it disabled, or it stays down when enabled again
+		ubus call network reload
 		;;
 	tailscale)
 		tailscale set --exit-node= >/dev/null 2>&1
@@ -446,6 +448,8 @@ off)
 			uci -t /tmp/neophoenix-vpnoff commit network
 			rm -rf /tmp/neophoenix-vpnoff
 			ifdown "$3"
+			# netifd must see it disabled, or it stays down when enabled again
+			ubus call network reload
 			/usr/sbin/neophoenix-killswitch apply >/dev/null 2>&1 ;;
 		tailscale) tailscale set --exit-node= >/dev/null 2>&1 ;;
 		*) exit 1 ;;
