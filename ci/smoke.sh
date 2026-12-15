@@ -353,7 +353,9 @@ if ! grep -q SKIP "$W/wp.txt"; then
 fi
 
 log "VPN without IPv6: DNS a device sends to an IPv6 server is answered by the router (device address not in the router's network, as with Passthrough)"
-S 'apk add ip-full kmod-veth >/dev/null 2>&1; modprobe veth 2>/dev/null
+# (cron off until the VPN DNS test is done: the minute check sees no real VPN
+# here and takes the test's rules and servers away)
+S '/etc/init.d/cron stop; apk add ip-full kmod-veth >/dev/null 2>&1; modprobe veth 2>/dev/null
 ip netns add npc && ip link add npt0 type veth peer name npt1 && ip link set npt1 netns npc || { echo SKIP; exit 0; }
 ip link set npt0 up; ip -6 addr add fd77::1/64 dev npt0 nodad; ip -6 route add 2001:db8:99::2/128 dev npt0
 ip netns exec npc ip link set lo up; ip netns exec npc ip link set npt1 up; ip netns exec npc ip -6 addr add 2001:db8:99::2/64 dev npt1 nodad
@@ -369,7 +371,8 @@ v6_load eth9 "$(v6_dns eth9 wg9)" && v6_load eth9 "$(v6_dns eth9 wg9)" && echo L
 ip link add npt2 type veth peer name npt3; ip link set npt3 up; ip link set npt2 up; ip -6 addr add 2001:db8:77::1/64 dev npt2 nodad
 v6_load eth9 "$(v6_dns eth9 wg9)"; echo "own=$(ip netns exec npc nslookup -type=a np.smoke 2001:db8:77::53 2>&1 | grep -c 192.0.2.7)"; ip link del npt2
 st() { echo "state $1: input-rule=$(nft list chain inet fw4 input | grep -c npt0) table=$(nft list table inet np_vpn6 2>/dev/null | grep -c "chain v6") listen=$(netstat -lnu | grep -c "fd77::1:53") dnsmasq=$(pgrep dnsmasq | head -n1) route=$(ip -6 route show dev npt0 | grep -c 2001:db8:99::2)"; }
-st before; echo "after=$(q)"; st after; logread | grep -E "firewall|dnsmasq.*(started|exiting)|neophoenix" | tail -n 12; s=$(cut -d. -f1 /proc/uptime); q >/dev/null; echo "took=$(($(cut -d. -f1 /proc/uptime) - s))"
+# a firewall reload (an interface of the VM coming up late) drops the rule for the test device
+st before; nft list chain inet fw4 input | grep -q npt0 || nft insert rule inet fw4 input iifname npt0 accept; echo "after=$(q)"; st after; logread | grep -E "firewall|dnsmasq.*(started|exiting)|neophoenix" | tail -n 12; s=$(cut -d. -f1 /proc/uptime); q >/dev/null; echo "took=$(($(cut -d. -f1 /proc/uptime) - s))"
 nft delete table inet np_vpn6; ip netns del npc; ip link del npt0 2>/dev/null; uci delete dhcp.@domain[-1]; uci commit dhcp; /etc/init.d/dnsmasq restart; /etc/init.d/firewall restart >/dev/null 2>&1; sleep 2' > "$W/v6dns.txt" 2>&1; cat "$W/v6dns.txt"
 if ! grep -q '^SKIP' "$W/v6dns.txt"; then
 	grep -q '^before=0$' "$W/v6dns.txt" || bad "IPv6 DNS: the test device reached the server without the rules"
@@ -393,7 +396,7 @@ pgrep dnsmasq >/dev/null && echo RUNNING; logread | grep "using nameserver" | ta
 VD=",\"dns-server\":[\"10.2.0.1\"]"; vpn_dns "wireguard wgt"; echo "own=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
 P=$(pgrep dnsmasq | head -n1); sleep 2; P=$(pgrep dnsmasq | head -n1); vpn_dns "wireguard wgt"; [ "$P" = "$(pgrep dnsmasq | head -n1)" ] && echo SAME
 vpn_dns ""; sleep 3; [ -f "$F" ] && echo LEFT; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo RESOLVES
-uci delete network.wgtp; uci delete network.wgt; uci commit network' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
+uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d/cron start' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
 for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
 grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
 
