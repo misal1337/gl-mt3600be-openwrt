@@ -390,6 +390,8 @@ ip -6 addr add 2001:db8:50::1/64 dev npu0 nodad; ip -6 addr add 2001:db8:60::1/6
 ip netns exec npd ip -6 route add default via 2001:db8:60::1 dev npl1
 ip -6 route add default via 2001:db8:50::99 dev npu0 table 249; ip -6 rule add from 2001:db8:50::1 lookup 249 pref 900
 g() { nft list chain inet fw4 input | grep -q npl0 || nft insert rule inet fw4 input iifname npl0 accept; ip netns exec npd curl -gs --max-time 4 -o /dev/null -w "%{http_code}" "http://[2001:db8:50::1]/"; }
+# (the uplink of the VM has the fix on already)
+nft delete table ip6 np_v6back 2>/dev/null; for p in 898 899; do while ip -6 rule del pref $p 2>/dev/null; do :; done; done
 echo "before=$(g)"
 mkdir -p /tmp/v6r; echo 249 > /tmp/v6r/v6src-npup; RUN=/tmp/v6r
 sed -n "/^v6back() {/,/^}/p" /etc/hotplug.d/iface/35-neophoenix-v6src > /tmp/v6back.sh
