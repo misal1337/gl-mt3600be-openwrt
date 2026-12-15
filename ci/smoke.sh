@@ -366,7 +366,7 @@ echo "before=$(q)"
 echo "direct=$(ip netns exec npc nslookup -type=a np.smoke fd77::1 2>&1 | grep -c 192.0.2.7)"
 sed -n "/^v6_dns() {/,/^}/p;/^v6_load() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/v6dns.sh; . /tmp/v6dns.sh
 v6_load eth9 "$(v6_dns eth9 wg9)" && v6_load eth9 "$(v6_dns eth9 wg9)" && echo LOADED; nft list table inet np_vpn6; echo "chains=$(nft list table inet np_vpn6 | grep -c "chain v6")"
-ip link add npt2 type dummy; ip link set npt2 up; ip -6 addr add 2001:db8:77::1/64 dev npt2 nodad
+ip link add npt2 type veth peer name npt3; ip link set npt3 up; ip link set npt2 up; ip -6 addr add 2001:db8:77::1/64 dev npt2 nodad
 v6_load eth9 "$(v6_dns eth9 wg9)"; echo "own=$(ip netns exec npc nslookup -type=a np.smoke 2001:db8:77::53 2>&1 | grep -c 192.0.2.7)"; ip link del npt2
 echo "after=$(q)"; s=$(cut -d. -f1 /proc/uptime); q >/dev/null; echo "took=$(($(cut -d. -f1 /proc/uptime) - s))"
 nft delete table inet np_vpn6; ip netns del npc; ip link del npt0 2>/dev/null; uci delete dhcp.@domain[-1]; uci commit dhcp; /etc/init.d/dnsmasq restart; /etc/init.d/firewall restart >/dev/null 2>&1; sleep 2' > "$W/v6dns.txt" 2>&1; cat "$W/v6dns.txt"
