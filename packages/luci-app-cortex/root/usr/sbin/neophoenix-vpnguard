@@ -275,8 +275,8 @@ v6_block() {
 		;;
 	esac
 	devs=${devs# }
-	[ -z "$devs" ] || { dns=$(v6_dns "$devs" "$n"); key="$devs
-$dns"; }
+	[ -z "$devs" ] || { dns=$(v6_dns "$devs" "$n"); key="$devs${dns:+
+$dns}"; }
 	[ "$key" = "$(cat "$V6DEV" 2>/dev/null)" ] && return 0
 	d=$(head -n1 "$V6DEV" 2>/dev/null)
 	if [ -n "$devs" ]; then

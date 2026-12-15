@@ -14,9 +14,9 @@
 #      to 1.1.1.1 (else 8.8.8.8, 9.9.9.9), at most the link's MTU
 #   2. a tunnel that carries all traffic (a client with 0.0.0.0/0) and has
 #      a handshake: the largest ping through the tunnel itself that gets
-#      through (8 of 8, or no more lost than small packets lose on that
-#      line; the result checked with 20, less a margin): it covers the
-#      whole way to the server, whatever it is
+#      through with no more lost than small packets lose on that line
+#      (of 60, less a margin): it covers the whole way to the server,
+#      whatever it is
 #   3. any other client tunnel: the path MTU less WireGuard's overhead (60
 #      bytes over IPv4, 80 over IPv6); a VPN Server: the same, and at most
 #      1380 for clients anywhere
@@ -48,10 +48,11 @@ FORCE=
 [ "$1" = force ] && FORCE=1
 now=$(date +%s)
 
-# replies to $4 "don't fragment" pings of $3 bytes (IP packet) through $1 to $2
+# replies to $4 "don't fragment" pings of $3 bytes (IP packet) through $1 to
+# $2, $5 seconds apart (0.2)
 got() {
 	local n
-	n=$("$PING" -q -n -M do -c "$4" -i 0.2 -W 2 -I "$1" -s $(($3 - 28)) "$2" 2>/dev/null |
+	n=$("$PING" -q -n -M do -c "$4" -i "${5:-0.2}" -W 2 -I "$1" -s $(($3 - 28)) "$2" 2>/dev/null |
 		sed -n 's/.* \([0-9]*\) received.*/\1/p')
 	echo "${n:-0}"
 }
@@ -79,41 +80,29 @@ path_mtu() {
 	echo "$lo"
 }
 
-# does $3 bytes fit through $1 to $2? All 8 back: yes; fewer than half: no.
-# In between it is asked 20 times more: a 5G or Wi-Fi line loses a packet now
-# and then at every size, so as many may be missing as small packets lose
-# there ($ALLOW), and no more
+# does $3 bytes fit through $1 to $2? Fewer than 4 of 8 back: no. Else 60
+# more: a 5G or Wi-Fi line loses a packet now and then at every size, so as
+# many may be missing as small packets lose there ($ALLOW), and no more: some
+# routes lose only a share of the packets above a size, and a tunnel that
+# loses every tenth big packet crawls
 fits() {
-	local n
-	n=$(got "$1" "$2" "$3" 8)
-	[ "$n" = 8 ] && return 0
-	[ "$n" -ge 4 ] || return 1
-	[ "$(got "$1" "$2" "$3" 20)" -ge $((20 - ALLOW)) ]
+	[ "$(got "$1" "$2" "$3" 8)" -ge 4 ] || return 1
+	[ "$(got "$1" "$2" "$3" 60 0.1)" -ge $((60 - ALLOW)) ]
 }
 
 # the largest packet tunnel $1 carries, at most $2 (the tunnel's MTU is
 # raised to $2 meanwhile); nothing when even 1000 bytes lose many
 tun_mtu() {
-	local i=$1 hi=$2 lo=1000 t mid n=0
+	local i=$1 hi=$2 lo=1000 t mid n
 	t=$(target "$i" 2) || return 0
-	# what the line itself loses, whatever the size (of 20), and one more
-	n=$(got "$i" "$t" "$lo" 20)
-	[ "$n" -ge 16 ] || return 0
-	ALLOW=$((20 - n + 1)); [ "$ALLOW" -gt 4 ] && ALLOW=4
-	if fits "$i" "$t" "$hi"; then
-		lo=$hi
-	else
-		while [ $((hi - lo)) -gt 8 ]; do
-			mid=$(((lo + hi) / 2))
-			if fits "$i" "$t" "$mid"; then lo=$mid; else hi=$mid; fi
-		done
-	fi
-	# some routes lose a share of the packets above a size rather than all
-	# of them: confirmed with 20, else a step down (three times at most)
-	n=0
-	while [ $n -lt 3 ] && [ "$(got "$i" "$t" "$lo" 20)" -lt $((20 - ALLOW)) ]; do
-		lo=$((lo - 24)); n=$((n + 1))
-		[ "$lo" -le 1000 ] && return 0
+	# what the line itself loses, whatever the size (of 60), and two more
+	n=$(got "$i" "$t" "$lo" 60 0.1)
+	[ "$n" -ge 48 ] || return 0
+	ALLOW=$((60 - n + 2))
+	if fits "$i" "$t" "$hi"; then echo "$hi"; return 0; fi
+	while [ $((hi - lo)) -gt 8 ]; do
+		mid=$(((lo + hi) / 2))
+		if fits "$i" "$t" "$mid"; then lo=$mid; else hi=$mid; fi
 	done
 	echo "$lo"
 }
