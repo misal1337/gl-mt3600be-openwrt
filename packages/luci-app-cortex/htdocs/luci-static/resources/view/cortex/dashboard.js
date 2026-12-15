@@ -924,10 +924,10 @@ return view.extend({
 		const img = E('img', { 'class': 'u-disp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy',
 			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
 
-		/* no logo for this AS: the name alone */
-		img.addEventListener('error', () => img.remove());
+		/* no logo for this AS (often a VPN server's hosting company): a globe */
+		img.addEventListener('error', () => img.replaceWith(cui.icon('globe')));
 
-		const el = E('span', { 'class': 'u-disp-n' }, [ isp.asn ? img : '', isp.name ]);
+		const el = E('span', { 'class': 'u-disp-n' }, [ +isp.asn ? img : cui.icon('globe'), isp.name ]);
 
 		if (fresh)
 			return el;

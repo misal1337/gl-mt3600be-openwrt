@@ -1,0 +1,123 @@
+#!/bin/sh
+# Repeater: this router's own network on the same radio stays visible while
+# the upstream Wi-Fi is away (1.12 on a Beryl 7: 5 GHz gone for 3 minutes
+# after the upstream access points restarted). Three causes, all fixed here
+# in the image's own files, after every flash; a file that no longer has the
+# expected lines is left as it is, and logged.
+#
+#  hostapd.uc: without the uplink the access point restarted on its
+#    configured channel, which at 160 MHz on DFS channels means a new 60 s
+#    radar check at every restart. It now stays on the uplink's channel,
+#    whose check is done (for 30 minutes after the uplink was lost, and only
+#    while the radio's settings are the same). Radar rules are unchanged:
+#    hostapd still checks a channel that is not cleared.
+#  travelmate, f_scan: a scan of one radio lists the networks of all bands
+#    (one chip): the uplink's name on 2.4 GHz counted as "in range" for the
+#    5 GHz radio, and up to 10 tries restarted the radio. Only the radio's
+#    own band counts now.
+#  travelmate, f_check: the signal of a lost link reads 0, taken for 100 %,
+#    so the loss was noticed only after 30-60 s. 0 is no signal now; the
+#    link still gets 8 s to come back by itself.
+H=/usr/share/hostap/hostapd.uc
+T=/usr/lib/travelmate-functions.sh
+log() { logger -t cortex-repeater "$*"; }
+[ -n "$1" ] && { H=$1/hostapd.uc; T=$1/travelmate-functions.sh; log() { echo "$*"; }; }
+count() { grep -cF -- "$2" "$1"; }
+
+if [ -f "$H" ] && ! grep -q uplink_note "$H"; then
+	if [ "$(count "$H" 'function __iface_pending_next(pending, state, ret, data)')" = 1 ] &&
+	   [ "$(count "$H" 'if (phy_status && phy_status.state == "COMPLETED") {')" = 1 ] &&
+	   [ "$(count "$H" 'if (!iface_add(phy, config))')" = 1 ] &&
+	   [ "$(count "$H" 'if (!req.args.up) {')" = 1 ]; then
+		awk '
+		/^function __iface_pending_next\(pending, state, ret, data\)/ {
+			print "// NeoPhoenix: the channel of the repeater uplink of a radio (its radar check"
+			print "// is done), kept for the access point while the uplink is away"
+			print "function uplink_sig(config)"
+			print "{"
+			print "\treturn `${join(\"\\n\", config.radio.data)}\\n${config.radio.channel}`;"
+			print "}"
+			print ""
+			print "function uplink_note(phy, config, status)"
+			print "{"
+			print "\thostapd.data.uplink ??= {};"
+			print "\tlet held = hostapd.data.uplink[phy];"
+			print ""
+			print "\tif (!status.up) {"
+			print "\t\tif (held && !held.lost)"
+			print "\t\t\theld.lost = time();"
+			print "\t\treturn;"
+			print "\t}"
+			print "\tif (status.frequency > 4000)"
+			print "\t\thostapd.data.uplink[phy] = {"
+			print "\t\t\tfrequency: status.frequency,"
+			print "\t\t\tsec_chan_offset: status.sec_chan_offset,"
+			print "\t\t\tsig: uplink_sig(config),"
+			print "\t\t};"
+			print "}"
+			print ""
+			print "function iface_add_held(phy, config)"
+			print "{"
+			print "\tlet held = hostapd.data.uplink?.[phy];"
+			print ""
+			print "\tif (!held || held.sig != uplink_sig(config))"
+			print "\t\treturn iface_add(phy, config);"
+			print "\theld.lost ??= time();"
+			print "\tif (time() - held.lost > 1800)"
+			print "\t\treturn iface_add(phy, config);"
+			print ""
+			print "\thostapd.printf(`${phy}: no uplink, the access point stays on ${held.frequency} MHz`);"
+			print "\tif (iface_add(phy, config, held))"
+			print "\t\treturn true;"
+			print "\tdelete hostapd.data.uplink[phy];"
+			print "\thostapd.remove_iface(phy);"
+			print "\treturn iface_add(phy, config);"
+			print "}"
+			print ""
+		}
+		/if \(!req\.args\.up\) \{/ { print "\t\t\tuplink_note(phy, config, req.args);" }
+		{ sub(/if \(!iface_add\(phy, config\)\)/, "if (!iface_add_held(phy, config))"); print }
+		/if \(phy_status && phy_status\.state == "COMPLETED"\) \{/ { print "\t\t\tuplink_note(phy, config, { ...phy_status, up: true });" }
+		' "$H" > "$H.new"
+		if [ -s "$H.new" ] && { [ -n "$1" ] || ucode -c -o /dev/null "$H.new" 2>/dev/null; }; then
+			cat "$H.new" > "$H"
+		else
+			log "hostapd.uc: the changed file does not compile, left as it is"
+		fi
+		rm -f "$H.new"
+	else
+		log "hostapd.uc changed: the access point restarts on its configured channel when the uplink is away"
+	fi
+fi
+
+if [ -f "$T" ] && ! grep -q 'NeoPhoenix: band' "$T"; then
+	if [ "$(count "$T" '		json_get_var channel channel')" = 1 ] &&
+	   [ "$(count "$T" '"${raw}" -ge "-120" ]; then')" = 1 ] &&
+	   [ "$(count "$T" '[ "${trm_ifstatus}" = "false" ]; } || [ "${wait_time}" -eq "${trm_maxwait}" ]; then')" = 1 ]; then
+		awk '
+		index($0, "\"${raw}\" -ge \"-120\" ]; then") { sub(/"-120" \]; then/, "\"-120\" ] \\&\\& [ \"${raw}\" -lt \"0\" ]; then") }
+		index($0, "[ \"${trm_ifstatus}\" = \"false\" ]; } || [ \"${wait_time}\" -eq \"${trm_maxwait}\" ]; then") {
+			sub(/= "false" \]; \} \|\|/, "= \"false\" ] \\&\\& [ \"${wait_time}\" -ge \"8\" ]; } ||")
+		}
+		{ print }
+		$0 == "\t\tjson_get_var channel channel" {
+			print "\t\t# NeoPhoenix: band of another radio of the same chip, not in range for this one"
+			print "\t\tif [ \"${mode}\" != \"full\" ]; then"
+			print "\t\t\tjson_get_var scan_band band"
+			print "\t\t\tcase \"$(uci_get wireless \"${radio}\" band)/${scan_band}\" in"
+			print "\t\t\t2g/5 | 2g/6 | 5g/2 | 5g/6 | 6g/2 | 6g/5) json_select ..; continue ;;"
+			print "\t\t\tesac"
+			print "\t\tfi"
+		}
+		' "$T" > "$T.new"
+		if [ -s "$T.new" ] && sh -n "$T.new" 2>/dev/null; then
+			cat "$T.new" > "$T"
+		else
+			log "travelmate: the changed file has an error, left as it is"
+		fi
+		rm -f "$T.new"
+	else
+		log "travelmate's functions changed: band and signal checks left as they are"
+	fi
+fi
+exit 0

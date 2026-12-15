@@ -93,6 +93,10 @@ vpn_fw() {
 		iptables -C ts-input -i "$i" -s 100.64.0.0/10 -j RETURN 2>/dev/null ||
 			iptables -I ts-input 1 -i "$i" -s 100.64.0.0/10 -j RETURN 2>/dev/null
 	done
+	# a tunnel that was deleted or switched off: its rule goes too
+	iptables -S ts-input 2>/dev/null | sed -n "s|^-A ts-input -s 100\\.64\\.0\\.0/10 -i \\([^ ]*\\) -j RETURN$|\\1|p" | while read -r i; do
+		vpn_list | grep -q "^$i " || iptables -D ts-input -i "$i" -s 100.64.0.0/10 -j RETURN 2>/dev/null
+	done
 }
 
 dev_of() {

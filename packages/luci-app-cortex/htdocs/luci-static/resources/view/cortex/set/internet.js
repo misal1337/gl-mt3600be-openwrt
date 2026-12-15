@@ -352,8 +352,9 @@ return view.extend({
 		const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
 			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
 
-		img.addEventListener('error', () => img.remove());
-		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ isp.asn ? img : '', isp.name ]);
+		/* no logo for this AS: a globe */
+		img.addEventListener('error', () => img.replaceWith(data.icon('globe')));
+		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ +isp.asn ? img : data.icon('globe'), isp.name ]);
 	},
 
 	connLabel(n) {

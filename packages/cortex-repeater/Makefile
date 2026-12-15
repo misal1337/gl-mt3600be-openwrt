@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cortex-repeater
 PKG_VERSION:=1.0
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=Apache-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -27,6 +27,7 @@ define Package/cortex-repeater/install
 	$(INSTALL_BIN) ./files/uci-defaults $(1)/etc/uci-defaults/61-cortex-repeater
 	$(INSTALL_BIN) ./files/uci-defaults-stable $(1)/etc/uci-defaults/62-cortex-repeater-stable
 	$(INSTALL_BIN) ./files/uci-defaults-fetch $(1)/etc/uci-defaults/63-cortex-repeater-fetch
+	$(INSTALL_BIN) ./files/uci-defaults-visible $(1)/etc/uci-defaults/64-cortex-repeater-visible
 	$(INSTALL_BIN) ./files/cortex-trm-fetch $(1)/usr/libexec/cortex-trm-fetch
 	$(INSTALL_DATA) ./files/rpcd-cortex-repeater.uc $(1)/usr/share/rpcd/ucode/cortex-repeater.uc
 	$(INSTALL_DATA) ./files/acl-cortex-repeater.json $(1)/usr/share/rpcd/acl.d/cortex-repeater.json

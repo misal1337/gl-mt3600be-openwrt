@@ -814,7 +814,8 @@ return baseclass.extend({
 			if (!(+r?.asn > 0)) return;
 			const img = E('img', { 'class': 'u-vsrv-logo', 'alt': '', 'width': 16, 'height': 16, 'loading': 'lazy', 'referrerpolicy': 'no-referrer',
 				'src': `https://static.ui.com/asn/${+r.asn}_101x101.png` });
-			img.addEventListener('error', () => img.remove());
+			/* no logo for this AS: a globe */
+			img.addEventListener('error', () => img.replaceWith(data.icon('globe')));
 			slot.setAttribute('data-tip', r.name ? `${r.name} · ASN ${+r.asn}` : `ASN ${+r.asn}`);
 			slot.appendChild(img);
 		});
