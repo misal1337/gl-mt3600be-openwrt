@@ -247,7 +247,7 @@ return view.extend({
 				/* (a second one, wan2 ..., is removed here too: its port is the LAN's again) */
 				E('option', { 'value': cur ? LAN : '', 'disabled': cur && !/^wan\d+$/.test(cur) ? '' : null }, [ _('LAN') ]),
 				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ])),
-				cur ? '' : E('option', { 'value': NEW }, [ _('New connection: %s').format(this.connLabel(wan.freeName())) ])
+				cur ? '' : E('option', { 'value': NEW }, [ this.connLabel(wan.freeName()) ])
 			]);
 
 			/* the LAN's only wired port stays LAN */

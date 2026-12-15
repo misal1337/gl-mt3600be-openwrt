@@ -630,30 +630,6 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 /* WAN Priority: Apply under the label */
 .u-mw-apply { display: flex; gap: 8px; margin-top: 8px; }
 .u-mw-pend { margin-top: 6px; color: #e5b400; font-size: 12px; line-height: 16px; }
-/* phones: the label and its button on one line above the list, full width, easy to hit */
-@media (max-width: 768px) {
-	.u-mw-wmode > .u-flabel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-bottom: 8px; }
-	.u-mw-apply { margin: 0 0 0 auto; }
-	.u-mw-apply .btn { min-height: 36px; }
-	.u-mw-pend { flex-basis: 100%; margin: 0; }
-	.u-mw-wl { width: 100%; }
-	.u-mw-wrow > span { min-width: 0; padding: 0 6px; line-height: 16px; white-space: normal; }
-}
 /* both arrows at their full size (.u-mw-mv was one button, 28 px wide) */
 .u-mw-wrow > span.u-mw-mv { width: auto; }
 .u-mw-arrow { flex: none; }
-@media (max-width: 640px) { .u-mw-wl { grid-template-columns: 72px minmax(0, auto) minmax(0, 1fr) auto; } .u-mw-wrow > span.u-mw-mv { padding: 0; } }
-/* Logs > Speed Tests on a phone: each test on two lines (when and how, then
-   the results), its delete button at the right; nothing to scroll sideways */
-@media (max-width: 768px) {
-	.u-stlog .u-stbl, .u-stlog .u-stbl tbody { display: block; width: 100%; min-width: 0; }
-	.u-stlog .u-stbl thead, .u-stlog .u-stbl td.hide-sm { display: none; }
-	.u-stlog .u-stbl tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr) 36px; column-gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--u-div); }
-	.u-stlog .u-stbl td { display: block; width: auto; height: auto; min-width: 0; max-width: none; padding: 2px 0; border: 0; white-space: normal; overflow-wrap: anywhere; line-height: 18px; }
-	.u-stlog .u-stbl td:nth-child(1) { grid-area: 1 / 1; color: var(--u-t3); white-space: nowrap; }
-	.u-stlog .u-stbl td:nth-child(2) { grid-area: 1 / 2 / auto / span 2; padding-left: 24px; color: var(--u-t3); text-align: right; }
-	.u-stlog .u-stbl td:nth-child(3) { grid-area: 2 / 1; }
-	.u-stlog .u-stbl td:nth-child(4) { grid-area: 2 / 2; }
-	.u-stlog .u-stbl td:nth-child(5) { grid-area: 2 / 3; text-align: right; }
-	.u-stlog .u-stbl td:nth-child(8) { grid-area: 1 / 4 / span 2; justify-self: end; }
-}
