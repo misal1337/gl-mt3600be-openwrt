@@ -589,6 +589,32 @@ const methods = {
 		}
 	},
 
+	/* each band's streams, from the radio itself: 4 on the Flint 2
+	   (4x4), 2 on the Beryls */
+	streams: {
+		call: function() {
+			const out = {};
+			for (let n in lsdir('/sys/class/ieee80211') ?? []) {
+				if (!match(n, /^phy[0-9]+$/)) continue;
+				const f = popen(`iw phy ${n} info 2>/dev/null`, 'r');
+				const t = f?.read('all') ?? '';
+				f?.close();
+				/* per band ("Band 1:" 2.4 GHz, "Band 2:" 5 GHz): the most streams its
+				   MCS sets support ("4 streams: MCS 0-11"); the antenna mask will
+				   not do, one radio of the Beryl 7 has both bands in it */
+				for (let b in slice(split(t, /\n[ \t]*Band /), 1)) {
+					const band = { '1': '2g', '2': '5g' }[substr(b, 0, 1)];
+					if (!band) continue;
+					for (let l in split(b, '\n')) {
+						const m = match(l, /([1-8]) streams: MCS/);
+						if (m && +m[1] > (out[band] ?? 0)) out[band] = +m[1];
+					}
+				}
+			}
+			return { bands: out };
+		}
+	},
+
 	health: {
 		call: function() {
 			const wans = {};

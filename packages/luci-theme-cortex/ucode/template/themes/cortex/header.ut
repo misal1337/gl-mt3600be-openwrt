@@ -166,7 +166,7 @@
 	const hostname = boardinfo.hostname ?? '?';
 	/* as shown: the default names Beryl7 / BerylAX as GL.iNet writes them
 	   ("Beryl 7", "Beryl AX"; a hostname cannot hold a space) */
-	const hostlabel = ((m) => m ? `Beryl ${uc(m[1])}` : hostname)(match(hostname, /^Beryl(7|AX)$/i));
+	const hostlabel = match(hostname, /^Flint2$/i) ? 'Flint 2' : ((m) => m ? `Beryl ${uc(m[1])}` : hostname)(match(hostname, /^Beryl(7|AX)$/i));
 	/* Management > Font: inter (default), geist or google */
 	const CXFONTS = { inter: "Inter-Latin.woff2?v=21", geist: "Geist-Latin.woff2?v=1", google: "GoogleSans-Latin.woff2?v=77-win" };
 	const cxfont = ((f) => CXFONTS[f] ? f : "inter")(require("uci").cursor().get("cortex", "ui", "font"));
@@ -363,7 +363,7 @@
 			</a>
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
 				{% if (cxbrand?.svg): %}
-				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : (match(boardinfo.model ?? '', /MT3000/) ? 'Beryl AX' : 'Beryl 7') }}"></span>
+				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : (match(boardinfo.model ?? '', /MT3000/) ? 'Beryl AX' : match(boardinfo.model ?? '', /MT6000/) ? 'Flint 2' : 'Beryl 7') }}"></span>
 				{% elif (cxbrand): %}
 				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
 				{% endif %}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Beryl 7 (or, DEVICE=berylax, the Beryl AX) firmware on Linux x86_64 (GitHub Actions):
+# Build the Beryl 7 (or, DEVICE=berylax or flint2, the Beryl AX or Flint 2) firmware on Linux x86_64 (GitHub Actions):
 # OPENWRT=25.12.6 (default, the release), 25.12-SNAPSHOT or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
@@ -21,21 +21,22 @@ WIFI=${WIFI:-backport}
 # OpenWrt main as of 2026-12-14 (bce80a4): its mac80211 and mt76 (2026-12-09)
 OWRT_MAIN=bce80a4b28e4d5cbf42b99433bf2d1563764ee4f
 TARGET=mediatek/filogic
-# DEVICE=beryl7 (GL-MT3600BE, default) or berylax (GL-MT3000): one source,
-# two images. The Beryl AX keeps OpenWrt's own mt7915e Wi-Fi driver (the
+# DEVICE=beryl7 (GL-MT3600BE, default), berylax (GL-MT3000) or flint2
+# (GL-MT6000): one source, three images. The Beryl AX and the Flint 2 keep OpenWrt's own mt7915e Wi-Fi driver (the
 # backport is the Beryl 7's MT7990 driver) and is built on releases only.
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 DEVICE=${DEVICE:-beryl7}
 case $DEVICE in
 beryl7) PROFILE=glinet_gl-mt3600be ;;
-berylax)
+berylax|flint2)
 	PROFILE=glinet_gl-mt3000
-	[ "$VER" != snapshot ] || { echo "the Beryl AX is built on OpenWrt releases only" >&2; exit 1; }
+	[ $DEVICE = flint2 ] && PROFILE=glinet_gl-mt6000
+	[ "$VER" != snapshot ] || { echo "$DEVICE is built on OpenWrt releases only" >&2; exit 1; }
 	WIFI=stock
 	# its own photo (login page, topology), never the Beryl 7's
-	[ -s "$TOP/devices/berylax/files/www/luci-static/cortex/router.png" ] ||
-		{ echo "devices/berylax: no Beryl AX photo (www/luci-static/cortex/router.png)" >&2; exit 1; } ;;
-*) echo "DEVICE=$DEVICE: beryl7 or berylax" >&2; exit 1 ;;
+	[ -s "$TOP/devices/$DEVICE/files/www/luci-static/cortex/router.png" ] ||
+		{ echo "devices/$DEVICE: no photo of it (www/luci-static/cortex/router.png)" >&2; exit 1; } ;;
+*) echo "DEVICE=$DEVICE: beryl7, berylax or flint2" >&2; exit 1 ;;
 esac
 # a fixed name: the in-UI updater (cortex-update, DEVICES) looks for it
 IMGNAME=$DEVICE-neophoenix-sysupgrade.bin

@@ -401,7 +401,7 @@ function showRelease(st, popup) {
  * Now and Later (Later dismisses this release, as the dialog's did).
  */
 function toast(st, board) {
-	const beryl = /MT3600BE/.test(board?.model || '') ? 'Beryl 7' : /MT3000/.test(board?.model || '') ? 'Beryl AX' : null;
+	const beryl = /MT3600BE/.test(board?.model || '') ? 'Beryl 7' : /MT3000/.test(board?.model || '') ? 'Beryl AX' : /MT6000/.test(board?.model || '') ? 'Flint 2' : null;
 	const close = () => {
 		node.classList.remove('in');
 		window.setTimeout(() => node.remove(), 200);

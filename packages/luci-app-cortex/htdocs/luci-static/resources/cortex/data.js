@@ -42,8 +42,16 @@ const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPo
 const callUsbPorts = rpc.declare({ object: 'cortex.extra', method: 'usbports', expect: { 'ports': [] } });
 /* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10),
    then the USB Ethernet adapters on the LAN (gone again once unplugged) */
+/* the board's WAN port on a router whose LAN ports are numbered (lan1, lan2 ...):
+   eth1 on the Flint 2, "WAN" on its case */
+const wanPorts = new Set();
+const noteWan = (l) => {
+	if ((Array.isArray(l) ? l : []).some((p) => /^lan\d+$/.test(p?.device)))
+		l.filter((p) => p.role == 'wan').forEach((p) => wanPorts.add(p.device));
+	return l;
+};
 const callPorts = () => Promise.all([ callPortsRaw(), L.resolveDefault(callUsbPorts(), []) ]).then(([ l, u ]) =>
-	(Array.isArray(l) ? l : []).slice().sort((a, b) =>
+	(Array.isArray(noteWan(l)) ? l : []).slice().sort((a, b) =>
 		String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true }))
 	.concat((Array.isArray(u) ? u : []).map((p) => ({ device: p.name, role: 'lan', usb: true,
 		usb_speed: p.usb_speed, product: p.product }))));
@@ -899,19 +907,29 @@ return baseclass.extend({
 	},
 
 	/* the router's name as shown: a hostname cannot hold a space, so the
-	   default names Beryl7 / BerylAX show as GL.iNet writes them, "Beryl 7"
-	   and "Beryl AX"; any other name as it is */
+	   default names Beryl7 / BerylAX / Flint2 show as GL.iNet writes them,
+	   "Beryl 7", "Beryl AX" and "Flint 2"; any other name as it is */
 	hostLabel(h) {
+		if (/^Flint2$/i.test(String(h || ''))) return 'Flint 2';
 		const m = String(h || '').match(/^Beryl(7|AX)$/i);
 
 		return m ? `Beryl ${m[1].toUpperCase()}` : h;
 	},
 
+	/* the short name on a port's tile: its number on the case ("1" for lan1),
+	   "W" for the WAN port next to numbered LAN ports; else its place i */
+	portTile(dev, i) {
+		const m = String(dev || '').match(/^lan(\d+)$/);
+
+		return m ? m[1] : wanPorts.has(dev) ? 'W' : String(i);
+	},
+
 	portLabel(dev, role) {
 		const m = String(dev || '').match(/^(lan|wan|eth|port)(\d+)$/i);
 
-		if (m && /^lan$/i.test(m[1])) return `${_('Port')} ${m[2]}`;
-		if (/^wan/i.test(dev) || role == 'wan') return _('WAN');
+		/* as printed on the case: LAN 1, LAN 2 ... and WAN */
+		if (m && /^lan$/i.test(m[1])) return `${_('LAN')} ${m[2]}`;
+		if (/^wan/i.test(dev) || role == 'wan' || wanPorts.has(dev)) return _('WAN');
 
 		return dev;
 	},

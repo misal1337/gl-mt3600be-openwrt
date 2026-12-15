@@ -294,8 +294,14 @@ return baseclass.extend({
 		const oldDev = n ? uci.get('network', n, 'device') : null;
 		const c6 = n ? this.companion(n) : null;
 		const al = n ? this.alias(n) : null;
-		const z = this.wanZone();
-		const join = (x) => { if (z && L.toArray(z.network).indexOf(x) < 0) set.put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ])); };
+		/* the zone as it is now, each time: from one read at the start, the IPv6
+		   companion's join dropped the connection itself from the WAN zone */
+		const join = (x) => {
+			const z = this.wanZone();
+
+			if (z && L.toArray(z.network).indexOf(x) < 0)
+				set.put('firewall', z['.name'], 'network', L.toArray(z.network).concat([ x ]));
+		};
 
 		v = this.compat(v, was);
 		const val0 = (k) => v[k] !== undefined ? v[k] : was[k];

@@ -202,13 +202,14 @@ return view.extend({
 			const n = wanOn(p.device);
 
 			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
-				'data-tip': small ? null : [ `${_('Port')} ${i + 1} (${p.device})`, p.usb ? _('USB Ethernet adapter') : null, n ? this.connLabel(n) : _('LAN'), speed(p) ].filter(Boolean).join(' · ') }, [
+				'data-tip': small ? null : [ `${/^lan\d+$/.test(p.device) || data.portLabel(p.device, p.role) == _('WAN') ? data.portLabel(p.device, p.role) : `${_('Port')} ${i + 1}`} (${p.device})`, p.usb ? _('USB Ethernet adapter') : null, n ? this.connLabel(n) : _('LAN'), speed(p) ].filter(Boolean).join(' · ') }, [
 				n ? data.icon('globe', 'cx-icon u-gp-i') : '',
 				p.usb && !small ? E('span', { 'class': 'u-gp-usb' }, [ 'USB' ]) : '',
-				small ? '' : E('span', { 'class': 'u-gp-n' }, [ String(i + 1) ]),
+				small ? '' : E('span', { 'class': 'u-gp-n' }, [ data.portTile(p.device, i + 1) ]),
 				!small && live(n) ? data.icon('chevron-up', 'cx-icon u-gp-u') : ''
 			]);
 		};
+		const NEW = '+', LAN = '-';
 		const assign = (p) => {
 			if (p.usb)
 				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ _('LAN') ]);
@@ -217,15 +218,23 @@ return view.extend({
 				'change': (ev) => {
 					const to = ev.target.value;
 					const go = () => {
-						wan.movePort(to, p.device, this.ports);
+						if (to == NEW)
+							/* one more Internet connection (wan2 ...) by DHCP on this port; its
+							   editor changes the rest. It joins WAN Priority by itself. */
+							wan.save(null, Object.assign(wan.read(null), { port: p.device, name: wan.freeName() }), this.ports);
+						else if (to == LAN)
+							this.remove(cur);
+						else
+							wan.movePort(to, p.device, this.ports);
 						uci.save().then(() => ui.changes.init()).then(() => this.list());
 					};
 					const warn = !cur ? vui.wanGuard(this.snap, p.device) : null;
 
 					if (!to || to == cur) return;
+					if (to == LAN && !confirm(_('Remove the Internet connection %s and use this port for the LAN?').format(this.connLabel(cur)))) { ev.target.value = cur; return; }
 					if (!warn) return go();
 					ev.target.value = cur;
-					ui.showModal(_('Use this port for %s?').format(this.connLabel(to)), [
+					ui.showModal(_('Use this port for %s?').format(this.connLabel(to == NEW ? wan.freeName() : to)), [
 						E('p', {}, [ warn ]),
 						E('div', { 'class': 'right' }, [
 							E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
@@ -235,8 +244,10 @@ return view.extend({
 				} }, [
 				/* a WAN's port is freed by removing or moving that WAN */
 				/* a port no WAN uses is in the LAN */
-				E('option', { 'value': '', 'disabled': cur ? '' : null }, [ _('LAN') ]),
-				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ]))
+				/* (a second one, wan2 ..., is removed here too: its port is the LAN's again) */
+				E('option', { 'value': cur ? LAN : '', 'disabled': cur && !/^wan\d+$/.test(cur) ? '' : null }, [ _('LAN') ]),
+				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ])),
+				cur ? '' : E('option', { 'value': NEW }, [ _('New connection: %s').format(this.connLabel(wan.freeName())) ])
 			]);
 
 			/* the LAN's only wired port stays LAN */
@@ -245,7 +256,7 @@ return view.extend({
 			/* a WAN's port with no other WAN to pick: its name, no drop-down */
 			if (cur && eth.length == 1)
 				return E('span', {}, [ this.connLabel(cur) ]);
-			return eth.length ? sel : _('LAN');
+			return sel;
 		};
 		const conn = (p) => {
 			const n = wanOn(p.device);
@@ -268,7 +279,7 @@ return view.extend({
 				eth.some((w) => live(w['.name'])) ? E('span', {}, [ data.icon('chevron-up', 'cx-icon u-gp-lu'), _('Uplink') ]) : ''
 			]),
 			set.table([
-				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), String(ports.indexOf(p) + 1) ]), 'u-gp-c1' ],
+				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), /^lan\d+$/.test(p.device) ? data.portLabel(p.device) : data.portTile(p.device, 0) == 'W' ? _('WAN') : String(ports.indexOf(p) + 1) ]), 'u-gp-c1' ],
 				[ _('WAN & LAN'), assign, 'u-gp-c2' ],
 				[ _('Speed'), (p) => this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
 				[ _('Connection'), conn, 'u-gp-c4' ],

@@ -10,6 +10,9 @@
 [ "$ACTION" = add ] || exit 0
 case "$INTERFACE" in
 	eth0|*-sta*|wwan*|usb*) ;;
+	# the Flint 2's WAN ports: WAN and WAN/LAN 1 (in the LAN bridge a port has
+	# no IPv6 address of its own, so this changes nothing there)
+	eth1|lan1) grep -qx 'glinet,gl-mt6000' /tmp/sysinfo/board_name 2>/dev/null || exit 0 ;;
 	*) case "$(readlink -f "/sys/class/net/$INTERFACE/device" 2>/dev/null)" in */usb*) ;; *) exit 0 ;; esac ;;
 esac
 [ -w "/proc/sys/net/ipv6/conf/$INTERFACE/accept_dad" ] && echo 0 > "/proc/sys/net/ipv6/conf/$INTERFACE/accept_dad"

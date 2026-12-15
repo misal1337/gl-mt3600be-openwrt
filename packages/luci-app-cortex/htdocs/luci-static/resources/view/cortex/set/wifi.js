@@ -22,6 +22,7 @@
 
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
 
+const callStreams = rpc.declare({ object: 'cortex.extra', method: 'streams', expect: { bands: {} } });
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 
 /* the regulatory countries the radios know: any radio will do, but one may
@@ -99,7 +100,9 @@ function blocksOf(fl, band, w) {
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), data.load(),
+		const streams = L.resolveDefault(callStreams(), {}).then((b) => { this.streams = b || {}; });
+
+		return Promise.all([ set.useStyles(), uci.load([ 'wireless', 'network', 'firewall' ]), set.radios(), streams.then(() => data.load()),
 			chanai.status(), chanai.available(), null, chanai.settings() ]).then((r) =>
 			Promise.all([ countries(), Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))) ])
 				.then(([ cl, f ]) => { r[6] = cl; return r.concat([ f ]); }));
@@ -586,6 +589,17 @@ return view.extend({
 			(dfsOk || !(d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz)))) && !(edge && b[b.length - 1].mhz + 10 > edge));
 	},
 
+	/* " · WiFi 6 · 4×4 · up to 4804 Mbps": the radio's antenna streams (cortex.extra
+	   streams) and its best rate at the chosen channel width */
+	linkOf(d, cw) {
+		const gen = /^EHT/.test(d.htmode) ? 7 : /^HE/.test(d.htmode) ? 6 : 0;
+		const n = this.streams?.[d.band];
+		/* Mbps per stream: 1024-QAM 5/6 (HE), 4096-QAM 5/6 (EHT), short guard interval */
+		const per = { 6: { 20: 143.4, 40: 286.8, 80: 600.5, 160: 1201 }, 7: { 20: 172.1, 40: 344.1, 80: 720.6, 160: 1441.2 } }[gen]?.[cw];
+
+		return !n || !gen ? '' : ` · WiFi ${gen} · ${n}×${n}${per ? ` · ${_('up to %d Mbps').format(Math.floor(per * n + .01))}` : ''}`;
+	},
+
 	/*
 	 * UniFi's Radios: per band its channel width, channel and transmit power.
 	 * Power: Auto (the driver's maximum for the country), High (the highest
@@ -628,7 +642,8 @@ return view.extend({
 				sel.appendChild(E('option', { 'value': curCh, 'selected': '' }, [ curCh ]));
 
 			return E('div', { 'class': 'u-wf-radio' }, [
-				E('div', { 'class': 'u-wf-rh' }, [ E('strong', {}, [ BAND[d.band] || d.band ]), off ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Off')}` ]) : '' ]),
+				E('div', { 'class': 'u-wf-rh' }, [ E('strong', {}, [ BAND[d.band] || d.band ]), off ? E('span', { 'class': 'u-muted' }, [ ` · ${_('Off')}` ])
+					: E('span', { 'class': 'u-muted' }, [ this.linkOf(d, cw) ]) ]),
 				E('div', { 'class': 'u-wf-rrow' }, [
 					E('div', {}, [ E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width') ]),
 						E('div', { 'class': 'u-wf-ws' }, this.widths(d).filter((w) => d.band != '2g' || +w <= 40).map((w) => E('button', { 'type': 'button',

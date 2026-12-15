@@ -7,6 +7,10 @@ MARK=/etc/beryl7-ssids-done
 [ -f "$MARK" ] && exit 0
 . /lib/functions.sh
 
+# "Flint 2.4G" and "Flint 5.0G" on the Flint 2
+NAME=Beryl
+grep -qx 'glinet,gl-mt6000' /tmp/sysinfo/board_name 2>/dev/null && NAME=Flint
+
 done=0
 rename() {
 	local s=$1 dev band
@@ -14,8 +18,8 @@ rename() {
 	dev=$(uci -q get wireless.$s.device)
 	band=$(uci -q get wireless.$dev.band)
 	case "$band" in
-		2g) uci set wireless.$s.ssid='Beryl 2.4G' ;;
-		5g) uci set wireless.$s.ssid='Beryl 5.0G'
+		2g) uci set wireless.$s.ssid="$NAME 2.4G" ;;
+		5g) uci set wireless.$s.ssid="$NAME 5.0G"
 			# 5 GHz at 160 MHz on channel 40 once the radios have a country:
 			# without one (world rules) 160 MHz is not allowed and the radio
 			# would not start, so beryl7-country switches it then (marker)

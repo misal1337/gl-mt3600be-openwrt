@@ -77,7 +77,7 @@ return view.extend({
 				}
 			}) },
 			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
-				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
+				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ data.portTile(p.device, p.idx) ]), E('span', { 'class': 'u-name-t' }, [
 					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
 			/* A04/PT02: the 10.6 default set (Port, Name, Anomaly, STP,
 			   Connection, Operation, PoE Mode, Speed, VLANs); Status and
@@ -456,7 +456,7 @@ return view.extend({
 		return [
 			cui.section(null, [
 				cui.ident({
-					glyph: E('i', { 'class': `u-port big ${tone(p)}` }, [ String(p.idx) ]),
+					glyph: E('i', { 'class': `u-port big ${tone(p)}` }, [ data.portTile(p.device, p.idx) ]),
 					off: !p.up, sub: p.device, title: p.label, when: link
 				}),
 				...cui.kv([

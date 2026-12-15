@@ -93,7 +93,7 @@ if [ -f /usr/lib/collectd/interface.so ]; then
 		uci -q get luci_statistics.collectd_interface >/dev/null ||
 			uci set luci_statistics.collectd_interface=statistics
 		uci -q delete luci_statistics.collectd_interface.Interfaces
-		for i in br-lan lan1 lan2 lan3 lan4 \
+		for i in br-lan lan1 lan2 lan3 lan4 lan5 \
 			$(uci -q get network.wan.device) $(uci -q get network.wan6.device) \
 			"$UPLINKS" '/^phy[0-9]+-/' '/^wlan[0-9]/'; do
 			case " $added " in *" $i "*) continue ;; esac
