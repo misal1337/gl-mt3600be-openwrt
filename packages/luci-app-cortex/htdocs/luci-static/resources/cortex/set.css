@@ -643,3 +643,17 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-mw-wrow > span.u-mw-mv { width: auto; }
 .u-mw-arrow { flex: none; }
 @media (max-width: 640px) { .u-mw-wl { grid-template-columns: 72px minmax(0, auto) minmax(0, 1fr) auto; } .u-mw-wrow > span.u-mw-mv { padding: 0; } }
+/* Logs > Speed Tests on a phone: each test on two lines (when and how, then
+   the results), its delete button at the right; nothing to scroll sideways */
+@media (max-width: 768px) {
+	.u-stlog .u-stbl, .u-stlog .u-stbl tbody { display: block; width: 100%; min-width: 0; }
+	.u-stlog .u-stbl thead, .u-stlog .u-stbl td.hide-sm { display: none; }
+	.u-stlog .u-stbl tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr) 36px; column-gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--u-div); }
+	.u-stlog .u-stbl td { display: block; width: auto; height: auto; min-width: 0; max-width: none; padding: 2px 0; border: 0; white-space: normal; overflow-wrap: anywhere; line-height: 18px; }
+	.u-stlog .u-stbl td:nth-child(1) { grid-area: 1 / 1; color: var(--u-t3); white-space: nowrap; }
+	.u-stlog .u-stbl td:nth-child(2) { grid-area: 1 / 2 / auto / span 2; padding-left: 24px; color: var(--u-t3); text-align: right; }
+	.u-stlog .u-stbl td:nth-child(3) { grid-area: 2 / 1; }
+	.u-stlog .u-stbl td:nth-child(4) { grid-area: 2 / 2; }
+	.u-stlog .u-stbl td:nth-child(5) { grid-area: 2 / 3; text-align: right; }
+	.u-stlog .u-stbl td:nth-child(8) { grid-area: 1 / 4 / span 2; justify-self: end; }
+}

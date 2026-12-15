@@ -38,7 +38,7 @@ return view.extend({
 			this.draw();
 		}), 15);
 
-		return E('div', { 'class': 'u-set' }, [ this.body ]);
+		return E('div', { 'class': 'u-set u-stlog' }, [ this.body ]);
 	},
 
 	draw() {
