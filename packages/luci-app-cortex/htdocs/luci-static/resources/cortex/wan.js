@@ -566,6 +566,8 @@ return baseclass.extend({
 			set.put('dhcp', d['.name'], 'ra_offlink', on ? null : '1');
 		});
 		if (lan) {
+			/* (beryl7-ip6mode: Passthrough waiting while a PPPoE line is in use) */
+			set.put('dhcp', lan['.name'], 'cortex_v6auto', null);
 			set.put('dhcp', lan['.name'], 'ra', on ? 'relay' : 'server');
 			set.put('dhcp', lan['.name'], 'dhcpv6', on ? 'relay' : 'server');
 			/* the NDP relay stays on while a network shares the LAN's /64 */

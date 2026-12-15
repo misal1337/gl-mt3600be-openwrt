@@ -112,6 +112,11 @@ S 'cat > /usr/sbin/beryl7-ip6mode; chmod +x /usr/sbin/beryl7-ip6mode' < "$TOP/fi
 S 'uci -q get network.wan6 >/dev/null || { uci set network.wan6=interface; uci set network.wan6.proto=dhcpv6; uci set network.wan6.device=@wan; uci commit network; }  # the x86 VM has no WAN of its own
 	uci -q delete dhcp.lan.cortex_v6default; /usr/sbin/beryl7-ip6mode default; echo "pass=$(uci -q get network.wan6.cortex_v6pass) master=$(uci -q get dhcp.wan6.master) wra=$(uci -q get dhcp.wan6.ra) lra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) ndp=$(uci -q get dhcp.lan.ndp)"' | tee "$W/ip6.txt"
 grep -q "pass=1 master=1 wra=relay lra=relay l6=relay ndp=relay" "$W/ip6.txt" || bad "IPv6 Passthrough default not written"
+S 'uci set network.smk=interface; uci set network.smk.proto=pppoe; o=$(uci -q get network.wan6.device); uci set network.wan6.device=@smk
+	st() { echo "$1 ra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) master=$(uci -q get dhcp.wan6.master) auto=$(uci -q get dhcp.lan.cortex_v6auto)"; }
+	uci commit network; beryl7-ip6mode sync; st ppp
+	uci delete network.smk; uci set network.wan6.device="$o"; uci commit network; beryl7-ip6mode sync; st eth' | tee "$W/ip6ppp.txt"
+grep -q "^ppp ra=server l6=server master= auto=1" "$W/ip6ppp.txt" && grep -q "^eth ra=relay l6=relay master=1 auto=$" "$W/ip6ppp.txt" || bad "IPv6 Passthrough on a PPPoE line: the LAN does not hand out the delegated prefix"
 
 log "USB Internet: plug an emulated USB network adapter (RNDIS / CDC-ECM, like a tethered phone) into the VM"
 S 'apk add kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis >/dev/null 2>&1 || apk add kmod-usb-xhci-hcd kmod-usb-net-cdc-ether kmod-usb-net-rndis >/dev/null; mkdir -p /etc/hotplug.d/net' 2>&1 | tail -n 5

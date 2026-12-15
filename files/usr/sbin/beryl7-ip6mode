@@ -11,6 +11,11 @@
 #             usb6, the repeater (trm_wwan6) and any other DHCPv6 uplink.
 #             Called by neophoenix-wanfollow when the Primary may have changed.
 #
+# A PPPoE line cannot be relayed (odhcpd needs Ethernet; the ISP delegates a
+# prefix there instead): devices got no IPv6 at all. While such a line carries
+# the traffic the LAN hands out the delegated prefix itself, and
+# dhcp.lan.cortex_v6auto remembers to relay again on another uplink.
+#
 # Only one master: odhcpd relays neighbour discovery between ALL masters and
 # the LAN, so with the WAN and the repeater both on it proxied each upstream
 # network's hosts onto the other (two foreign /64s), moving their /128 routes
@@ -119,6 +124,27 @@ pick() {
 	[ "$(uci -q get network.wan6.proto)" = dhcpv6 ] && echo wan6
 }
 
+# a PPP uplink: the DHCPv6 half on top of a pppoe (pptp, l2tp, pppoa) connection
+ppp6() {
+	local d
+	d=$(uci -q get "network.$1.device")
+	case "$d" in @*) d=${d#@} ;; *) return 1 ;; esac
+	case "$(uci -q get "network.$d.proto")" in ppp*|pptp|l2tp) return 0 ;; esac
+	return 1
+}
+
+# the LAN relays, or hands out the delegated prefix (NDP relay stays on while
+# a network shares the LAN's /64)
+lan_mode() {
+	setv dhcp.lan.ra "$1"
+	setv dhcp.lan.dhcpv6 "$1"
+	if [ "$1" = relay ] || uci -q show network | grep -q "\.cortex_ip6share='1'$"; then
+		setv dhcp.lan.ndp relay
+	else
+		delv dhcp.lan.ndp
+	fi
+}
+
 case "$1" in
 default)
 	[ -n "$(uci -q get dhcp.lan.cortex_v6default)" ] && exit 0
@@ -140,17 +166,26 @@ sync)
 	;;
 esac
 
-share_follow
 old="" want=""
-if [ "$(uci -q get dhcp.lan.ra)" = relay ]; then
+if [ "$(uci -q get dhcp.lan.ra)" = relay ] || [ "$(uci -q get dhcp.lan.cortex_v6auto)" = 1 ]; then
 	for c in $CANDS; do
 		[ "$(uci -q get "dhcp.$c.master")" = 1 ] && old=$c
 	done
 	want=$(pick)
+	relay=$want
+	if [ -n "$want" ] && ppp6 "$want"; then
+		relay=""
+		setv dhcp.lan.cortex_v6auto 1
+		lan_mode server
+	elif [ -n "$want" ]; then
+		delv dhcp.lan.cortex_v6auto
+		lan_mode relay
+	fi
 	for c in $CANDS; do
-		if [ "$c" = "$want" ]; then master "$c"; else unmaster "$c"; fi
+		if [ "$c" = "$relay" ]; then master "$c"; else unmaster "$c"; fi
 	done
 fi
+share_follow
 # reload odhcpd only when the relay setup really changed
 if [ -n "$(uci -q changes dhcp)" ]; then
 	uci commit dhcp
