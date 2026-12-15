@@ -20,9 +20,8 @@
 #   neophoenix-vpnguard status   JSON for the VPN page: { running, blocked }
 #   neophoenix-vpnguard off <kind> <name>
 #                                the dashboard's VPN switch: turns the running
-#                                VPN off (tunnels: disabled in the configuration,
-#                                as the VPN page does; Tailscale: exit node
-#                                cleared); exit 1 when it is not the running one
+#                                VPN's Route All off (the tunnel stays connected;
+#                                Tailscale: exit node cleared); exit 1 when it is not the running one
 #   neophoenix-vpnguard busy <kind> <name>
 #                                prints the running VPN ("kind name") when it
 #                                is another one; nothing when <name> may start
@@ -476,6 +475,7 @@ status)
 	[ -n "$run" ] && printf '{"kind":"%s","name":"%s"}' "${run% *}" "${run#* }" || printf 'null'
 	printf ',"ddns_paused":%s' "$([ -f "$DDNS_OFF" ] && echo true || echo false)"
 	printf ',"fallback":%s' "$([ -f "$FALLBACK" ] && echo true || echo false)"
+	printf ',"dead":%s' "$([ "$(cat "$FAILS" 2>/dev/null || echo 0)" -ge 3 ] && echo true || echo false)"
 	printf ',"v6_blocked":%s' "$([ -s "$V6DEV" ] && echo true || echo false)"
 	printf ',"blocked":['
 	sep=""
@@ -491,20 +491,27 @@ off)
 		active | grep -qxF "$2 $3" || exit 1
 		case "$2" in
 		wireguard|amneziawg|openvpn)
-			# the tunnel itself off, as Enabled on the VPN page (Route All stays
-			# as it is: turning Enabled on brings it all back); the Kill Switch
-			# follows. Its own save directory, so changes waiting unsaved in the web page are not committed
-			uci -t /tmp/neophoenix-vpnoff set "network.$3.disabled=1"
-			uci -t /tmp/neophoenix-vpnoff commit network
-			rm -rf /tmp/neophoenix-vpnoff
-			ifdown "$3"
-			# netifd must see it disabled, or it stays down when enabled again
+			# Route All off, as the switch on the VPN page: the tunnel stays
+			# connected. A WireGuard peer has the switch of its own. The Kill
+			# Switch follows. Its own save directory, so changes waiting
+			# unsaved in the web page are not committed
+			T=/tmp/neophoenix-vpnoff
+			uci -t "$T" set "network.$3.route_allowed_ips=0"
+			[ "$2" = wireguard ] && for p in $(uci -q show network | sed -n "s/^network\.\([^=]*\)=wireguard_$3$/\1/p"); do
+				case " $(uci -q get "network.$p.allowed_ips") " in
+				*" 0.0.0.0/0 "*|*" ::/0 "*) uci -t "$T" set "network.$p.route_allowed_ips=0" ;;
+				esac
+			done
+			uci -t "$T" commit network
+			rm -rf "$T"
+			# netifd must see the new setting before the tunnel starts again
 			ubus call network reload
+			ifup "$3"
 			/usr/sbin/neophoenix-killswitch apply >/dev/null 2>&1 ;;
 		tailscale) tailscale set --exit-node= >/dev/null 2>&1 ;;
 		*) exit 1 ;;
 		esac
-		log "VPN: $2 $3 turned off from the dashboard"
+		log "VPN: Route All of $2 $3 turned off from the dashboard"
 		sleep 1
 		check
 	) 9>/tmp/neophoenix-vpnguard.lock || exit 1

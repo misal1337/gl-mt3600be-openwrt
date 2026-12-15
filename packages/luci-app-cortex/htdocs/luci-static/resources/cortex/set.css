@@ -637,6 +637,7 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 /* Settings > VPN: the light on a VPN's tab, on its logo's corner (the tabs keep their width) */
 .u-vtab { position: relative; display: inline-flex; }
 .u-vtab > .u-vlight { position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--u-page); }
+.u-vtab > .u-vlight.part { background: var(--u-orange); }
 .u-vtab > .u-vlight[hidden] { display: none; }
 /* narrow screens: the VPN tabs scroll inside their box, clear of the menu button */
 @media (max-width: 768px) {

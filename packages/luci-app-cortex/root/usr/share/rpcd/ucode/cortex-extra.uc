@@ -480,8 +480,41 @@ const methods = {
 		}
 	},
 
-	/* the dashboard's VPN switch, Off: the VPN carrying all traffic now, and
-	   only that one, is turned off (neophoenix-vpnguard off) */
+	/* the lights on the VPN page's tabs: the tunnels whose server does not
+	   answer (they stay "up"), and Tailscale's state: "" (off or not signed
+	   in), up or down. A tunnel: no handshake for 200 s although it sends
+	   keepalives, or none ever although it sent something. No keys leave here. */
+	vpn_lights: {
+		call: function() {
+			const age = {}, dead = [];
+			for (let t in [ 'wg', 'awg' ]) {
+				const p = popen(`command -v ${t} >/dev/null && ${t} show all dump 2>/dev/null`, 'r');
+				for (let l in split(p?.read('all') ?? '', '\n')) {
+					const f = split(l, '\t');	/* interface, key, psk, endpoint, allowed, handshake, rx, tx, keepalive */
+					if (length(f) != 9) continue;
+					const hs = +f[5] || 0, trying = match(f[8], /^[1-9]/) || (!hs && +f[7] > 0);
+					const ok = hs ? (time() - hs < 200 || !trying) : !trying;
+					age[f[0]] = age[f[0]] || ok;
+				}
+				p?.close();
+			}
+			for (let n, ok in age) if (!ok) push(dead, n);
+
+			let ts = '';
+			if (system('pidof tailscaled >/dev/null 2>&1') == 0) {
+				const p = popen('tailscale status --json --peers=false 2>/dev/null', 'r');
+				let s = null;
+				try { s = json(p?.read('all') ?? 'null'); } catch (e) { s = null; }
+				p?.close();
+				ts = (s?.BackendState in [ 'NeedsLogin', 'NeedsMachineAuth', 'Stopped' ]) ? '' :
+					s?.BackendState == 'Running' && s?.Self?.Online ? 'up' : 'down';
+			}
+			return { dead, tailscale: ts };
+		}
+	},
+
+	/* the dashboard's VPN switch, Off: Route All of the VPN carrying all
+	   traffic now, and only that one, off (neophoenix-vpnguard off) */
 	vpn_off: {
 		args: { kind: 'kind', name: 'name' },
 		call: function(req) {

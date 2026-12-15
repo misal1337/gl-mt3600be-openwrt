@@ -168,6 +168,7 @@ S 'ubus call cortex.extra vpn | grep -q "\"running\"" && echo VPN_OK
    echo "bad=$(ubus call cortex.extra vpn_off "{\"kind\":\"x\",\"name\":\"a;b\"}" | jsonfilter -e "@.error")"
    echo "addr=$(ubus call cortex.isp server "{\"addr\":\"1.2.3.4;x\"}" | jsonfilter -e "@.error")"
    /usr/libexec/cortex-isp server 192.0.2.1; grep -q "\"192.0.2.1\"" /tmp/cortex/isp-servers.json && echo SERVER_OK
+   ubus call cortex.extra vpn_lights | grep -q "\"dead\"" && echo LIGHTS_OK
    /usr/sbin/neophoenix-vpnguard tswan && echo TSWAN_OK
    echo "via_wan=$(ubus call cortex.tailscale status | jsonfilter -e "@.via_wan")"' | tee "$W/vpnsw.txt"
 grep -q VPN_OK "$W/vpnsw.txt" || bad "cortex.extra vpn did not answer"
@@ -175,6 +176,7 @@ grep -q "off=false" "$W/vpnsw.txt" || bad "vpn_off turned off a VPN that is not 
 grep -q "bad=invalid VPN" "$W/vpnsw.txt" || bad "vpn_off took a bad VPN name"
 grep -q "addr=invalid address" "$W/vpnsw.txt" || bad "cortex.isp server took a bad address"
 grep -q SERVER_OK "$W/vpnsw.txt" || bad "cortex-isp server stored no answer"
+grep -q LIGHTS_OK "$W/vpnsw.txt" || bad "cortex.extra vpn_lights did not answer"
 grep -q TSWAN_OK "$W/vpnsw.txt" || bad "neophoenix-vpnguard tswan failed"
 # a fresh install has it on; OVERLAY installs over an older build (an update: off)
 if [ -n "${OVERLAY:-}" ]; then

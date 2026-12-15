@@ -1387,7 +1387,7 @@ return view.extend({
 		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),
 			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
 		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': '', 'disabled': this.vpnBusy ? '' : null,
-			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn the VPN off'),
+			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn Route All off'),
 			'change': (ev) => this.vpnOffAsk(ev.target, vr, title, viaName) });
 
 		this.vswEl = E('div', { 'class': 'u-dvpn', 'data-key': key }, [
@@ -1452,7 +1452,7 @@ return view.extend({
 			E('p', {}, [ _('All Internet traffic of this router and the devices behind it will then go through %s directly, without the VPN.').format(viaName) ]),
 			E('p', { 'class': 'u-dvpn-warn' }, [ vr.kind == 'tailscale' ?
 				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The VPN stays set up: turn it on again in Settings › VPN.') :
-				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The tunnel is turned off too: turn Enabled on again in Settings › VPN.') ]),
+				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The tunnel stays connected with Route All off: turn Route All on again in Settings › VPN.') ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); this.vpnOff(vr, title); } }, [ _('Turn Off') ])

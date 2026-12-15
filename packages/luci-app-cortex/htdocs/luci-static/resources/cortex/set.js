@@ -886,7 +886,14 @@ return baseclass.extend({
 	vpnRouteAll(sid, guard) {
 		return this.vpnSwitch(_('Route All'), _('Send all Internet traffic of the networks behind this router through this tunnel. Only one VPN can do this at a time.'),
 			uci.get('network', sid, 'route_allowed_ips') != '0',
-			(v) => this.put('network', sid, 'route_allowed_ips', v ? null : '0'),
+			(v) => {
+				this.put('network', sid, 'route_allowed_ips', v ? null : '0');
+				/* a plain WireGuard tunnel: netifd reads the peer's switch */
+				if (uci.get('network', sid, 'proto') == 'wireguard') uci.sections('network', `wireguard_${sid}`).forEach((p) => {
+					if (L.toArray(p.allowed_ips).some((x) => x == '0.0.0.0/0' || x == '::/0'))
+						this.put('network', p['.name'], 'route_allowed_ips', v ? '1' : '0');
+				});
+			},
 			guard ? (v) => v && uci.get('network', sid, 'disabled') != '1' ? guard() : null : null);
 	},
 

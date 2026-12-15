@@ -26,6 +26,7 @@
 const RULE = (n) => `Allow-WireGuard-${n}`;
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
+const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
@@ -61,10 +62,12 @@ const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : n
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load(),
-			L.resolveDefault(callVpn(), null), L.resolveDefault(callIsp(), null), L.resolveDefault(uci.load('ddns'), null) ]);
+			L.resolveDefault(callVpn(), null), L.resolveDefault(callIsp(), null), L.resolveDefault(uci.load('ddns'), null),
+			L.resolveDefault(callLights(), null) ]);
 	},
 
-	render([ , , live, ifaces, routes, vpn, isp ]) {
+	render([ , , live, ifaces, routes, vpn, isp, , vl ]) {
+		this.vl = vl;
 		this.routes = routes;
 		this.vpn = vpn;
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
@@ -95,7 +98,10 @@ return view.extend({
 		if (!this.polling) {
 			this.polling = true;
 			poll.add(() => Promise.all([ wg.instances(), set.ifaces(),
-				this.tab == 'amnezia' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null ]).then(([ l, ifs ]) => {
+				this.tab == 'amnezia' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
+				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl) ]).then(([ l, ifs, , v, vl ]) => {
+				this.vpn = v;
+				this.vl = vl;
 				this.live = l || {};
 				this.ifs = ifs || [];
 				this.liveCells();
@@ -127,19 +133,47 @@ return view.extend({
 	},
 
 	/*
-	 * The light on each VPN's tab: green while one of its tunnels (WireGuard:
-	 * its servers too) is enabled and up, red while it is enabled but not up,
-	 * none when all are off. Tailscale: its interface.
+	 * The light on each VPN's tab: green while one of its tunnels carries all
+	 * traffic (Tailscale: an exit node), else red while one is enabled but
+	 * not connected (for 15 seconds, so nothing flashes while it connects),
+	 * else orange while one is connected; none without settings or with all
+	 * switched off. WireGuard's servers count as connected while they run.
 	 */
 	light(id) {
-		const up = (n) => (this.ifs || []).some((i) => i.interface == n && i.up);
-		const tun = uci.sections('network', 'interface').filter((s) => s.disabled != '1' && s.auto != '0' && (
+		const r = this.vpn?.running, bad = !!(this.vpn?.fallback || this.vpn?.dead), dead = this.vl?.dead || [];
+		const info = (n) => (this.ifs || []).filter((i) => i.interface == n)[0];
+
+		if (id == 'tailscale') {
+			const st = this.vl?.tailscale || '';
+
+			return st == 'up' ? (r?.kind == 'tailscale' ? 'all' : 'up') : st == 'down' ? this.downFor(id, true) : (this.downFor(id, false), '');
+		}
+
+		const st = uci.sections('network', 'interface').filter((s) => s.disabled != '1' && s.auto != '0' && (
 			id == 'amnezia' ? s.proto == 'amneziawg' : id == 'openvpn' ? s.proto == 'openvpn' :
 			id == 'proton' || id == 'nord' ? s.proto == 'wireguard' && s.cortex_provider == id :
-			id == 'wireguard' && s.proto == 'wireguard' && !s.cortex_provider));
+			id == 'wireguard' && s.proto == 'wireguard' && !s.cortex_provider)).map((s) => {
+			const n = s['.name'], all = r?.kind == s.proto && r?.name == n;
 
-		if (id == 'tailscale') return up('tailscale') ? 'up' : '';
-		return !tun.length ? '' : tun.some((s) => up(s['.name'])) ? 'up' : 'down';
+			/* a server waits for its clients: no handshake is no fault there */
+			return !info(n)?.up || (dead.indexOf(n) >= 0 && !s.listen_port) || (all && bad) ? 'down' : all ? 'all' : 'up';
+		});
+		const down = this.downFor(id, st.indexOf('down') >= 0);
+
+		return st.indexOf('all') >= 0 ? 'all' : down || (st.indexOf('up') >= 0 ? 'up' : '');
+	},
+
+	/* 'down' once a VPN has been down for 15 seconds (kept over the reload
+	   after Save & Apply), '' before */
+	downFor(id, down) {
+		const k = `cortex-vpn-down-${id}`;
+
+		try {
+			if (!down) { sessionStorage.removeItem(k); return ''; }
+			const t = +sessionStorage.getItem(k) || Date.now();
+			sessionStorage.setItem(k, String(t));
+			return Date.now() - t >= 15000 ? 'down' : '';
+		} catch (e) { return down ? 'down' : ''; }
 	},
 
 	lights() {
@@ -147,8 +181,10 @@ return view.extend({
 			const st = this.light(el.dataset.vpn);
 
 			el.hidden = !st;
-			el.classList.toggle('up', st == 'up');
-			el.setAttribute('title', st == 'up' ? _('Enabled') : st ? _('Enabled, not connected') : '');
+			el.classList.toggle('up', st == 'all');
+			el.classList.toggle('part', st == 'up');
+			el.setAttribute('title', st == 'all' ? (el.dataset.vpn == 'tailscale' ? _('Connected, exit node in use') : _('Connected, Route All on')) :
+				st == 'up' ? (el.dataset.vpn == 'tailscale' ? _('Connected, no exit node') : _('Connected, Route All off')) : st ? _('Enabled, not connected') : '');
 		});
 	},
 
