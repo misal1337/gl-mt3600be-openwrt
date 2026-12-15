@@ -293,6 +293,59 @@ $dns}"; }
 	fi
 }
 
+# DNS without Encrypted DNS: dnsmasq asks the servers the Internet
+# connections hand out (the ISP's, often the modem itself, reached past the
+# tunnel), so the ISP saw every name looked up behind the VPN. While a
+# tunnel carries all traffic dnsmasq asks the VPN's own DNS servers, else
+# 1.1.1.1, and only through the tunnel (server=...@device). With Encrypted
+# DNS, or the user's own choice of servers only (no-resolv), nothing
+# changes; own servers next to the connections' are kept.
+# Still asked outside: the names of VPN servers (a tunnel that died could
+# never find its server again) and Tailscale's, which always uses the WAN
+# (remote access must survive a dead VPN with the Kill Switch on).
+vpn_dns() { # $1: the running VPN ("kind name") or empty
+	local n=${1#* } c f dev srv="" want="" names h a up net d
+	c=$(grep -l '^conf-dir=' /var/etc/dnsmasq.conf.* 2>/dev/null | head -n1)
+	[ -n "$c" ] || return 0
+	f=$(sed -n 's/^conf-dir=\([^,]*\).*/\1/p' "$c" | head -n1)/neophoenix-vpndns.conf
+	case "$1" in
+	wireguard\ *|amneziawg\ *|openvpn\ *)
+		if ! grep -qx no-resolv "$c"; then
+			d=$(ubus -S call "network.interface.$n" status 2>/dev/null)
+			dev=$(echo "$d" | jsonfilter -e '@.l3_device' 2>/dev/null)
+			if ! grep -q '^server=[^/]' "$c"; then
+				srv=$(echo "$d" | jsonfilter -e '@["dns-server"][*]' 2>/dev/null | grep -E '^[0-9.]+$')
+				srv=$(for a in ${srv:-1.1.1.1 1.0.0.1}; do echo "server=$a@${dev:-$n}"; done)
+			fi
+			names=$(uci -q show network | sed -n "s/^network\.[^.]*\.endpoint_host='\(.*\)'$/\1/p" | grep '[a-zA-Z]' | grep -v : | sort -u)
+			[ -x /usr/sbin/tailscaled ] && names="$names tailscale.com tailscale.io"
+			# the connections' servers with their devices (not the tunnel's own)
+			up=$(sed -n 's/^# Interface //p; s/^nameserver /= /p' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null |
+				while read -r a h; do
+					if [ "$a" = = ]; then
+						[ -n "$net" ] && case "$h" in fe80:*) ;; *) echo "$h@$net" ;; esac
+					else
+						net=""; [ "$a" = "$n" ] || net=$(ubus -S call "network.interface.$a" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+					fi
+				done)
+			want="# neophoenix-vpnguard: $1 carries all traffic
+no-resolv
+$srv"
+			for h in $names; do for a in $up; do want="$want
+server=/$h/$a"; done; done
+		fi ;;
+	esac
+	[ "$want" = "$(cat "$f" 2>/dev/null)" ] && return 0
+	if [ -n "$want" ]; then
+		[ -f "$f" ] || log "VPN: DNS through the tunnel too ($(echo ${srv:-the servers set by hand}))"
+		echo "$want" > "$f"
+	else
+		rm -f "$f"
+		log "VPN: DNS by the connections' own servers again"
+	fi
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+}
+
 # The VPN carrying all traffic must be in a firewall zone that the LAN
 # forwards to: without one, the router's own traffic uses the tunnel but
 # every device behind it gets nothing (a WireGuard client made under
@@ -352,6 +405,7 @@ check() {
 	vpn_rules "$eff"
 	ts_wan "$run"
 	v6_block "$eff"
+	vpn_dns "$eff"
 	ddns_gate "$run"
 	echo "$list" | while read -r k n; do
 		[ -n "$k" ] && [ "$k $n" != "$run" ] || continue

@@ -379,6 +379,32 @@ if ! grep -q '^SKIP' "$W/v6dns.txt"; then
 	grep -q '^took=[01]$' "$W/v6dns.txt" || bad "IPv6 DNS: the answer is slow"
 fi
 
+log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
+S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
+log() { echo "log: $*"; }
+ubus() { [ "$1" = -S ] || { command ubus "$@"; return; }; case "$3" in *.wgt) echo "{\"l3_device\":\"wgt\"$VD}" ;; *) command ubus "$@" ;; esac; }
+. /tmp/vd.sh
+uci set network.wgt=interface; uci set network.wgt.proto=none; uci set network.wgtp=wireguard_wgt; uci set network.wgtp.endpoint_host=vpn.np.smoke; uci commit network
+F=$(sed -n "s/^conf-dir=//p" /var/etc/dnsmasq.conf.* | head -n1)/neophoenix-vpndns.conf
+cat /tmp/resolv.conf.d/resolv.conf.auto
+vpn_dns "wireguard wgt"; sleep 3; cat "$F"; echo "norm=$(grep -c "^server=1.1.1.1@wgt" "$F") nores=$(grep -c "^no-resolv" "$F") ep=$(grep -c "^server=/vpn.np.smoke/.*@" "$F")"
+pgrep dnsmasq >/dev/null && echo RUNNING; logread | grep "using nameserver" | tail -n 4
+VD=",\"dns-server\":[\"10.2.0.1\"]"; vpn_dns "wireguard wgt"; echo "own=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
+P=$(pgrep dnsmasq | head -n1); sleep 2; P=$(pgrep dnsmasq | head -n1); vpn_dns "wireguard wgt"; [ "$P" = "$(pgrep dnsmasq | head -n1)" ] && echo SAME
+vpn_dns ""; sleep 3; [ -f "$F" ] && echo LEFT; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo RESOLVES
+uci delete network.wgtp; uci delete network.wgt; uci commit network' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
+for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
+grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
+
+log "Tailscale comes back after an update: a first failed try is repeated"
+S 'mkdir -p /tmp/tsr; cp /usr/libexec/cortex-tailscale /tmp/tsr/i; uci set cortex-tailscale.main.installed=1
+sed -i "s,/usr/sbin/tailscale,/tmp/tsr/tailscale,g; s,sleep 20,sleep 1,; s,sleep 300,sleep 1,; s,/var/run/cortex-tailscale,/tmp/tsr/run,g" /tmp/tsr/i
+sed -i "s,^do_install() {,do_install() { echo x >> /tmp/tsr/tries; [ \$(wc -l < /tmp/tsr/tries) -ge 3 ] || { state failed \"Cannot reach\"; return 1; }; touch /tmp/tsr/tailscaled; chmod 755 /tmp/tsr/tailscaled; return 0," /tmp/tsr/i
+sed -i "s,curl -fsS --max-time 10 -o /dev/null \"\$FEED/\" 2>/dev/null,true," /tmp/tsr/i; chmod 755 /tmp/tsr/i
+/tmp/tsr/i install --background --reason=reinstall; /tmp/tsr/i install --background --reason=reinstall; sleep 8; echo "tries=$(wc -l < /tmp/tsr/tries)"; pgrep -f tsr/i >/dev/null && echo STILL; uci revert cortex-tailscale; rm -rf /tmp/tsr' > "$W/tsre.txt" 2>&1; cat "$W/tsre.txt"
+grep -q '^tries=3$' "$W/tsre.txt" || bad "Tailscale: the reinstall after an update is not repeated until it works"
+grep -q '^STILL' "$W/tsre.txt" && bad "Tailscale: the reinstall loop did not end"
+
 log "own certificate upload: a matching certificate and key for a Dynamic DNS name are installed, kept off acme.sh and exportable"
 S 'apk add openssl-util >/dev/null 2>&1; uci -q set ddns.np_t=service; uci set ddns.np_t.lookup_host=np.example.com; uci commit ddns
 	cd /tmp && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=np.example.com -addext subjectAltName=DNS:np.example.com -keyout t.key -out t.crt 2>/dev/null

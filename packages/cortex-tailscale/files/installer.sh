@@ -2,7 +2,7 @@
 # cortex-tailscale installer: the official static arm64 build from
 # pkgs.tailscale.com (checked against its published SHA-256).
 #
-#   install [--background] [--version=X]   install or update to the latest
+#   install [--background] [--reason=reinstall] [--version=X]   install or update to the latest
 #   remove                                  stop, delete binaries (state kept)
 #   check                                   print "installed latest" versions
 #
@@ -89,8 +89,8 @@ do_remove() {
 	state done "Tailscale was removed. Its login is kept in /etc/tailscale; delete that folder to forget this router's identity."
 }
 
-bg=0 ver= cmd=$1; shift
-for a; do case "$a" in --background) bg=1 ;; --version=*) ver=${a#--version=} ;; esac; done
+bg=0 re=0 ver= cmd=$1; shift
+for a; do case "$a" in --background) bg=1 ;; --reason=reinstall) re=1 ;; --version=*) ver=${a#--version=} ;; esac; done
 
 case "$cmd" in
 	check) echo "$(installed) $(latest)" ; exit 0 ;;
@@ -98,8 +98,25 @@ case "$cmd" in
 	*) echo "usage: $0 install [--background] [--version=X] | remove | check" >&2; exit 2 ;;
 esac
 
+if [ "$bg" = 1 ] && [ "$re" = 1 ]; then
+	# after a firmware upgrade: until it is back. One try was not enough: the
+	# Internet answers, then the firewall and Multi-WAN start and the next
+	# request fails; a travel router can be without Internet for hours. Every
+	# 20 s at first, every 5 minutes after 10 minutes; ends once installed,
+	# removed or turned off. One such loop at a time.
+	( exec 8>"$LOCK.re"; flock -n 8 || exit 0
+	  n=0
+	  while [ ! -x /usr/sbin/tailscaled ] && [ "$(uci -q get cortex-tailscale.main.installed)" = 1 ] && [ "$(uci -q get cortex-tailscale.main.enabled)" != 0 ]; do
+		curl -fsS --max-time 10 -o /dev/null "$FEED/" 2>/dev/null && "$0" install ${ver:+--version=$ver} 8>&- && break
+		n=$((n+1))
+		# a download that failed half way costs mobile data: not again at once
+		if [ $n -lt 30 ] && ! grep -qE '^message=(Download|The |Unpack|Not enough|Could not)' "$JOB" 2>/dev/null; then sleep 20; else sleep 300; fi
+	  done ) </dev/null >/dev/null 2>&1 &
+	exit 0
+fi
+
 if [ "$bg" = 1 ]; then
-	# reinstall after a firmware upgrade: wait for the Internet (up to 10 min)
+	# wait for the Internet (up to 10 min)
 	( n=0; while [ $n -lt 60 ] && ! curl -fsS --max-time 10 -o /dev/null "$FEED/" 2>/dev/null; do n=$((n+1)); sleep 10; done
 	  exec "$0" "$cmd" ${ver:+--version=$ver} ) </dev/null >/dev/null 2>&1 &
 	exit 0

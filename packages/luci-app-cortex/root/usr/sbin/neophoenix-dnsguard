@@ -139,18 +139,30 @@ if (ARGV[0] == 'status') {
 	exit(0);
 }
 
+/* while a VPN carries all traffic (neophoenix-vpnguard): never the
+   connections' own servers, the ISP would see the names; and the servers
+   dnsmasq asks through the tunnel */
+const vpnOn = () => !!fs.access('/var/run/neophoenix/vpn.v6block');
+function vpnDns(d) {
+	const out = [];
+	for (let m in match(fs.readfile(`${d.dir}/neophoenix-vpndns.conf`) ?? '', /\nserver=([0-9.]+)@/g) ?? [])
+		push(out, m[1]);
+	return out;
+}
+
 /* the usual way is answering: with Encrypted DNS its listeners, without it
    one of the connections' own servers */
 function primaryOk(d) {
 	if (length(d.doh) && d.noresolv)
 		return length(filter(d.doh, (p) => query('127.0.0.1', p, 3000))) > 0;
-	return length(filter(uplinkDns(), (a) => query(a, 53, 3000))) > 0;
+	const v = vpnDns(d);
+	return length(filter(length(v) ? v : uplinkDns(), (a) => query(a, 53, 3000))) > 0;
 }
 
 /* the servers to add: with Encrypted DNS the connections' own and public
    ones; without it (dnsmasq already asks the connections' own) public ones */
 function fallbackServers(d) {
-	return length(d.doh) && d.noresolv ? [ ...uplinkDns(), ...PUBLIC ] : PUBLIC;
+	return length(d.doh) && d.noresolv && !vpnOn() ? [ ...uplinkDns(), ...PUBLIC ] : PUBLIC;
 }
 
 let bad = 0, good = 0;
