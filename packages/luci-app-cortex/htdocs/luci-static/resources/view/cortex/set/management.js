@@ -10,7 +10,6 @@
 'require cortex.update as upd';
 'require cortex.brand as brand';
 'require cortex.voice as voice';
-'require cortex.speedtest as speedtest';
 
 /*
  * Settings > Management (11.1 layout): memory, one staged form (name, time
@@ -54,14 +53,11 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
 			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
-			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null), set.quiet(uci.load('cortex'), null),
-			speedtest.history(100) ]);
+			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null), set.quiet(uci.load('cortex'), null) ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools, , , hist ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools ]) {
 		this.tools = tools || {};
-		this.stHist = hist || [];
-		this.stConn = '';
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
 			location.replace(L.url('admin/settings/updates'));
@@ -237,53 +233,11 @@ return view.extend({
 			this.memory(),
 			general,
 			this.section('backups', null, this.backups()),
-			this.section('speedtests', _('Speed Test History'), this.speedtests()),
 			this.section('advanced', _('Advanced'), this.advanced()),
 			this.section('cwmp', _('TR-069'), this.cwmp()),
 			this.section('schedules', _('Schedules and Side Switch'), this.schedules()),
 			this.section('controls', _('Controls'), this.controls())
 		]);
-	},
-
-	/*
-	 * Every stored speed test (cortex-speedtest keeps the last 100), newest
-	 * first, with the connection it ran on: a test from the dashboard's
-	 * connection picker (Internet 1, 2, ...) names it; one without took the
-	 * router's primary route (Automatic). A filter shows one connection.
-	 */
-	speedtests() {
-		const f = speedtest.fmt, all = this.stHist;
-		const conn = (r) => r.conn || '';
-		const name = (k) => k ? k.toUpperCase() : _('Automatic');
-		const conns = [ ...new Set(all.map(conn)) ];
-		const wrap = E('div');
-		const draw = () => {
-			const rows = this.stConn == '' ? all : all.filter((r) => conn(r) == this.stConn.slice(1));
-			const ok = rows.filter((r) => !r.error && r.down != null);
-			const avg = (k) => ok.length ? f.mbps(ok.reduce((a, r) => a + (+r[k] || 0), 0) / ok.length) : '-';
-
-			dom.content(wrap, [
-				ok.length ? E('p', { 'class': 'u-muted' }, [ _('%d tests · average ↓ %s ↑ %s').format(ok.length, avg('down'), avg('up')) ]) : '',
-				set.table([
-					[ _('Time'), (r) => E('span', { 'title': new Date(r.time * 1000).toLocaleString() }, [ f.when(r.time) ]) ],
-					[ _('Connection'), (r) => name(conn(r)) ],
-					[ _('Download'), (r) => r.error ? E('span', { 'class': 'u-bad' }, [ _('Failed') ]) : E('span', { 'class': 'u-down' }, [ '↓ ', f.mbps(r.down) ]) ],
-					[ _('Upload'), (r) => r.error ? E('span', { 'class': 'u-muted' }, [ r.error ]) : E('span', { 'class': 'u-up' }, [ '↑ ', f.mbps(r.up) ]) ],
-					[ _('Latency'), (r) => r.latency != null ? `${r.latency} ms` : '-' ],
-					[ _('Server'), (r) => f.server(r.server), 'hide-sm' ],
-					[ _('Path'), (r) => f.path(r) || '-', 'hide-sm' ],
-					[ _('Started By'), (r) => r.trigger == 'schedule' ? _('Schedule') : _('Manual'), 'hide-sm' ]
-				], rows, null, _('No speed tests yet. Run one from the dashboard.'))
-			]);
-		};
-		const pick = conns.length > 1 ? E('select', { 'class': 'cbi-input-select', 'aria-label': _('Connection'),
-			'change': (ev) => { this.stConn = ev.target.value; draw(); } },
-			[ E('option', { 'value': '' }, [ _('All connections') ]) ].concat(conns.map((k) =>
-				E('option', { 'value': `=${k}`, 'selected': this.stConn == `=${k}` ? '' : null }, [ name(k) ])))) : null;
-
-		draw();
-
-		return [ pick ? this.row(_('Connection'), pick) : '', wrap ];
 	},
 
 	/*

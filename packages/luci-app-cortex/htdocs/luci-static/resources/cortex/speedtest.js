@@ -14,7 +14,7 @@
  *   (info), then the result; after 15 s
  *   it returns to live throughput. When the last test ran and what it
  *   measured is the button's tooltip and description (10.6 shows no
- *   result line in the console; the history is on Settings › Internet).
+ *   result line in the console; the history is on Logs › Speed Tests).
  * - settings(): Settings › Internet: schedule (staged in uci, applied with
  *   Save & Apply) and the history.
  *
@@ -27,6 +27,8 @@ const callStart = rpc.declare({ object: 'cortex.speedtest', method: 'start', par
 const callStatus = rpc.declare({ object: 'cortex.speedtest', method: 'status', expect: { '': {} } });
 const callCancel = rpc.declare({ object: 'cortex.speedtest', method: 'cancel', expect: { '': {} } });
 const callHistory = rpc.declare({ object: 'cortex.speedtest', method: 'history', params: [ 'limit' ], expect: { 'results': [] } });
+const callDelete = rpc.declare({ object: 'cortex.speedtest', method: 'history_delete', params: [ 'id' ], expect: { '': {} } });
+const callClear = rpc.declare({ object: 'cortex.speedtest', method: 'history_clear', expect: { '': {} } });
 const callGetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'get_schedule', expect: { '': {} } });
 const callSetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'set_schedule',
 	params: [ 'enabled', 'interval', 'hours', 'time', 'weekday' ], expect: { '': {} } });
@@ -250,6 +252,8 @@ const DAYS = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('Thursd
 return baseclass.extend({
 	widget: (o) => new Widget(o),
 	history: (n) => callHistory(n || 0).catch(() => null),
+	historyDelete: (id) => callDelete(id).catch(() => null),
+	historyClear: () => callClear().catch(() => null),
 	schedule: () => callGetSchedule().catch(() => null),
 	/* stage a schedule in this session (Save & Apply applies it); the setup wizard uses it too */
 	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday),

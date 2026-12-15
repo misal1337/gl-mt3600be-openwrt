@@ -7,6 +7,8 @@
 //                                  jitter, server, iface, gateway, live: {down, up}, ... }
 //   cancel                    -> { ok }
 //   history      { limit? }   -> { results: [ newest first ] }
+//   history_delete { id }     -> { ok } | { ok: false, error }
+//   history_clear             -> { ok } | { ok: false, error }
 //   get_schedule              -> { enabled, interval, hours, time, weekday, cron }
 //   set_schedule { enabled, interval: daily|weekly|hours, hours?, time?, weekday? }
 //                             -> { ok, staged } | { ok: false, error, fields }
@@ -27,6 +29,7 @@ const ubus = connect();
 const CONF = 'cortex-speedtest';
 const RUN = '/tmp/cortex-speedtest';
 const HISTORY = '/etc/cortex/speedtest.jsonl';
+const KNOWN = '/etc/cortex/isp-known.json';
 
 function alive(pid) {
 	const cmd = pid > 0 ? readfile(`/proc/${pid}/cmdline`) : null;
@@ -119,7 +122,30 @@ const methods = {
 			if (!(lim >= 0 && lim <= 100))
 				return { ok: false, error: 'limit must be 0 to 100' };
 
-			return { results: reverse(st.history_read(HISTORY, lim || 100)) };
+			let known = null;
+
+			try { known = json(readfile(KNOWN) ?? 'null'); } catch (e) { known = null; }
+
+			return { results: map(reverse(st.history_read(HISTORY, lim || 100)), (r) => st.history_tag(r, known)) };
+		}
+	},
+
+	/* one test, by its id */
+	history_delete: {
+		args: { id: '' },
+		call: function(req) {
+			const id = '' + (req.args?.id ?? '');
+
+			if (!match(id, /^[A-Za-z0-9._-]{1,64}$/))
+				return { ok: false, error: 'id must be the id of a speed test' };
+
+			return st.history_delete(HISTORY, id) ? { ok: true } : { ok: false, error: 'no such speed test' };
+		}
+	},
+
+	history_clear: {
+		call: function() {
+			return st.history_clear(HISTORY) ? { ok: true } : { ok: false, error: 'the history could not be written' };
 		}
 	},
 

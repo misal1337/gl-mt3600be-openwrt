@@ -238,6 +238,19 @@ eq(st.history_read(hf, 3)[2].id, 104, 'history limit keeps the newest');
 fs.writefile(hf, fs.readfile(hf) + 'garbage\n');
 eq(length(st.history_read(hf)), 100, 'history skips bad lines');
 eq(st.history_read(`${tmp}/none`), [], 'history missing file');
+eq([ st.history_delete(hf, 50), st.history_delete(hf, 50), length(st.history_read(hf)) ], [ true, false, 99 ], 'history: one deleted, once');
+eq([ st.history_clear(hf), st.history_read(hf), st.history_clear(`${tmp}/none`) ], [ true, [], true ], 'history cleared');
+
+/* connection type and provider */
+eq(map([ [ 'wan', 'eth0' ], [ 'trm_wwan', 'phy0.1-sta0' ], [ null, 'awgin' ], [ 'usb', 'usb0' ], [ null, 'tailscale0' ], [ null, null ] ],
+	(x) => st.conn_type(x[0], x[1], null)), [ 'wan', 'repeater', 'vpn', 'tethering', 'vpn', null ], 'connection types');
+eq(st.conn_type('home', 'home', 'DEVTYPE=amneziawg\n'), 'vpn', 'a VPN of any name by its device type');
+const kn = { wan: { asn: 55836, name: 'Jio', id: 'wan/eth0/192.168.225.1' }, awgin: { asn: 199524, name: 'G-Core', id: 'awgin/awgin/0.0.0.0' } };
+eq(st.history_tag({ conn: 'wan', iface: 'eth0', gateway: '192.168.225.1' }, kn).isp.asn, 55836, 'old test: provider by device and gateway');
+eq(st.history_tag({ conn: 'wan', iface: 'eth0', gateway: '10.0.0.1' }, kn).isp, null, 'another gateway: unknown');
+eq(st.history_tag({ conn: null, iface: 'awgin', gateway: null }, kn), { conn: 'awgin', iface: 'awgin', gateway: null, type: 'vpn', isp: { asn: 199524, name: 'G-Core' } }, 'old VPN test');
+eq(st.history_tag({ conn: 'wan', iface: 'eth0', gateway: '192.168.225.1', type: 'wan', isp: { asn: 1, name: 'x' } }, kn).isp.asn, 1, 'a noted provider is kept');
+eq(st.history_tag({ iface: null }, kn).isp, null, 'nothing noted: unknown');
 
 /* servers */
 eq(st.parse_servers('[{"id":"1","host":"a.example:8080","name":"A","sponsor":"S","distance":3},{"id":2,"host":"bad host"},7]'),

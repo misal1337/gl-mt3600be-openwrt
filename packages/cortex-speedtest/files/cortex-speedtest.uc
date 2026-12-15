@@ -97,6 +97,31 @@ function write_status(s) {
 	fs.rename(`${RUN}/status.json.tmp`, `${RUN}/status.json`);
 }
 
+/* the Internet provider of a connection now (the dashboard's ISP lookup,
+   cortex.isp, when it is there and knows it) */
+function isp_of(conn, dev) {
+	let w = null, d = null;
+
+	for (let q in [ 'cortex.isp status', 'network.interface dump' ]) {
+		const p = fs.popen(`ubus -t 5 call ${q} 2>/dev/null`);
+		let j;
+
+		try { j = json(p?.read('all') ?? 'null'); } catch (e) { j = null; }
+		p?.close();
+		if (w == null) w = j?.wans ?? {}; else d = j?.interface;
+	}
+
+	/* no connection named: the one whose device carried the test */
+	if (!conn && dev)
+		for (let i in d ?? [])
+			if ((i.l3_device ?? i.device) == dev && length(i['ipv4-address'] ?? [])) { conn = i.interface; break; }
+	if (!conn && dev == 'tailscale0') conn = 'tailscale';
+
+	const e = conn ? w[conn] : null;
+
+	return { conn, isp: +(e?.asn ?? 0) > 0 ? { asn: e.asn, name: e.name } : null };
+}
+
 /* the kernel engine's driver, loading the module on demand; null without it */
 function kernel_driver() {
 	if (KDEV)
@@ -269,7 +294,7 @@ function cmd_run(o) {
 			st.history_append(HISTORY, {
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
-				server: S.server, iface: S.iface, conn: S.conn, gateway: S.gateway, src: S.src,
+				server: S.server, iface: S.iface, conn: S.conn, type: S.type, isp: S.isp, gateway: S.gateway, src: S.src,
 				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, error: err
 			}, 100);
 		}
@@ -333,6 +358,12 @@ function cmd_run(o) {
 	S.iface = r.iface;
 	S.gateway = r.gateway;
 	S.src = r.src;
+
+	const who = isp_of(S.conn, S.iface);
+
+	S.conn = who.conn;
+	S.isp = who.isp;
+	S.type = st.conn_type(S.conn, S.iface, S.iface ? fs.readfile(`/sys/class/net/${S.iface}/uevent`) : null);
 
 	/* 2. latency: ten pings on an idle line */
 	S.phase = 'latency';

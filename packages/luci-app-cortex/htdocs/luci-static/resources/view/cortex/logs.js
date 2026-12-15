@@ -175,6 +175,7 @@ return view.extend({
 					])
 				]) ],
 				[ _('Customize Columns'), () => this.table.customize() ],
+				[ _('Speed Tests'), () => { location.href = L.url('admin/status/logs/speedtests'); } ],
 				[ _('System Log'), () => { location.href = L.url('admin/status/logs/syslog'); } ],
 				[ _('Kernel Log'), () => { location.href = L.url('admin/status/logs/dmesg'); } ]
 			])

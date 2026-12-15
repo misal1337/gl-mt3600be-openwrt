@@ -93,6 +93,19 @@
 			]
 		}
 	},
+	"admin/status/logs/speedtests": {
+		"title": "Speed Tests",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "cortex/speedlog"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex"
+			]
+		}
+	},
 	"admin/status/logs/connections": {
 		"title": "Connection History",
 		"order": 1,

@@ -9,7 +9,7 @@
 		},
 		"write": {
 			"ubus": {
-				"cortex.speedtest": [ "start", "cancel", "set_schedule" ]
+				"cortex.speedtest": [ "start", "cancel", "set_schedule", "history_delete", "history_clear" ]
 			},
 			"uci": [ "cortex-speedtest" ]
 		}

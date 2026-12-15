@@ -329,22 +329,70 @@ export function history_read(path, limit) {
 	return limit ? slice(out, -limit) : out;
 };
 
-export function history_append(path, rec, cap) {
-	const all = history_read(path);
-
-	push(all, rec);
-
-	const keep = slice(all, -(cap ?? 100));
+function history_write(path, keep) {
 	const dir = replace(path, /\/[^\/]*$/, '');
 
 	if (dir != path) fs.mkdir(dir);
 
 	const tmp = `${path}.tmp`;
 
-	if (!fs.writefile(tmp, join('\n', map(keep, (r) => sprintf('%J', r))) + '\n'))
+	if (fs.writefile(tmp, join('', map(keep, (r) => sprintf('%J\n', r)))) == null)
 		return false;
 
 	return fs.rename(tmp, path);
+}
+
+export function history_append(path, rec, cap) {
+	const all = history_read(path);
+
+	push(all, rec);
+
+	return history_write(path, slice(all, -(cap ?? 100)));
+};
+
+/* without the test of this id; false when there is none */
+export function history_delete(path, id) {
+	const all = history_read(path), keep = filter(all, (r) => r.id != id);
+
+	return length(keep) < length(all) && !!history_write(path, keep);
+};
+
+export function history_clear(path) {
+	return !fs.access(path) || !!history_write(path, []);
+};
+
+/* what kind of connection a test ran on: vpn, repeater, tethering or wan
+   (null: neither the device nor the connection is known) */
+export function conn_type(conn, dev, devtype) {
+	const n = replace(conn ?? '', /_?6$/, ''), d = dev ?? '';
+
+	if (n == '' && d == '') return null;
+	if (match(devtype ?? '', /DEVTYPE=(wireguard|amneziawg)/) || match(d, /^(tailscale|awg|wg|tun|tap|ovpn)/)) return 'vpn';
+	if (match(n, /^trm_/) || match(devtype ?? '', /DEVTYPE=wlan/) || match(d, /^(phy[0-9]|wlan|apcli)/)) return 'repeater';
+	if (n == 'usb' || match(d, /^(usb|rndis)[0-9]/)) return 'tethering';
+
+	return 'wan';
+};
+
+/* Tests of before 1.15 did not note their provider: it is the one
+   remembered (cortex-isp's isp-known.json, { conn: { asn, name, id:
+   "conn/device/gateway" } }) for the same device and gateway. No match
+   stays unknown. */
+export function history_tag(rec, known) {
+	if (!rec.type) rec.type = conn_type(rec.conn, rec.iface, null);
+	if (rec.isp || !rec.iface) return rec;
+
+	for (let k in known ?? {}) {
+		const e = known[k], id = split(e?.id ?? '', '/');
+
+		if (!(+(e?.asn ?? 0) > 0) || (rec.conn && rec.conn != k) || id[1] != rec.iface) continue;
+		if ((id[2] in [ '', '0.0.0.0', null ] ? '' : id[2]) != (rec.gateway ?? '')) continue;
+		rec.isp = { asn: e.asn, name: e.name };
+		rec.conn ??= k;
+		break;
+	}
+
+	return rec;
 };
 
 /* ---------------------------------------------------------------------
