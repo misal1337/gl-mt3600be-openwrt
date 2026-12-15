@@ -439,13 +439,14 @@ off)
 		active | grep -qxF "$2 $3" || exit 1
 		case "$2" in
 		wireguard|amneziawg|openvpn)
-			# Route All off, the tunnel stays enabled (its own subnets, and
-			# Route All on again in one click); its own save directory, so
-			# changes waiting unsaved in the web page are not committed
-			uci -t /tmp/neophoenix-vpnoff set "network.$3.route_allowed_ips=0"
+			# the tunnel itself off, as Enabled on the VPN page (Route All stays
+			# as it is: turning Enabled on brings it all back); the Kill Switch
+			# follows. Its own save directory, so changes waiting unsaved in the web page are not committed
+			uci -t /tmp/neophoenix-vpnoff set "network.$3.disabled=1"
 			uci -t /tmp/neophoenix-vpnoff commit network
 			rm -rf /tmp/neophoenix-vpnoff
-			ifup "$3" ;;
+			ifdown "$3"
+			/usr/sbin/neophoenix-killswitch apply >/dev/null 2>&1 ;;
 		tailscale) tailscale set --exit-node= >/dev/null 2>&1 ;;
 		*) exit 1 ;;
 		esac

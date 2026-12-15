@@ -1452,7 +1452,7 @@ return view.extend({
 			E('p', {}, [ _('All Internet traffic of this router and the devices behind it will then go through %s directly, without the VPN.').format(viaName) ]),
 			E('p', { 'class': 'u-dvpn-warn' }, [ vr.kind == 'tailscale' ?
 				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The VPN stays set up: turn it on again in Settings › VPN.') :
-				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The tunnel stays enabled with Route All off: turn Route All on again in Settings › VPN.') ]),
+				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The tunnel is turned off too: turn Enabled on again in Settings › VPN.') ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); this.vpnOff(vr, title); } }, [ _('Turn Off') ])
