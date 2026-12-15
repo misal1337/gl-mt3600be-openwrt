@@ -23,7 +23,7 @@ export const DEVICES = {
 	'glinet,gl-mt3000': { name: 'Beryl AX', asset: 'berylax-neophoenix-sysupgrade.bin',
 		old: [], repo: 'misal1337/gl-mt3000-openwrt' },
 	'glinet,gl-mt6000': { name: 'Flint 2', asset: 'flint2-neophoenix-sysupgrade.bin',
-		old: [], repo: 'misal1337/gl-mt6000-openwrt' },
+		old: [], repo: 'saptarshibarat/gl-mt6000-openwrt' },
 };
 function this_board() {
 	const b = trim(fs.readfile('/tmp/sysinfo/board_name') ?? '');
