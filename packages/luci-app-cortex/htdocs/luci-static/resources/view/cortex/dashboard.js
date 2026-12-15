@@ -887,15 +887,16 @@ return view.extend({
 	},
 
 	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
-	/* the provider, and Check Again: a new lookup through this connection
+	/* the provider, and a refresh button: a new lookup through this connection
 	   now, without the retry wait (after a modem or SIM change) */
 	ispCell(isp, iface) {
 		const busy = !!this.ispChecking?.[iface];
 
-		return E('span', {}, [ isp ? this.ispTag(isp, true) : '-', ' ',
-			this.isp?.enabled ? E('button', { 'type': 'button', 'class': 'u-link', 'disabled': busy ? '' : null,
-				'data-tip': _('Look up this connection\'s provider again now'), 'click': () => this.ispRecheck(iface) },
-				[ busy ? _('Checking…') : _('Check Again') ]) : '' ]);
+		const tip = busy ? _('Checking…') : _('Look up this connection\'s provider again now');
+
+		return E('span', { 'class': 'u-ispc' }, [ isp ? this.ispTag(isp, true) : '-',
+			this.isp?.enabled ? E('button', { 'type': 'button', 'class': `u-sqbtn${busy ? ' busy' : ''}`, 'disabled': busy ? '' : null,
+				'aria-label': tip, 'data-tip': tip, 'click': () => this.ispRecheck(iface) }, [ cui.icon('refresh-cw') ]) : '' ]);
 	},
 
 	async ispRecheck(iface) {
@@ -1804,7 +1805,7 @@ return view.extend({
 		/* the connection's own ISP (each WAN is looked up through itself) */
 		const own = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
 		const isp = own?.name ? own : isAct ? this.ispTop(ui?.interface) : null;
-		/* the answer now (Check Again repaints with the new one) */
+		/* the answer now (the refresh button repaints with the new one) */
 		const ispNow = () => {
 			const o = this.isp?.enabled ? this.isp.wans?.[ui.interface] : null;
 

@@ -14,8 +14,9 @@
 #      to 1.1.1.1 (else 8.8.8.8, 9.9.9.9), at most the link's MTU
 #   2. a tunnel that carries all traffic (a client with 0.0.0.0/0) and has
 #      a handshake: the largest ping through the tunnel itself that gets
-#      through without loss (8 of 8, the result checked with 20, less a
-#      margin): it covers the whole way to the server, whatever it is
+#      through (8 of 8, or no more lost than small packets lose on that
+#      line; the result checked with 20, less a margin): it covers the
+#      whole way to the server, whatever it is
 #   3. any other client tunnel: the path MTU less WireGuard's overhead (60
 #      bytes over IPv4, 80 over IPv6); a VPN Server: the same, and at most
 #      1380 for clients anywhere
@@ -78,23 +79,39 @@ path_mtu() {
 	echo "$lo"
 }
 
-# the largest packet tunnel $1 carries without loss, at most $2 (the
-# tunnel's MTU is raised to $2 meanwhile); nothing when even 1000 loses
+# does $3 bytes fit through $1 to $2? All 8 back: yes; fewer than half: no.
+# In between it is asked 20 times more: a 5G or Wi-Fi line loses a packet now
+# and then at every size, so as many may be missing as small packets lose
+# there ($ALLOW), and no more
+fits() {
+	local n
+	n=$(got "$1" "$2" "$3" 8)
+	[ "$n" = 8 ] && return 0
+	[ "$n" -ge 4 ] || return 1
+	[ "$(got "$1" "$2" "$3" 20)" -ge $((20 - ALLOW)) ]
+}
+
+# the largest packet tunnel $1 carries, at most $2 (the tunnel's MTU is
+# raised to $2 meanwhile); nothing when even 1000 bytes lose many
 tun_mtu() {
 	local i=$1 hi=$2 lo=1000 t mid n=0
-	t=$(target "$i" 3) || return 0
-	[ "$(got "$i" "$t" "$lo" 8)" = 8 ] || return 0
-	if [ "$(got "$i" "$t" "$hi" 8)" = 8 ]; then
+	t=$(target "$i" 2) || return 0
+	# what the line itself loses, whatever the size (of 20), and one more
+	n=$(got "$i" "$t" "$lo" 20)
+	[ "$n" -ge 16 ] || return 0
+	ALLOW=$((20 - n + 1)); [ "$ALLOW" -gt 4 ] && ALLOW=4
+	if fits "$i" "$t" "$hi"; then
 		lo=$hi
 	else
 		while [ $((hi - lo)) -gt 8 ]; do
 			mid=$(((lo + hi) / 2))
-			if [ "$(got "$i" "$t" "$mid" 8)" = 8 ]; then lo=$mid; else hi=$mid; fi
+			if fits "$i" "$t" "$mid"; then lo=$mid; else hi=$mid; fi
 		done
 	fi
 	# some routes lose a share of the packets above a size rather than all
 	# of them: confirmed with 20, else a step down (three times at most)
-	while [ $n -lt 3 ] && [ "$(got "$i" "$t" "$lo" 20)" != 20 ]; do
+	n=0
+	while [ $n -lt 3 ] && [ "$(got "$i" "$t" "$lo" 20)" -lt $((20 - ALLOW)) ]; do
 		lo=$((lo - 24)); n=$((n + 1))
 		[ "$lo" -le 1000 ] && return 0
 	done
@@ -169,6 +186,14 @@ for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wiregua
 	ov=60
 	$tool show "$i" endpoints 2>/dev/null | grep -q '\]:[0-9]*$' && ov=80
 	[ "$tool" = neophoenix-ovpn ] && [ "$(neophoenix-ovpn proto "$i")" = tcp ] && ov=$((ov + 20))
+	# AmneziaWG may pad every packet by a random number of bytes ("10-100"):
+	# room for the most of it, and for WireGuard's rounding up to 16. Without
+	# it a large packet got through or not by chance, and so did the result
+	# measured (a Jio 5G line: 2% lost at 1176, 10% at 1212, 30% at 1300)
+	if [ "$tool" = awg ]; then
+		pad=$(awg show "$i" 2>/dev/null | sed -n 's/^ *content padding addition: *\([0-9]*-\)\{0,1\}\([0-9][0-9]*\)$/\2/p' | head -n1)
+		[ "${pad:-0}" -gt 0 ] && ov=$((ov + pad + 16))
+	fi
 	max=$((pm - ov)); [ $max -gt 1420 ] && max=1420; [ $max -lt 1000 ] && max=1000
 	cap=$(uci -q get "network.$i.cortex_mtu_max")
 	case "$cap" in [0-9][0-9][0-9]*) [ "$max" -gt "$cap" ] && max=$cap ;; esac

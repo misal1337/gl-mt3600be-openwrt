@@ -65,6 +65,18 @@ span.u-dpick-logo { display: none; }
 .u-dfw:hover, .u-dfw.new { color: var(--u-blue); }
 /* WAN row: ISP logo and name in place of the globe and interface */
 .u-disp-n { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; }
+/* the side panel's Service Provider: logo, name and a square refresh button on one line */
+.u-ispc { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; line-height: 20px; }
+.u-sqbtn {
+	display: inline-flex; align-items: center; justify-content: center; flex: none;
+	width: 22px; height: 22px; padding: 0; border: 1px solid rgba(var(--u-ink), .18); border-radius: 4px;
+	background: none; color: var(--u-t2); cursor: pointer;
+}
+.u-sqbtn:hover { color: var(--u-t1); background: rgba(var(--u-ink), .08); }
+.u-sqbtn:disabled { color: var(--u-t3); cursor: default; }
+.u-sqbtn .cx-icon { width: 14px; height: 14px; }
+.u-sqbtn.busy .cx-icon { animation: cx-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .u-sqbtn.busy .cx-icon { animation: none; } }
 .u-disp-logo { flex: none; height: 20px; width: auto; max-width: 80px; object-fit: contain; }
 /* history charts fade in (0.15 s), as each range loads */
 @keyframes u-fade { from { opacity: 0; } to { opacity: 1; } }
