@@ -49,7 +49,7 @@ JOBS=$(nproc)
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor
-	ustream-ssl ttyd openvpn)
+	ustream-ssl ttyd openvpn collectd)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -218,8 +218,8 @@ cd "$SDK"
 rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
 # our wireless-regdb (India DFS) replaces the SDK's own copy, and so do our
 # ustream-ssl and ttyd (a certificate per Dynamic DNS name: /etc/ssl/sni),
-# and openvpn (master's, with its netifd protocol)
-for p in wireless-regdb ustream-ssl ttyd openvpn; do
+# openvpn (master's, with its netifd protocol) and collectd (packages/collectd)
+for p in wireless-regdb ustream-ssl ttyd openvpn collectd; do
 	find package -maxdepth 3 -name "$p" ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
 done
 rm -rf package/beryl7-backport
@@ -277,6 +277,9 @@ ourpkgs | sed 's/.*/CONFIG_PACKAGE_&=m/' >> .config
 # openvpn names its packages with $(call ...): not found above; its OpenSSL
 # build only (DCO off: packages/openvpn/Config-openssl.in)
 printf 'CONFIG_PACKAGE_openvpn-openssl=m\n' >> .config
+# collectd's plugins are named by a $(call ...) too
+COLLECTD=$(sed -n 's/^$(eval $(call BuildPlugin,\([^,]*\),.*/collectd-mod-\1/p' "$TOP/packages/collectd/Makefile")
+printf 'CONFIG_PACKAGE_%s=m\n' $COLLECTD >> .config
 # the Beryl's Wi-Fi driver and firmware, when we build it
 case $WIFI in snapshot|backport)
 	printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config ;;
@@ -360,7 +363,7 @@ log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
-	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' \
+	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' -o -name 'collectd*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
@@ -378,7 +381,7 @@ fi
 [ -z "$WIFI_STORE" ] || echo "$key" > "$OUT/packages/WIFI_KEY"
 ls -l "$OUT/packages"
 # (a library with an ABI version carries it in the name: libustream-mbedtls20201210-<version>.apk)
-missing=$(for p in $(ourpkgs); do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
+missing=$(for p in $(ourpkgs) $COLLECTD; do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
 if [ "$WIFI" = backport ]; then
 	for p in kmod-cfg80211 kmod-mac80211 kmod-mt7996e; do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || missing="$missing $p"; done
 fi
@@ -433,7 +436,7 @@ du -sh "$WORK"/*/ 2>/dev/null || true
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
 # our web server TLS and web terminal (a certificate per name, /etc/ssl/sni)
-for p in libustream-mbedtls20201210 ttyd openvpn-openssl; do
+for p in libustream-mbedtls20201210 ttyd openvpn-openssl collectd; do
 	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
 		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
 done
