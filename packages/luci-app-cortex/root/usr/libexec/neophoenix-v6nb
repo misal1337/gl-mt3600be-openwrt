@@ -1,0 +1,48 @@
+#!/bin/sh
+# neophoenix-v6nb [IFACE]: with IPv6 Passthrough the LAN's devices share an
+# uplink's /64 and ask the LAN for the router's own Internet address (the
+# Dynamic DNS name), so the router answers for it there: a proxy neighbour
+# entry per address, on every uplink, primary or not. odhcpd drops them when
+# Passthrough moves to another uplink (a new WAN order, a failover), so this
+# runs when an uplink comes up (35-neophoenix-v6src), after such a move
+# (beryl7-ip6mode) and every minute (neophoenix-tools tick). Entries are kept
+# in /var/run/neophoenix/v6nb-IFACE; ones no longer wanted are removed.
+
+RUN=/var/run/neophoenix
+
+state() { ubus -S call "network.interface.$1" status 2>/dev/null; }
+
+# the devices that get the uplink's addresses by relay
+lans=""
+for n in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.]*\)\.ndp='relay'$/\1/p"); do
+	[ "$(uci -q get "dhcp.$n.master")" = 1 ] && continue
+	d=$(state "$(uci -q get "dhcp.$n.interface" || echo "$n")" | jsonfilter -e '@.l3_device' 2>/dev/null)
+	[ -n "$d" ] && lans="$lans $d"
+done
+
+for f in "$RUN"/v6src-*; do
+	[ -f "$f" ] || continue
+	i=${f##*/v6src-}
+	[ -z "$1" ] || [ "$1" = "$i" ] || continue
+	st=$(state "$i")
+	dev=$(echo "$st" | jsonfilter -e '@.l3_device' 2>/dev/null)
+	want=""
+	[ -n "$dev" ] && for a in $(echo "$st" | jsonfilter -e '@["ipv6-address"][*].address' 2>/dev/null); do
+		case "$a" in 2*|3*) ;; *) continue ;; esac
+		for d in $lans; do
+			[ "$d" = "$dev" ] && continue
+			ip -6 neigh show proxy dev "$d" | grep -q "^$a " || ip -6 neigh replace proxy "$a" dev "$d"
+			want="$want$a $d
+"
+		done
+	done
+	[ -f "$RUN/v6nb-$i" ] && while read -r a d; do
+		echo "$want" | grep -qxF "$a $d" || ip -6 neigh del proxy "$a" dev "$d" 2>/dev/null
+	done < "$RUN/v6nb-$i"
+	if [ -z "$want" ]; then
+		rm -f "$RUN/v6nb-$i"
+	elif [ "$(cat "$RUN/v6nb-$i" 2>/dev/null)" != "${want%?}" ]; then
+		printf '%s' "$want" > "$RUN/v6nb-$i"
+	fi
+done
+exit 0

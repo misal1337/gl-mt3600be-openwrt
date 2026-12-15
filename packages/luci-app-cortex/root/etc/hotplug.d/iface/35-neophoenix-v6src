@@ -19,7 +19,7 @@
 # for a route to the device first (preference 898, 899; never a default).
 # With IPv6 Passthrough the devices share the uplink's /64 and ask the LAN
 # for that address instead of sending to the router: it answers for it
-# there (a proxy neighbour entry).
+# there (a proxy neighbour entry, neophoenix-v6nb).
 
 case "$ACTION" in ifup|ifupdate|ifdown) ;; *) exit 0 ;; esac
 case "$INTERFACE" in lan|loopback|"") exit 0 ;; esac
@@ -100,10 +100,6 @@ ip -6 route show table main dev "$dev" | grep -vE '^(default|fe80|unreachable|an
 for a in $(echo "$st" | jsonfilter -e '@["ipv6-address"][*].address'); do
 	case "$a" in 2*|3*) ;; *) continue ;; esac
 	ip -6 rule add from "$a" lookup "$T" pref "$PREF"
-	for n in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.]*\)\.ndp='relay'$/\1/p"); do
-		[ "$(uci -q get "dhcp.$n.master")" = 1 ] && continue
-		d=$(ubus -S call "network.interface.$(uci -q get "dhcp.$n.interface" || echo "$n")" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-		[ -n "$d" ] && [ "$d" != "$dev" ] && ip -6 neigh replace proxy "$a" dev "$d" && echo "$a $d" >> "$RUN/v6nb-$INTERFACE"
-	done
 done
+/usr/libexec/neophoenix-v6nb "$INTERFACE"
 exit 0

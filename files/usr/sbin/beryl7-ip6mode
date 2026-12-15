@@ -155,6 +155,8 @@ fi
 if [ -n "$(uci -q changes dhcp)" ]; then
 	uci commit dhcp
 	/etc/init.d/odhcpd enabled 2>/dev/null && /etc/init.d/odhcpd reload >/dev/null 2>&1
+	# odhcpd drops the router's own addresses from the LAN as it moves
+	[ -x /usr/libexec/neophoenix-v6nb ] && ( sleep 3; /usr/libexec/neophoenix-v6nb ) >/dev/null 2>&1 &
 fi
 # devices drop the old uplink's /64 at once (neophoenix-relay6), and the new
 # one's /64s are remembered for its own turn

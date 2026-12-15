@@ -643,6 +643,8 @@ wanweb_guard() {
 tick() {
 	config_load neophoenix
 	wanweb_guard
+	# the router's own Internet addresses answered for in the LAN (Passthrough)
+	[ -x /usr/libexec/neophoenix-v6nb ] && /usr/libexec/neophoenix-v6nb
 	leds_tick
 	pc_tick
 	tsmark
@@ -684,6 +686,8 @@ boot)
 	dmz_apply
 	mwan_apply boot
 	wanweb_guard
+	# the router's own Internet addresses answered for in the LAN (Passthrough)
+	[ -x /usr/libexec/neophoenix-v6nb ] && /usr/libexec/neophoenix-v6nb
 	# PPPoE session left open at the provider by a power cut: close it
 	( /usr/libexec/neophoenix-padt boot ) </dev/null >/dev/null 2>&1 &
 	share_apply ;;
