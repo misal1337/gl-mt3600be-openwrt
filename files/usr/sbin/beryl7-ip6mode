@@ -176,7 +176,9 @@ if [ "$(uci -q get dhcp.lan.ra)" = relay ] || [ "$(uci -q get dhcp.lan.cortex_v6
 	if [ -n "$want" ] && ppp6 "$want"; then
 		relay=""
 		setv dhcp.lan.cortex_v6auto 1
-		lan_mode server
+		# once, when it stops relaying: the owner's later choice (DHCPv6
+		# Server or Router Advertisements off) stays
+		[ "$(uci -q get dhcp.lan.ra)" = relay ] && lan_mode server
 	elif [ -n "$want" ]; then
 		delv dhcp.lan.cortex_v6auto
 		lan_mode relay
