@@ -1674,9 +1674,10 @@ return view.extend({
 		   check that failed or has not run yet offers nothing to install
 		   (the reason stays in the tooltip and on Settings › Updates) */
 		const fwState = fwNew ? _('Update Available') :
-			{ current: _('Up to date'), newer: _('Newer than the latest release'), unknown: _('Development build') }[u?.compare] ||
+			{ current: _('Up to date'), newer: _('WTF?'), unknown: _('Development build') }[u?.compare] ||
 			(!u?.latest && u?.last_check && !u?.error ? _('Up to date') : _('No update available'));
 		const fwTip = u?.error ? _('The last check did not reach GitHub: %s. It is tried again by itself.').format(u.error) :
+			u?.compare == 'newer' ? _('You are using a build newer than what is available!') :
 			u?.latest?.tag ? _('Latest release: %s').format(u.latest.tag) :
 			u?.last_check ? _('No newer release is published.') : _('Not checked yet.');
 		const rel = b.release || {};
