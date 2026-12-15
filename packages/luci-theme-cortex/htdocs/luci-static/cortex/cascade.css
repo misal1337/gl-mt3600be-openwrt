@@ -885,9 +885,11 @@ button.u-link,
 	line-height: 16px;
 	text-align: left;
 	white-space: normal;
-	transform: translateX(-50%);
+	/* --u-tip-x: menu-cortex.js keeps it inside its panel and the window */
+	transform: translateX(calc(-50% + var(--u-tip-x, 0px)));
 	pointer-events: none;
 }
+[data-tip].u-tip-below:not(input):not(select):not(textarea):hover::after { bottom: auto; top: calc(100% + 6px); }
 
 /* ------------------------------------------------------------------ *
  * LuCI pages: maps and sections

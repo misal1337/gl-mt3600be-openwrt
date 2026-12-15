@@ -136,6 +136,34 @@ function modelName(m) {
 }
 const SETUP_SEEN = 'cortex.setup.checked';
 
+/* A tooltip bubble (cascade.css, [data-tip]) is centred above its element:
+   near an edge it was cut off by the panel, the card or the window. Moved
+   sideways by as much as it sticks out, and below when only there is room. */
+function fitTip(el) {
+	el.style.removeProperty('--u-tip-x');
+	el.classList.remove('u-tip-below');
+	const cs = getComputedStyle(el, '::after');
+	if (!el.dataset.tip || cs.content == 'none' || cs.transform == 'none') return;
+	const px = (k) => parseFloat(cs[k]) || 0, inner = cs.boxSizing != 'border-box';
+	const w = px('width') + (inner ? px('paddingLeft') + px('paddingRight') : 0);
+	const h = px('height') + (inner ? px('paddingTop') + px('paddingBottom') : 0) + 6;
+	const b = { l: 0, t: 0, r: document.documentElement.clientWidth, b: window.innerHeight };
+	for (let n = el; n && n != document.body && n != document.documentElement; n = n.parentElement) {
+		const s = getComputedStyle(n);
+		/* (the element's own overflow clips its bubble too) */
+		if (s.overflowX != 'visible' || s.overflowY != 'visible') {
+			const q = n.getBoundingClientRect();
+			b.l = Math.max(b.l, q.left); b.r = Math.min(b.r, n == el ? q.right : q.left + n.clientLeft + n.clientWidth);
+			b.t = Math.max(b.t, q.top); b.b = Math.min(b.b, q.bottom);
+		}
+		if (s.position == 'fixed') break;
+	}
+	const q = el.getBoundingClientRect(), left = q.left + q.width / 2 - w / 2;
+	const x = Math.max(Math.min(left, b.r - 8 - w), b.l + 8) - left;
+	if (Math.abs(x) >= 1) el.style.setProperty('--u-tip-x', `${Math.round(x)}px`);
+	if (q.top - h < b.t && q.bottom + h <= b.b) el.classList.add('u-tip-below');
+}
+
 return baseclass.extend({
 	__init__() {
 		this.bindChrome();
@@ -344,6 +372,11 @@ return baseclass.extend({
 		};
 
 		document.addEventListener('pointerover', (ev) => quiet(ev.target.closest?.('a')), true);
+		document.addEventListener('pointerover', (ev) => {
+			const el = ev.target.closest?.('[data-tip]');
+			/* once on entering it, not for every child */
+			if (el && !el.contains(ev.relatedTarget)) fitTip(el);
+		}, { passive: true });
 		document.addEventListener('focusin', (ev) => quiet(ev.target.closest?.('a')), true);
 		document.addEventListener('click', (ev) => {
 			const a = ev.target.closest?.('a[data-cx-href]');
