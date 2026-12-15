@@ -364,10 +364,14 @@ return view.extend({
 	/*
 	 * UniFi's WAN Mode list: the online connections in priority order, each
 	 * row moved with its up and down arrows; Role (Primary, First Failover…) follows the place.
-	 * The new order is staged; Save & Apply writes it.
+	 * The arrows only change the list on this page; Apply, under the label, makes the router use it
+	 * (staged before: the list said Primary at once, the router kept the old order, and only the
+	 * Unsaved Changes button in the top bar told).
 	 */
 	mwList(all) {
-		const list = this.mwOrder(all);
+		const saved = this.mwOrder(all);
+		const draft = (this.mwDraft || []).filter((n) => all.indexOf(n) >= 0);
+		const list = draft.length ? draft.concat(saved.filter((n) => draft.indexOf(n) < 0)) : saved;
 		/* only the online connections are listed (and moved); the offline
 		   ones keep the places after them in the saved order */
 		const isUp = (x) => !!this.live[x]?.up;
@@ -381,11 +385,19 @@ return view.extend({
 
 			return f < 0 ? _('Primary') : NTH[f] || _('Failover %d').format(f + 1);
 		};
-		/* staged like every other change: Save & Apply then rebuilds Multi-WAN
-		   (it only changed the list on screen before, so nothing was applied) */
-		const save = (next) => {
-			this.mwStage(all, next.concat(down, rest));
-			return uci.save().then(() => ui.changes.init()).then(() => this.list());
+		const changed = list.filter(isUp).join(' ') != saved.filter(isUp).join(' ');
+		const apply = (ev) => {
+			const b = ev.currentTarget;
+
+			b.disabled = true;
+			this.mwStage(all, list);
+			return uci.save().then(() => ui.changes.init()).then(() => {
+				this.mwDraft = null;
+				return ui.changes.apply(true);
+			}).catch((e) => {
+				b.disabled = false;
+				ui.addNotification(null, E('p', {}, [ _('The order could not be applied: %s').format(e?.message || e) ]), 'danger');
+			});
 		};
 		const move = (n, d) => {
 			const i = used.indexOf(n);
@@ -394,7 +406,9 @@ return view.extend({
 				return;
 			const next = used.slice();
 			next.splice(i + d, 0, next.splice(i, 1)[0]);
-			save(next).then(() => this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-mw-arrow[data-d="${d}"]:not([disabled])`)?.focus());
+			this.mwDraft = next.concat(down, rest);
+			this.list();
+			this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-mw-arrow[data-d="${d}"]:not([disabled])`)?.focus();
 		};
 		const row = (n) => {
 			const on = used.indexOf(n) >= 0;
@@ -417,7 +431,14 @@ return view.extend({
 		};
 
 		return E('div', { 'class': 'u-frow u-mw-wmode' }, [
-			E('div', { 'class': 'u-flabel', 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Use the arrows to reorder; offline connections are not listed. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
+			E('div', { 'class': 'u-flabel' }, [
+				E('span', { 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Use the arrows to reorder, then Apply; offline connections are not listed. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
+				used.length > 1 ? E('div', { 'class': 'u-mw-apply' }, [
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'disabled': changed ? null : '', 'click': apply }, [ _('Apply') ]),
+					changed ? E('button', { 'type': 'button', 'class': 'btn', 'click': () => { this.mwDraft = null; this.list(); } }, [ _('Cancel') ]) : ''
+				]) : '',
+				changed ? E('div', { 'class': 'u-mw-pend', 'role': 'status' }, [ _('Not applied yet') ]) : ''
+			]),
 			E('div', { 'class': 'u-mw-wl', 'role': 'table', 'aria-label': _('WAN Priority') }, [
 				E('div', { 'class': 'u-mw-wrow u-mw-whead', 'role': 'row' }, [ '', _('ID'), _('Role'), _('Status') ].map((t) => E('span', { 'role': 'columnheader' }, [ t ]))),
 				...used.map(row)
