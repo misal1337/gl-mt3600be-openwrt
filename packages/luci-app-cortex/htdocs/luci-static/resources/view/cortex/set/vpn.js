@@ -70,6 +70,7 @@ return view.extend({
 		const wan = ifaces.filter((i) => i.interface == 'wan' && i.up)[0];
 
 		this.live = live || {};
+		this.ifs = ifaces;
 		this.pfx6 = wg.lanPrefix(ifaces);
 		/* behind CGNAT (100.64.0.0/10), a private WAN address, or an address
 		   the ISP NATs again (the ISP lookup saw another one: Airtel PPPoE's
@@ -93,7 +94,14 @@ return view.extend({
 		/* Last Handshake and Traffic follow the router every 5 seconds */
 		if (!this.polling) {
 			this.polling = true;
-			poll.add(() => wg.instances().then((l) => { this.live = l || {}; this.liveCells(); }), 5);
+			poll.add(() => Promise.all([ wg.instances(), set.ifaces(),
+				this.tab == 'amnezia' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null ]).then(([ l, ifs ]) => {
+				this.live = l || {};
+				this.ifs = ifs || [];
+				this.liveCells();
+				set.refreshLive(this.root);
+				this.lights();
+			}), 5);
 		}
 		/* one tab per VPN; WireGuard holds its servers, clients and tunnels
 		   (#server, #client and #s2s were tabs of their own: old links and
@@ -118,9 +126,35 @@ return view.extend({
 		try { sessionStorage.setItem('cortex-vpn-tab', this.tab); } catch (e) {}
 	},
 
+	/*
+	 * The light on each VPN's tab: green while one of its tunnels (WireGuard:
+	 * its servers too) is enabled and up, red while it is enabled but not up,
+	 * none when all are off. Tailscale: its interface.
+	 */
+	light(id) {
+		const up = (n) => (this.ifs || []).some((i) => i.interface == n && i.up);
+		const tun = uci.sections('network', 'interface').filter((s) => s.disabled != '1' && s.auto != '0' && (
+			id == 'amnezia' ? s.proto == 'amneziawg' : id == 'openvpn' ? s.proto == 'openvpn' :
+			id == 'proton' || id == 'nord' ? s.proto == 'wireguard' && s.cortex_provider == id :
+			id == 'wireguard' && s.proto == 'wireguard' && !s.cortex_provider));
+
+		if (id == 'tailscale') return up('tailscale') ? 'up' : '';
+		return !tun.length ? '' : tun.some((s) => up(s['.name'])) ? 'up' : 'down';
+	},
+
+	lights() {
+		this.root?.querySelectorAll('.u-vlight').forEach((el) => {
+			const st = this.light(el.dataset.vpn);
+
+			el.hidden = !st;
+			el.classList.toggle('up', st == 'up');
+			el.setAttribute('title', st == 'up' ? _('Enabled') : st ? _('Enabled, not connected') : '');
+		});
+	},
+
 	draw() {
-		/* each VPN's own logo */
-		const lg = (n) => () => vpnlogos.logo(n);
+		/* each VPN's own logo, its light on the corner */
+		const lg = (n) => () => E('span', { 'class': 'u-vtab' }, [ vpnlogos.logo(n), E('i', { 'class': 'u-dwsw-d u-vlight', 'data-vpn': n, 'hidden': '' }) ]);
 		const tabs = [ { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
 			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
@@ -136,6 +170,7 @@ return view.extend({
 				/* WireGuard: the server and its clients, then client and Site-to-Site tunnels */
 				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])
 		]);
+		this.lights();
 	},
 
 	/*
@@ -150,8 +185,8 @@ return view.extend({
 		const recent = (v.blocked || []).filter((b) => Date.now() / 1000 - b.time < 86400).reverse();
 
 		return E('div', { 'class': 'u-vpnrun' }, [
-			set.info(r ? _('Running VPN: %s. Only one VPN can run at a time: turn it off before you turn on another one.').format(vpnName(r.kind, r.name)) :
-				_('No VPN is running. Only one VPN can run at a time (Tailscale itself, VPN servers and Site-to-Site tunnels are not counted).')),
+			set.info(r ? _('%s carries all traffic. Only one VPN can do that at a time (Route All): turn it off before you turn on Route All for another one. VPNs with Route All off can run next to it.').format(vpnName(r.kind, r.name)) :
+				_('No VPN carries all traffic. Several VPNs can be enabled, but only one at a time can have Route All on.')),
 			v.fallback ? set.info(_('%s does not answer (its server is down, or the subscription or key is no longer valid). Without the Kill Switch, the traffic uses the plain Internet connection until it answers again.').format(vpnName(r?.kind, r?.name))) : '',
 			v.v6_blocked ? set.info(_('While %s carries all traffic, the devices behind this router get no IPv6 to the Internet (they use IPv4, through the VPN): their IPv6 addresses are your provider\'s and would leave without the VPN.').format(vpnName(r?.kind, r?.name))) : '',
 			v.ddns_paused ? set.info(_('Dynamic DNS is paused while %s carries all traffic, so the DNS name does not point at this router\'s real address. It resumes, and updates the address, when the VPN is turned off.').format(vpnName(r?.kind, r?.name))) : '',
@@ -166,7 +201,7 @@ return view.extend({
 		const r = this.vpn?.running;
 
 		return r && !(r.kind == kind && r.name == name) ?
-			_('Only one VPN can run at a time: %s is running. Turn it off first, then turn this one on.').format(vpnName(r.kind, r.name)) : null;
+			_('Only one VPN can carry all traffic at a time, and %s does now. Turn it off first, or keep Route All off for this one.').format(vpnName(r.kind, r.name)) : null;
 	},
 
 	/* a peer as the kernel sees it now (endpoint, handshake, bytes) */

@@ -39,9 +39,15 @@ return baseclass.extend({
 		return [ this.root ];
 	},
 
+	/* every 5 seconds while the tab is open (vpn.js) */
+	tick() {
+		return L.resolveDefault(callStatus(), null).then((s) => { if (s) { this.st = s; set.refreshLive(this.root); } });
+	},
+
 	draw() {
 		const st = this.st || {}, live = st.tunnels || {};
 		const rows = tunnels();
+		const now = (s) => this.st?.tunnels?.[s['.name']];
 		const on = (s) => s.disabled != '1' && !!live[s['.name']];
 
 		/* "OpenVPN 2.7.10 aarch64-openwrt-linux-gnu [SSL (OpenSSL)]…": the heading says OpenVPN 2.7 */
@@ -53,9 +59,9 @@ return baseclass.extend({
 				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [ set.status(on(s), label(s)) ]) ],
 				[ _('Server'), (s) => set.vpnServer(live[s['.name']]?.server || '-') ],
 				[ _('Transport'), (s) => transport(live[s['.name']]?.proto) ],
-				[ _('Connected'), (s) => { const t = live[s['.name']]?.up;
-					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Not connected'); } ],
-				[ _('Traffic'), (s) => live[s['.name']] ? `↓ ${bytes(live[s['.name']].rx)} ↑ ${bytes(live[s['.name']].tx)}` : '-' ],
+				[ _('Connected'), (s) => set.live(() => { const t = now(s)?.up;
+					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Not connected'); }) ],
+				[ _('Traffic'), (s) => set.live(() => now(s) ? `↓ ${bytes(now(s).rx)} ↑ ${bytes(now(s).tx)}` : '-') ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],

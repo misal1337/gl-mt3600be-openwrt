@@ -112,7 +112,8 @@ return baseclass.extend({
 	draw() {
 		const p = PRO[this.kind], rows = this.tunnels();
 		const live = this.host.live || {};
-		const lp = (s) => (live[s['.name']]?.peers || [])[0];
+		/* (asked again by the page's poll: set.live) */
+		const lp = (s) => (this.host.live?.[s['.name']]?.peers || [])[0];
 
 		dom.content(this.root, [ set.box(p.name, 'shield', [
 			E('p', { 'class': 'u-muted' }, [ this.kind == 'proton' ?
@@ -124,9 +125,9 @@ return baseclass.extend({
 				[ _('Server'), (s) => { const pe = peerOf(s['.name']) || {};
 					const ep = lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : pe.endpoint_host ? `${pe.endpoint_host}:${pe.endpoint_port || 51820}` : '-';
 					return E('span', { 'data-tip': s.cortex_server || null }, [ set.vpnServer(ep) ]); } ],
-				[ _('Last Handshake'), (s) => { const t = +(lp(s)?.latest_handshake || 0);
-					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
-				[ _('Traffic'), (s) => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-' ],
+				[ _('Last Handshake'), (s) => set.live(() => { const t = +(lp(s)?.latest_handshake || 0);
+					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); }) ],
+				[ _('Traffic'), (s) => set.live(() => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-') ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
 				[ _('Route All'), (s) => this.routeAll(s) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],

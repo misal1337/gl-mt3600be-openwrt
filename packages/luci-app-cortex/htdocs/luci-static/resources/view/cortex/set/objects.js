@@ -82,7 +82,7 @@ return view.extend({
 		const used = s ? this.users(s.name).length : 0;
 
 		f.input('name', _('Name'), s?.name || '', { validate: (v) => !/^[a-zA-Z0-9_]{1,31}$/.test(v) ? _('Use 1-31 letters, digits or underscores.')
-			: uci.sections('firewall', 'ipset').some((x) => x.name == v && x !== s) ? _('This name is taken.')
+			: uci.sections('firewall', 'ipset').some((x) => x.name == v && x['.name'] != s?.['.name']) ? _('This name is taken.')
 			: s && used && v != s.name ? _('Policies match this object by name; rename it there first.') : null });
 		f.radios('kind', _('Type'), kind, KINDS.map(([ k, t ]) => [ k, t, s && k != kind ]),
 			{ help: s ? _('The type of an existing object stays as created.') : null });

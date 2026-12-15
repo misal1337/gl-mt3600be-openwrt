@@ -163,7 +163,7 @@ return view.extend({
 	editServer(s) {
 		const f = new set.Form();
 		const known = s ? providerOf(s.resolver_url) : PROVIDERS[0];
-		const used = this.dohServers().filter((x) => x !== s).map((x) => x.resolver_url);
+		const used = this.dohServers().filter((x) => x['.name'] != s?.['.name']).map((x) => x.resolver_url);
 		const title = s ? nameOf(s.resolver_url) : _('Add DoH Server');
 
 		f.select('provider', _('Provider'), known ? known[0] : 'custom',

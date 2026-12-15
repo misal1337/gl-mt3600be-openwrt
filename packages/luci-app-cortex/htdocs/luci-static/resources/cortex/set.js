@@ -466,6 +466,8 @@ const Form = baseclass.extend({
 	}
 });
 
+let vpnApplying = false;	/* vpnSwitch */
+
 return baseclass.extend({
 	Form: Form,
 	IP4: IP4,
@@ -795,6 +797,22 @@ return baseclass.extend({
 		uci.set(conf, sid, opt, val);
 	},
 
+	/* text that follows the router: fn is asked again by the page's poll (refreshLive) */
+	live(fn) {
+		const el = E('span', { 'class': 'u-live' }, [ fn() ]);
+
+		el.cxLive = fn;
+		return el;
+	},
+
+	refreshLive(root) {
+		root?.querySelectorAll('.u-live').forEach((el) => {
+			const t = el.cxLive?.();
+
+			if (t != null && t !== el.textContent) el.textContent = t;
+		});
+	},
+
 	info(text) {
 		return E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
 	},
@@ -833,16 +851,25 @@ return baseclass.extend({
 			'keydown': (ev) => ev.stopPropagation(),
 			'change': async (ev) => {
 				const t = ev.target, v = t.checked;
-				t.disabled = true;
-				const err = guard ? await guard(v) : null;
+				/* one change at a time: a second one while the first is being
+				   applied was left behind in Unsaved Changes */
+				if (vpnApplying) {
+					t.checked = !v;
+					return;
+				}
+				vpnApplying = true;
+				const sw = [ ...document.querySelectorAll('.u-ks input.u-toggle:not(:disabled)') ];
+				const lock = (x) => { vpnApplying = x; sw.concat(t).forEach((c) => { c.disabled = x; }); };
+				lock(true);
+				const err = guard ? await Promise.resolve(guard(v)).catch((e) => e.message || String(e)) : null;
 				if (err) {
 					t.checked = !v;
-					t.disabled = false;
+					lock(false);
 					ui.addNotification(null, E('p', {}, [ err ]), 'danger');
 					return;
 				}
 				put(v);
-				uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true)).finally(() => { t.disabled = false; });
+				uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true)).finally(() => lock(false));
 			} });
 
 		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c ]);

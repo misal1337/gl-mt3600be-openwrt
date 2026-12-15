@@ -75,10 +75,15 @@ return baseclass.extend({
 		return [ this.root ];
 	},
 
+	/* every 5 seconds while the tab is open (vpn.js) */
+	tick() {
+		return L.resolveDefault(callStatus(), null).then((s) => { if (s) { this.st = s; set.refreshLive(this.root); } });
+	},
+
 	draw() {
 		const st = this.st || {}, live = st.tunnels || {};
 		const rows = tunnels();
-		const peer = (n) => live[n]?.peers?.[0];
+		const peer = (n) => this.st?.tunnels?.[n]?.peers?.[0];
 
 		/* "amneziawg-tools v3.1.20260812 - …": the heading says AmneziaWG 3.1 */
 		const ver = (/v(\d+\.\d+)/.exec(st.version || '') || [])[1];
@@ -93,9 +98,9 @@ return baseclass.extend({
 					const tip = w ? [ w.city, w.isp ].filter(Boolean).join(' · ') : '';
 					return E('span', { 'data-tip': tip || null }, [ set.vpnServer(ep || '-') ]); } ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
-				[ _('Last Handshake'), (s) => { const t = +(peer(s['.name'])?.latest_handshake || 0);
-					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); } ],
-				[ _('Traffic'), (s) => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-' ],
+				[ _('Last Handshake'), (s) => set.live(() => { const t = +(peer(s['.name'])?.latest_handshake || 0);
+					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); }) ],
+				[ _('Traffic'), (s) => set.live(() => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-') ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
