@@ -721,7 +721,17 @@ for i in $(seq 1 9); do curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total
 S 'echo "before the 10th: $(logread | grep -c "luci: failed login") counted in the log"; logread | grep "luci: failed" | tail -2; ps w | grep "[l]oginguard"'
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" != 000 ] || bad "sign-in locked before 10 wrong passwords"
 curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; sleep 3
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || { bad "sign-in not locked after 10 wrong passwords"; S 'logread | grep -iE "luci: |loginguard|Sign-in" | tail -25; ps w | grep "[l]oginguard"; nft list table inet np_login; ip route get 10.0.2.2'; }
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || { bad "sign-in not locked after 10 wrong passwords"; S 'logread | grep -iE "luci: |loginguard|Sign-in" | tail -25; ps w | grep "[l]oginguard"; nft list table inet np_login; ip route get 10.0.2.2'
+	# what the service sees, step by step: a copy that also prints
+	S 'cat > /tmp/lgt.sed; sed -f /tmp/lgt.sed /usr/sbin/neophoenix-loginguard > /tmp/lgt.uc; /etc/init.d/neophoenix-loginguard stop; sleep 1; (ucode /tmp/lgt.uc > /tmp/lgt.out 2>&1 &) ; sleep 2
+	echo "ids: $(ubus call log read "{\"lines\":3,\"stream\":false,\"oneshot\":true}" | jsonfilter -e "@.log[*].id" | tr "\n" " ") lines: $(logread | wc -l)"' <<'EOF'
+1d
+s#^	const l = ubus.call(.*#&\n	warn("scan: ", length(l), " messages, last ", last, " first ", l[0]?.id, " newest ", l[-1]?.id, " err ", ubus.error(), "\\n");#
+s#^function failed(ip) {#&\n	warn("failed ", ip, " -> ", target(norm(ip)), " had ", length(fails[target(norm(ip))] ?? []), "\\n");#
+s#nft -f - 2>/dev/null#nft -f - 2>\&1 | tee /tmp/lgt.nft >\&2#
+EOF
+	for i in $(seq 1 10); do curl -s -m 15 -o /dev/null -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 4
+	S 'cut -c1-200 /tmp/lgt.out | head -50; cat /tmp/lgt.nft'; }
 sleep 45; S 'cat /tmp/lock4.txt' | grep -q timeout || bad "the lock has no end"
 
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }
