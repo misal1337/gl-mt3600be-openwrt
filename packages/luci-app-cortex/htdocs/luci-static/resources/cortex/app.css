@@ -425,6 +425,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-vsrv-isp { display: inline-flex; flex: none; }
 .u-vsrv-isp:empty { display: none; }
 .u-vsrv-logo { width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+.u-flag { border-radius: 50%; }
 .u-dvpn-warn { color: var(--u-red, #f25858); }
 .u-dspark { display: block; width: 100%; height: 48px; }
 .u-console .u-kv > :first-child { color: var(--u-t2); }

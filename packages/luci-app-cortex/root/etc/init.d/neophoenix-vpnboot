@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# Route All does not survive a restart unless it was chosen (Settings > VPN):
+# off before the network and the Kill Switch (19) start. At boot only; a
+# Tailscale exit node follows when tailscaled starts (neophoenix-vpnguard tsboot).
+START=18
+
+boot() {
+	/usr/sbin/neophoenix-vpnguard boot
+}
+
+start() {
+	return 0
+}

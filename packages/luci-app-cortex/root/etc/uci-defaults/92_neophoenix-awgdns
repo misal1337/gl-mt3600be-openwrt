@@ -1,0 +1,12 @@
+#!/bin/sh
+# 2.0: an AmneziaWG tunnel's own DNS servers count only while it carries all
+# traffic (amneziawg.sh, cortex_dns). As "dns" netifd always used them, and a
+# provider's server mostly answers inside its tunnel only.
+for n in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='amneziawg'$/\1/p"); do
+	dns=$(uci -q get "network.$n.dns") || continue
+	[ -n "$(uci -q get "network.$n.cortex_dns")" ] || for d in $dns; do uci add_list "network.$n.cortex_dns=$d"; done
+	uci delete "network.$n.dns"
+	c=1
+done
+[ -z "$c" ] || uci commit network
+exit 0

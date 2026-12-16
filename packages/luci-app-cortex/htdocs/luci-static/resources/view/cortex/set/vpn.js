@@ -4,6 +4,7 @@
 'require dom';
 'require uci';
 'require poll';
+'require ui';
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.wg as wg';
@@ -26,11 +27,14 @@
 const RULE = (n) => `Allow-WireGuard-${n}`;
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
+const callKeep = rpc.declare({ object: 'cortex.extra', method: 'vpn_keep', params: [ 'on' ] });
 const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
+const callWhere = rpc.declare({ object: 'cortex.extra', method: 'vpn_where' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
+let vpnNames = {};
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
-	`${{ proton: 'Proton VPN', nord: 'NordVPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[k] || k} "${uci.get('network', n, 'cortex_label') || n}"`;
+	`${{ proton: 'Proton VPN', nord: 'NordVPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[k] || k} "${uci.get('network', n, 'cortex_label') || vpnNames[n] || n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 /*
  * Private IPv6 for a VPN server's clients (as GL.iNet routers do): a ULA
@@ -101,9 +105,12 @@ return view.extend({
 		/* Last Handshake and Traffic follow the router every 5 seconds */
 		if (!this.polling) {
 			this.polling = true;
+			L.resolveDefault(callWhere(), null).then((w) => { this.where = w; set.refreshLive(this.root); });
 			poll.add(() => Promise.all([ wg.instances(), set.ifaces(),
 				this.tab == 'amnezia' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
-				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl) ]).then(([ l, ifs, , v, vl ]) => {
+				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl),
+				[ 'wireguard', 'proton', 'nord', 'openvpn' ].indexOf(this.tab) >= 0 ? L.resolveDefault(callWhere(), this.where) : this.where ]).then(([ l, ifs, , v, vl, w ]) => {
+				this.where = w;
 				this.vpn = v;
 				this.vl = vl;
 				this.live = l || {};
@@ -245,34 +252,87 @@ return view.extend({
 	},
 
 	/*
+	 * Route All is off after a restart, unless it is kept for the VPN that
+	 * carries all traffic now. One with the Kill Switch always keeps it: its
+	 * devices must not use the plain connection.
+	 */
+	keepRow(v) {
+		const name = vpnName(v.running.kind, v.running.name), on = !!(v.keep || v.killswitch);
+		const sw = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': on ? '' : null, 'disabled': v.killswitch ? '' : null,
+			'aria-label': _('Keep Route All after a restart'), 'change': () => {
+				const want = sw.checked;
+				const go = () => {
+					sw.disabled = true;
+					return L.resolveDefault(callKeep(want), {}).then((x) => {
+						if (!x?.ok) ui.addNotification(null, E('p', {}, [ _('The router did not save this. Reload the page and try again.') ]), 'danger');
+						return L.resolveDefault(callVpn(), this.vpn);
+					}).then((n) => { this.vpn = n; this.draw(); });
+				};
+				if (!want) return go();
+				sw.checked = false;
+				ui.showModal(_('Keep Route All after a restart?'), [
+					E('p', {}, [ _('%s will carry all traffic again after every restart, also after an update or a power cut.').format(name) ]),
+					E('p', {}, [ _('Warning: if this VPN stops working (server down, subscription or key expired, exit node offline), a restart no longer brings the Internet back. The devices behind this router can be left without Internet until you turn Route All off here.') ]),
+					E('p', {}, [ _('Make sure you can open this router from its LAN before you leave it somewhere.') ]),
+					E('div', { 'class': 'right' }, [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+						E('button', { 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); sw.checked = true; go(); } }, [ _('Keep It On') ])
+					])
+				]);
+			} });
+
+		return E('div', { 'class': `u-sinfo u-vkeep${on ? ' warn' : ''}` }, [ cui.icon(on ? 'triangle-alert' : 'info'), E('span', {}, [
+			E('strong', {}, [ _('Keep Route All after a restart') ]), E('br'),
+			v.killswitch ? _('Always on while the Kill Switch of %s is on: its devices must never use the plain Internet connection.').format(name) :
+			v.keep ? _('%s carries all traffic again after a restart. If it stops working, a restart does not bring the Internet back.').format(name) :
+				_('Off: after a restart Route All is off, and the devices use the plain Internet connection, with your real address, until you turn it on again.') ]),
+			E('label', { 'class': 'u-ks' }, [ sw ]) ]);
+	},
+
+	/*
 	 * One VPN at a time (neophoenix-vpnguard on the router): which one carries
 	 * the traffic now, and the ones turned off because another was running.
 	 */
 	vpnLine() {
 		const v = this.vpn;
 		if (!v) return '';
+		vpnNames = v.names || {};
 		const r = v.running;
 		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 		const recent = (v.blocked || []).filter((b) => Date.now() / 1000 - b.time < 86400).reverse();
 
 		return E('div', { 'class': 'u-vpnrun' }, [
 			this.remoteLine(!!r),
-			set.info(r ? _('%s carries all traffic. Only one VPN can do that at a time (Route All): turn it off before you turn on Route All for another one. VPNs with Route All off can run next to it.').format(vpnName(r.kind, r.name)) :
+			set.info(r ? _('%s carries all traffic. Only one VPN can do that at a time (Route All). Turn Route All on for another tunnel on the same tab and it moves there; for another kind of VPN, turn it off here first. VPNs with Route All off stay connected next to it.').format(vpnName(r.kind, r.name)) :
 				_('No VPN carries all traffic. Several VPNs can be enabled, but only one at a time can have Route All on.')),
+			r ? this.keepRow(v) : '',
+			!r && v.boot_off?.length ? set.info(_('The router restarted, and Route All of %s was turned off for safety. The devices use the plain Internet connection: turn Route All on again if you want it.').format(v.boot_off.map((b) => vpnName(b.kind, b.name)).join(', '))) : '',
 			v.fallback ? set.info(_('%s does not answer (its server is down, or the subscription or key is no longer valid). Without the Kill Switch, the traffic uses the plain Internet connection until it answers again.').format(vpnName(r?.kind, r?.name))) : '',
 			v.v6_blocked ? set.info(_('While %s carries all traffic, the devices behind this router get no IPv6 to the Internet (they use IPv4, through the VPN): their IPv6 addresses are your provider\'s and would leave without the VPN.').format(vpnName(r?.kind, r?.name))) : '',
-			...recent.map((b) => set.info(_('%s: %s was turned off, because %s was already running. Turn %s off first, then turn %s on again.')
-				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name), vpnName(b.by_kind, b.by_name), vpnName(b.kind, b.name))))
+			...recent.map((b) => set.info(_('%s: Route All of %s was turned off, because %s already carried all traffic. It stays connected.')
+				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name))))
 		]);
 	},
 
 	/* the error to show when kind/name may not start now (another VPN runs), else null */
 	async vpnBusy(kind, name) {
 		this.vpn = await L.resolveDefault(callVpn(), this.vpn);
+		vpnNames = this.vpn?.names || {};
 		const r = this.vpn?.running;
 
 		return r && !(r.kind == kind && r.name == name) ?
 			_('Only one VPN can carry all traffic at a time, and %s does now. Turn it off first, or keep Route All off for this one.').format(vpnName(r.kind, r.name)) : null;
+	},
+
+	/* Route All on while another WireGuard client carries all traffic: it moves
+	   to this one, the other stays connected. Any other VPN: refused. */
+	async switchTo(sid) {
+		const busy = await this.vpnBusy('wireguard', sid);
+		const r = this.vpn?.running;
+
+		if (!busy || r?.kind != 'wireguard' || uci.get('network', r.name, 'cortex_provider')) return busy;
+		set.vpnMove(r.name, sid, uci.get('network', r.name, 'cortex_label') || r.name, uci.get('network', sid, 'cortex_label') || sid);
+		return null;
 	},
 
 	/* a peer as the kernel sees it now (endpoint, handshake, bytes) */
@@ -365,15 +425,15 @@ return view.extend({
 			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
 			set.table([
 				/* the same columns as AmneziaWG */
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name']) ],
+				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name'], client && s.route_allowed_ips == '0') ],
 				[ _('Server'), (s) => set.vpnServer((lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
-					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-')) ],
+					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-'), () => this.where?.[s['.name']]) ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => this.liveCell('hs', s['.name'], peer(s).public_key) ],
 				[ _('Traffic'), (s) => this.liveCell('tr', s['.name'], peer(s).public_key) ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], client ? () => this.vpnBusy('wireguard', s['.name']) : null) ],
 				/* a Site-to-Site tunnel routes only its subnets: no Route All */
-				client ? [ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.vpnBusy('wireguard', s['.name'])) ] : null,
+				client ? [ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s['.name'])) ] : null,
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
 			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
 			rows.length ? set.info(client ?

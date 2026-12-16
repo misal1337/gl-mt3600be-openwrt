@@ -14,7 +14,8 @@
 #       option route_allowed_ips '1'    (route the peers' AllowedIPs here;
 #                                        0.0.0.0/0 makes this the default route)
 #       option nohostroute '0'          (keep the endpoint routed via the WAN)
-#       list dns '1.1.1.1'              (netifd applies it, peerdns style)
+#       list cortex_dns '1.1.1.1'       (the configuration's DNS servers, used
+#                                        only while route_allowed_ips is on)
 #
 # Based on OpenWrt's wireguard.sh (Dan Luedtke, Apache-2.0).
 
@@ -37,6 +38,7 @@ proto_amneziawg_init_config() {
 	peer_detect=1
 
 	proto_config_add_array "addresses"
+	proto_config_add_array "cortex_dns:list(string)"
 	proto_config_add_int "mtu"
 	proto_config_add_boolean "route_allowed_ips"
 	proto_config_add_boolean "nohostroute"
@@ -49,9 +51,10 @@ proto_amneziawg_init_config() {
 proto_amneziawg_setup() {
 	local config="$1"
 	local conf="$CONFDIR/$config.conf"
-	local addresses mtu route_allowed_ips nohostroute tunlink
+	local addresses cortex_dns mtu route_allowed_ips nohostroute tunlink
 
 	json_get_values addresses addresses
+	json_get_values cortex_dns cortex_dns
 	json_get_vars mtu route_allowed_ips nohostroute tunlink
 
 	[ -s "$conf" ] || {
@@ -90,6 +93,7 @@ proto_amneziawg_setup() {
 	done
 
 	if [ "${route_allowed_ips:-1}" = 1 ]; then
+		for allowed in $cortex_dns; do proto_add_dns_server "$allowed"; done
 		for allowed in $($AWG show "$config" allowed-ips | cut -f2- | tr '\t ' '\n\n'); do
 			case "$allowed" in
 				*:*/*) proto_add_ipv6_route "${allowed%%/*}" "${allowed##*/}" ;;
@@ -171,6 +175,8 @@ proto_amneziawg_teardown() {
 	[ "$(uci -q get "network.$1.nohostroute")" = 1 ] ||
 	$AWG show "$1" endpoints 2>/dev/null | sed -E 's/\[?([0-9.:a-f]+)\]?:([0-9]+)/\1 \2/' |
 	while IFS=$'\t ' read -r key address port; do
+		# (another tunnel to the same server keeps it)
+		$AWG show all endpoints 2>/dev/null | awk -v n="$1" -v a="$address:" '$1 != n && index($3, a) == 1 { f = 1 } END { exit !f }' && continue
 		case "$address" in *:*|"") ;; *) while ip -4 route del "$address/32" 2>/dev/null; do :; done ;; esac
 	done
 	ip link del dev "$1" >/dev/null 2>&1

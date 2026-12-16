@@ -121,14 +121,14 @@ return baseclass.extend({
 				_('NordVPN through NordLynx (WireGuard). Sign in once with an access token from your Nord Account, then add the countries you want.') ]),
 			set.table([
 				[ _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
-					set.status(s.disabled != '1' && !!live[s['.name']], s.cortex_label || s['.name']) ]) ],
+					set.status(s.disabled != '1' && !!live[s['.name']], s.cortex_label || s['.name'], s.route_allowed_ips == '0') ]) ],
 				[ _('Server'), (s) => { const pe = peerOf(s['.name']) || {};
 					const ep = lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : pe.endpoint_host ? `${pe.endpoint_host}:${pe.endpoint_port || 51820}` : '-';
-					return E('span', { 'data-tip': s.cortex_server || null }, [ set.vpnServer(ep) ]); } ],
+					return set.vpnServer(ep, () => this.host?.where?.[s['.name']], () => s.cortex_server); } ],
 				[ _('Last Handshake'), (s) => set.live(() => { const t = +(lp(s)?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); }) ],
 				[ _('Traffic'), (s) => set.live(() => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-') ],
-				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
+				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.host?.vpnBusy?.('wireguard', s['.name'])) ],
 				[ _('Route All'), (s) => this.routeAll(s) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
 				[ '', (s) => E('span', { 'style': 'display:inline-flex;gap:2px;white-space:nowrap' }, [
@@ -155,18 +155,15 @@ return baseclass.extend({
 			(v) => v && uci.get('network', sid, 'disabled') != '1' ? this.switchTo(s) : null);
 	},
 
-	/* Another server of the same provider carrying all traffic: switch to
-	   this one (the other is turned off). Any other VPN running: refused. */
+	/* Another server of the same provider carrying all traffic: Route All moves
+	   to this one, the other stays connected. Any other VPN running: refused. */
 	async switchTo(s) {
 		const sid = s['.name'];
 		const busy = await this.host?.vpnBusy?.('wireguard', sid);
 		const r = this.host?.vpn?.running;
 
 		if (!busy || r?.kind != 'wireguard' || uci.get('network', r.name, 'cortex_provider') != this.kind) return busy;
-		set.put('network', r.name, 'disabled', '1');
-		ui.addNotification(null, E('p', {}, [ _('Switching from %s to %s: Save & Apply to connect.')
-			.format(uci.get('network', r.name, 'cortex_label') || r.name, s.cortex_label || sid) ]), 'info');
-		window.setTimeout(() => this.draw(), 0);
+		set.vpnMove(r.name, sid, uci.get('network', r.name, 'cortex_label') || r.name, s.cortex_label || sid);
 		return null;
 	},
 

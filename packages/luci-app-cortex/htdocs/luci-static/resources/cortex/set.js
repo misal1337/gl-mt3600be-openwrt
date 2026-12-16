@@ -577,8 +577,9 @@ return baseclass.extend({
 
 	chip: (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]),
 
-	status(on, txt) {
-		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? ' ok' : ''}` }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
+	/* part: connected, but not carrying all traffic (a VPN's row, blue as the light on its tab) */
+	status(on, txt, part) {
+		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? part ? ' info' : ' ok' : ''}` }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
 	},
 
 	/*
@@ -811,6 +812,7 @@ return baseclass.extend({
 
 			if (t != null && t !== el.textContent) el.textContent = t;
 		});
+		root?.querySelectorAll('.u-vsrv-isp').forEach((el) => el.cxFlag?.());
 	},
 
 	info(text) {
@@ -822,22 +824,45 @@ return baseclass.extend({
 	 * /usr/sbin/neophoenix-killswitch): a switch for a table cell. A click
 	 * stages it (Save & Apply, with rollback) and does not open the row.
 	 */
-	/* a server's address with its network's logo in front (by AS number, as
-	   the dashboard shows ISPs; the tip names it). A host name is shown as it is */
-	vpnServer(text) {
+	/* a server's address with the flag of the country the VPN exits in (cc: a
+	   function, asked again by the page's poll). Not known: its network's logo
+	   (by AS number, as the dashboard shows ISPs). One tip for flag and address:
+	   the caller's (tip: a function), else the network's name */
+	vpnServer(text, cc, tip) {
 		const ip = (/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/.exec(text || '') || /^\[([0-9a-fA-F:]+)\](?::\d+)?$/.exec(text || '') || [])[1];
-		if (!ip) return text;
 		const slot = E('span', { 'class': 'u-vsrv-isp' });
+		let shown = null;
+		const flag = () => {
+			const c = String(cc?.() || '').toLowerCase();
+			if (!/^[a-z]{2}$/.test(c) || c == shown) return;
+			const img = E('img', { 'class': 'u-vsrv-logo u-flag', 'alt': c.toUpperCase(), 'width': 16, 'height': 16, 'src': L.resource(`cortex/flags/${c}.svg`) });
+			img.addEventListener('error', () => img.remove());
+			shown = c;
+			dom.content(slot, [ img ]);
+		};
+		if (text == '-' || (!ip && !cc && !tip)) return text;
+		const cell = E('span', { 'class': 'u-vsrv' }, [ slot, text ]);
+		let net = null;
+		const follow = () => {
+			const t = tip?.() || net;
+			flag();
+			if (t && cell.getAttribute('data-tip') != t) cell.setAttribute('data-tip', t);
+		};
+		slot.cxFlag = follow;
+		follow();
+		if (!ip) return cell;
 		srvIsp(ip).then((r) => {
 			if (!(+r?.asn > 0)) return;
+			net = r.name ? `${r.name} · ASN ${+r.asn}` : `ASN ${+r.asn}`;
+			follow();
+			if (shown) return;
 			const img = E('img', { 'class': 'u-vsrv-logo', 'alt': '', 'width': 16, 'height': 16, 'loading': 'lazy', 'referrerpolicy': 'no-referrer',
 				'src': `https://static.ui.com/asn/${+r.asn}_101x101.png` });
 			/* no logo for this AS: a globe */
 			img.addEventListener('error', () => img.replaceWith(data.icon('globe')));
-			slot.setAttribute('data-tip', r.name ? `${r.name} · ASN ${+r.asn}` : `ASN ${+r.asn}`);
 			slot.appendChild(img);
 		});
-		return E('span', { 'class': 'u-vsrv' }, [ slot, text ]);
+		return cell;
 	},
 
 	/* a switch in a VPN table row (Enabled, Route All, Kill Switch, Active):
@@ -875,25 +900,43 @@ return baseclass.extend({
 		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c ]);
 	},
 
-	/* Enabled: the tunnel connects (network.<sid>.disabled) */
+	/* Route All of a tunnel on or off, staged */
+	vpnRoute(sid, on) {
+		this.put('network', sid, 'route_allowed_ips', on ? null : '0');
+		/* a plain WireGuard tunnel: netifd reads the peer's switch */
+		if (uci.get('network', sid, 'proto') == 'wireguard') uci.sections('network', `wireguard_${sid}`).forEach((p) => {
+			if (L.toArray(p.allowed_ips).some((x) => x == '0.0.0.0/0' || x == '::/0'))
+				this.put('network', p['.name'], 'route_allowed_ips', on ? '1' : '0');
+		});
+	},
+
+	/* Route All moves from one tunnel to another: the first one stays
+	   connected without it. Its Kill Switch comes along, or the devices would
+	   lose that protection with the switch */
+	vpnMove(from, to, fromName, toName) {
+		this.vpnRoute(from, false);
+		const ks = uci.get('network', from, 'cortex_killswitch') == '1' && uci.get('network', to, 'cortex_killswitch') != '1';
+		if (ks) this.put('network', to, 'cortex_killswitch', '1');
+		ui.addNotification(null, E('p', {}, [ _('Route All moves from %s to %s. %s stays connected.').format(fromName, toName, fromName),
+			ks ? ` ${_('The Kill Switch is turned on for %s too.').format(toName)}` : '' ]), 'info');
+	},
+
+	/* Enabled: the tunnel connects (network.<sid>.disabled). Another VPN
+	   carries all traffic: this one connects next to it, its Route All off */
 	vpnEnabled(sid, guard) {
 		return this.vpnSwitch(_('Enabled'), _('Connect this tunnel'), uci.get('network', sid, 'disabled') != '1',
 			(v) => this.put('network', sid, 'disabled', v ? null : '1'),
-			guard ? (v) => v && uci.get('network', sid, 'route_allowed_ips') != '0' ? guard() : null : null);
+			guard ? async (v) => {
+				if (v && uci.get('network', sid, 'route_allowed_ips') != '0' && await guard()) this.vpnRoute(sid, false);
+				return null;
+			} : null);
 	},
 
 	/* Route All: all Internet traffic through it (network.<sid>.route_allowed_ips) */
 	vpnRouteAll(sid, guard) {
 		return this.vpnSwitch(_('Route All'), _('Send all Internet traffic of the networks behind this router through this tunnel. Only one VPN can do this at a time.'),
 			uci.get('network', sid, 'route_allowed_ips') != '0',
-			(v) => {
-				this.put('network', sid, 'route_allowed_ips', v ? null : '0');
-				/* a plain WireGuard tunnel: netifd reads the peer's switch */
-				if (uci.get('network', sid, 'proto') == 'wireguard') uci.sections('network', `wireguard_${sid}`).forEach((p) => {
-					if (L.toArray(p.allowed_ips).some((x) => x == '0.0.0.0/0' || x == '::/0'))
-						this.put('network', p['.name'], 'route_allowed_ips', v ? '1' : '0');
-				});
-			},
+			(v) => this.vpnRoute(sid, v),
 			guard ? (v) => v && uci.get('network', sid, 'disabled') != '1' ? guard() : null : null);
 	},
 

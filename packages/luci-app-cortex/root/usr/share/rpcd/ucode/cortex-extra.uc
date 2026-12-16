@@ -460,11 +460,20 @@ const methods = {
 			try { r = json(p?.read('all') ?? 'null'); } catch (e) { r = null; }
 			p?.close();
 			r ??= { running: null, blocked: [] };
+			/* AmneziaWG tunnels without a name of their own: the country they exit
+			   in, as the VPN page's table shows them (found by cortex.awg) */
+			r.names = {};
+			let known = {};
+			try { known = json(readfile('/etc/amneziawg/.countries') ?? '{}') ?? {}; } catch (e) {}
+			cursor().foreach('network', 'interface', (s) => {
+				if (s.proto == 'amneziawg' && !s.cortex_label && known[s['.name']]?.country)
+					r.names[s['.name']] = known[s['.name']].country;
+			});
 			/* for the dashboard's VPN button: the name given on the VPN page
 			   and the provider (Proton VPN, NordVPN), which the page reads itself */
 			if (r.running && r.running.kind != 'tailscale') {
 				const c = cursor();
-				r.running.label = c.get('network', r.running.name, 'cortex_label') ?? null;
+				r.running.label = c.get('network', r.running.name, 'cortex_label') ?? r.names[r.running.name] ?? null;
 				r.running.provider = c.get('network', r.running.name, 'cortex_provider') ?? null;
 				/* the server's address as the kernel uses it now (the VPN page's Server):
 				   the dashboard shows it and its network in place of the tunnel's own */
@@ -513,6 +522,47 @@ const methods = {
 		}
 	},
 
+	/* the country each WireGuard and OpenVPN client tunnel exits in, for the
+	   flags on the VPN page: { name: "IN" }. Asked through the tunnel itself, as
+	   cortex.awg does for AmneziaWG, kept in /tmp for an hour (no answer: 5
+	   minutes). Only tunnels that take all addresses: the others (servers,
+	   Site-to-Site) do not reach the Internet. */
+	vpn_where: {
+		call: function() {
+			const dir = '/tmp/cortex-vpn-geo', out = {}, full = {};
+			const c = cursor();
+			c.load('network');
+			c.foreach('network', null, (s) => {
+				if (!match(s['.type'], /^wireguard_/) || !s.endpoint_host) return;
+				const a = s.allowed_ips ?? [];
+				for (let x in (type(a) == 'array' ? a : split(a, ' ')))
+					if (x in [ '0.0.0.0/0', '0.0.0.0/1' ]) full[substr(s['.type'], 10)] = s.endpoint_host;
+			});
+			c.foreach('network', 'interface', (s) => {
+				const n = s['.name'];
+				if (!match(n, /^[A-Za-z0-9_.-]{1,15}$/) || !(s.proto == 'openvpn' || (s.proto == 'wireguard' && full[n]))) return;
+				const f = `${dir}/${n}.json`, to = full[n] ?? '';
+				let g = null;
+				try { g = json(readfile(f) ?? 'null'); } catch (e) { g = null; }
+				if (g && g.to != to) g = null;
+				if (match(g?.geo?.country_code ?? '', /^[A-Za-z]{2}$/)) out[n] = uc(g.geo.country_code);
+				if (s.disabled == '1' || !access(`/sys/class/net/${n}`)) return;
+				if (g && time() - (g.time ?? 0) < (out[n] ? 3600 : 300)) return;
+				/* the question's own mark, taken over after a minute */
+				const b = +trim(readfile(`${f}.busy`) ?? '0');
+				if (time() - b < 60) return;
+				system(`mkdir -p ${dir}`);
+				writefile(`${f}.busy`, `${time()}`);
+				const q = match(to, /^[A-Za-z0-9_.:-]*$/) ? to : '';
+				system(`(r=$(curl -s -m 8 --interface '${n}' https://geo.svc.ui.com/geo 2>/dev/null); ` +
+					`case "$r" in {*}) ;; *) r=null ;; esac; ` +
+					`printf '{"to":"%s","time":%s,"geo":%s}' '${q}' "$(date +%s)" "$r" > '${f}.n' && ` +
+					`mv '${f}.n' '${f}') >/dev/null 2>&1 &`);
+			});
+			return out;
+		}
+	},
+
 	/* the dashboard's VPN switch, Off: Route All of the VPN carrying all
 	   traffic now, and only that one, off (neophoenix-vpnguard off) */
 	vpn_off: {
@@ -524,6 +574,14 @@ const methods = {
 				return { ok: false, error: 'invalid VPN' };
 
 			return { ok: system(`/usr/sbin/neophoenix-vpnguard off '${k}' '${n}' >/dev/null 2>&1`) == 0 };
+		}
+	},
+
+	/* Route All of the VPN carrying all traffic now: on again after a restart, or off (the default) */
+	vpn_keep: {
+		args: { on: false },
+		call: function(req) {
+			return { ok: system(`/usr/sbin/neophoenix-vpnguard keep ${req.args?.on ? 'on' : 'off'} >/dev/null 2>&1`) == 0 };
 		}
 	},
 

@@ -56,13 +56,13 @@ return baseclass.extend({
 			E('p', { 'class': 'u-muted' }, [ _('For VPN providers and company servers that offer OpenVPN. Import the .ovpn configuration from your provider. Where a provider also offers WireGuard (Proton VPN, NordVPN), WireGuard is faster.') ]),
 			!st.installed ? set.info(_('OpenVPN is not installed in this firmware.')) : '',
 			set.table([
-				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [ set.status(on(s), label(s)) ]) ],
-				[ _('Server'), (s) => set.vpnServer(live[s['.name']]?.server || '-') ],
+				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [ set.status(on(s), label(s), s.route_allowed_ips == '0') ]) ],
+				[ _('Server'), (s) => set.vpnServer(live[s['.name']]?.server || '-', () => this.host?.where?.[s['.name']]) ],
 				[ _('Transport'), (s) => transport(live[s['.name']]?.proto) ],
 				[ _('Connected'), (s) => set.live(() => { const t = now(s)?.up;
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Not connected'); }) ],
 				[ _('Traffic'), (s) => set.live(() => now(s) ? `↓ ${bytes(now(s).rx)} ↑ ${bytes(now(s).tx)}` : '-') ],
-				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
+				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.host?.vpnBusy?.('openvpn', s['.name'])) ],
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
 				[ '', (s) => E('span', { 'class': 'u-acts-row' }, [
@@ -76,18 +76,15 @@ return baseclass.extend({
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
 
-	/* Another OpenVPN tunnel carrying all traffic: switch to this one (the
-	   other is turned off). Any other VPN running: refused. */
+	/* Another OpenVPN tunnel carrying all traffic: Route All moves to this one,
+	   the other stays connected. Any other VPN running: refused. */
 	async switchTo(s) {
 		const sid = s['.name'];
 		const busy = await this.host?.vpnBusy?.('openvpn', sid);
 		const r = this.host?.vpn?.running;
 
 		if (!busy || r?.kind != 'openvpn' || !uci.get('network', r.name)) return busy;
-		set.put('network', r.name, 'disabled', '1');
-		ui.addNotification(null, E('p', {}, [ _('Switching from %s to %s: Save & Apply to connect.')
-			.format(label(uci.get('network', r.name)), label(s)) ]), 'info');
-		window.setTimeout(() => this.draw(), 0);
+		set.vpnMove(r.name, sid, label(uci.get('network', r.name)), label(s));
 		return null;
 	},
 

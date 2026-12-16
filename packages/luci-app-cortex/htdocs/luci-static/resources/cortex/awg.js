@@ -24,6 +24,8 @@ const callParse = rpc.declare({ object: 'cortex.awg', method: 'parse', params: [
 const callSave = rpc.declare({ object: 'cortex.awg', method: 'save', params: [ 'name', 'text' ] });
 const callRemove = rpc.declare({ object: 'cortex.awg', method: 'remove', params: [ 'name' ] });
 
+/* as many at the same time, one of them with Route All */
+const MAX = 5;
 const tunnels = () => uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg');
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
 /* the name shown: the one given, else the exit's country, else the interface */
@@ -80,58 +82,58 @@ return baseclass.extend({
 		return L.resolveDefault(callStatus(), null).then((s) => { if (s) { this.st = s; set.refreshLive(this.root); } });
 	},
 
+	/* where a tunnel exits; one that is off now: where it did last */
+	where(n) { return this.st?.tunnels?.[n]?.where || this.st?.places?.[n]; },
+
 	draw() {
 		const st = this.st || {}, live = st.tunnels || {};
 		const rows = tunnels();
 		const peer = (n) => this.st?.tunnels?.[n]?.peers?.[0];
+		const at = (s) => this.where(s['.name']);
 
 		/* "amneziawg-tools v3.1.20260812 - …": the heading says AmneziaWG 3.1 */
 		const ver = (/v(\d+\.\d+)/.exec(st.version || '') || [])[1];
 		dom.content(this.root, [ set.box(ver ? `AmneziaWG ${ver}` : _('AmneziaWG'), 'shield', [
-			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider.') ]),
+			E('p', { 'class': 'u-muted' }, [ _('WireGuard with traffic obfuscation, for networks that block VPNs. Import the configuration from your Amnezia server or provider: up to %d, each with its own server or country. All of them can be connected at the same time, and one of them can have Route All.').format(MAX) ]),
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
 				[ _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
-					set.status(s.disabled != '1' && !!live[s['.name']], label(s, live[s['.name']]?.where)) ]) ],
+					set.status(s.disabled != '1' && !!live[s['.name']], set.live(() => label(s, at(s))), s.route_allowed_ips == '0') ]) ],
 				/* the server's address; its city and provider (looked up through the tunnel) as the tip */
-				[ _('Server'), (s) => { const w = live[s['.name']]?.where, ep = peer(s['.name'])?.endpoint;
-					const tip = w ? [ w.city, w.isp ].filter(Boolean).join(' · ') : '';
-					return E('span', { 'data-tip': tip || null }, [ set.vpnServer(ep || '-') ]); } ],
+				[ _('Server'), (s) => set.vpnServer(peer(s['.name'])?.endpoint || '-', () => at(s)?.cc,
+					() => [ at(s)?.city, at(s)?.isp ].filter(Boolean).join(' · ')) ],
 				[ _('Address'), (s) => L.toArray(s.addresses).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => set.live(() => { const t = +(peer(s['.name'])?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); }) ],
 				[ _('Traffic'), (s) => set.live(() => peer(s['.name']) ? `↓ ${bytes(peer(s['.name']).rx)} ↑ ${bytes(peer(s['.name']).tx)}` : '-') ],
-				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.switchTo(s)) ],
+				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], () => this.host?.vpnBusy?.('amneziawg', s['.name'])) ],
 				[ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s)) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
 				/* one window only (Import): a tunnel is renamed by its country
 				   and replaced by importing again, so a row only offers Remove */
-				[ '', (s) => E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s, live[s['.name']]?.where)),
+				[ '', (s) => E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s, at(s))),
 					'data-tip': _('Remove'), 'click': () => this.remove(s) }, [ data.icon('trash-2') ]) ]
 			], rows, null, _('No AmneziaWG tunnels yet.')),
 			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
+			rows.length >= MAX ? set.info(_('%d of %d tunnels are in use: remove one to import another.').format(rows.length, MAX)) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
-		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
+		], st.installed && rows.length < MAX ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
 
-	/* Another Amnezia server (country) carrying all traffic: switch to this
-	   one (the other is turned off). Any other VPN running: refused. */
+	/* Route All on while another Amnezia server (country) carries all traffic:
+	   it moves to this one, the other stays connected. Any other VPN: refused. */
 	async switchTo(s) {
 		const sid = s['.name'];
 		const busy = await this.host?.vpnBusy?.('amneziawg', sid);
 		const r = this.host?.vpn?.running;
 
 		if (!busy || r?.kind != 'amneziawg' || !uci.get('network', r.name)) return busy;
-		const live = this.st?.tunnels || {};
-		set.put('network', r.name, 'disabled', '1');
-		ui.addNotification(null, E('p', {}, [ _('Switching from %s to %s: Save & Apply to connect.')
-			.format(label(uci.get('network', r.name), live[r.name]?.where), label(s, live[sid]?.where)) ]), 'info');
-		window.setTimeout(() => this.draw(), 0);
+		set.vpnMove(r.name, sid, label(uci.get('network', r.name), this.where(r.name)), label(s, this.where(sid)));
 		return null;
 	},
 
 	remove(s) {
-		const name = s['.name'], what = label(s, this.st?.tunnels?.[name]?.where);
+		const name = s['.name'], what = label(s, this.where(name));
 
 		ui.showModal(_('Remove %s').format(what), [
 			E('p', {}, [ _('Remove this AmneziaWG tunnel (%s)? Save & Apply removes it from the router.').format(what) ]),
@@ -170,7 +172,7 @@ return baseclass.extend({
 
 		/* a name people read (the interface gets awg0, awg1…) */
 		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('The server\'s country'),
-			help: _('Empty: the country where this VPN exits, found once it connects. Each Amnezia configuration is one server: import one per country, then turn Route All on for the one to use.') });
+			help: _('Empty: the country where this VPN exits, found once it connects. Each Amnezia configuration is one server: import one per country, then turn Route All on for the one that carries all traffic.') });
 		/* Enabled, Route All and Kill Switch are the switches in the table */
 
 		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 10, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
@@ -183,7 +185,7 @@ return baseclass.extend({
 
 		const done = (close) => () => { close(); this.refresh(); };
 
-		const title = s ? label(s, this.st?.tunnels?.[name]?.where) : _('Import AmneziaWG Tunnel');
+		const title = s ? label(s, this.where(name)) : _('Import AmneziaWG Tunnel');
 		cui.drawer(title, (close) => set.editor({
 			title,
 			creating: !s,
@@ -192,6 +194,7 @@ return baseclass.extend({
 			back: done(close),
 			saved: done(close),
 			save: async (v) => {
+				if (!s && tunnels().length >= MAX) throw new Error(_('%d tunnels are the most: remove one first.').format(MAX));
 				const sid = name || this.freeName();
 				let text = v.conf;
 
@@ -223,7 +226,10 @@ return baseclass.extend({
 						uci.set('firewall', fw, 'dest', sid);
 					}
 					set.put('network', sid, 'addresses', p.addresses);
-					set.put('network', sid, 'dns', p.dns?.length ? p.dns : null);
+					/* used only while Route All is on (amneziawg.sh): a provider's
+					   server mostly answers inside its tunnel only */
+					set.put('network', sid, 'cortex_dns', p.dns?.length ? p.dns : null);
+					set.put('network', sid, 'dns', null);
 					/* the file's MTU is a ceiling for the measured one (neophoenix-vpnmtu) */
 					set.put('network', sid, 'mtu', null);
 					set.put('network', sid, 'cortex_mtu_max', p.mtu ? String(p.mtu) : null);

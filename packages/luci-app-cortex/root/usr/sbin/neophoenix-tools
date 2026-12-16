@@ -329,6 +329,23 @@ mw_mask_reset() {
 	log "Multi-WAN: mwan3 mark mask now $MW_MASK (keeps Tailscale's routes)"
 }
 
+# mwan3's stop deletes every rule from 1000 to 3999, Tailscale's (1310-1370)
+# too: put back at once, so a new default WAN does not cut the tailnet (and
+# the remote access through it) until ts_heal restarts Tailscale.
+mw_restart() {
+	local f p r
+	for f in -4 -6; do
+		ip $f rule 2>/dev/null | grep -E '^[123][0-9]{3}:.*(fwmark 0x80000/0xff0000|from all lookup 52 *$)' > "$RUN/tsrules$f"
+	done
+	/etc/init.d/mwan3 restart >/dev/null 2>&1
+	for f in -4 -6; do
+		while IFS=':' read -r p r; do
+			ip $f rule show pref "$p" 2>/dev/null | grep -q . || ip $f rule add pref "$p" $r
+		done < "$RUN/tsrules$f"
+		rm -f "$RUN/tsrules$f"
+	done
+}
+
 # Tailscale's routes (table 52) or its rule gone while it runs (an mwan3 stop with the
 # old mask, or anything else that flushed them): tailscaled does not put
 # them back by itself, the tailnet stops answering (only its own pings
@@ -344,8 +361,9 @@ ts_heal() {
 	pidof tailscaled >/dev/null || return 0
 	ip -4 addr show dev tailscale0 2>/dev/null | grep -q 'inet 100\.' || return 0
 	# its routes and the rule that looks them up (at 5270, or 1370 when
-	# tailscaled saw mwan3 at its start; mwan3's stop deletes 1000-3999)
-	[ -n "$(ip route show table 52 2>/dev/null)" ] && ip rule 2>/dev/null | grep -q 'lookup 52' && return 0
+	# tailscaled saw mwan3 at its start; mwan3's stop deletes 1000-3999). Not
+	# neophoenix-vpnguard's own rules for table 52 (986, 990, 992)
+	[ -n "$(ip route show table 52 2>/dev/null)" ] && ip rule 2>/dev/null | grep -qE 'from all lookup 52 *$' && return 0
 	local now last
 	now=$(cut -d. -f1 /proc/uptime); last=$(cat "$RUN/tsheal" 2>/dev/null || echo 0)
 	[ $((now - last)) -ge 60 ] || return 0
@@ -468,7 +486,7 @@ mwan_apply() {
 	[ "$1" = boot ] && [ "$same" = 1 ] && [ "$m" = 0 ] && /etc/init.d/mwan3 enabled && echo "$n" > "$RUN/mwan.sig"
 	/etc/init.d/mwan3 enabled || /etc/init.d/mwan3 enable
 	if [ "$n" != "$(cat "$RUN/mwan.sig" 2>/dev/null)" ]; then
-		/etc/init.d/mwan3 restart >/dev/null 2>&1
+		mw_restart
 		echo "$n" > "$RUN/mwan.sig"
 		log "Multi-WAN: $order ($nw weighted)"
 	fi
@@ -504,7 +522,7 @@ tsmark() {
 	done
 	[ $moved = 1 ] || return 0
 	log "moved Tailscale's conntrack-mark rules out of mwan3's mangle table"
-	pgrep -f mwan3track >/dev/null && /etc/init.d/mwan3 restart >/dev/null 2>&1
+	pgrep -f mwan3track >/dev/null && mw_restart
 	return 0
 }
 

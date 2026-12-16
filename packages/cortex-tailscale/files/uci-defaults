@@ -27,7 +27,7 @@ zone=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)\.name='tai
 	done
 	uci commit firewall
 }
-# IPv6 too (also on routers set up before 1.20): the devices' addresses are
+# IPv6 too (also on routers set up before 2.0): the devices' addresses are
 # the ISP's, and an exit node drops what comes from an address it does not know
 [ -n "$(uci -q get firewall.$zone.masq6)" ] || {
 	uci set firewall.$zone.masq6=1

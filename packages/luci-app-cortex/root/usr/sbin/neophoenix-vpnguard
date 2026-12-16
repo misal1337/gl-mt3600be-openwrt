@@ -5,9 +5,9 @@
 # WireGuard or AmneziaWG tunnel that routes everything (0.0.0.0/0 or ::/0
 # with Route All Traffic on), or a Tailscale exit node. Two of them fight
 # over the default route and the DNS. The one that was running first keeps
-# running; one started after it is turned off (tunnels: disabled in the
-# configuration, so it stays off after a restart too; Tailscale: the exit
-# node cleared) and noted, so the VPN page can say what happened.
+# running; the Route All of one started after it is turned off (it stays
+# connected; Tailscale: the exit node cleared) and noted, so the VPN page
+# can say what happened.
 # Tailscale itself, VPN servers and Site-to-Site tunnels (only some
 # subnets) are not VPNs in this sense and keep running.
 #
@@ -22,6 +22,13 @@
 #                                the dashboard's VPN switch: turns the running
 #                                VPN's Route All off (the tunnel stays connected;
 #                                Tailscale: exit node cleared); exit 1 when it is not the running one
+#   neophoenix-vpnguard keep on|off
+#                                the running VPN's Route All comes back after a
+#                                restart (neophoenix.vpn.keep="kind name"), or not
+#   neophoenix-vpnguard boot     at boot, before the network: Route All of every
+#                                other tunnel off (they connect without it)
+#   neophoenix-vpnguard tsboot   tailscaled's first start since boot: the same
+#                                for its exit node
 #   neophoenix-vpnguard busy <kind> <name>
 #                                prints the running VPN ("kind name") when it
 #                                is another one; nothing when <name> may start
@@ -34,6 +41,8 @@ DDNS_OFF=$RUN/ddns.paused
 FAILS=$RUN/vpn.fails
 FALLBACK=$RUN/vpn.fallback
 V6DEV=$RUN/vpn.v6block
+BOOTOFF=$RUN/vpn.bootoff
+TSBOOT=$RUN/vpn.tsboot
 WAN4=$RUN/vpn.wan4
 PROBE=0
 log() { logger -t neophoenix "$*"; }
@@ -68,6 +77,83 @@ ts_exit_off() {
 	tailscale set --exit-node= >/dev/null 2>&1
 }
 
+# Route All of a tunnel off, the tunnel itself stays enabled. A WireGuard peer
+# has the switch of its own. Committed from its own save directory, so
+# changes waiting unsaved in the web page are not.
+tunnel_all_off() { # $1: wireguard, amneziawg or openvpn, $2: its interface
+	local p T=/tmp/neophoenix-vpnoff
+	uci -t "$T" set "network.$2.route_allowed_ips=0"
+	[ "$1" = wireguard ] && for p in $(uci -q show network | sed -n "s/^network\.\([^=]*\)=wireguard_$2$/\1/p"); do
+		case " $(uci -q get "network.$p.allowed_ips") " in
+		*" 0.0.0.0/0 "*|*" ::/0 "*) uci -t "$T" set "network.$p.route_allowed_ips=0" ;;
+		esac
+	done
+	uci -t "$T" commit network
+	rm -rf "$T"
+}
+
+# A restart (also after an update or a power cut) is the way out when a VPN
+# took the Internet or the router away: Route All starts off. Kept on: the
+# VPN chosen on the VPN page, and one with the Kill Switch, whose devices
+# must never use the plain connection. Reads only the configuration, the
+# network is not up yet.
+boot_off() {
+	local s proto keep ips p
+	rm -f "$BOOTOFF"
+	keep=$(uci -q get neophoenix.vpn.keep)
+	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+		proto=$(uci -q get "network.$s.proto")
+		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
+		[ "$(uci -q get "network.$s.route_allowed_ips")" = 0 ] && continue
+		[ "$(uci -q get "network.$s.cortex_killswitch")" = 1 ] && continue
+		[ "$keep" = "$proto $s" ] && continue
+		ips=""
+		case "$proto" in
+		wireguard)
+			for p in $(uci -q show network | sed -n "s/^network\.\([^=]*\)=wireguard_$s$/\1/p"); do
+				[ "$(uci -q get "network.$p.route_allowed_ips")" = 1 ] && ips="$ips $(uci -q get "network.$p.allowed_ips")"
+			done ;;
+		amneziawg) ips=$(sed -n 's/^[[:space:]]*[Aa]llowed[Ii][Pp][Ss][[:space:]]*=//p' "/etc/amneziawg/$s.conf" 2>/dev/null | tr ',\r\n' '   ') ;;
+		openvpn) [ "$(uci -q get "network.$s.cortex_route_all")" = 1 ] && ips=0.0.0.0/0 ;;
+		esac
+		case " $ips " in *" 0.0.0.0/0 "*|*" ::/0 "*) ;; *) continue ;; esac
+		tunnel_all_off "$proto" "$s"
+		echo "$proto $s" >> "$BOOTOFF"
+		log "VPN: Route All of $proto $s turned off by the restart"
+	done
+}
+
+# tailscaled keeps its exit node itself: cleared as soon as it answers, once
+# per boot (it may start long after it: turned on later, or installed again
+# after an update). Only the change itself holds the lock: the VPN page
+# waits for that one.
+ts_boot() {
+	local i=0
+	while [ ! -f "$TSBOOT" ] && [ $i -lt 600 ]; do
+		[ -n "$(tailscale debug prefs 2>/dev/null)" ] && (
+			flock -x 9
+			ts_boot_off
+		) 9>/tmp/neophoenix-vpnguard.lock
+		i=$((i + 1))
+		sleep 1
+	done
+}
+
+ts_boot_off() {
+	local p
+	[ -f "$TSBOOT" ] && return 0
+	p=$(tailscale debug prefs 2>/dev/null)
+	[ -n "$p" ] || return 0
+	if [ "$(uci -q get neophoenix.vpn.keep)" != "tailscale exit-node" ] &&
+		[ -n "$(echo "$p" | jsonfilter -e '@.ExitNodeID' -e '@.ExitNodeIP' 2>/dev/null | grep -v '^$' | head -n1)" ]; then
+		ts_exit_off || return 0
+		grep -qx "tailscale exit-node" "$BOOTOFF" 2>/dev/null || echo "tailscale exit-node" >> "$BOOTOFF"
+		log "VPN: the Tailscale exit node turned off by the restart"
+	fi
+	: > "$TSBOOT"
+	check
+}
+
 # An exit node set without LAN access (elsewhere, or by 1.19) takes the
 # router's own networks into the tunnel: no device behind it reaches the
 # router or the Internet, only Tailscale does.
@@ -81,11 +167,9 @@ stop_vpn() {
 	local k=$1 n=$2 rk=$3 rn=$4
 	case "$k" in
 	wireguard|amneziawg|openvpn)
-		uci set "network.$n.disabled=1"
-		uci commit network
-		ifdown "$n"
-		# netifd must see it disabled, or it stays down when enabled again
+		tunnel_all_off "$k" "$n"
 		ubus call network reload
+		ifup "$n"
 		;;
 	tailscale)
 		ts_exit_off
@@ -93,7 +177,7 @@ stop_vpn() {
 	esac
 	echo "$(date +%s) $k $n $rk $rn" >> "$BLK"
 	tail -n 5 "$BLK" > "$BLK.n" && mv "$BLK.n" "$BLK"
-	log "VPN: $k $n turned off, only one VPN can run at a time and $rk $rn is running"
+	log "VPN: Route All of $k $n turned off, only one VPN can carry all traffic and $rk $rn does"
 }
 
 # DDNS off while a WireGuard/AmneziaWG VPN carries everything ($1 = "kind name" or empty)
@@ -183,6 +267,33 @@ vpn_rules() {
 		while ip rule del pref 990 2>/dev/null; do :; done
 		while ip rule del pref 991 2>/dev/null; do :; done
 		log "VPN: no VPN carries all traffic, Multi-WAN routes it again"
+		dns_move
+		;;
+	esac
+}
+
+# The same for a Tailscale exit node: Tailscale's own rule (1370) is in the
+# range a Multi-WAN restart clears (a new default WAN), and comes after
+# Multi-WAN's rules when tailscaled started without it (5270). One of its
+# own, IPv4 and IPv6, keeps the traffic in the exit node through both:
+#   992  Tailscale's routes, its default included; not for what tailscaled
+#        sends itself (marked in 0xff0000)
+# After 986-988 (wan4_back) and 989 (ts_wan).
+exit_rules() {
+	local f
+	case "$1" in
+	tailscale\ *)
+		ip rule show pref 992 | grep -q . && ip -6 rule show pref 992 | grep -q . && return 0
+		for f in -4 -6; do
+			ip $f rule show pref 992 | grep -q . || ip $f rule add pref 992 fwmark 0x0/0xff0000 lookup 52
+		done
+		log "VPN: the Tailscale exit node carries all traffic (ahead of Multi-WAN)"
+		dns_move
+		;;
+	*)
+		ip rule show pref 992 | grep -q . || ip -6 rule show pref 992 | grep -q . || return 0
+		for f in -4 -6; do while ip $f rule del pref 992 2>/dev/null; do :; done; done
+		log "VPN: no exit node, Multi-WAN routes it again"
 		dns_move
 		;;
 	esac
@@ -395,13 +506,13 @@ vpn_dns() { # $1: the running VPN ("kind name") or empty
 			names=$(uci -q show network | sed -n "s/^network\.[^.]*\.endpoint_host='\(.*\)'$/\1/p" | grep '[a-zA-Z]' | grep -v : | sort -u)
 			[ -x /usr/sbin/tailscaled ] && names="$names tailscale.com tailscale.io"
 			[ "${1% *}" = tailscale ] && names=""
-			# the connections' servers with their devices (not the tunnel's own)
+			# the connections' servers with their devices (not a tunnel's)
 			up=$(sed -n 's/^# Interface //p; s/^nameserver /= /p' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null |
 				while read -r a h; do
 					if [ "$a" = = ]; then
 						[ -n "$net" ] && case "$h" in fe80:*) ;; *) echo "$h@$net" ;; esac
 					else
-						net=""; [ "$a" = "$n" ] || net=$(ubus -S call "network.interface.$a" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+						net=""; case "$(uci -q get "network.$a.proto")" in wireguard|amneziawg|openvpn) continue ;; esac; net=$(ubus -S call "network.interface.$a" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
 					fi
 				done)
 			want="# neophoenix-vpnguard: $1 carries all traffic
@@ -471,6 +582,9 @@ check() {
 	[ -n "$run" ] && ! echo "$list" | grep -qxF "$run" && run=""
 	[ -n "$run" ] || run=$(echo "$list" | head -n1)
 	if [ -n "$run" ]; then echo "$run" > "$CUR"; else rm -f "$CUR"; fi
+	# the note of the restart is done once a VPN was turned on again (not by
+	# the exit node tailscaled brings back for a moment, see ts_boot)
+	case "$run" in "") ;; tailscale\ *) [ ! -f "$TSBOOT" ] || rm -f "$BOOTOFF" ;; *) rm -f "$BOOTOFF" ;; esac
 	# traffic follows the VPN only while it answers (or the Kill Switch holds it)
 	eff=$run
 	case "$run" in
@@ -482,6 +596,7 @@ check() {
 	tailscale\ *) ts_lan ;;
 	esac
 	vpn_rules "$eff"
+	exit_rules "$eff"
 	ts_wan "$run"
 	v6_block "$eff"
 	vpn_dns "$eff"
@@ -506,6 +621,17 @@ status)
 	printf ',"fallback":%s' "$([ -f "$FALLBACK" ] && echo true || echo false)"
 	printf ',"dead":%s' "$([ "$(cat "$FAILS" 2>/dev/null || echo 0)" -ge 3 ] && echo true || echo false)"
 	printf ',"v6_blocked":%s' "$([ -s "$V6DEV" ] && echo true || echo false)"
+	[ -n "$run" ] && [ "$(uci -q get neophoenix.vpn.keep)" = "$run" ] && k=true || k=false
+	printf ',"keep":%s' "$k"
+	[ -n "$run" ] && [ "$(uci -q get "network.${run#* }.cortex_killswitch")" = 1 ] && k=true || k=false
+	printf ',"killswitch":%s' "$k"
+	printf ',"boot_off":['
+	sep=""
+	[ -f "$BOOTOFF" ] && while read -r k n; do
+		printf '%s{"kind":"%s","name":"%s"}' "$sep" "$k" "$n"
+		sep=","
+	done < "$BOOTOFF"
+	printf ']'
 	printf ',"blocked":['
 	sep=""
 	[ -f "$BLK" ] && while read -r t k n rk rn; do
@@ -520,19 +646,8 @@ off)
 		active | grep -qxF "$2 $3" || exit 1
 		case "$2" in
 		wireguard|amneziawg|openvpn)
-			# Route All off, as the switch on the VPN page: the tunnel stays
-			# connected. A WireGuard peer has the switch of its own. The Kill
-			# Switch follows. Its own save directory, so changes waiting
-			# unsaved in the web page are not committed
-			T=/tmp/neophoenix-vpnoff
-			uci -t "$T" set "network.$3.route_allowed_ips=0"
-			[ "$2" = wireguard ] && for p in $(uci -q show network | sed -n "s/^network\.\([^=]*\)=wireguard_$3$/\1/p"); do
-				case " $(uci -q get "network.$p.allowed_ips") " in
-				*" 0.0.0.0/0 "*|*" ::/0 "*) uci -t "$T" set "network.$p.route_allowed_ips=0" ;;
-				esac
-			done
-			uci -t "$T" commit network
-			rm -rf "$T"
+			# as the switch on the VPN page; the Kill Switch follows
+			tunnel_all_off "$2" "$3"
 			# netifd must see the new setting before the tunnel starts again
 			ubus call network reload
 			ifup "$3"
@@ -544,6 +659,22 @@ off)
 		sleep 1
 		check
 	) 9>/tmp/neophoenix-vpnguard.lock || exit 1
+	;;
+keep)
+	T=/tmp/neophoenix-vpnkeep
+	run=$(cat "$CUR" 2>/dev/null)
+	[ "$2" = on ] && [ -z "$run" ] && exit 1
+	uci -t "$T" set neophoenix.vpn=vpn
+	[ "$2" = on ] && uci -t "$T" set "neophoenix.vpn.keep=$run" || uci -q -t "$T" delete neophoenix.vpn.keep
+	uci -t "$T" commit neophoenix
+	rm -rf "$T"
+	log "VPN: Route All $([ "$2" = on ] && echo "of $run stays on" || echo "is turned off") after a restart"
+	;;
+boot)
+	boot_off
+	;;
+tsboot)
+	ts_boot
 	;;
 busy)
 	run=$(active | head -n1)

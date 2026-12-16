@@ -444,6 +444,32 @@ echo "masq6=$(uci show firewall | grep -c "masq6=.1.")"; rm -f /tmp/tl.*' > "$W/
 grep -q '^TOUCHED' "$W/tslan.txt" && bad "exit node: LAN access set though it was on"
 for t in 'HEALED' 'rules=[1-9]' 'left=0$' 'masq6=[1-9]'; do grep -qE "^$t" "$W/tslan.txt" || bad "exit node: no '$t'"; done
 
+log "Restart: Route All off, kept for the VPN chosen and with the Kill Switch; Site-to-Site untouched"
+S '[ -L /etc/rc.d/S18neophoenix-vpnboot ] && echo ENABLED
+cp /etc/config/network /tmp/net.sav; uci -q get neophoenix.vpn >/dev/null || uci set neophoenix.vpn=vpn
+for n in bta btk btc bts; do uci set network.$n=interface; uci set network.$n.proto=wireguard; uci set network.p$n=wireguard_$n; uci set network.p$n.route_allowed_ips=1; uci add_list network.p$n.allowed_ips=0.0.0.0/0; done
+uci delete network.pbts.allowed_ips; uci add_list network.pbts.allowed_ips=10.9.0.0/24
+uci set network.btk.cortex_killswitch=1; uci set neophoenix.vpn.keep="wireguard btc"; uci commit network; uci commit neophoenix
+/usr/sbin/neophoenix-vpnguard boot
+for n in bta btk btc bts; do echo "$n=$(uci -q get network.$n.route_allowed_ips)/$(uci -q get network.p$n.route_allowed_ips)/$(uci -q get network.$n.disabled)"; done
+echo "note=$(tr "\n" "," < /var/run/neophoenix/vpn.bootoff)"; /usr/sbin/neophoenix-vpnguard status | jsonfilter -e "@.boot_off[0].name" | sed "s/^/json=/"
+/usr/sbin/neophoenix-vpnguard keep off; echo "keep=$(uci -q get neophoenix.vpn.keep)"; /usr/sbin/neophoenix-vpnguard keep on || echo NOVPN
+cp /tmp/net.sav /etc/config/network; rm -f /tmp/net.sav /var/run/neophoenix/vpn.bootoff' > "$W/vpnboot.txt" 2>&1; cat "$W/vpnboot.txt"
+for t in 'ENABLED' 'bta=0/0/$' 'btk=/1/$' 'btc=/1/$' 'bts=/1/$' 'note=wireguard bta,$' 'json=bta$' 'keep=$' 'NOVPN'; do grep -qE "^$t" "$W/vpnboot.txt" || bad "Route All after a restart: no '$t'"; done
+
+log "AmneziaWG: five tunnels, no configuration twice"
+S 'ubus list cortex.awg >/dev/null 2>&1 || { echo SKIP; exit 0; }
+cp /etc/config/network /tmp/net.sav
+for i in 0 1 2 3 4 5; do
+	t="[Interface]\nPrivateKey = KEY$i=\nAddress = 10.77.$i.2/32\nJc = 4\n\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\nEndpoint = 192.0.2.1:5182$i\n"
+	echo "save$i=$(ubus call cortex.awg save "{\"name\":\"smk$i\",\"text\":\"$t\"}" | jsonfilter -e "@.ok" -e "@.error" | tr "\n" " ")"
+	[ $i = 1 ] && echo "again=$(ubus call cortex.awg save "{\"name\":\"smk9\",\"text\":\"$t\"}" | jsonfilter -e "@.ok" -e "@.error" | tr "\n" " ")"
+	[ $i = 5 ] || { uci set network.smk$i=interface; uci set network.smk$i.proto=amneziawg; uci set network.smk$i.disabled=1; uci commit network; }
+	[ $i = 1 ] && echo "twice=$(ubus call cortex.awg save "{\"name\":\"smk9\",\"text\":\"$t\"}" | jsonfilter -e "@.ok" -e "@.error" | tr "\n" " ")"
+done
+cp /tmp/net.sav /etc/config/network; rm -f /tmp/net.sav /etc/amneziawg/smk*.conf' > "$W/awg5.txt" 2>&1; cat "$W/awg5.txt"
+grep -q '^SKIP' "$W/awg5.txt" || for t in 'save0=true' 'save4=true' 'save5=false .*most' 'again=true' 'twice=false .*already imported'; do grep -qE "^$t" "$W/awg5.txt" || bad "AmneziaWG tunnels: no '$t'"; done
+
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
 S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
 log() { echo "log: $*"; }

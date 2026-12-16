@@ -139,7 +139,7 @@ return baseclass.extend({
 		const [ pick, all ] = this.exitControls(up);
 		const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 		const table = set.table([
-			[ _('Name'), () => set.status(up, state ? `${self.name || this.s.prefs?.hostname || tsDefault || '-'} (${state})` : self.name || '-') ],
+			[ _('Name'), () => set.status(up, state ? `${self.name || this.s.prefs?.hostname || tsDefault || '-'} (${state})` : self.name || '-', !(s.prefs?.exit_node_id || s.prefs?.exit_node_ip)) ],
 			[ _('Address'), () => (self.ips || []).join(', ') || '-' ],
 			[ _('Tailnet'), () => b.tailnet || '-' ],
 			[ _('Traffic'), () => s.traffic ? `↓ ${bytes(s.traffic.rx)} ↑ ${bytes(s.traffic.tx)}` : '-' ],

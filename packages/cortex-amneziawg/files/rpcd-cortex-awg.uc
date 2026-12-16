@@ -22,6 +22,7 @@ import { cursor } from 'uci';
 
 const DIR = '/etc/amneziawg';
 const AWG = '/usr/bin/awg';
+const MAX = 5;
 const NAME = /^[a-z][a-z0-9_]{0,14}$/;
 /* wg-quick fields: they become UCI options, awg setconf rejects them */
 const QUICK = { address: 'addresses', dns: 'dns', mtu: 'mtu', table: null, preup: null, postup: null,
@@ -134,6 +135,14 @@ function live() {
    hour or when the server changed */
 const GEO = '/tmp/cortex-awg-geo';
 
+/* the last country found for each tunnel, kept over a restart (written only
+   when one changes): the page and the dashboard name tunnels by it */
+const NAMES = `${DIR}/.countries`;
+
+function countries() {
+	try { return json(readfile(NAMES) ?? '{}') ?? {}; } catch (e) { return {}; }
+}
+
 function where(name, endpoint) {
 	const f = `${GEO}/${name}.json`;
 	let c = null;
@@ -148,7 +157,13 @@ function where(name, endpoint) {
 			`printf '{"endpoint":"%s","time":%s,"geo":%s}' '${endpoint}' "$(date +%s)" "$r" > '${f}.n' && ` +
 			`mv '${f}.n' '${f}'; rm -f '${f}.busy') >/dev/null 2>&1 &`);
 	}
-	const g = c?.geo;
+	const g = c?.geo, known = countries(), k = known[name];
+
+	if (g?.country_name && (k?.country != g.country_name || k?.cc != g.country_code)) {
+		known[name] = { country: g.country_name, cc: g.country_code ?? null };
+		writefile(NAMES, sprintf('%J', known));
+	}
+	if (!g?.country_name && k) return k;
 
 	return g?.country_name ? { country: g.country_name, cc: g.country_code, city: g.city || null, isp: g.isp || g.organization || null } : null;
 }
@@ -177,6 +192,9 @@ function prune() {
 	const keep = filter(m, (n) => c.get('network', n, 'proto') == 'amneziawg');
 	for (let n in m)
 		if (index(keep, n) < 0) unlink(`${DIR}/${n}.conf`);
+	const known = countries();
+	for (let n in m) if (index(keep, n) < 0) delete known[n];
+	writefile(NAMES, sprintf('%J', known));
 	set_marks(keep);
 }
 
@@ -191,6 +209,7 @@ const methods = {
 			return {
 				installed: !!access(AWG) && !!access('/lib/netifd/proto/amneziawg.sh'),
 				version: trim(sh(`${AWG} --version 2>/dev/null`)) || null,
+				places: countries(),
 				tunnels: t
 			};
 		}
@@ -218,6 +237,21 @@ const methods = {
 			if (!r.ok)
 				return r;
 
+			/* the same server slot twice: both tunnels would take the server's
+			   answers from each other. (One key for several servers is fine.) */
+			const slot = (t) => join(' ', sort(map(filter(split(t ?? '', '\n'), (l) => match(l, /^(PrivateKey|Endpoint)[ \t]*=/i)),
+				(l) => replace(l, /[ \t]+/g, ''))));
+			const c = cursor();
+			c.load('network');
+			let n = 0, same = null;
+			c.foreach('network', 'interface', (s) => {
+				if (s.proto != 'amneziawg' || s['.name'] == name || index(marks(), s['.name']) >= 0) return;
+				n++;
+				if (slot(readfile(`${DIR}/${s['.name']}.conf`)) == slot(r.setconf)) same = s.cortex_label ?? s['.name'];
+			});
+			if (same) return { ok: false, error: `This configuration is already imported (${same}).` };
+			if (n >= MAX) return { ok: false, error: `${MAX} tunnels are the most: remove one first.` };
+
 			mkdir(DIR, 0o700);
 			chmod(DIR, 0o700);
 
@@ -228,6 +262,10 @@ const methods = {
 				return { ok: false, error: 'Could not store the configuration.' };
 			}
 			set_marks(filter(marks(), (x) => x != name));
+			/* another server: its country is looked up anew */
+			const known = countries();
+			if (known[name]) { delete known[name]; writefile(NAMES, sprintf('%J', known)); }
+			unlink(`${GEO}/${name}.json`);
 
 			return { ok: true };
 		}
