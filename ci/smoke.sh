@@ -695,7 +695,7 @@ fi
 
 log "remote access over IPv4 while a VPN carries all traffic (neophoenix-vpnguard wan4_back)"
 S 'sed -n "/^wan4_back() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/w4.sh; . /tmp/w4.sh; WAN4=/tmp/w4.state
-	ip link add w4up type dummy; ip addr add 198.51.100.2/24 dev w4up; ip link set w4up up; ip link add w4vpn type dummy; ip link set w4vpn up
+	ip link add w4up type bridge; ip addr add 198.51.100.2/24 dev w4up; ip link set w4up up; ip link add w4vpn type bridge; ip link set w4vpn up
 	ubus() { echo "{\"l3_device\":\"w4up\",\"ipv4-address\":[{\"address\":\"198.51.100.2\",\"mask\":24}],\"route\":[{\"target\":\"0.0.0.0\",\"mask\":0,\"nexthop\":\"198.51.100.1\"}]}"; }
 	uci() { case "$*" in *show*) echo "firewall.@zone[1].name='"'"'wan'"'"'" ;; *) echo wan ;; esac; }
 	ip route add 203.0.113.0/24 dev w4vpn
@@ -712,10 +712,11 @@ code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000
 echo "$code" | grep -q -- -32002 || bad "/ubus session.login still answers: $code"
 S 'pgrep -f neophoenix-loginguard >/dev/null' || bad "neophoenix-loginguard is not running"
 S 'passwd -S root 2>/dev/null; printf "lockpass1\nlockpass1\n" | passwd root >/dev/null 2>&1; nft flush set inet np_login lock4; (sleep 40; nft list set inet np_login lock4 > /tmp/lock4.txt; nft flush set inet np_login lock4) >/dev/null 2>&1 </dev/null &'
-for i in $(seq 1 9); do curl -s -m 5 -o /dev/null -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 3
+for i in $(seq 1 9); do curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 3
+S 'echo "before the 10th: $(logread | grep -c "luci: failed login") counted in the log"; logread | grep "luci: failed" | tail -2; ps w | grep "[l]oginguard"'
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" != 000 ] || bad "sign-in locked before 10 wrong passwords"
-curl -s -m 5 -o /dev/null -d 'luci_username=root&luci_password=wrong' "$U/"; sleep 3
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || bad "sign-in not locked after 10 wrong passwords"
+curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; sleep 3
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || { bad "sign-in not locked after 10 wrong passwords"; S 'logread | grep -iE "luci: |loginguard|Sign-in" | tail -25; ps w | grep "[l]oginguard"; nft list table inet np_login; ip route get 10.0.2.2'; }
 sleep 45; S 'cat /tmp/lock4.txt' | grep -q timeout || bad "the lock has no end"
 
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }
