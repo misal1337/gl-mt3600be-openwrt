@@ -9,6 +9,8 @@
 //   server { addr }                -> { addr, asn, name, org, country, pending }: the
 //                                     network of a VPN server's address (the dashboard's
 //                                     VPN button; cortex-isp server, in the background)
+//   logo { asn }                  -> { asn, site, pending }: the website of a provider
+//                                     without a logo at ui.com, when Google has its icon
 //   refresh { iface? }             -> { started, pending }: look the connection
 //                                     (all of them without iface) up again at the
 //                                     next status, without the retry wait; the
@@ -38,6 +40,7 @@ import { cursor } from 'uci';
 const DIR = '/tmp/cortex', CACHE = `${DIR}/isp.json`, RUN = `${DIR}/isp.running`, TRY = `${DIR}/isp.attempt`;
 const KNOWN = '/etc/cortex/isp-known.json';
 const SERVERS = `${DIR}/isp-servers.json`, SRUN = `${DIR}/isp-server.running`;
+const LOGOS = `${DIR}/isp-logos.json`, LRUN = `${DIR}/isp-logo.running`;
 const MAX_AGE = 86400, BACKOFF = [ 15, 30, 60, 120, 300 ];
 
 function enabled() {
@@ -225,6 +228,30 @@ const methods = {
 
 			return { addr: a, asn: e?.asn ?? null, name: e?.name ?? null, org: e?.org ?? null, country: e?.country ?? null,
 				error: e?.error ?? null, pending: !fresh };
+		}
+	},
+
+	logo: {
+		args: { asn: 0 },
+		call: function(req) {
+			const a = int(req.args?.asn ?? 0);
+
+			if (!enabled() || !(a > 0 && a < 4294967295))
+				return { asn: a, site: null, pending: false };
+
+			let all = null;
+			try { all = json(readfile(LOGOS) ?? 'null'); } catch (e) { all = null; }
+			const e = all?.[`${a}`], st = stat(LRUN);
+			/* an answer lasts a week, "none" a day, no answer 10 minutes */
+			if (e != null && time() - (e.time ?? 0) < (e.site ? 604800 : e.error ? 600 : 86400))
+				return { asn: a, site: e.site ?? null, pending: false };
+			if (st == null || time() - st.mtime >= 60) {
+				mkdir(DIR);
+				writefile(LRUN, '');
+				system(`/usr/libexec/cortex-isp logo ${a} >/dev/null 2>&1 &`);
+			}
+
+			return { asn: a, site: null, pending: true };
 		}
 	},
 

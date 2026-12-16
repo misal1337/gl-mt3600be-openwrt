@@ -476,6 +476,8 @@ span.u-logo, span.u-login-logo {
 
 #indicators > span[data-style="active"] { color: var(--u-blue); background: var(--u-blue-tint); }
 #indicators > span[data-indicator="poll-status"][data-style="active"] { display: none; }
+/* a VPN switch applies itself (cortex/set.js quietBar) */
+.u-switching #indicators > span:is([data-indicator="uci-changes"], [data-indicator="poll-status"]) { display: none; }
 
 .u-iconbtn {
 	display: inline-grid;

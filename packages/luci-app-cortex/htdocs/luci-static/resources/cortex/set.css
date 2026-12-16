@@ -653,3 +653,6 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 	.u-cap.u-stabs.u-cap-ol { max-width: calc(100% - 40px); margin-left: 40px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 	.u-cap.u-stabs.u-cap-ol > * { flex: none; }
 }
+/* the VPN list on the VPN page's Info tab */
+.u-vcell, .u-vname { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.u-vname > select { width: auto; min-width: 150px; margin: 0; }

@@ -255,7 +255,7 @@ return view.extend({
 		   name, in place of the cloud and "Internet" */
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
 
-		return { id: 'net', glyph: 'd-cloud', label: isp ? isp.name : _('Internet'), img: isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null,
+		return { id: 'net', glyph: 'd-cloud', label: isp ? isp.name : _('Internet'), img: data.asnLogo(isp?.asn), asn: isp?.asn,
 			sub: u?.kind == 'fibre' ? _('via fibre (GPON)') : u?.kind == 'wan' || (!u && s.wans.length) ? '' : _('via LAN gateway'),
 			children: [ up || self ] };
 	},
@@ -331,7 +331,18 @@ return view.extend({
 					'href': n.img, 'preserveAspectRatio': 'xMidYMid meet' });
 
 				icon.style.visibility = 'hidden';
-				im.addEventListener('error', () => { im.remove(); icon.style.visibility = ''; });
+				im.addEventListener('error', () => {
+					const failed = im.getAttribute('href');
+
+					im.remove();
+					icon.style.visibility = '';
+					if (n.asn) data.asnLogo2(n.asn, failed).then((u) => {
+						if (!u) return;
+						im.setAttribute('href', u);
+						icon.style.visibility = 'hidden';
+						icon.after(im);
+					});
+				});
 				a.appendChild(im);
 			}
 			if (n.off)

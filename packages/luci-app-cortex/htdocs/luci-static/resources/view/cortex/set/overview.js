@@ -17,18 +17,27 @@
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
 const callKeys = rpc.declare({ object: 'luci.wireguard', method: 'generateKeyPair', expect: { keys: {} } });
 const callInst = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
+const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
+const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'wireless', 'system' ]), set.ifaces(), set.leases(),
-			L.resolveDefault(data.wireless(), null), L.resolveDefault(callInst(), {}) ]);
+			L.resolveDefault(data.wireless(), null), L.resolveDefault(callInst(), {}),
+			L.resolveDefault(callVpn(), null), L.resolveDefault(callLights(), null) ]);
 	},
 
-	render([ , , ifaces, leases, wireless, wgLive ]) {
+	render([ , , ifaces, leases, wireless, wgLive, vpn, lights ]) {
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
-		const lname = (n) => n.length <= 4 ? n.toUpperCase() : n;
+		/* as on the Networks page: the same names, and red when a tunnel's server does not answer */
+		const dead = lights?.dead || [];
+		const state = (s) => {
+			const n = s['.name'], el = set.status(live[n]?.up, set.netLabel(n, vpn?.names));
+			if (s.disabled != '1' && !s.listen_port && dead.indexOf(n) >= 0) el.querySelector('.u-dot').className = 'u-dot bad';
+			return el;
+		};
 		const dhcp = (n) => uci.sections('dhcp', 'dhcp').filter((d) => (d.interface || d['.name']) == n)[0];
 		const radios = {};
 		const lst = leases.dhcp_leases || [];
@@ -57,11 +66,17 @@ return view.extend({
 		uci.sections('wireless', 'wifi-iface').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
 
 		const wg = uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard');
+		/* VPN Server: WireGuard that waits for clients; tunnels to a VPN service are networks */
+		const isServer = (s) => s.listen_port && !set.vpnProvider(s);
+		const servers = wg.filter(isServer);
+		const lans = set.lans();
+		const nets = lans.concat(uci.sections('network', 'interface').filter((s) => lans.indexOf(s) < 0 &&
+			(s.proto == 'openvpn' || (s.proto == 'wireguard' && !isServer(s)))));
 
 		return E('div', { 'class': 'u-set u-ov' }, [
 			set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
-				[ _('Network'), (l) => L.toArray(l[0].network).join(', ').toUpperCase() ],
+				[ _('Network'), (l) => L.toArray(l[0].network).map((n) => /^trm_/.test(n) ? set.netLabel(n) : n.toUpperCase()).join(', ') ],
 				[ _('Broadcasting APs'), (l) => wireless ? (wireless.wifaces.some((w) => w.up && w.mode == 'ap' && w.ssid == l[0].ssid) ? 1 : 0) : null ],
 				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
 				[ _('Clients'), (l) => wireless?.wifaces.filter((w) => w.ssid == l[0].ssid).reduce((sum, w) => sum + w.clients.length, 0) ],
@@ -71,7 +86,7 @@ return view.extend({
 			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi'),
 
 			set.box(_('Networks'), 'network', set.table([
-				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],
+				[ _('Name'), state ],
 				[ _('VLAN ID'), (s) => vlans?.vidOfNet(s['.name']) ],
 				[ _('Router'), () => host ],
 				/* a Tailscale network: the tailnet's ranges (tailscaled sets the
@@ -81,7 +96,7 @@ return view.extend({
 				[ _('DHCP'), (s) => dhcp(s['.name']) && dhcp(s['.name']).ignore != '1' ? _('Server') : _('None') ],
 				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
 				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
-			], set.lans(), () => location.href = S('networks'), _('No local networks.')),
+			], nets, () => location.href = S('networks'), _('No local networks.')),
 			[ [ _('Create New'), `${S('networks')}#new` ], [ _('IP Table'), L.url('admin/clients') ], [ _('Manage'), S('networks') ] ], 'ov-net'),
 
 			/* B01: the VPN table keeps its header when there is no server, as 10.6 */
@@ -95,7 +110,7 @@ return view.extend({
 				[ _('Interface'), (s) => s['.name'] ],
 				/* connected now: a handshake in the last 3 minutes (WireGuard renews it every 2) */
 				[ _('Active Clients'), (s) => String((wgLive?.[s['.name']]?.peers || []).filter((p) => +p.latest_handshake && Date.now() / 1000 - p.latest_handshake < 180).length) ]
-			], wg, () => location.href = L.url('admin/network/network')), wg.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
+			], servers, () => location.href = L.url('admin/network/network')), servers.length ? '' : E('div', { 'class': 'u-sempty' }, [ _('No VPN servers.') ]) ],
 			[ [ _('Create New'), () => cui.drawer(_('Create New VPN Server'), (close) => this.vpnForm(close)) ], [ _('Manage'), `${S('vpn')}#wireguard` ] ], 'ov-vpn')
 		]);
 	},

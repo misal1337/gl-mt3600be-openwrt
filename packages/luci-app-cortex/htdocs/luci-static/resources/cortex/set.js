@@ -235,15 +235,13 @@ const Form = baseclass.extend({
 	},
 
 	/* a dropdown whose entries can carry a picture (an ISP logo): choices
-	   [[v, text, img url, detail]]; a button and a listbox (arrow keys, Home,
+	   [[v, text, { asn } of a logo, detail]]; a button and a listbox (arrow keys, Home,
 	   End, Enter, Escape, typing a first letter), styled like a select */
 	pick(key, label, val, choices, o) {
 		let cur = choices.some(([ v ]) => String(v) == String(val ?? '')) ? String(val) : String(choices[0]?.[0] ?? '');
 		const id = `u-pick-${++nextHelpId}`;
 		const face = ([ , t, img, detail ]) => {
-			const pic = img ? E('img', { 'class': 'u-pick-img', 'alt': '', 'referrerpolicy': 'no-referrer', 'width': 20, 'height': 20, 'src': img }) : E('span', { 'class': 'u-pick-img' });
-
-			if (img) pic.addEventListener('error', () => pic.replaceWith(E('span', { 'class': 'u-pick-img' })));
+			const pic = data.asnImg(img?.asn, { 'class': 'u-pick-img', 'width': 20, 'height': 20 }, () => E('span', { 'class': 'u-pick-img' }));
 
 			return [ pic, E('span', { 'class': 'u-pick-t' }, [ t ]), detail ? E('span', { 'class': 'u-pick-d' }, [ detail ]) : '' ];
 		};
@@ -467,6 +465,31 @@ const Form = baseclass.extend({
 });
 
 let vpnApplying = false;	/* vpnSwitch */
+
+/*
+ * A switch that applies itself stages and applies in one go: the top bar's
+ * "Unsaved Changes" and "Paused" (header.ut's #indicators, cascade.css) have
+ * nothing to ask meanwhile. LuCI's dialog stays until the page reloads; when it
+ * closes without (the change failed), they show again.
+ */
+function quietBar() {
+	const root = document.documentElement;
+	let seen = false, n = 0;
+
+	root.classList.add('u-switching');
+	const show = () => { clearInterval(t); root.classList.remove('u-switching'); };
+	const t = setInterval(() => {
+		const open = document.body.classList.contains('modal-overlay-active');
+		seen = seen || open;
+		if (seen ? !open : ++n > 20) show();
+	}, 500);
+
+	return show;
+}
+
+/* the VPN services' names; a WireGuard tunnel of a provider (cortex_provider) has its name */
+const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
+const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN' };
 
 return baseclass.extend({
 	Form: Form,
@@ -752,7 +775,7 @@ return baseclass.extend({
 		return this.wanOrder().length == 1 && isp.name ? isp : null;
 	},
 
-	ispLogo: (isp) => +isp?.asn ? `https://static.ui.com/asn/${+isp.asn}_101x101.png` : null,
+	ispLogo: (isp) => +isp?.asn > 0 ? { asn: +isp.asn } : null,
 
 	/* a firewall zone for Form.pick: [name, label, logo, what is in it]; the
 	   wan zone's connections as WAN 1 · AT&T, WAN 2 · Verizon (by priority) */
@@ -867,6 +890,27 @@ return baseclass.extend({
 		return cell;
 	},
 
+	/* the provider of a WireGuard tunnel (proton, nord), or null */
+	vpnProvider(s) {
+		return PRO_NAME[s?.cortex_provider] ? s.cortex_provider : null;
+	},
+
+	/* a network's name for people, the same on every page; exits: cortex.extra
+	   vpn's names, the countries tunnels without a name of their own exit in */
+	netLabel(n, exits) {
+		/* the repeater's uplink (travelmate's trm_wwan) and the WANs */
+		if (/^(trm_|wan\d*_?6?$|usb6?$|mobile$)/.test(n)) return data.connName(n);
+		if (/^tailscale/.test(n)) return 'Tailscale';
+		/* a VPN tunnel: the service's name; with several of one kind, its own name too */
+		const s = uci.get('network', n), proto = s?.proto;
+		if (VPN_NAME[proto]) {
+			const pro = this.vpnProvider(s), kind = PRO_NAME[pro] || VPN_NAME[proto];
+			const same = uci.sections('network', 'interface').filter((x) => x.proto == proto && this.vpnProvider(x) == pro).length;
+			return same > 1 || pro ? `${kind} · ${s.cortex_label || exits?.[n] || n}` : kind;
+		}
+		return n.length <= 4 ? n.toUpperCase() : n;
+	},
+
 	/* a switch in a VPN table row (Enabled, Route All, Kill Switch, Active):
 	   applied at once (Save & Apply with rollback, as the Apply button does:
 	   a VPN switched on must not wait for a second click). guard(on) may return an error
@@ -896,7 +940,8 @@ return baseclass.extend({
 					return;
 				}
 				put(v);
-				uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true)).finally(() => lock(false));
+				const show = quietBar();
+				uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true)).catch((e) => { show(); throw e; }).finally(() => lock(false));
 			} });
 
 		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c ]);

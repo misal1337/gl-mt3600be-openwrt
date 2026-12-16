@@ -26,33 +26,17 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 /* the first value of DHCP option n in a dhcp section, its arguments joined with j */
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
-const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
 const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard', openvpn: 'openvpn' };
-/* WireGuard tunnels of a provider (cortex_provider) */
-const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN' };
-const proOf = (s) => PRO_NAME[s?.cortex_provider] ? s.cortex_provider : null;
 /* AmneziaWG tunnels without a name of their own: the country they exit in */
 let exits = {};
 
 /* the VPNs' own logos (in colour), a generic network icon for the rest */
 function netIcon(n) {
-	const logo = /^tailscale/.test(n) ? 'tailscale' : proOf(uci.get('network', n)) || VPN_LOGO[uci.get('network', n, 'proto')];
+	const logo = /^tailscale/.test(n) ? 'tailscale' : set.vpnProvider(uci.get('network', n)) || VPN_LOGO[uci.get('network', n, 'proto')];
 	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
 }
 
-function label(n) {
-	/* the repeater's uplink (travelmate's trm_wwan) and the WANs: names for people */
-	if (/^(trm_|wan\d*_?6?$|usb6?$|mobile$)/.test(n)) return data.connName(n);
-	if (/^tailscale/.test(n)) return 'Tailscale';
-	/* a VPN tunnel: the service's name; with several of one kind, its own name too */
-	const proto = uci.get('network', n, 'proto');
-	if (VPN_NAME[proto]) {
-		const pro = proOf(uci.get('network', n)), kind = PRO_NAME[pro] || VPN_NAME[proto];
-		const same = uci.sections('network', 'interface').filter((x) => x.proto == proto && proOf(x) == pro).length;
-		return same > 1 || pro ? `${kind} · ${uci.get('network', n, 'cortex_label') || exits[n] || n}` : kind;
-	}
-	return n.length <= 4 ? n.toUpperCase() : n;
-}
+const label = (n) => set.netLabel(n, exits);
 
 /* addresses of every device: netifd does not know the ones tailscaled sets */
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });

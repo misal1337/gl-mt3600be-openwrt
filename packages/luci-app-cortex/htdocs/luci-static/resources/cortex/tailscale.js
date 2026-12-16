@@ -44,9 +44,35 @@ return baseclass.extend({
 	/* host: the page (draw() re-renders it); returns the tab's nodes */
 	render(host) {
 		this.host = host;
-		this.root = this.root || E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
+		this.row = null;
+		this.root = this.page = this.page || E('div', {}, [ E('div', { 'class': 'u-sempty' }, [ _('Loading…') ]) ]);
 		this.refresh();
 		return [ this.root ];
+	},
+
+	/* its row in the Info tab's list: the cells, filled by drawRow() */
+	renderRow(host) {
+		const cell = (cls) => E('span', { 'class': cls || null }, [ '-' ]);
+
+		this.host = host;
+		this.row = { ip4: cell(), ip6: cell(), on: cell(), all: cell() };
+		this.root = cell('u-vname');
+		dom.content(this.root, [ 'Tailscale' ]);
+		this.refresh();
+		return Object.assign({ name: this.root }, this.row);
+	},
+
+	drawRow() {
+		const s = this.s, b = s.backend || {}, p = s.prefs || {}, r = this.row, ips = b.self?.ips || [];
+		const up = s.running && b.state == 'Running', on = !!(p.exit_node_id || p.exit_node_ip);
+		const [ pick, all ] = this.exitControls(up);
+
+		dom.content(this.root, [ set.status(up, 'Tailscale', !on), up ? this.exitFlag(this.exitNow) : '', up ? pick : '',
+			s.running && b.state == 'NeedsLogin' ? E('span', { 'class': 'u-muted' }, [ _('Not bound to an account') ]) : '' ]);
+		dom.content(r.ip4, [ up && v4(ips) || '-' ]);
+		dom.content(r.ip6, [ up && ips.filter((a) => a.indexOf(':') >= 0)[0] || '-' ]);
+		dom.content(r.on, [ s.installed ? this.enabledSwitch() : '-' ]);
+		dom.content(r.all, [ all || '-' ]);
 	},
 
 	stop() {
@@ -86,6 +112,7 @@ return baseclass.extend({
 
 	draw() {
 		this.drawn = true;
+		if (this.row) return this.drawRow();
 		const s = this.s;
 		const nodes = [];
 

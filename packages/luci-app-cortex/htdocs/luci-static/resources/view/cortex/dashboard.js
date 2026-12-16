@@ -810,9 +810,7 @@ return view.extend({
 	pickItem(src) {
 		if (src?.name == ALL) return [ E('span', { 'class': 'u-dpick-n' }, [ _('All ISPs') ]) ];
 		if (!src) return [ _('No source available') ];
-		const logo = src.isp?.asn ? E('img', { 'class': 'u-dpick-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
-			'src': `https://static.ui.com/asn/${src.isp.asn}_101x101.png` }) : E('span', { 'class': 'u-dpick-logo' });
-		if (logo.tagName == 'IMG') logo.addEventListener('error', () => logo.replaceWith(E('span', { 'class': 'u-dpick-logo' })));
+		const logo = data.asnImg(src.isp?.asn, { 'class': 'u-dpick-logo', 'width': 20, 'height': 20 }, () => E('span', { 'class': 'u-dpick-logo' }));
 		const name = src.isp?.name || src.label;
 		const sub = src.isp?.name ? src.label : /-sta\d*$/.test(src.name) ? _('Wi-Fi') : src.facing === false && src.iface ? src.name : '';
 		return [ logo, E('span', { 'class': 'u-dpick-n' }, [ name ]), sub ? E('span', { 'class': 'u-dpick-s' }, [ sub ]) : '' ];
@@ -933,13 +931,8 @@ return view.extend({
 		if (!fresh && this.ispNode?.key == key)
 			return this.ispNode.el;
 
-		const img = E('img', { 'class': 'u-disp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy',
-			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
-
 		/* no logo for this AS (often a VPN server's hosting company): a globe */
-		img.addEventListener('error', () => img.replaceWith(cui.icon('globe')));
-
-		const el = E('span', { 'class': 'u-disp-n' }, [ +isp.asn ? img : cui.icon('globe'), isp.name ]);
+		const el = E('span', { 'class': 'u-disp-n' }, [ data.asnImg(isp.asn, { 'class': 'u-disp-logo' }, () => cui.icon('globe')), isp.name ]);
 
 		if (fresh)
 			return el;
@@ -1312,9 +1305,7 @@ return view.extend({
 			const name = ownName ? `${ownName} (${label})` : wan == cur && isp ? `${isp} (${label})` : label;
 			/* the ISP's logo before the connection's name (no logo: the name alone) */
 			/* UniFi style: the ISP's logo only (its name in the tip), a globe without one */
-			const logo = asn ? E('img', { 'class': 'u-dhlogo', 'alt': name, 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
-				'src': `https://static.ui.com/asn/${asn}_101x101.png` }) : cui.icon('globe');
-			if (asn) logo.addEventListener('error', () => logo.replaceWith(cui.icon('globe')));
+			const logo = data.asnImg(asn, { 'class': 'u-dhlogo', 'alt': name, 'width': 20, 'height': 20 }, () => cui.icon('globe'));
 
 			return E('div', { 'class': 'u-dhrow' }, [
 				E('span', { 'class': 'u-dhlbl', 'data-tip': name, 'aria-label': name }, [ logo ]),
@@ -1392,9 +1383,7 @@ return view.extend({
 
 		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : vr.provider == 'proton' ? 'proton' : vr.provider == 'nord' ? 'nord' :
 			({ amneziawg: 'amnezia', openvpn: 'openvpn' })[vr.kind] || 'wireguard';
-		const img = viaIsp?.asn ? E('img', { 'class': 'u-dvpn-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 18, 'height': 18,
-			'src': `https://static.ui.com/asn/${+viaIsp.asn}_101x101.png` }) : cui.icon('globe');
-		if (img.tagName == 'IMG') img.addEventListener('error', () => img.replaceWith(cui.icon('globe')));
+		const img = data.asnImg(viaIsp?.asn, { 'class': 'u-dvpn-logo', 'width': 18, 'height': 18 }, () => cui.icon('globe'));
 		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),
 			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
 		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': '', 'disabled': this.vpnBusy ? '' : null,

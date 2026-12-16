@@ -30,6 +30,8 @@ const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 const callKeep = rpc.declare({ object: 'cortex.extra', method: 'vpn_keep', params: [ 'on' ] });
 const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
 const callWhere = rpc.declare({ object: 'cortex.extra', method: 'vpn_where' });
+const callIps = rpc.declare({ object: 'cortex.extra', method: 'vpn_ips' });
+const callTs = rpc.declare({ object: 'cortex.tailscale', method: 'status' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 let vpnNames = {};
@@ -75,10 +77,11 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load(),
 			L.resolveDefault(callVpn(), null), L.resolveDefault(callIsp(), null), L.resolveDefault(uci.load('ddns'), null),
-			L.resolveDefault(callLights(), null) ]);
+			L.resolveDefault(callLights(), null), L.resolveDefault(callTs(), null) ]);
 	},
 
-	render([ , , live, ifaces, routes, vpn, isp, , vl ]) {
+	render([ , , live, ifaces, routes, vpn, isp, , vl, ts ]) {
+		this.hasTs = !!ts?.installed;
 		this.vl = vl;
 		this.routes = routes;
 		this.vpn = vpn;
@@ -107,9 +110,11 @@ return view.extend({
 			this.polling = true;
 			L.resolveDefault(callWhere(), null).then((w) => { this.where = w; set.refreshLive(this.root); });
 			poll.add(() => Promise.all([ wg.instances(), set.ifaces(),
-				this.tab == 'amnezia' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
+				this.tab == 'amnezia' || this.tab == 'info' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
 				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl),
-				[ 'wireguard', 'proton', 'nord', 'openvpn', 'tailscale' ].indexOf(this.tab) >= 0 ? L.resolveDefault(callWhere(), this.where) : this.where ]).then(([ l, ifs, , v, vl, w ]) => {
+				[ 'info', 'wireguard', 'proton', 'nord', 'openvpn', 'tailscale' ].indexOf(this.tab) >= 0 ? L.resolveDefault(callWhere(), this.where) : this.where,
+				this.tab == 'info' ? L.resolveDefault(callIps(), this.ips) : this.ips ]).then(([ l, ifs, , v, vl, w, ips ]) => {
+				this.ips = ips;
 				this.where = w;
 				this.vpn = v;
 				this.vl = vl;
@@ -227,7 +232,7 @@ return view.extend({
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
 			{ id: 'openvpn', label: _('OpenVPN'), logo: lg('openvpn') },
 			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
-		if (this.tab != 'tailscale') tailscale.stop();
+		if (this.tab != 'tailscale' && this.tab != 'info') tailscale.stop();
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.keepTab(); this.draw(); }, 'u-stabs u-cap-ol'),
@@ -304,6 +309,45 @@ return view.extend({
 	},
 
 	/*
+	 * Every client VPN set up on this router, one below the other: its
+	 * country, the addresses the Internet sees through it, and the switches of its own tab.
+	 * Tailscale last, with its exit node.
+	 */
+	vpnList() {
+		const rows = uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg' || s.proto == 'openvpn' || (s.proto == 'wireguard' && !s.listen_port));
+		const order = (s) => [ 'proton', 'nord' ].indexOf(s.cortex_provider) + 1 || { wireguard: 3, amneziawg: 4, openvpn: 5 }[s.proto];
+		rows.sort((a, b) => order(a) - order(b));
+		/* a Site-to-Site tunnel takes only its subnets: no Route All */
+		const s2s = (s) => s.proto == 'wireguard' && !wg.peers(s['.name']).some(full);
+		const mod = (s) => s.proto == 'amneziawg' ? awg : s.proto == 'openvpn' ? ovpn : s.cortex_provider ? vpnpro : null;
+		const logo = (s) => set.vpnProvider(s) || { amneziawg: 'amnezia', openvpn: 'openvpn' }[s.proto] || 'wireguard';
+		const cc = (s) => s.proto == 'amneziawg' ? awg.where(s['.name'])?.cc : this.where?.[s['.name']] || (s.cortex_provider ? vpnpro.cc(s) : null);
+		const name = (s) => E('span', { 'class': 'u-vname' }, [
+			set.status(s.disabled != '1' && (this.ifs || []).some((i) => i.interface == s['.name'] && i.up), null, s.route_allowed_ips == '0' || s2s(s), s['.name']) ]);
+		const addr = (s, k) => set.live(() => this.ips?.[s['.name']]?.[k] || '-');
+
+		awg.host = ovpn.host = vpnpro.host = this;
+		awg.tick().then(() => set.refreshLive(this.root));
+		L.resolveDefault(callIps(), this.ips).then((r) => { this.ips = r; set.refreshLive(this.root); });
+
+		if (this.hasTs) rows.push({ ts: tailscale.renderRow(this) });
+
+		return set.table([
+			[ _('VPN'), (s) => {
+				const el = s.ts ? s.ts.name : name(s);
+				if (!s.ts) el.firstChild.lastChild.replaceWith(set.vpnServer(set.netLabel(s['.name'], this.vpn?.names), () => cc(s)));
+				return E('span', { 'class': 'u-vcell' }, [ vpnlogos.logo(s.ts ? 'tailscale' : logo(s)), el ]);
+			} ],
+			[ _('IPv4'), (s) => s.ts ? s.ts.ip4 : addr(s, 'v4') ],
+			[ _('IPv6'), (s) => s.ts ? s.ts.ip6 : addr(s, 'v6') ],
+			[ _('Enabled'), (s) => s.ts ? s.ts.on : set.vpnEnabled(s['.name'], s2s(s) ? null : () => this.vpnBusy(s.proto, s['.name'])) ],
+			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
+				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
+			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ]
+		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
+	},
+
+	/*
 	 * The Info tab, where the page starts: what the VPNs do now, Keep Route
 	 * All, and what holds for all of them. The VPNs' own tabs have no notices.
 	 */
@@ -314,6 +358,7 @@ return view.extend({
 
 		return [
 			set.box(_('Status'), 'monitor-check', [ this.vpnLine() || set.info(_('The router did not answer. Reload the page.')) ]),
+			set.box(_('Your VPNs'), 'shield', [ this.vpnList() ]),
 			set.box(_('After a Restart'), 'power', [ this.keepRow(v) ]),
 			set.box(_('Good to Know'), 'info', [
 				note(_('Lights'), this.legend()),

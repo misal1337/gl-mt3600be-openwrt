@@ -18,6 +18,25 @@
  */
 
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
+const callLogo = rpc.declare({ object: 'cortex.isp', method: 'logo', params: [ 'asn' ] });
+
+/*
+ * A provider's logo by AS number: ui.com's; without one there, the icon of the
+ * provider's website (the router finds the site, cortex.isp logo; the picture
+ * is Google's); else what none() makes, mostly a globe. sites: the answers of
+ * this page view, asn -> Promise of the second address or null.
+ */
+const sites = {}, known = {};
+const uiLogo = (asn) => `https://static.ui.com/asn/${asn}_101x101.png`;
+const siteLogo = (asn) => sites[asn] ??= (async () => {
+	for (let i = 0; i < 12; i++) {
+		const r = await L.resolveDefault(callLogo(+asn), null);
+		if (!r?.pending)
+			return known[asn] = /^[a-z0-9.-]+$/.test(r?.site || '') ? `https://www.google.com/s2/favicons?domain=${r.site}&sz=128` : null;
+		await new Promise((ok) => window.setTimeout(ok, 2500));
+	}
+	return null;
+})();
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
@@ -226,6 +245,29 @@ function ip4num(ip) {
 }
 
 return baseclass.extend({
+	/* the first address to try for an AS number's logo, or null */
+	asnLogo: (asn) => +asn > 0 ? known[+asn] || uiLogo(+asn) : null,
+
+	/* the one to try after it failed: a promise of an address or null */
+	asnLogo2: (asn, failed) => failed == uiLogo(+asn) ? siteLogo(+asn) : Promise.resolve(null),
+
+	/* the logo as an <img> (attrs: its class, size, alt); none(): what stands in for a missing one */
+	asnImg(asn, attrs, none) {
+		const url = this.asnLogo(asn);
+		if (!url || known[+asn] === null) return none();
+		const make = (src) => {
+			const img = E('img', Object.assign({ 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'src': src }, attrs));
+
+			img.addEventListener('error', () => {
+				const gap = none();
+				img.replaceWith(gap);
+				this.asnLogo2(asn, src).then((u) => { if (u) gap.replaceWith(make(u)); });
+			});
+			return img;
+		};
+		return make(url);
+	},
+
 	fmtBytes(n) {
 		n = +n || 0;
 		const u = [ 'B', 'KB', 'MB', 'GB', 'TB' ];

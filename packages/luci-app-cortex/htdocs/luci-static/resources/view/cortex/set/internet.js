@@ -360,12 +360,9 @@ return view.extend({
 	ispTag(isp) {
 		if (!isp)
 			return null;
-		const img = E('img', { 'class': 'u-isp-logo', 'alt': '', 'referrerpolicy': 'no-referrer', 'loading': 'lazy', 'width': 20, 'height': 20,
-			'src': `https://static.ui.com/asn/${+isp.asn}_101x101.png` });
-
 		/* no logo for this AS: a globe */
-		img.addEventListener('error', () => img.replaceWith(data.icon('globe')));
-		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ +isp.asn ? img : data.icon('globe'), isp.name ]);
+		const img = data.asnImg(isp.asn, { 'class': 'u-isp-logo', 'width': 20, 'height': 20 }, () => data.icon('globe'));
+		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ img, isp.name ]);
 	},
 
 	connLabel(n) {

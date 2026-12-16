@@ -615,6 +615,44 @@ const methods = {
 		}
 	},
 
+	/* the addresses the Internet sees through each connected client tunnel, for
+	   the list on the VPN page's Info tab: { name: { v4, v6 } }. Asked through the
+	   tunnel (1.1.1.1, as the dashboard's), kept in /tmp for 10 minutes or
+	   until the tunnel connects anew; IPv6 only with an address of its own */
+	vpn_ips: {
+		call: function() {
+			const dir = '/tmp/cortex-vpn-ip', out = {}, c = cursor(), full = {};
+			c.load('network');
+			c.foreach('network', null, (s) => {
+				if (!match(s['.type'], /^wireguard_/)) return;
+				const a = s.allowed_ips ?? [];
+				for (let x in (type(a) == 'array' ? a : split(a, ' ')))
+					if (x in [ '0.0.0.0/0', '0.0.0.0/1' ]) full[substr(s['.type'], 10)] = true;
+			});
+			c.foreach('network', 'interface', (s) => {
+				const n = s['.name'];
+				if (!match(n, /^[A-Za-z0-9_.-]{1,15}$/) || s.disabled == '1' || s.listen_port ||
+				    !(s.proto in [ 'openvpn', 'amneziawg' ] || (s.proto == 'wireguard' && full[n]))) return;
+				const id = trim(readfile(`/sys/class/net/${n}/ifindex`) ?? ''), f = `${dir}/${n}.json`;
+				if (!match(id, /^[0-9]+$/)) return;
+				const on = trim(readfile('/var/run/neophoenix/vpn.running') ?? ''), all = match(on, / /) && split(on, ' ')[1] == n ? 1 : 0;
+				let g = null;
+				try { g = json(readfile(f) ?? 'null'); } catch (e) { g = null; }
+				/* Route All changes what IPv6 can do */
+				if (g && (g.id != +id || g.all != all)) g = null;
+				if (g) out[n] = { v4: g.v4 || null, v6: g.v6 || null };
+				if (g && time() - (g.time ?? 0) < (g.v4 ? 600 : 60)) return;
+				if (time() - +trim(readfile(`${f}.busy`) ?? '0') < 30) return;
+				system(`mkdir -p ${dir}`);
+				writefile(`${f}.busy`, `${time()}`);
+				const ask = (fam, host) => `$(curl -${fam} -s -m 6 --interface '${n}' 'https://${host}/cdn-cgi/trace' 2>/dev/null | sed -n 's/^ip=\\([0-9A-Fa-f:.]*\\)$/\\1/p')`;
+				system(`(a=${ask(4, '1.1.1.1')}; b=; grep -v '^fe80' /proc/net/if_inet6 | grep -q ' ${n}$' && b=${ask(6, '[2606:4700:4700::1111]')}; ` +
+					`printf '{"id":${id},"all":${all},"time":%s,"v4":"%s","v6":"%s"}' "$(date +%s)" "$a" "$b" > '${f}.n' && mv '${f}.n' '${f}') >/dev/null 2>&1 &`);
+			});
+			return out;
+		}
+	},
+
 	/* the dashboard's VPN switch, Off: Route All of the VPN carrying all
 	   traffic now, and only that one, off (neophoenix-vpnguard off) */
 	vpn_off: {

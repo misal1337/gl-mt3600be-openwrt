@@ -408,6 +408,65 @@ function server_isp(a) {
 	return { asn, name: pick_name(asn, org, null, rdap_as_owner(asn)) ?? org, org, country: cc, error: null };
 }
 
+/*
+ * "cortex-isp logo <asn>": the website whose icon stands in for a provider's
+ * logo ui.com does not have. The site is the one the provider gives in
+ * PeeringDB (the open registry of networks), else the domain most contact
+ * addresses of its registry entry (RDAP) use; kept only when Google has an
+ * icon for it. Kept in /tmp/cortex/isp-logos.json.
+ */
+const LOGOS = `${DIR}/isp-logos.json`;
+const HOST = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/;
+/* the registries' own, and webmail */
+const NOSITE = /(^|\.)(apnic\.net|ripe\.net|arin\.net|lacnic\.net|afrinic\.net|irinn\.in|nic\.ad\.jp|krnic\.or\.kr|twnic\.tw|cnnic\.cn|idnic\.net|vnnic\.vn|gmail\.com|yahoo\.com|hotmail\.com|outlook\.com|rediffmail\.com|yahoo\.co\.in)$/;
+const http_code = (url) => trim(ask_text(`curl -s -L -m 10 -o /dev/null -w '%{http_code}' '${url}' 2>/dev/null`));
+
+function rdap_domain(asn) {
+	const base = rir_base_asn(asn), n = {};
+	let best = null;
+
+	if (!base) return null;
+	for (let m in match(ask_text(FETCH(`${replace(base, /\/$/, '')}/autnum/${asn}`)), /@([A-Za-z0-9.-]+)/g) ?? []) {
+		const d = replace(lc(m[1]), /\.+$/, '');
+		if (!match(d, HOST) || match(d, NOSITE)) continue;
+		n[d] = (n[d] ?? 0) + 1;
+		if (best == null || n[d] > n[best]) best = d;
+	}
+	return best;
+}
+
+/* { site } (null: none), or { error } when nobody answered */
+function logo_site(asn) {
+	const ui = http_code(`https://static.ui.com/asn/${asn}_101x101.png`);
+
+	if (ui == '200') return { site: null };
+	if (ui != '404' && ui != '403') return { site: null, error: true };
+
+	const j = ask(FETCH(`https://www.peeringdb.com/api/net?asn=${asn}`));
+	let d = match(lc(j?.data?.[0]?.website ?? ''), /^(https?:\/\/)?(www\.)?([a-z0-9.-]+)/)?.[3];
+	if (!d || !match(d, HOST)) d = rdap_domain(asn);
+	if (!d) return { site: null };
+
+	const g = http_code(`https://www.google.com/s2/favicons?domain=${d}&sz=128`);
+	return g == '200' ? { site: d } : g == '404' ? { site: null } : { site: null, error: true };
+}
+
+if (ARGV[0] == 'logo') {
+	const asn = int(ARGV[1] ?? 0);
+	let all = null;
+	try { all = json(readfile(LOGOS) ?? 'null'); } catch (e) { all = null; }
+	if (type(all) != 'object') all = {};
+	if (asn > 0) {
+		all[`${asn}`] = { ...logo_site(asn), time: time() };
+		const ks = sort(keys(all), (x, y) => (all[y].time ?? 0) - (all[x].time ?? 0));
+		for (let i = 32; i < length(ks); i++) delete all[ks[i]];
+		writefile(`${LOGOS}.tmp`, sprintf('%J\n', all));
+		rename(`${LOGOS}.tmp`, LOGOS);
+	}
+	unlink(`${DIR}/isp-logo.running`);
+	exit(0);
+}
+
 if (ARGV[0] == 'server') {
 	const a = ARGV[1] ?? '';
 	let all = null;

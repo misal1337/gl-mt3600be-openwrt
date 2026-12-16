@@ -118,6 +118,9 @@ return baseclass.extend({
 		return [ this.root ];
 	},
 
+	/* the country a server's name gives, before the router has looked it up */
+	cc: (s) => serverCc(s.cortex_provider, s.cortex_server),
+
 	tunnels() {
 		return uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard' && s.cortex_provider == this.kind);
 	},
@@ -174,7 +177,7 @@ return baseclass.extend({
 		const busy = await this.host?.vpnBusy?.('wireguard', sid);
 		const r = this.host?.vpn?.running;
 
-		if (!busy || r?.kind != 'wireguard' || uci.get('network', r.name, 'cortex_provider') != this.kind) return busy;
+		if (!busy || r?.kind != 'wireguard' || uci.get('network', r.name, 'cortex_provider') != s.cortex_provider) return busy;
 		set.vpnMove(r.name, sid, uci.get('network', r.name, 'cortex_label') || r.name, s.cortex_label || sid);
 		return null;
 	},
