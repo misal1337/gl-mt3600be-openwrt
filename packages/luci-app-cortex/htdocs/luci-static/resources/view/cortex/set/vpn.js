@@ -232,10 +232,9 @@ return view.extend({
 		const f = fam.map((n) => `IPv${n}`).join(_(' and '));
 
 		return E('div', { 'class': 'u-sinfo warn' }, [ cui.icon('triangle-alert'), E('span', {}, [
-			names.length ? _('Remote Access is on (%s). This router can be opened from the Internet at: %s.').format(f, names.join(', ')) :
-				_('Remote Access is on (%s). This router can be opened from the Internet at its own address. No Dynamic DNS name leads to it.').format(f), ' ',
-			running ? (names.length ? _('It stays that way while the VPN runs, and these names show your real Internet address.') : _('It stays that way while the VPN runs.')) :
-				_('A VPN does not change this.'), ' ',
+			names.length ? _('Remote Access is on (%s): this router opens from the Internet at %s.').format(f, names.join(', ')) :
+				_('Remote Access is on (%s): this router opens from the Internet at its own address.').format(f), ' ',
+			running ? _('That shows your real Internet address, not the one of the VPN.') : _('It stays open while a VPN runs.'), ' ',
 			_('To close it, turn off Remote Access in Settings › Internet.') ]) ]);
 	},
 
