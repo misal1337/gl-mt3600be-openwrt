@@ -718,7 +718,7 @@ grep -q RESTART_OK "$W/lg.txt" || bad "neophoenix-loginguard does not stop and s
 S 'pgrep -f neophoenix-loginguard >/dev/null' || bad "neophoenix-loginguard is not running"
 S 'passwd -S root 2>/dev/null; printf "lockpass1\nlockpass1\n" | passwd root >/dev/null 2>&1; nft flush set inet np_login lock4; (sleep 40; nft list set inet np_login lock4 > /tmp/lock4.txt; nft flush set inet np_login lock4) >/dev/null 2>&1 </dev/null &'
 for i in $(seq 1 9); do curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 3
-S 'echo "before the 10th: $(logread | grep -c "luci: failed login") counted in the log"; logread | grep "luci: failed" | tail -2; ps w | grep "[l]oginguard"'
+# (no SSH here: a correct sign-in from this address clears the count)
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" != 000 ] || bad "sign-in locked before 10 wrong passwords"
 curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; sleep 3
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || { bad "sign-in not locked after 10 wrong passwords"; S 'logread | grep -iE "luci: |loginguard|Sign-in" | tail -25; ps w | grep "[l]oginguard"; nft list table inet np_login; ip route get 10.0.2.2'
