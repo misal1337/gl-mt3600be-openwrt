@@ -493,6 +493,31 @@ const methods = {
 	   answer (they stay "up"), and Tailscale's state: "" (off or not signed
 	   in), up or down. A tunnel: no handshake for 200 s although it sends
 	   keepalives, or none ever although it sent something. No keys leave here. */
+	/* for Settings > Management, read only: { cpu (C), fan: { rpm, start } | null };
+	   start: the temperature at which the kernel starts the fan */
+	thermal: {
+		call: function() {
+			const T = '/sys/class/thermal', H = '/sys/class/hwmon';
+			const rd = (f) => { const v = trim(readfile(f) ?? ''); return match(v, /^-?[0-9]+$/) ? +v : null; };
+			let cpu = null, fan = null;
+			for (let h in (lsdir(H) ?? []))
+				if (trim(readfile(`${H}/${h}/name`) ?? '') == 'pwmfan') fan = { rpm: rd(`${H}/${h}/fan1_input`), start: null };
+			for (let z in (lsdir(T) ?? [])) {
+				const d = `${T}/${z}`;
+				if (index(z, 'thermal_zone') != 0 || !match(readfile(`${d}/type`) ?? '', /^cpu/)) continue;
+				cpu = rd(`${d}/temp`);
+				for (let c in (fan ? lsdir(d) ?? [] : [])) {
+					if (!match(c, /^cdev[0-9]+$/) || trim(readfile(`${d}/${c}/type`) ?? '') != 'pwm-fan') continue;
+					const t = rd(`${d}/trip_point_${rd(`${d}/${c}_trip_point`)}_temp`);
+					if (t != null && (fan.start == null || t < fan.start)) fan.start = t;
+				}
+				break;
+			}
+			if (fan?.start != null) fan.start /= 1000;
+			return { cpu: cpu == null ? null : cpu / 1000.0, fan };
+		}
+	},
+
 	vpn_lights: {
 		call: function() {
 			const age = {}, dead = [];

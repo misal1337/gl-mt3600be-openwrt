@@ -466,6 +466,9 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-mem { display: flex; height: 12px; overflow: hidden; border-radius: 3px; background: var(--u-n02); }
 .u-mem > span { height: 100%; }
 .u-mem-used { background: var(--u-green); }
+.u-mem-used.warm { background: var(--u-orange); }
+.u-mem-used.hot { background: var(--u-red); }
+.u-heat { margin-top: 14px; }
 .u-mem-cache { background: var(--u-n04); }
 .u-mem-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--u-t2); font-size: 12px; }
 .u-mem-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--u-n02); vertical-align: -1px; }

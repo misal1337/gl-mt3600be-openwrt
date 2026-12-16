@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require uci';
+'require poll';
 'require ui';
 'require rpc';
 'require cortex.data as data';
@@ -9,14 +10,11 @@
 'require cortex.slot as slot';
 'require cortex.update as upd';
 'require cortex.brand as brand';
-'require cortex.voice as voice';
 
 /*
  * Settings > Management (11.1 layout): memory, one staged form (name, time
- * zone, country, language, NTP, SSH), backups, Advanced, TR-069 (the
- * provider's management server: what the router takes from it and the
- * record of what it pushed, cortex/voice.js) and Controls (slots, setup
- * wizard, restart). Firmware updates: Settings › Updates.
+ * zone, country, language, NTP, SSH), backups, Advanced
+ * and Controls (slots, setup wizard, restart). Firmware updates: Settings › Updates.
  * Old System links (#password, #backups, ...) land on their section.
  * Licensed to the public under the Apache License 2.0.
  */
@@ -32,6 +30,8 @@ const callLedsSet = rpc.declare({ object: 'cortex.extra', method: 'leds_set', pa
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callTools = rpc.declare({ object: 'cortex.tools', method: 'status', expect: { '': {} } });
+
+const callThermal = rpc.declare({ object: 'cortex.extra', method: 'thermal', expect: { '': {} } });
 
 const DAYS = [ [ '1', _('Mon') ], [ '2', _('Tue') ], [ '3', _('Wed') ], [ '4', _('Thu') ], [ '5', _('Fri') ], [ '6', _('Sat') ], [ '0', _('Sun') ] ];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -52,11 +52,11 @@ const mb = (n) => n >= 1073741824 ? _('%.2f GB').format(n / 1073741824) : _('%d 
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load('system'), set.quiet(callTimezones(), {}), slot.status(), data.deviceIcons(), upd.status(),
-			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), voice.status(),
+			set.quiet(uci.load('luci'), null), countries(), set.quiet(uci.load('dropbear'), null), set.quiet(callInfo(), {}), data.board(), set.quiet(callThermal(), {}),
 			set.quiet(callIsp(), {}), set.quiet(uci.load('neophoenix'), null), set.quiet(callTools(), {}), set.quiet(uci.load('network'), null), set.quiet(uci.load('cortex'), null) ]);
 	},
 
-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, , tools ]) {
+	render([ , , zones, st, devIcons, us, , cl, , info, board, heat, isp, , tools ]) {
 		this.tools = tools || {};
 		/* System › Firmware moved to Updates; a trial boot keeps it here */
 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
@@ -70,10 +70,11 @@ return view.extend({
 		this.slot = st;
 		this.info = info || {};
 		this.board = board || {};
-		this.voice = vs;
+		this.heat = heat || {};
 		this.countries = (cl || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
 		this.root = E('div', { 'class': 'u-set u-mgmt' });
 		this.draw();
+		poll.add(() => set.quiet(callThermal(), {}).then((h) => { this.heat = h || {}; this.drawHeat(); }), 5);
 		window.addEventListener('hashchange', () => this.jump());
 		requestAnimationFrame(() => this.jump());
 
@@ -82,8 +83,7 @@ return view.extend({
 
 	/* #section -> scroll there (and open the password form) */
 	jump() {
-		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#firmware': 'controls', '#branding': 'advanced',
-			'#cwmp': 'cwmp', '#tr069': 'cwmp' }[location.hash];
+		const id = { '#password': 'password', '#backups': 'backups', '#maintenance': 'controls', '#firmware': 'controls', '#branding': 'advanced' }[location.hash];
 		const node = id && this.root.querySelector(`[data-sec="${id}"]`);
 
 		if (id == 'password')
@@ -130,7 +130,27 @@ return view.extend({
 				key([ [ 'u-mem-used', _('Used %s').format(mb(rused)) ], [ 'u-mem-free', _('Free %s').format(mb(free)) ], [ '', _('Total %s').format(mb(total)) ] ]));
 		}
 
+		out.push(this.heatEl = E('div', { 'class': 'u-heat' }));
+		this.drawHeat();
+
 		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
+	},
+
+	/* the processor's temperature (bar: 0 to 100 °C) and the fan, every 5 s */
+	drawHeat() {
+		const t = this.heat.cpu, f = this.heat.fan;
+
+		if (t == null) return;
+
+		dom.content(this.heatEl, [
+			E('div', { 'class': 'u-mem-h' }, [ _('Temperature') ]),
+			E('div', { 'class': 'u-mem' }, [ E('span', { 'class': `u-mem-used${t >= 100 ? ' hot' : t >= 85 ? ' warm' : ''}`, 'style': `width:${Math.max(0, Math.min(100, t)).toFixed(1)}%` }) ]),
+			E('div', { 'class': 'u-mem-key' }, [
+				E('span', {}, [ _('CPU %d °C').format(Math.round(t)) ]),
+				f?.rpm != null ? E('span', {}, [ f.rpm ? _('Fan %d rpm').format(f.rpm) : _('Fan off') ]) : '',
+				f?.start != null ? E('span', {}, [ _('Fan starts at %d °C').format(f.start) ]) : ''
+			])
+		]);
 	},
 
 	draw() {
@@ -234,7 +254,6 @@ return view.extend({
 			general,
 			this.section('backups', null, this.backups()),
 			this.section('advanced', _('Advanced'), this.advanced()),
-			this.section('cwmp', _('TR-069'), this.cwmp()),
 			this.section('schedules', _('Schedules and Side Switch'), this.schedules()),
 			this.section('controls', _('Controls'), this.controls())
 		]);
@@ -469,21 +488,6 @@ return view.extend({
 		});
 
 		return box;
-	},
-
-	/* TR-069 (g2425g-cwmp through cortex.voice): settings, status, record */
-	cwmp() {
-		const st = this.voice;
-
-		if (!st?.cwmp?.installed)
-			return [ this.row(_('TR-069'), E('span', { 'class': 'u-muted' }, [ _('Not included in this firmware.') ])) ];
-
-		return [
-			voice.bar(),
-			...voice.management(st),
-			set.box(_('TR-069 Status'), 'server-cog', voice.session(st), null, 'mgmt-cwmp-status'),
-			set.box(_('Settings Pushed by the Provider'), 'list-checks', voice.record(st), null, 'mgmt-cwmp-record')
-		];
 	},
 
 	/* firmware slots, the setup wizard and a restart with a confirmation */
