@@ -317,7 +317,7 @@ const TAILSCALE = () => ({
 		],
 		login_log: null
 	},
-	prefs: { want_running: true, hostname: D.host.toLowerCase(), exit_node_id: '', exit_node_ip: '', exit_node_allow_lan: false,
+	prefs: { want_running: true, hostname: D.host.toLowerCase(), exit_node_id: '', exit_node_ip: '',
 		advertise_routes: [ '192.168.8.0/24' ], advertise_exit_node: true, accept_routes: false, accept_dns: true, shields_up: false, ssh: false, auto_update: true },
 	traffic: { rx: 1893351222, tx: 574112908 }, taildrop: null
 });

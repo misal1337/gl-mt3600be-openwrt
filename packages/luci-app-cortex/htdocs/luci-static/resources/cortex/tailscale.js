@@ -21,7 +21,7 @@ const callLogin = rpc.declare({ object: 'cortex.tailscale', method: 'login', par
 const callLogout = rpc.declare({ object: 'cortex.tailscale', method: 'logout' });
 const callConnect = rpc.declare({ object: 'cortex.tailscale', method: 'connect', params: [ 'up' ] });
 const callSet = rpc.declare({ object: 'cortex.tailscale', method: 'set',
-	params: [ 'exit_node_allow_lan', 'advertise_exit_node', 'advertise_routes', 'accept_routes',
+	params: [ 'advertise_exit_node', 'advertise_routes', 'accept_routes',
 		'accept_dns', 'hostname', 'shields_up', 'ssh', 'auto_update' ] });
 const callExit = rpc.declare({ object: 'cortex.tailscale', method: 'exit', params: [ 'node', 'on' ] });
 const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', params: [ 'key' ] });
@@ -60,9 +60,10 @@ return baseclass.extend({
 			const prev = this.s?.backend?.state;
 			this.s = s || {};
 			/* a redraw replaces every field: skip it while one is being edited
-			 * (focused, or typed into), unless the state itself moved on */
-			const editing = this.drawn && prev == s?.backend?.state && [ ...this.root.querySelectorAll('input, select, textarea') ].some((e) =>
-				e === document.activeElement || (e.type == 'checkbox' ? e.checked != e.defaultChecked : e.tagName == 'SELECT' ? false : e.value != e.defaultValue));
+			 * (focused, or typed into; not a switch just used, which is disabled
+			 * while it applies), unless the state itself moved on */
+			const editing = this.drawn && prev == s?.backend?.state && [ ...this.root.querySelectorAll('input, select, textarea') ].some((e) => !e.disabled && (
+				e === document.activeElement || (e.type == 'checkbox' ? e.checked != e.defaultChecked : e.tagName == 'SELECT' ? false : e.value != e.defaultValue)));
 			if ((this.root.isConnected || !this.drawn) && !editing)
 				this.draw();
 			/* poll while something moves: an install, a login, starting up */
@@ -229,7 +230,6 @@ return baseclass.extend({
 		const p = this.s.prefs;
 		const f = new set.Form();
 
-		f.check('exit_node_allow_lan', _('LAN Access'), p.exit_node_allow_lan, _('Keep LAN access while using an exit node'));
 		f.check('advertise_exit_node', _('Offer as Exit Node'), p.advertise_exit_node, _('Let tailnet devices use this router as their exit node'),
 			{ help: _('Approve it once in the Tailscale admin console.') });
 		f.input('advertise_routes', _('Share Subnets'), (p.advertise_routes || []).join(', '), { placeholder: '192.168.8.0/24',
@@ -250,7 +250,7 @@ return baseclass.extend({
 		const apply = () => {
 			if (!f.validate()) return;
 			const v = f.values();
-			const both = Promise.all([ callSet(v.exit_node_allow_lan, v.advertise_exit_node,
+			const both = Promise.all([ callSet(v.advertise_exit_node,
 				v.advertise_routes.split(/[\s,]+/).filter(Boolean), v.accept_routes, v.accept_dns, v.hostname,
 				v.shields_up, v.ssh, v.auto_update),
 				this.s.via_wan != null && !!v.via_wan != !!this.s.via_wan ? callViaWan(!!v.via_wan) : null ]).then(([ r ]) => r);
@@ -447,11 +447,14 @@ return baseclass.extend({
 		if (!up || !exits.length)
 			return [ E('span', { 'class': 'u-muted' }, [ _('None offered in your tailnet') ]), '' ];
 
-		const on = !!(p.exit_node_id || p.exit_node_ip);
+		const isOn = (x) => !!(x?.exit_node_id || x?.exit_node_ip);
+		let on = isOn(p);
 		const cur = exits.filter((x) => on ? x.id == p.exit_node_id || x.ips.indexOf(p.exit_node_ip) >= 0 : x.id == s.exit_node)[0] || (!on && exits.length == 1 ? exits[0] : null);
 		const run = (node, v) => {
 			sel.disabled = sw.disabled = true;
 			return Promise.resolve(v && !on ? this.host?.vpnBusy?.('tailscale', 'exit-node') : null).then((err) => this.act(err ? Promise.resolve({ ok: false, error: err }) : callExit(node, v)))
+				/* not redrawn (something else on the page is being edited): usable again */
+				.then(() => { sw.checked = sw.defaultChecked = on = isOn(this.s?.prefs); sel.disabled = sw.disabled = false; })
 				/* the lights and the line above follow (the guard has run by then) */
 				.then(() => window.setTimeout(() => this.root.isConnected && Promise.resolve(this.host?.vpnBusy?.('tailscale', 'exit-node')).then(() => this.host?.draw?.()), 2500));
 		};

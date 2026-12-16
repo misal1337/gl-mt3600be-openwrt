@@ -68,6 +68,15 @@ ts_exit_off() {
 	tailscale set --exit-node= >/dev/null 2>&1
 }
 
+# An exit node set without LAN access (elsewhere, or by 1.19) takes the
+# router's own networks into the tunnel: no device behind it reaches the
+# router or the Internet, only Tailscale does.
+ts_lan() {
+	[ "$(tailscale debug prefs 2>/dev/null | jsonfilter -e '@.ExitNodeAllowLANAccess' 2>/dev/null)" = false ] || return 0
+	tailscale set --exit-node-allow-lan-access=true >/dev/null 2>&1 &&
+		log "Tailscale: LAN access turned on for the exit node (the devices were cut off)"
+}
+
 stop_vpn() {
 	local k=$1 n=$2 rk=$3 rn=$4
 	case "$k" in
@@ -118,7 +127,7 @@ ddns_gate() {
 wan4_back() { # $1: the running VPN ("kind name") or empty
 	local z net st a gw dev t=230 want=""
 	case "$1" in
-	wireguard\ *|amneziawg\ *|openvpn\ *)
+	wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *)
 		z=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)
 		for net in ${z:+$(uci -q get "firewall.$z.network")}; do
 			st=$(ubus -S call "network.interface.$net" status 2>/dev/null)
@@ -468,7 +477,10 @@ check() {
 	wireguard\ *|amneziawg\ *|openvpn\ *) [ "$(health "${run#* }" "${run% *}")" = down ] && eff="" ;;
 	*) rm -f "$FAILS" "$FALLBACK" ;;
 	esac
-	case "$run" in wireguard\ *|amneziawg\ *|openvpn\ *) vpn_zone "${run#* }" ;; esac
+	case "$run" in
+	wireguard\ *|amneziawg\ *|openvpn\ *) vpn_zone "${run#* }" ;;
+	tailscale\ *) ts_lan ;;
+	esac
 	vpn_rules "$eff"
 	ts_wan "$run"
 	v6_block "$eff"

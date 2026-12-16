@@ -412,7 +412,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 /* hover is the .hov class (set from JS, kept across redraws) */
 .u-dwsw-d { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--u-red, #f25858); }
 .u-dwsw-d.up { background: var(--u-green, #38cc65); }
-.u-dwsw-d.exit { background: var(--u-blue, #4797ff); }
+/* a VPN that is connected without Route All */
+.u-dwsw-d.part { background: var(--u-blue, #4797ff); }
 /* a VPN carrying all traffic: the WAN | VPN buttons, narrower, and its off switch beside them */
 .u-dvpn { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
 .u-dvpn > .u-dvpn-sw { flex: 0 1 80%; min-width: 0; margin: 0; }

@@ -137,10 +137,10 @@ return view.extend({
 	},
 
 	/*
-	 * The light on each VPN's tab: green while one of its tunnels carries all
-	 * traffic (Tailscale: green when connected, blue with an exit node), else red while one is enabled but
+	 * The light on each VPN's tab: green while one of its tunnels (Tailscale:
+	 * its exit node) carries all traffic, else red while one is enabled but
 	 * not connected (for 15 seconds, so nothing flashes while it connects),
-	 * else orange while one is connected; none without settings or with all
+	 * else blue while one is connected; none without settings or with all
 	 * switched off. WireGuard's servers count as connected while they run.
 	 */
 	light(id) {
@@ -181,8 +181,8 @@ return view.extend({
 	},
 
 	legend() {
-		return E('div', { 'class': 'u-vleg' }, [ [ 'up', _('Connected, Route All on (Tailscale: connected)') ], [ 'part', _('Connected, Route All off') ],
-			[ 'exit', _('Tailscale exit node in use') ], [ '', _('Enabled, not connected') ] ].map(([ c, t ]) =>
+		return E('div', { 'class': 'u-vleg' }, [ [ 'up', _('Connected, Route All on') ], [ 'part', _('Connected, Route All off') ],
+			[ '', _('Enabled, not connected') ] ].map(([ c, t ]) =>
 			E('span', {}, [ E('i', { 'class': `u-dwsw-d ${c}` }), t ])));
 	},
 
@@ -191,14 +191,9 @@ return view.extend({
 			const st = this.light(el.dataset.vpn);
 
 			el.hidden = !st;
-			const ts = el.dataset.vpn == 'tailscale';
-
-			/* Tailscale is fine without an exit node: green, and blue with one */
-			el.classList.toggle('up', st == (ts ? 'up' : 'all'));
-			el.classList.toggle('part', st == 'up' && !ts);
-			el.classList.toggle('exit', st == 'all' && ts);
-			el.setAttribute('title', st == 'all' ? (el.dataset.vpn == 'tailscale' ? _('Connected, exit node in use') : _('Connected, Route All on')) :
-				st == 'up' ? (el.dataset.vpn == 'tailscale' ? _('Connected, no exit node') : _('Connected, Route All off')) : st ? _('Enabled, not connected') : '');
+			el.classList.toggle('up', st == 'all');
+			el.classList.toggle('part', st == 'up');
+			el.setAttribute('title', st == 'all' ? _('Connected, Route All on') : st == 'up' ? _('Connected, Route All off') : st ? _('Enabled, not connected') : '');
 		});
 	},
 

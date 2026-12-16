@@ -11,7 +11,7 @@
 //   exit     { node, on }                       the exit node (a device's ID) and its
 //                                               Route All switch; the choice is kept
 //                                               while off (status.exit_node)
-//   set      { exit_node_allow_lan, advertise_exit_node,
+//   set      { advertise_exit_node,
 //              advertise_routes: [], accept_routes, accept_dns, hostname,
 //              shields_up, ssh, auto_update }   tailscale set (only the
 //                                               keys given)
@@ -117,7 +117,7 @@ function prefs() {
 
 	return {
 		want_running: !!p.WantRunning, hostname: p.Hostname || '', exit_node_id: p.ExitNodeID || '',
-		exit_node_ip: p.ExitNodeIP || '', exit_node_allow_lan: !!p.ExitNodeAllowLANAccess,
+		exit_node_ip: p.ExitNodeIP || '',
 		advertise_routes: filter(p.AdvertiseRoutes ?? [], (r) => r != '0.0.0.0/0' && r != '::/0'),
 		advertise_exit_node: length(filter(p.AdvertiseRoutes ?? [], (r) => r == '0.0.0.0/0')) > 0,
 		accept_routes: !!p.RouteAll, accept_dns: !!p.CorpDNS, shields_up: !!p.ShieldsUp, ssh: !!p.RunSSH,
@@ -298,7 +298,9 @@ const methods = {
 				if (length(b[0]))
 					return { ok: false, error: `Only one VPN can carry all traffic at a time, and ${kinds[b[0]] ?? b[0]} "${b[1]}" does now. Turn its Route All off first.` };
 			}
-			const r = sh(`${TS} set --exit-node=${on ? q(p.ips[0]) : ''}`);
+			/* always with LAN access: without it Tailscale routes the router's own networks
+			   into the tunnel too, and every device behind it is cut off */
+			const r = sh(`${TS} set --exit-node=${on ? q(p.ips[0]) + ' --exit-node-allow-lan-access=true' : ''}`);
 			if (r.code) return { ok: false, error: trim(r.out) };
 
 			if (p) {
@@ -314,13 +316,12 @@ const methods = {
 	},
 
 	set: {
-		args: { exit_node_allow_lan: false, advertise_exit_node: false, advertise_routes: [],
+		args: { advertise_exit_node: false, advertise_routes: [],
 			accept_routes: false, accept_dns: false, hostname: '', shields_up: false, ssh: false, auto_update: false },
 		call: function(req) {
 			const a = req.args ?? {};
 			const f = [];
 
-			if (exists(a, 'exit_node_allow_lan')) push(f, `--exit-node-allow-lan-access=${B(a.exit_node_allow_lan)}`);
 			if (exists(a, 'advertise_exit_node')) push(f, `--advertise-exit-node=${B(a.advertise_exit_node)}`);
 			if (exists(a, 'advertise_routes')) {
 				for (let r in a.advertise_routes ?? [])

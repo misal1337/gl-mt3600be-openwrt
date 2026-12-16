@@ -434,6 +434,16 @@ if ! grep -q '^SKIP' "$W/updon.txt"; then
 	grep -qE '^OFF_(ENABLED|RUNS)' "$W/updon.txt" && bad "Encrypted DNS: off left it on"
 fi
 
+log "Exit node: the LAN stays reachable, remote access is answered by its WAN, IPv6 is translated"
+S 'sed -n "/^ts_lan() {/,/^}/p; /^wan4_back() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/tl.sh
+log() { echo "log: $*"; }; WAN4=/tmp/tl.wan4; . /tmp/tl.sh
+tailscale() { [ "$1" = debug ] && echo "{\"ExitNodeAllowLANAccess\":$AL}" || echo "SET $*" >> /tmp/tl.set; }
+rm -f /tmp/tl.set; AL=true; ts_lan; [ -f /tmp/tl.set ] && echo TOUCHED; AL=false; ts_lan; grep -q -- "--exit-node-allow-lan-access=true" /tmp/tl.set && echo HEALED
+wan4_back "tailscale exit-node"; echo "rules=$(ip rule | grep -c "^988:")"; wan4_back ""; echo "left=$(ip rule | grep -c "^988:")"
+echo "masq6=$(uci show firewall | grep -c "masq6=.1.")"; rm -f /tmp/tl.*' > "$W/tslan.txt" 2>&1; cat "$W/tslan.txt"
+grep -q '^TOUCHED' "$W/tslan.txt" && bad "exit node: LAN access set though it was on"
+for t in 'HEALED' 'rules=[1-9]' 'left=0$' 'masq6=[1-9]'; do grep -qE "^$t" "$W/tslan.txt" || bad "exit node: no '$t'"; done
+
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
 S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
 log() { echo "log: $*"; }
