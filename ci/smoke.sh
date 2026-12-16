@@ -722,16 +722,21 @@ S 'echo "before the 10th: $(logread | grep -c "luci: failed login") counted in t
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" != 000 ] || bad "sign-in locked before 10 wrong passwords"
 curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; sleep 3
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$U/")" = 000 ] && echo "ok   locked after 10 wrong passwords" || { bad "sign-in not locked after 10 wrong passwords"; S 'logread | grep -iE "luci: |loginguard|Sign-in" | tail -25; ps w | grep "[l]oginguard"; nft list table inet np_login; ip route get 10.0.2.2'
-	# what the service sees, step by step: a copy that also prints
-	S 'cat > /tmp/lgt.sed; sed -f /tmp/lgt.sed /usr/sbin/neophoenix-loginguard > /tmp/lgt.uc; /etc/init.d/neophoenix-loginguard stop; sleep 1; (ucode /tmp/lgt.uc > /tmp/lgt.out 2>&1 &) ; sleep 2
-	echo "ids: $(ubus call log read "{\"lines\":3,\"stream\":false,\"oneshot\":true}" | jsonfilter -e "@.log[*].id" | tr "\n" " ") lines: $(logread | wc -l)"' <<'EOF'
-1d
-s#^	const l = ubus.call(.*#&\n	warn("scan: ", length(l), " messages, last ", last, " first ", l[0]?.id, " newest ", l[-1]?.id, " err ", ubus.error(), "\\n");#
-s#^function failed(ip) {#&\n	warn("failed ", ip, " -> ", target(norm(ip)), " had ", length(fails[target(norm(ip))] ?? []), "\\n");#
-s#nft -f - 2>/dev/null#nft -f - 2>\&1 | tee /tmp/lgt.nft >\&2#
+	# where the service is, and each of its steps alone with a time limit
+	S 'cat > /tmp/lgt.sh; sh /tmp/lgt.sh 2>&1' <<'EOF'
+P=$(pgrep -f sbin/neophoenix-loginguard | head -n1)
+echo "service $P: wchan $(cat /proc/$P/wchan) syscall $(cat /proc/$P/syscall)"; ls -l /proc/$P/fd | sed 's/.* \([0-9]* ->\)/\1/'
+ps w | grep -E "[l]ogread|[n]ft|[i]p route|[l]ogd|[u]code"
+lim() { n=$1; shift; "$@" > /tmp/lgt.out 2>&1 & p=$!; i=0; while [ $i -lt 6 ] && kill -0 $p 2>/dev/null; do sleep 1; i=$((i+1)); done
+	if kill -0 $p 2>/dev/null; then echo "$n: STUCK, syscall $(cat /proc/$p/syscall) wchan $(cat /proc/$p/wchan)"; kill -9 $p; else echo "$n: done in <$((i+1))s"; fi; head -c 600 /tmp/lgt.out; echo; }
+echo 'import { connect } from "ubus"; const u = connect(); for (let n in [ 3, 50, 200, 2000 ]) { const l = u.call("log", "read", { lines: n, stream: false, oneshot: true })?.log; print(n, " -> ", l ? length(l) : "NULL", " ", u.error(), "\n"); }' > /tmp/a.uc
+echo 'import { popen } from "fs"; const t = popen("echo $$; exec logread -f", "r"); print("pid ", t.read("line"), "\n"); system("killall logread");' > /tmp/b.uc
+echo 'import { cursor } from "uci"; import * as uloop from "uloop"; uloop.init(); const c = cursor(); c.foreach("uhttpd", "uhttpd", (s) => print(s.listen_http, "\n")); print("uci ok\n");' > /tmp/c.uc
+lim "ubus log read" ucode /tmp/a.uc; lim "logread pipe" ucode /tmp/b.uc; lim "uci and uloop" ucode /tmp/c.uc
+lim "ubus CLI 200" ubus -t 5 call log read '{"lines":200,"stream":false,"oneshot":true}'
+lim "ip route get" ip route get 10.0.2.2
 EOF
-	for i in $(seq 1 10); do curl -s -m 15 -o /dev/null -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 4
-	S 'cut -c1-200 /tmp/lgt.out | head -50; cat /tmp/lgt.nft'; }
+}
 sleep 45; S 'cat /tmp/lock4.txt' | grep -q timeout || bad "the lock has no end"
 
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }
