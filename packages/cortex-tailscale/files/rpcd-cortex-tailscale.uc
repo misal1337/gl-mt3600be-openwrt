@@ -8,7 +8,10 @@
 //                                               for AuthURL / Running
 //   logout                                      "Unbind"
 //   connect  { up: bool }                       tailscale up / down
-//   set      { exit_node, exit_node_allow_lan, advertise_exit_node,
+//   exit     { node, on }                       the exit node (a device's ID) and its
+//                                               Route All switch; the choice is kept
+//                                               while off (status.exit_node)
+//   set      { exit_node_allow_lan, advertise_exit_node,
 //              advertise_routes: [], accept_routes, accept_dns, hostname,
 //              shields_up, ssh, auto_update }   tailscale set (only the
 //                                               keys given)
@@ -209,6 +212,7 @@ const methods = {
 				installed: inst, version: inst ? version() : null, latest: lt?.version ?? null,
 				enabled: c.get('cortex-tailscale', 'main', 'enabled') != '0', running: run,
 				job: kv(JOB), api_key: !!c.get('cortex-tailscale', 'main', 'api_key'),
+				exit_node: c.get('cortex-tailscale', 'main', 'exit_node') ?? null,
 				keep: c.get('cortex-tailscale', 'main', 'keep') == '1', keep_state: keep_state(),
 				via_wan: access('/usr/sbin/neophoenix-vpnguard') ? cursor().get('neophoenix', 'tailscale', 'via_wan') == '1' : null,
 				keep_job: trim(readfile(KEEP_JOB) ?? '') || null,
@@ -279,25 +283,43 @@ const methods = {
 		}
 	},
 
+	exit: {
+		args: { node: '', on: false },
+		call: function(req) {
+			const id = req.args?.node ?? '', on = !!req.args?.on, guard = !!access('/usr/sbin/neophoenix-vpnguard');
+			const p = filter(backend()?.peers ?? [], (x) => x.id == id && x.exit_node_option)[0];
+
+			if (on) {
+				if (!p) return { ok: false, error: 'Pick an exit node from the list.' };
+				if (!p.online) return { ok: false, error: `${p.name} is offline: pick another exit node.` };
+				/* one VPN at a time (neophoenix-vpnguard): an exit node carries all traffic */
+				const b = guard ? split(trim(sh('/usr/sbin/neophoenix-vpnguard busy tailscale exit-node').out ?? ''), ' ') : [ '' ];
+				const kinds = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' };
+				if (length(b[0]))
+					return { ok: false, error: `Only one VPN can carry all traffic at a time, and ${kinds[b[0]] ?? b[0]} "${b[1]}" does now. Turn its Route All off first.` };
+			}
+			const r = sh(`${TS} set --exit-node=${on ? q(p.ips[0]) : ''}`);
+			if (r.code) return { ok: false, error: trim(r.out) };
+
+			if (p) {
+				const c = cursor();
+				c.load('cortex-tailscale');
+				c.set('cortex-tailscale', 'main', 'exit_node', p.id);
+				c.commit('cortex-tailscale');
+			}
+			/* DNS and routes follow now, not at the guard's next round */
+			if (guard) bg('/usr/sbin/neophoenix-vpnguard');
+			return { ok: true };
+		}
+	},
+
 	set: {
-		args: { exit_node: '', exit_node_allow_lan: false, advertise_exit_node: false, advertise_routes: [],
+		args: { exit_node_allow_lan: false, advertise_exit_node: false, advertise_routes: [],
 			accept_routes: false, accept_dns: false, hostname: '', shields_up: false, ssh: false, auto_update: false },
 		call: function(req) {
 			const a = req.args ?? {};
 			const f = [];
 
-			if (exists(a, 'exit_node')) {
-				if (length(a.exit_node) && !match(a.exit_node, IP4) && !match(a.exit_node, HOST) && !match(a.exit_node, /^[0-9a-fA-F:]+$/))
-					return { ok: false, error: 'Pick an exit node from the list.' };
-				/* one VPN at a time (neophoenix-vpnguard): an exit node carries all traffic */
-				if (length(a.exit_node) && access('/usr/sbin/neophoenix-vpnguard')) {
-					const b = split(trim(sh('/usr/sbin/neophoenix-vpnguard busy tailscale exit-node').out ?? ''), ' ');
-					const kinds = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG' };
-					if (length(b[0]))
-						return { ok: false, error: `Only one VPN can run at a time: ${kinds[b[0]] ?? b[0]} "${b[1]}" is running. Turn it off first, then pick an exit node.` };
-				}
-				push(f, `--exit-node=${q(a.exit_node ?? '')}`);
-			}
 			if (exists(a, 'exit_node_allow_lan')) push(f, `--exit-node-allow-lan-access=${B(a.exit_node_allow_lan)}`);
 			if (exists(a, 'advertise_exit_node')) push(f, `--advertise-exit-node=${B(a.advertise_exit_node)}`);
 			if (exists(a, 'advertise_routes')) {

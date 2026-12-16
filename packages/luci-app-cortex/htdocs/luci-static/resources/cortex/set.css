@@ -638,6 +638,8 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vtab { position: relative; display: inline-flex; }
 .u-vtab > .u-vlight { position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--u-page); }
 .u-vtab > .u-vlight.part { background: var(--u-orange); }
+.u-tsexit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
+.u-tsexit > select { width: auto; min-width: 180px; max-width: 100%; margin: 0 12px 0 0; }
 .u-vleg { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: -4px 0 12px; color: var(--u-t2); font-size: 12px; }
 .u-vleg > span { display: inline-flex; align-items: center; gap: 6px; }
 .u-vleg .part { background: var(--u-orange); }

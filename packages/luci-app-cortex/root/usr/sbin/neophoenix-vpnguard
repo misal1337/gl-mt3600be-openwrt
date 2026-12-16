@@ -56,6 +56,18 @@ active() {
 	fi
 }
 
+# the exit node off; which one it was is kept for the switch on the VPN page
+ts_exit_off() {
+	local id T=/tmp/neophoenix-tsexit
+	id=$(tailscale debug prefs 2>/dev/null | jsonfilter -e '@.ExitNodeID' 2>/dev/null)
+	if [ -n "$id" ] && uci -q get cortex-tailscale.main >/dev/null; then
+		uci -t "$T" set "cortex-tailscale.main.exit_node=$id"
+		uci -t "$T" commit cortex-tailscale
+		rm -rf "$T"
+	fi
+	tailscale set --exit-node= >/dev/null 2>&1
+}
+
 stop_vpn() {
 	local k=$1 n=$2 rk=$3 rn=$4
 	case "$k" in
@@ -67,7 +79,7 @@ stop_vpn() {
 		ubus call network reload
 		;;
 	tailscale)
-		tailscale set --exit-node= >/dev/null 2>&1
+		ts_exit_off
 		;;
 	esac
 	echo "$(date +%s) $k $n $rk $rn" >> "$BLK"
@@ -513,7 +525,7 @@ off)
 			ubus call network reload
 			ifup "$3"
 			/usr/sbin/neophoenix-killswitch apply >/dev/null 2>&1 ;;
-		tailscale) tailscale set --exit-node= >/dev/null 2>&1 ;;
+		tailscale) ts_exit_off ;;
 		*) exit 1 ;;
 		esac
 		log "VPN: Route All of $2 $3 turned off from the dashboard"

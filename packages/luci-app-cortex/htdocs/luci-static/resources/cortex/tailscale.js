@@ -21,8 +21,9 @@ const callLogin = rpc.declare({ object: 'cortex.tailscale', method: 'login', par
 const callLogout = rpc.declare({ object: 'cortex.tailscale', method: 'logout' });
 const callConnect = rpc.declare({ object: 'cortex.tailscale', method: 'connect', params: [ 'up' ] });
 const callSet = rpc.declare({ object: 'cortex.tailscale', method: 'set',
-	params: [ 'exit_node', 'exit_node_allow_lan', 'advertise_exit_node', 'advertise_routes', 'accept_routes',
+	params: [ 'exit_node_allow_lan', 'advertise_exit_node', 'advertise_routes', 'accept_routes',
 		'accept_dns', 'hostname', 'shields_up', 'ssh', 'auto_update' ] });
+const callExit = rpc.declare({ object: 'cortex.tailscale', method: 'exit', params: [ 'node', 'on' ] });
 const callApiKey = rpc.declare({ object: 'cortex.tailscale', method: 'api_key', params: [ 'key' ] });
 const callSetIp = rpc.declare({ object: 'cortex.tailscale', method: 'set_ip', params: [ 'ipv4' ] });
 const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', params: [ 'on' ] });
@@ -130,15 +131,14 @@ return baseclass.extend({
 		const s = this.s, b = s.backend || {}, self = b.self || {};
 		const up = s.running && b.state == 'Running';
 		/* the same table as AmneziaWG and WireGuard: Name (with the state),
-		   Server (the exit node, if one is used), Address, Tailnet, Traffic */
+		   Address, Tailnet, Traffic */
 		const state = !s.running ? (s.enabled ? _('Not running') : _('Turned off')) :
 			{ Running: null, Stopped: _('Disconnected'), NeedsLogin: _('Not bound to an account'),
 				NeedsMachineAuth: _('Waiting for approval in the admin console'), Starting: _('Starting') }[b.state] ?? b.state;
-		const exit = (b.peers || []).filter((p) => p.exit_node)[0];
+		const [ pick, all ] = this.exitControls(up);
 		const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 		const table = set.table([
 			[ _('Name'), () => set.status(up, state ? `${self.name || this.s.prefs?.hostname || tsDefault || '-'} (${state})` : self.name || '-') ],
-			[ _('Server'), () => exit ? E('span', { 'data-tip': _('Exit node: all traffic of the networks behind this router leaves through it.') }, [ exit.name ]) : _('Direct (no exit node)') ],
 			[ _('Address'), () => (self.ips || []).join(', ') || '-' ],
 			[ _('Tailnet'), () => b.tailnet || '-' ],
 			[ _('Traffic'), () => s.traffic ? `↓ ${bytes(s.traffic.rx)} ↑ ${bytes(s.traffic.tx)}` : '-' ],
@@ -166,7 +166,7 @@ return baseclass.extend({
 
 		return set.box(_('Tailscale'), 'waypoints', [
 			E('p', { 'class': 'u-muted' }, [ _('Connects this router to your tailnet: reach your LAN from anywhere, use another device as an exit node, or offer this router as one.') ]),
-			table, ...health, taildrop, version
+			table, up ? E('div', { 'class': 'u-tsexit' }, [ E('span', {}, [ _('Exit Node') ]), pick, all ? E('span', {}, [ _('Route All') ]) : '', all ]) : '', ...health, taildrop, version
 		], links);
 	},
 
@@ -226,16 +226,10 @@ return baseclass.extend({
 	},
 
 	settingsBox() {
-		const p = this.s.prefs, b = this.s.backend || {};
-		const exits = (b.peers || []).filter((x) => x.exit_node_option);
-		const cur = exits.filter((x) => x.id == p.exit_node_id || v4(x.ips) == p.exit_node_ip)[0];
+		const p = this.s.prefs;
 		const f = new set.Form();
 
-		f.select('exit_node', _('Use Exit Node'), cur ? v4(cur.ips) : '', [ [ '', _('None') ] ].concat(exits.map((x) =>
-			[ v4(x.ips), `${x.name}${x.online ? '' : ` (${_('offline')})`}` ])), {
-			help: exits.length ? _('Send all Internet traffic of this router and its clients through this device.') :
-				_('No device in your tailnet offers itself as an exit node.') });
-		f.check('exit_node_allow_lan', '', p.exit_node_allow_lan, _('Keep LAN access while using an exit node'), { show: (v) => !!v.exit_node });
+		f.check('exit_node_allow_lan', _('LAN Access'), p.exit_node_allow_lan, _('Keep LAN access while using an exit node'));
 		f.check('advertise_exit_node', _('Offer as Exit Node'), p.advertise_exit_node, _('Let tailnet devices use this router as their exit node'),
 			{ help: _('Approve it once in the Tailscale admin console.') });
 		f.input('advertise_routes', _('Share Subnets'), (p.advertise_routes || []).join(', '), { placeholder: '192.168.8.0/24',
@@ -256,7 +250,7 @@ return baseclass.extend({
 		const apply = () => {
 			if (!f.validate()) return;
 			const v = f.values();
-			const both = Promise.all([ callSet(v.exit_node, v.exit_node_allow_lan, v.advertise_exit_node,
+			const both = Promise.all([ callSet(v.exit_node_allow_lan, v.advertise_exit_node,
 				v.advertise_routes.split(/[\s,]+/).filter(Boolean), v.accept_routes, v.accept_dns, v.hostname,
 				v.shields_up, v.ssh, v.auto_update),
 				this.s.via_wan != null && !!v.via_wan != !!this.s.via_wan ? callViaWan(!!v.via_wan) : null ]).then(([ r ]) => r);
@@ -441,6 +435,34 @@ return baseclass.extend({
 				[ _('Exit Node'), (x) => x.exit_node ? set.chip(_('In use'), 'ok') : x.exit_node_option ? _('Available') : '-' ]
 			], peers, null, _('No other devices in the tailnet.'))
 		], null, 'ts-devices');
+	},
+
+	/*
+	 * The exit node (a dropdown) and its Route All switch, as the other VPNs
+	 * have: on sends all traffic through the node picked; only one VPN can do
+	 * that at a time. Applied at once; the choice is kept while off.
+	 */
+	exitControls(up) {
+		const s = this.s, p = s.prefs || {}, exits = (s.backend?.peers || []).filter((x) => x.exit_node_option);
+		if (!up || !exits.length)
+			return [ E('span', { 'class': 'u-muted' }, [ _('None offered in your tailnet') ]), '' ];
+
+		const on = !!(p.exit_node_id || p.exit_node_ip);
+		const cur = exits.filter((x) => on ? x.id == p.exit_node_id || x.ips.indexOf(p.exit_node_ip) >= 0 : x.id == s.exit_node)[0] || (!on && exits.length == 1 ? exits[0] : null);
+		const run = (node, v) => {
+			sel.disabled = sw.disabled = true;
+			return Promise.resolve(v && !on ? this.host?.vpnBusy?.('tailscale', 'exit-node') : null).then((err) => this.act(err ? Promise.resolve({ ok: false, error: err }) : callExit(node, v)))
+				/* the lights and the line above follow (the guard has run by then) */
+				.then(() => window.setTimeout(() => this.root.isConnected && Promise.resolve(this.host?.vpnBusy?.('tailscale', 'exit-node')).then(() => this.host?.draw?.()), 2500));
+		};
+		const sel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Exit Node'),
+			'change': () => run(sel.value, on) }, [
+			cur ? '' : E('option', { 'value': '', 'selected': '', 'disabled': '' }, [ _('Select a server') ]),
+			...exits.map((x) => E('option', { 'value': x.id, 'selected': x == cur ? '' : null, 'disabled': x.online || x == cur ? null : '' }, [ `${x.name}${x.online ? '' : ` (${_('offline')})`}` ])) ]);
+		const sw = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': _('Route All'),
+			'checked': on ? '' : null, 'disabled': on || cur ? null : '', 'change': () => run(sel.value, sw.checked) });
+
+		return [ sel, E('label', { 'class': 'u-ks', 'data-tip': on || cur ? _('Send all Internet traffic of this router and the networks behind it through this exit node. Only one VPN can do this at a time.') : _('Select a server first') }, [ sw ]) ];
 	},
 
 	/*
