@@ -31,6 +31,7 @@ const callKeep = rpc.declare({ object: 'cortex.extra', method: 'vpn_keep', param
 const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
 const callWhere = rpc.declare({ object: 'cortex.extra', method: 'vpn_where' });
 const callIps = rpc.declare({ object: 'cortex.extra', method: 'vpn_ips' });
+const callTest = rpc.declare({ object: 'cortex.extra', method: 'vpn_test', params: [ 'name', 'start' ] });
 const callTs = rpc.declare({ object: 'cortex.tailscale', method: 'status' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
@@ -309,6 +310,46 @@ return view.extend({
 	},
 
 	/*
+	 * Delay and speed of one VPN, through it whether or not it has Route All.
+	 * The result stays until the page is left (in this.tests over redraws).
+	 */
+	testCell(n, off) {
+		const t = (this.tests ??= {})[n] ??= {};
+		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': _('Measure the delay and speed through this VPN, without turning Route All on. Takes about 15 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
+		const out = E('span', {});
+		const el = E('span', { 'class': 'u-vtest', 'data-vpn': n }, [ btn, out ]);
+		const show = () => {
+			const any = Object.values(this.tests).some((x) => x.run);
+			const mb = (v) => v == null ? '-' : v >= 100 ? String(Math.round(v)) : String(v);
+			const r = t.res;
+
+			btn.disabled = !!off || any;
+			btn.classList.toggle('spinning', !!t.run);
+			dom.content(out, t.run ? [ _('Testing…') ] : !r ? [] : r.error || r.down == null && r.ms == null ?
+				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : _('No answer') ]) ] :
+				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.down == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
+		};
+		const all = () => this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
+
+		el.cxShow = show;
+		btn.addEventListener('click', async () => {
+			t.run = true;
+			t.res = null;
+			all();
+			let r = await L.resolveDefault(callTest(n, true), null);
+			for (let i = 0; i < 25 && r?.state == 'running'; i++) {
+				await new Promise((ok) => window.setTimeout(ok, 2000));
+				r = await L.resolveDefault(callTest(n, false), r);
+			}
+			t.run = false;
+			t.res = r?.state == 'done' ? r : { error: r?.state == 'busy' ? 'busy' : 'failed' };
+			all();
+		});
+		show();
+		return el;
+	},
+
+	/*
 	 * Every client VPN set up on this router, one below the other: its
 	 * country, the addresses the Internet sees through it, and the switches of its own tab.
 	 * Tailscale last, with its exit node.
@@ -318,7 +359,7 @@ return view.extend({
 		const order = (s) => [ 'proton', 'nord' ].indexOf(s.cortex_provider) + 1 || { wireguard: 3, amneziawg: 4, openvpn: 5 }[s.proto];
 		rows.sort((a, b) => order(a) - order(b));
 		/* a Site-to-Site tunnel takes only its subnets: no Route All */
-		const s2s = (s) => s.proto == 'wireguard' && !wg.peers(s['.name']).some(full);
+		const s2s = (s) => !s.ts && s.proto == 'wireguard' && !wg.peers(s['.name']).some(full);
 		const mod = (s) => s.proto == 'amneziawg' ? awg : s.proto == 'openvpn' ? ovpn : s.cortex_provider ? vpnpro : null;
 		const logo = (s) => set.vpnProvider(s) || { amneziawg: 'amnezia', openvpn: 'openvpn' }[s.proto] || 'wireguard';
 		const cc = (s) => s.proto == 'amneziawg' ? awg.where(s['.name'])?.cc : this.where?.[s['.name']] || (s.cortex_provider ? vpnpro.cc(s) : null);
@@ -343,7 +384,8 @@ return view.extend({
 			[ _('Enabled'), (s) => s.ts ? s.ts.on : set.vpnEnabled(s['.name'], s2s(s) ? null : () => this.vpnBusy(s.proto, s['.name'])) ],
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
-			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ]
+			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ],
+			[ _('Delay and Speed'), (s) => s2s(s) ? '-' : s.ts ? (this.vpn?.running?.kind == 'tailscale' ? this.testCell('tailscale') : '-') : this.testCell(s['.name'], s.disabled == '1') ]
 		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
 	},
 

@@ -292,6 +292,9 @@ function via(iface, dev, multi, url) {
  * Only this yes/no is kept, never a WAN's address; null = unknown.
  */
 const TRACE = 'https://1.1.1.1/cdn-cgi/trace';
+/* for a VPN: some providers send 1.1.1.1 itself another way than the rest of the
+   Internet (an AmneziaWG service: India seen as a server elsewhere) */
+const TRACE_VPN = 'https://speed.cloudflare.com/cdn-cgi/trace';
 function nat4(iface, dev, multi) {
 	const own = match(ask_text(`ip -4 -o addr show dev '${dev}' 2>/dev/null`), /inet ([0-9.]+)/)?.[1];
 
@@ -337,10 +340,14 @@ function lookup(iface, dev, multi) {
 	const r = ask_isp(iface, dev, multi);
 
 	if (r.asn) r.nat4 = nat4(iface, dev, multi);
+	/* a VPN service's own name is on the page already: the network its server
+	   is in instead, whose AS number (and logo) this is ("ProtonVPN" -> WorldStream) */
+	if (r.source == 'ui' && length(r.org) && match(r.name, /^(proton|nord) *vpn/i))
+		r.name = short_name(r.org);
 	/* a VPN carrying all traffic, a Tailscale exit node: the address the
 	   Internet sees, for the dashboard (in /tmp only, never a WAN's own) */
 	if (r.asn && (iface == 'tailscale' || match(trim(ask_text(`uci -q get network.'${iface}'.proto 2>/dev/null`)), /^(wireguard|amneziawg|openvpn)$/)))
-		for (let c in via(iface, dev, true, TRACE)) {
+		for (let c in via(iface, dev, true, TRACE_VPN)) {
 			r.addr = match(ask_text(c), /(^|\n)ip=([0-9.]+)/)?.[2] ?? null;
 			if (r.addr) break;
 		}

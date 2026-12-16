@@ -455,9 +455,9 @@ return view.extend({
 		}), 30);
 		poll.add(() => this.history(), 60);
 		/* a VPN turned on or off (here, on the VPN page or by the guard): the switch follows */
-		this.vpnKey = JSON.stringify([ this.vpnSt?.running ?? null, !!this.vpnSt?.fallback ]);
+		this.vpnKey = JSON.stringify([ this.vpnSt?.running ?? null, !!this.vpnSt?.fallback, !!this.vpnSt?.dead ]);
 		poll.add(() => L.resolveDefault(callVpn(), this.vpnSt).then((v) => {
-			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback ]);
+			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			const v6 = this.vpnSt?.v6_addr;
 			this.vpnSt = v;
 			if (k == this.vpnKey && v6 != v?.v6_addr && !this.vpnBusy) this.draw();
@@ -1367,6 +1367,22 @@ return view.extend({
 	},
 
 	/*
+	 * The VPN with Route All has stopped answering (neophoenix-vpnguard: three
+	 * checks, a minute apart): what the devices use meanwhile.
+	 */
+	vpnAlert() {
+		const v = this.vpnSt, r = v?.running;
+
+		if (!r || !(v.fallback || (v.dead && v.killswitch))) return '';
+
+		return E('div', { 'class': 'u-dvalert', 'role': 'alert' }, [ cui.icon('triangle-alert'), E('div', {}, [
+			E('strong', {}, [ _('%s has stopped answering').format(this.vpnTitle(r)) ]),
+			E('div', {}, [ v.fallback ? _('Your devices now use the normal Internet connection, with your real address, until the VPN answers again.') :
+				_('The Kill Switch is blocking the Internet for your devices until the VPN answers again. To get online now, turn Route All and the Kill Switch off.') ]),
+			E('a', { 'href': `${L.url('admin/settings/vpn')}#info` }, [ _('Open VPN Settings') ]) ]) ]);
+	},
+
+	/*
 	 * While a VPN carries all traffic, in place of the Internet 1 | 2 switch:
 	 * the WAN it goes over (its ISP's logo), the VPN (its logo and name),
 	 * and the switch that turns it off (after a warning). Picking a button
@@ -1471,7 +1487,7 @@ return view.extend({
 			return L.resolveDefault(callVpn(), this.vpnSt);
 		}).then((v) => {
 			this.vpnSt = v;
-			this.vpnKey = JSON.stringify([ v?.running ?? null, !!v?.fallback ]);
+			this.vpnKey = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			this.vpnBusy = false;
 			this.vpnSel = 'vpn';
 			this.vswEl = null;
@@ -1712,6 +1728,7 @@ return view.extend({
 		const fadeIn = this.wanFadeIn;
 		this.wanFadeIn = false;
 		dom.content(this.console, [
+			this.vpnAlert(),
 			E('section', { 'class': 'u-box u-console' }, [
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE|MT3000|MT6000/.test(b.model || '')
 					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture) */

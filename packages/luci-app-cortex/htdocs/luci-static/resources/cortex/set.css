@@ -656,3 +656,5 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 /* the VPN list on the VPN page's Info tab */
 .u-vcell, .u-vname { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .u-vname > select { width: auto; min-width: 150px; margin: 0; }
+.u-vtest { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.u-vname > .u-stat { display: inline-flex; align-items: center; gap: 6px; }

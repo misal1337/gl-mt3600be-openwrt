@@ -1122,3 +1122,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-w:disabled { opacity: .45; cursor: default; }
 /* a long connection name (Internet page label) stays on one line */
 .u-dwsw-b { overflow: hidden; text-overflow: ellipsis; }
+/* the dashboard: the VPN with Route All does not answer */
+.u-dvalert { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; padding: 10px 12px; border-radius: 4px; background: rgba(var(--u-orange-rgb), .12); color: var(--u-t1); font-size: 13px; line-height: 20px; }
+.u-dvalert > .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-orange); }
+.u-dvalert a { color: var(--u-blue); }

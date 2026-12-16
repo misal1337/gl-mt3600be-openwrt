@@ -41,7 +41,7 @@
 //       removes them and restores the boot state (blue on).
 'use strict';
 
-import { readfile, writefile, popen, open, access, lsdir, chmod, realpath } from 'fs';
+import { readfile, writefile, popen, open, access, lsdir, chmod, realpath, stat } from 'fs';
 import { cursor } from 'uci';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -617,7 +617,7 @@ const methods = {
 
 	/* the addresses the Internet sees through each connected client tunnel, for
 	   the list on the VPN page's Info tab: { name: { v4, v6 } }. Asked through the
-	   tunnel (1.1.1.1, as the dashboard's), kept in /tmp for 10 minutes or
+	   tunnel (a name, not 1.1.1.1: some providers send that one another way), kept in /tmp for 10 minutes or
 	   until the tunnel connects anew; IPv6 only with an address of its own */
 	vpn_ips: {
 		call: function() {
@@ -646,10 +646,44 @@ const methods = {
 				system(`mkdir -p ${dir}`);
 				writefile(`${f}.busy`, `${time()}`);
 				const ask = (fam, host) => `$(curl -${fam} -s -m 6 --interface '${n}' 'https://${host}/cdn-cgi/trace' 2>/dev/null | sed -n 's/^ip=\\([0-9A-Fa-f:.]*\\)$/\\1/p')`;
-				system(`(a=${ask(4, '1.1.1.1')}; b=; grep -v '^fe80' /proc/net/if_inet6 | grep -q ' ${n}$' && b=${ask(6, '[2606:4700:4700::1111]')}; ` +
+				system(`(a=${ask(4, 'speed.cloudflare.com')}; b=; grep -v '^fe80' /proc/net/if_inet6 | grep -q ' ${n}$' && b=${ask(6, '[2606:4700:4700::1111]')}; ` +
 					`printf '{"id":${id},"all":${all},"time":%s,"v4":"%s","v6":"%s"}' "$(date +%s)" "$a" "$b" > '${f}.n' && mv '${f}.n' '${f}') >/dev/null 2>&1 &`);
 			});
 			return out;
+		}
+	},
+
+	/* the Test button of the VPN page's Info tab: { state: "running" | "busy" |
+	   "done" | "none", ms, down, up, error }. start: a new test in the background
+	   (neophoenix-vpntest, about 12 seconds, one at a time); else its result */
+	vpn_test: {
+		args: { name: 'name', start: false },
+		call: function(req) {
+			const n = req.args?.name ?? '', dir = '/tmp/cortex-vpn-test';
+
+			if (!match(n, /^[A-Za-z0-9_.-]{1,15}$/)) return { state: 'none', error: 'invalid VPN' };
+
+			const st = stat(`${dir}/running`), busy = st != null && time() - st.mtime < 60 ? trim(readfile(`${dir}/running`) ?? '') : null;
+
+			if (busy != null) return { state: busy == n ? 'running' : 'busy' };
+			if (req.args?.start) {
+				const ts = n == 'tailscale', dev = ts ? 'tailscale0' : n;
+				const c = cursor(), proto = c.get('network', n, 'proto');
+
+				/* a client tunnel, or the exit node while it is in use */
+				if (ts ? trim(readfile('/var/run/neophoenix/vpn.running') ?? '') != 'tailscale exit-node' :
+				    !(proto in [ 'wireguard', 'amneziawg', 'openvpn' ]) || c.get('network', n, 'listen_port'))
+					return { state: 'none', error: 'invalid VPN' };
+				if (!access(`/sys/class/net/${dev}`)) return { state: 'done', error: 'not connected' };
+				system(`mkdir -p ${dir}; rm -f '${dir}/${n}.json'`);
+				writefile(`${dir}/running`, n);
+				system(`/usr/libexec/neophoenix-vpntest '${n}' '${dev}' >/dev/null 2>&1 &`);
+				return { state: 'running' };
+			}
+
+			let r = null;
+			try { r = json(readfile(`${dir}/${n}.json`) ?? 'null'); } catch (e) { r = null; }
+			return r ? { state: 'done', ...r } : { state: 'none' };
 		}
 	},
 
