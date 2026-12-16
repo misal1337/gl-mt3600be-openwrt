@@ -446,9 +446,11 @@ vpn_dns "wireguard wgt"; sleep 3; cat "$F"; echo "norm=$(grep -c "^server=1.1.1.
 pgrep dnsmasq >/dev/null && echo RUNNING; logread | grep "using nameserver" | tail -n 4
 VD=",\"dns-server\":[\"10.2.0.1\"]"; vpn_dns "wireguard wgt"; echo "own=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
 P=$(pgrep dnsmasq | head -n1); sleep 2; P=$(pgrep dnsmasq | head -n1); vpn_dns "wireguard wgt"; [ "$P" = "$(pgrep dnsmasq | head -n1)" ] && echo SAME
+tailscale() { echo "{\"CorpDNS\":$TD}"; }; TD=true; vpn_dns "tailscale exit-node"; echo "tson=$(grep -c "^server=100.100.100.100@tailscale0" "$F") other=$(grep "^server=" "$F" | grep -vc 100.100.100.100)"
+TD=false; vpn_dns "tailscale exit-node"; echo "tsoff=$(grep -c "^server=1.1.1.1@tailscale0" "$F") magic=$(grep -c 100.100.100.100 "$F")"
 vpn_dns ""; sleep 3; [ -f "$F" ] && echo LEFT; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo RESOLVES
 uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d/cron start' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
-for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
+for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
 grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
 
 log "Tailscale comes back after an update: a first failed try is repeated"

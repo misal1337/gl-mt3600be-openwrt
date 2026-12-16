@@ -345,6 +345,12 @@ $dns}"; }
 # 1.1.1.1, and only through the tunnel (server=...@device). With Encrypted
 # DNS, or the user's own choice of servers only (no-resolv), nothing
 # changes; own servers next to the connections' are kept.
+# A Tailscale exit node: Tailscale's own DNS (100.100.100.100, which asks the
+# tailnet's DNS servers or the exit node) while "Tailscale DNS" is on, else
+# 1.1.1.1 through the exit node. The connections' servers (the modem's
+# address) cannot be reached past it, so no names are asked there: dnsmasq
+# binds with IP_UNICAST_IF, which mwan3's marks undo (the question went into
+# the tunnel). Tailscale finds its own servers without DNS.
 # Still asked outside: the names of VPN servers (a tunnel that died could
 # never find its server again) and Tailscale's, which always uses the WAN
 # (remote access must survive a dead VPN with the Kill Switch on).
@@ -354,16 +360,20 @@ vpn_dns() { # $1: the running VPN ("kind name") or empty
 	[ -n "$c" ] || return 0
 	f=$(sed -n 's/^conf-dir=\([^,]*\).*/\1/p' "$c" | head -n1)/neophoenix-vpndns.conf
 	case "$1" in
-	wireguard\ *|amneziawg\ *|openvpn\ *)
+	wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *)
 		if ! grep -qx no-resolv "$c"; then
 			d=$(ubus -S call "network.interface.$n" status 2>/dev/null)
 			dev=$(echo "$d" | jsonfilter -e '@.l3_device' 2>/dev/null)
-			if ! grep -q '^server=[^/]' "$c"; then
+			if ! grep -q '^server=[^/]' "$c" && [ "${1% *}" = tailscale ]; then
+				srv=$(for a in $([ "$(tailscale debug prefs 2>/dev/null | jsonfilter -e '@.CorpDNS' 2>/dev/null)" = true ] &&
+					echo 100.100.100.100 || echo 1.1.1.1 1.0.0.1); do echo "server=$a@tailscale0"; done)
+			elif ! grep -q '^server=[^/]' "$c"; then
 				srv=$(echo "$d" | jsonfilter -e '@["dns-server"][*]' 2>/dev/null | grep -E '^[0-9.]+$')
 				srv=$(for a in ${srv:-1.1.1.1 1.0.0.1}; do echo "server=$a@${dev:-$n}"; done)
 			fi
 			names=$(uci -q show network | sed -n "s/^network\.[^.]*\.endpoint_host='\(.*\)'$/\1/p" | grep '[a-zA-Z]' | grep -v : | sort -u)
 			[ -x /usr/sbin/tailscaled ] && names="$names tailscale.com tailscale.io"
+			[ "${1% *}" = tailscale ] && names=""
 			# the connections' servers with their devices (not the tunnel's own)
 			up=$(sed -n 's/^# Interface //p; s/^nameserver /= /p' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null |
 				while read -r a h; do
