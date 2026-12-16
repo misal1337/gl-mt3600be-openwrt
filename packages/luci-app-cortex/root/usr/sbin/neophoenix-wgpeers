@@ -36,6 +36,7 @@ if [ "$1" = up ]; then
 	exit 0
 fi
 
+again=
 for i in $(wg_ifaces); do
 	f=$RUN/wgpeers.$i
 	ip link show dev "$i" >/dev/null 2>&1 || { rm -f "$f"; continue; }
@@ -44,5 +45,11 @@ for i in $(wg_ifaces); do
 	ubus call "network.interface.$i" renew >/dev/null 2>&1 || continue
 	logger -t neophoenix "VPN $i: its clients changed, loaded ($(n_saved "$i"))"
 	echo "$h" > "$f"
+	again=1
 done
+# Route All may have moved with them: as after "ifup" (hotplug 42), which a
+# renew does not cause, not at the next check a minute later (procd's lock, fd
+# 1000, is not passed on)
+[ -z "$again" ] || ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw
+	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ) </dev/null >/dev/null 2>&1 1000>&- &
 exit 0

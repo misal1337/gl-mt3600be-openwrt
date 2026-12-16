@@ -35,6 +35,10 @@ AGE=21600
 mkdir -p "$RUN"
 log() { logger -t neophoenix "$*"; }
 
+# procd's lock (fd 1000) came along when a settings service started this: kept
+# for the minutes five tunnels take, the next change of the settings waited
+exec 1000>&-
+
 # one at a time; a forced run (the Primary changed) waits for one in progress
 exec 8>/tmp/neophoenix-vpnmtu.lock
 if [ "$1" = force ]; then flock 8; else flock -n 8 || exit 0; fi

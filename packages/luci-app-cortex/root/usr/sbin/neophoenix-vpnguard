@@ -41,6 +41,9 @@ DDNS_OFF=$RUN/ddns.paused
 FAILS=$RUN/vpn.fails
 FALLBACK=$RUN/vpn.fallback
 V6DEV=$RUN/vpn.v6block
+V6TUN=$RUN/vpn.v6tunnel
+V6FAIL=$RUN/vpn.v6fails
+V6ADDR=$RUN/vpn.v6addr	# "<tunnel> <address>": the IPv6 address the Internet sees (dashboard)
 BOOTOFF=$RUN/vpn.bootoff
 TSBOOT=$RUN/vpn.tsboot
 WAN4=$RUN/vpn.wan4
@@ -195,7 +198,7 @@ ddns_gate() {
 	*)
 		[ -f "$DDNS_OFF" ] || return 0
 		rm -f "$DDNS_OFF"
-		/etc/init.d/ddns enabled && /etc/init.d/ddns start >/dev/null 2>&1
+		/etc/init.d/ddns enabled && /etc/init.d/ddns start >/dev/null 2>&1 9>&-
 		log "DDNS resumed: no VPN carries all traffic"
 		;;
 	esac
@@ -363,6 +366,8 @@ health() {
 	local n=$1 k=$2 f
 	[ "$PROBE" = 1 ] || { [ -f "$FALLBACK" ] && echo down || echo ok; return; }
 	if tunnel_ok "$n"; then
+		# (back after an outage: its IPv6 is asked about at once)
+		[ ! -f "$FAILS" ] || rm -f "$V6FAIL"
 		rm -f "$FAILS"
 		[ -f "$FALLBACK" ] && { rm -f "$FALLBACK"; log "VPN: $k $n answers again, all traffic through it again"; }
 		echo ok
@@ -382,7 +387,8 @@ health() {
 # their source-specific routes take them out by the WAN, real address and
 # all, even when the tunnel lists ::/0 (tested: Amnezia India, ::/0 but no
 # IPv6 address on the tunnel). While a VPN carries all traffic they get no
-# IPv6 to the Internet (refused at once: they use IPv4, through the VPN).
+# IPv6 to the Internet by a WAN (refused at once: they use IPv4, through the
+# VPN), and IPv6 through the tunnel only when it really carries it (v6_tunnel).
 #
 # A device can have an IPv6 DNS server (typed in, or handed out by the ISP
 # with IPv6 Passthrough): blocked too, and Windows tries it for 15 s at
@@ -422,8 +428,14 @@ v6_dns() { # $1: Internet devices, $2: the VPN's interface
 	}"
 }
 
-v6_load() { # $1: Internet devices, $2: v6_dns's chains
+v6_load() { # $1: Internet devices, $2: v6_dns's chains, $3: a tunnel carrying IPv6
 	# (not "fwd": a keyword in nft)
+	local nat=""
+	# (made here: a "}" inside ${3:+...} would end it)
+	[ -z "$3" ] || nat="	chain v6nat {
+			type nat hook postrouting priority srcnat; policy accept;
+			meta nfproto ipv6 oifname \"$3\" masquerade
+		}"
 	nft -f - <<-NFT
 	table inet np_vpn6
 	delete table inet np_vpn6
@@ -432,13 +444,114 @@ v6_load() { # $1: Internet devices, $2: v6_dns's chains
 			type filter hook forward priority -5; policy accept;
 			meta nfproto ipv6 oifname { $(echo "$1" | sed 's/\([^ ]*\)/"\1"/g; s/ /, /g') } reject with icmpv6 type admin-prohibited
 		}
+	$nat
 	$2
 	}
 	NFT
 }
 
+# IPv6 through the tunnel (Proton VPN gives every configuration an IPv6
+# address; Amnezia and NordVPN mostly do not). Only when the tunnel has one,
+# its peer takes ::/0, and an IPv6 server really answers through it: some list
+# ::/0 and carry nothing. Asked again with every check; off after 3 failures,
+# back to the block. The WAN stays blocked either way, so nothing gets past it.
+# The devices' addresses are the ISP's: masqueraded (v6nat), and routed by
+#   993  what is bound to the tunnel (the question below); what comes out of
+#        it: table 96, the devices that share a WAN's own /64 (v6_back)
+#   994  the router's own traffic: past these rules, as before
+#   995  Tailscale's routes, 996 the router's networks: never a default
+#   997  table 97, the tunnel (not a device with a VPN route to the plain
+#        connection, mark 0x1000)
+# because the ISP's routes are for its own prefixes only and would win in main.
+# Below 1000: a Multi-WAN restart clears 1000-3999.
+V6_TABLE=97
+V6_BACK=96
+
+# With IPv6 Passthrough the devices have addresses of the WAN's own /64, and
+# main routes that /64 to the WAN: answers from the tunnel to a device whose
+# address is not known yet (after a WAN change) went out there and were lost.
+# So: the addresses known behind the router, then the LAN for all of that /64.
+v6_back() {
+	local lan r
+	lan=$(ubus -S call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+	[ -n "$lan" ] || return 0
+	r=$(ip -6 route show table main 2>/dev/null | awk -v lan="$lan" '
+		$1 !~ /^[23]/ || $2 != "dev" { next }
+		$3 ~ /^br-/ { print $1, $3; own[$1] = 1; next }
+		$1 ~ /\/64$/ && $3 !~ /^(lo|tailscale)/ { wan[$1] = 1 }
+		END { for (p in wan) if (!(p in own)) print p, lan }' | sort -u)
+	[ "$r" = "$(ip -6 route show table $V6_BACK 2>/dev/null | awk '{ print $1, $3 }' | sort -u)" ] && return 0
+	ip -6 route flush table $V6_BACK 2>/dev/null
+	echo "$r" | while read -r p d; do [ -z "$d" ] || ip -6 route replace "$p" dev "$d" table $V6_BACK; done
+}
+v6_rules() { # $1: the tunnel, or empty
+	local p
+	if [ -z "$1" ]; then
+		ip -6 rule show pref 998 2>/dev/null | grep -q . || return 0
+		for p in 993 994 995 996 997 998; do while ip -6 rule del pref $p 2>/dev/null; do :; done; done
+		ip -6 route flush table $V6_TABLE 2>/dev/null
+		ip -6 route flush table $V6_BACK 2>/dev/null
+		return 0
+	fi
+	ip -6 route replace default dev "$1" table $V6_TABLE 2>/dev/null || return 1
+	v6_back
+	ip -6 rule show pref 993 | grep -q "oif $1 " && ip -6 rule show pref 993 | grep -q "iif $1 " && ip -6 rule show pref 998 | grep -q . && return 0
+	for p in 993 994 995 996 997 998; do while ip -6 rule del pref $p 2>/dev/null; do :; done; done
+	# (998 matches nothing: where 994 jumps to)
+	ip -6 rule add pref 998 lookup main suppress_prefixlength 128 &&
+	ip -6 rule add pref 993 oif "$1" lookup $V6_TABLE &&
+	ip -6 rule add pref 993 iif "$1" lookup $V6_BACK &&
+	ip -6 rule add pref 994 iif lo goto 998 &&
+	ip -6 rule add pref 995 lookup 52 suppress_prefixlength 0 &&
+	ip -6 rule add pref 996 lookup main suppress_prefixlength 0
+}
+
+v6_answers() {
+	local a
+	# (Cloudflare's answer names the address it sees, for the dashboard)
+	if a=$(curl -6 -s -m 4 --interface "$1" "https://[2606:4700:4700::1111]/cdn-cgi/trace" 2>/dev/null); then
+		a=$(echo "$a" | sed -n 's/^ip=\([0-9a-fA-F:]*:[0-9a-fA-F:]*\)$/\1/p')
+		[ -z "$a" ] || [ "$1 $a" = "$(cat "$V6ADDR" 2>/dev/null)" ] || echo "$1 $a" > "$V6ADDR"
+		return 0
+	fi
+	curl -6 -s -m 4 -o /dev/null --interface "$1" "https://[2001:4860:4860::8888]/" 2>/dev/null
+}
+
+v6_tunnel() { # $1: the running VPN; prints the tunnel when it carries IPv6
+	local n=${1#* } t f
+	case "$1" in wireguard\ *) t=wg ;; amneziawg\ *) t=awg ;; *) t="" ;; esac
+	if [ -z "$t" ] || ! ip -6 -o addr show dev "$n" scope global 2>/dev/null | grep -q inet6 ||
+		! $t show "$n" allowed-ips 2>/dev/null | grep -qE '[[:space:]]::/0([[:space:]]|$)' || ! v6_rules "$n"; then
+		rm -f "$V6TUN" "$V6FAIL"
+		v6_rules ""
+		return 0
+	fi
+	[ "$(cat "$V6TUN" 2>/dev/null)" = "$n" ] || rm -f "$V6TUN"
+	# (failed questions are counted per tunnel: "<tunnel> <times>")
+	f=$(sed -n "s/^$n //p" "$V6FAIL" 2>/dev/null); f=${f:-0}
+	# one that never carried it: asked 3 times, then every 10 minutes (the
+	# question holds the lock the web pages wait for)
+	if [ "$PROBE" = 1 ] && { [ -f "$V6TUN" ] || [ "$f" -lt 3 ] ||
+		[ -z "$(find "$V6FAIL" -mmin -10 2>/dev/null)" ]; }; then
+		if v6_answers "$n"; then
+			rm -f "$V6FAIL"
+			[ -f "$V6TUN" ] || { echo "$n" > "$V6TUN"; log "VPN: $1 carries IPv6 too"; }
+		else
+			f=$((f + 1))
+			echo "$n $f" > "$V6FAIL"
+			[ "$f" -lt 3 ] || [ ! -f "$V6TUN" ] || { rm -f "$V6TUN" "$V6FAIL"; log "VPN: no IPv6 through $1 any more, blocked"; }
+		fi
+	fi
+	if [ -f "$V6TUN" ]; then
+		ip -6 rule show pref 997 | grep -q . || ip -6 rule add pref 997 fwmark 0x0/0x1000 lookup $V6_TABLE
+		echo "$n"
+	else
+		while ip -6 rule del pref 997 2>/dev/null; do :; done
+	fi
+}
+
 v6_block() {
-	local run=$1 n devs="" net d z dns="" key=""
+	local run=$1 n devs="" net d z dns="" key="" tun
 	n=${run#* }
 	case "$run" in
 	wireguard\ *|amneziawg\ *|openvpn\ *)
@@ -452,17 +565,24 @@ v6_block() {
 		;;
 	esac
 	devs=${devs# }
-	[ -z "$devs" ] || { dns=$(v6_dns "$devs" "$n"); key="$devs${dns:+
+	# the block and the DNS rules first: the question below can take seconds
+	if [ -n "$devs" ] && [ "$(head -n1 "$V6DEV" 2>/dev/null)" != "$devs" ]; then
+		tun=$(cat "$V6TUN" 2>/dev/null); [ "$tun" = "$n" ] || tun=""
+		v6_load "$devs" "$(v6_dns "$devs" "$n")" "$tun" || v6_load "$devs" "" "$tun"
+	fi
+	tun=$(v6_tunnel "$run")
+	[ -z "$devs" ] || { dns=$(v6_dns "$devs" "$n"); key="$devs${tun:+
+tunnel $tun}${dns:+
 $dns}"; }
 	[ "$key" = "$(cat "$V6DEV" 2>/dev/null)" ] && return 0
 	d=$(head -n1 "$V6DEV" 2>/dev/null)
 	if [ -n "$devs" ]; then
 		# replaced in one step, so nothing gets out in between; the block alone
 		# when nft refuses the DNS rules
-		v6_load "$devs" "$dns" || { [ -n "$dns" ] && log "VPN: DNS to IPv6 servers could not be taken over" && v6_load "$devs"; } ||
+		v6_load "$devs" "$dns" "$tun" || { [ -n "$dns" ] && log "VPN: DNS to IPv6 servers could not be taken over" && v6_load "$devs" "" "$tun"; } ||
 			{ log "VPN: the IPv6 block could not be set"; rm -f "$V6DEV"; return 1; }
 		echo "$key" > "$V6DEV"
-		[ "$d" = "$devs" ] || log "VPN: $run carries all traffic, the devices' IPv6 to the Internet is blocked while it runs"
+		[ "$d" = "$devs" ] || log "VPN: $run carries all traffic, the devices' IPv6 never leaves by the Internet connection while it runs"
 	else
 		nft delete table inet np_vpn6 2>/dev/null
 		rm -f "$V6DEV"
@@ -501,6 +621,9 @@ vpn_dns() { # $1: the running VPN ("kind name") or empty
 					echo 100.100.100.100 || echo 1.1.1.1 1.0.0.1); do echo "server=$a@tailscale0"; done)
 			elif ! grep -q '^server=[^/]' "$c"; then
 				srv=$(echo "$d" | jsonfilter -e '@["dns-server"][*]' 2>/dev/null | grep -E '^[0-9.]+$')
+				# Proton VPN, NordVPN: kept apart (a WireGuard server's cortex_dns is for its clients)
+				[ -n "$srv" ] || [ -z "$(uci -q get "network.$n.cortex_provider")" ] ||
+					srv=$(uci -q get "network.$n.cortex_dns" | tr ' ' '\n' | grep -E '^[0-9.]+$')
 				srv=$(for a in ${srv:-1.1.1.1 1.0.0.1}; do echo "server=$a@${dev:-$n}"; done)
 			fi
 			names=$(uci -q show network | sed -n "s/^network\.[^.]*\.endpoint_host='\(.*\)'$/\1/p" | grep '[a-zA-Z]' | grep -v : | sort -u)
@@ -598,8 +721,8 @@ check() {
 	vpn_rules "$eff"
 	exit_rules "$eff"
 	ts_wan "$run"
-	v6_block "$eff"
 	vpn_dns "$eff"
+	v6_block "$eff"
 	ddns_gate "$run"
 	wan4_back "$run"
 	echo "$list" | while read -r k n; do
@@ -620,7 +743,10 @@ status)
 	printf ',"ddns_paused":%s' "$([ -f "$DDNS_OFF" ] && echo true || echo false)"
 	printf ',"fallback":%s' "$([ -f "$FALLBACK" ] && echo true || echo false)"
 	printf ',"dead":%s' "$([ "$(cat "$FAILS" 2>/dev/null || echo 0)" -ge 3 ] && echo true || echo false)"
-	printf ',"v6_blocked":%s' "$([ -s "$V6DEV" ] && echo true || echo false)"
+	printf ',"v6_blocked":%s' "$([ -s "$V6DEV" ] && [ ! -f "$V6TUN" ] && echo true || echo false)"
+	printf ',"v6_tunnel":%s' "$([ -f "$V6TUN" ] && echo true || echo false)"
+	a=$([ -f "$V6TUN" ] && sed -n "s/^$(cat "$V6TUN") \([0-9a-fA-F:]*\)$/\1/p" "$V6ADDR" 2>/dev/null)
+	[ -z "$a" ] || printf ',"v6_addr":"%s"' "$a"
 	[ -n "$run" ] && [ "$(uci -q get neophoenix.vpn.keep)" = "$run" ] && k=true || k=false
 	printf ',"keep":%s' "$k"
 	[ -n "$run" ] && [ "$(uci -q get "network.${run#* }.cortex_killswitch")" = 1 ] && k=true || k=false

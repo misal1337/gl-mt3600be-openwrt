@@ -109,7 +109,7 @@ return view.extend({
 			poll.add(() => Promise.all([ wg.instances(), set.ifaces(),
 				this.tab == 'amnezia' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
 				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl),
-				[ 'wireguard', 'proton', 'nord', 'openvpn' ].indexOf(this.tab) >= 0 ? L.resolveDefault(callWhere(), this.where) : this.where ]).then(([ l, ifs, , v, vl, w ]) => {
+				[ 'wireguard', 'proton', 'nord', 'openvpn', 'tailscale' ].indexOf(this.tab) >= 0 ? L.resolveDefault(callWhere(), this.where) : this.where ]).then(([ l, ifs, , v, vl, w ]) => {
 				this.where = w;
 				this.vpn = v;
 				this.vl = vl;
@@ -120,14 +120,17 @@ return view.extend({
 				this.lights();
 			}), 5);
 		}
-		/* one tab per VPN; WireGuard holds its servers, clients and tunnels
+		/* Info first: what runs now, and every notice. One tab per VPN; WireGuard holds its servers, clients and tunnels
 		   (#server, #client and #s2s were tabs of their own: old links and
 		   the Networks page's #wg=<interface> open the WireGuard tab) */
 		/* the switches apply at once, and LuCI reloads the page without its
-		   #tab: the tab last open in this browser tab comes back */
+		   #tab: the tab last open in this browser tab comes back. Opened
+		   from anywhere else, the page starts with Info */
 		let h = location.hash.slice(1);
-		if (!h) try { h = sessionStorage.getItem('cortex-vpn-tab') || ''; } catch (e) {}
-		this.tab = [ 'proton', 'nord', 'tailscale', 'amnezia', 'openvpn', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		const again = () => { try { return new URL(document.referrer).pathname == location.pathname; } catch (e) { return false; } };
+		if (!h && again()) try { h = sessionStorage.getItem('cortex-vpn-tab') || ''; } catch (e) {}
+		if (!h) h = 'info';
+		this.tab = [ 'info', 'proton', 'nord', 'tailscale', 'amnezia', 'openvpn', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
 		/* a Proton VPN or NordVPN tunnel from the Networks page: its own tab */
 		const wgn = /^wg=([\w.-]+)$/.exec(h)?.[1], pro = wgn && uci.get('network', wgn, 'cortex_provider');
 		if (pro == 'proton' || pro == 'nord') this.tab = pro;
@@ -151,8 +154,7 @@ return view.extend({
 	 * switched off. WireGuard's servers count as connected while they run.
 	 */
 	light(id) {
-		const r = this.vpn?.running, bad = !!(this.vpn?.fallback || this.vpn?.dead), dead = this.vl?.dead || [];
-		const info = (n) => (this.ifs || []).filter((i) => i.interface == n)[0];
+		const r = this.vpn?.running;
 
 		if (id == 'tailscale') {
 			const st = this.vl?.tailscale || '';
@@ -163,15 +165,20 @@ return view.extend({
 		const st = uci.sections('network', 'interface').filter((s) => s.disabled != '1' && s.auto != '0' && (
 			id == 'amnezia' ? s.proto == 'amneziawg' : id == 'openvpn' ? s.proto == 'openvpn' :
 			id == 'proton' || id == 'nord' ? s.proto == 'wireguard' && s.cortex_provider == id :
-			id == 'wireguard' && s.proto == 'wireguard' && !s.cortex_provider)).map((s) => {
-			const n = s['.name'], all = r?.kind == s.proto && r?.name == n;
-
-			/* a server waits for its clients: no handshake is no fault there */
-			return !info(n)?.up || (dead.indexOf(n) >= 0 && !s.listen_port) || (all && bad) ? 'down' : all ? 'all' : 'up';
-		});
+			id == 'wireguard' && s.proto == 'wireguard' && !s.cortex_provider)).map((s) => this.tunnelState(s));
 		const down = this.downFor(id, st.indexOf('down') >= 0);
 
 		return st.indexOf('all') >= 0 ? 'all' : down || (st.indexOf('up') >= 0 ? 'up' : '');
+	},
+
+	/* an enabled tunnel: all (it carries all traffic), up, or down */
+	tunnelState(s) {
+		const n = s['.name'], v = this.vpn, r = v?.running, dead = this.vl?.dead || [];
+		const all = r?.kind == s.proto && r?.name == n;
+		const up = (this.ifs || []).filter((i) => i.interface == n)[0]?.up;
+
+		/* a server waits for its clients: no handshake is no fault there */
+		return !up || (dead.indexOf(n) >= 0 && !s.listen_port) || (all && (v?.dead || v?.fallback)) ? 'down' : all ? 'all' : 'up';
 	},
 
 	/* 'down' once a VPN has been down for 15 seconds (kept over the reload
@@ -202,12 +209,20 @@ return view.extend({
 			el.classList.toggle('part', st == 'up');
 			el.setAttribute('title', st == 'all' ? _('Connected, Route All on') : st == 'up' ? _('Connected, Route All off') : st ? _('Enabled, not connected') : '');
 		});
+		/* the dot of each tunnel's row: the same colors */
+		this.root?.querySelectorAll('.u-dot[data-tun]').forEach((el) => {
+			const n = el.dataset.tun, s = uci.get('network', n);
+			const st = !s || s.disabled == '1' || s.auto == '0' ? '' : this.tunnelState(s);
+			const down = this.downFor(`row-${n}`, st == 'down');
+
+			[ [ 'ok', st == 'all' ], [ 'info', st == 'up' ], [ 'bad', !!down ] ].forEach(([ c, on ]) => el.classList.toggle(c, on));
+		});
 	},
 
 	draw() {
 		/* each VPN's own logo, its light on the corner */
 		const lg = (n) => () => E('span', { 'class': 'u-vtab' }, [ vpnlogos.logo(n), E('i', { 'class': 'u-dwsw-d u-vlight', 'data-vpn': n, 'hidden': '' }) ]);
-		const tabs = [ { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
+		const tabs = [ { id: 'info', label: _('Info'), icon: 'info' }, { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
 			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
 			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
 			{ id: 'openvpn', label: _('OpenVPN'), logo: lg('openvpn') },
@@ -216,9 +231,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.keepTab(); this.draw(); }, 'u-stabs u-cap-ol'),
-			this.legend(),
-			this.vpnLine(),
-			...(this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
+			...(this.tab == 'info' ? this.infoTab() : this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
 				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :
 				/* WireGuard: the server and its clients, then client and Site-to-Site tunnels */
 				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])
@@ -257,8 +270,8 @@ return view.extend({
 	 * devices must not use the plain connection.
 	 */
 	keepRow(v) {
-		const name = vpnName(v.running.kind, v.running.name), on = !!(v.keep || v.killswitch);
-		const sw = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': on ? '' : null, 'disabled': v.killswitch ? '' : null,
+		const r = v.running, name = r ? vpnName(r.kind, r.name) : '', on = !!(v.keep || v.killswitch);
+		const sw = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': on ? '' : null, 'disabled': v.killswitch || !r ? '' : null,
 			'aria-label': _('Keep Route All after a restart'), 'change': () => {
 				const want = sw.checked;
 				const go = () => {
@@ -283,10 +296,34 @@ return view.extend({
 
 		return E('div', { 'class': `u-sinfo u-vkeep${on ? ' warn' : ''}` }, [ cui.icon(on ? 'triangle-alert' : 'info'), E('span', {}, [
 			E('strong', {}, [ _('Keep Route All after a restart') ]), E('br'),
+			!r ? _('Turn Route All on for a VPN first. Without this, Route All is off after every restart.') :
 			v.killswitch ? _('Always on while the Kill Switch of %s is on: its devices must never use the plain Internet connection.').format(name) :
 			v.keep ? _('%s carries all traffic again after a restart. If it stops working, a restart does not bring the Internet back.').format(name) :
 				_('Off: after a restart Route All is off, and the devices use the plain Internet connection, with your real address, until you turn it on again.') ]),
 			E('label', { 'class': 'u-ks' }, [ sw ]) ]);
+	},
+
+	/*
+	 * The Info tab, where the page starts: what the VPNs do now, Keep Route
+	 * All, and what holds for all of them. The VPNs' own tabs have no notices.
+	 */
+	infoTab() {
+		const v = this.vpn || {};
+		vpnNames = v.names || {};
+		const note = (t, x) => E('p', { 'class': 'u-vnote' }, [ E('strong', {}, [ t ]), E('br'), x ]);
+
+		return [
+			set.box(_('Status'), 'monitor-check', [ this.vpnLine() || set.info(_('The router did not answer. Reload the page.')) ]),
+			set.box(_('After a Restart'), 'rotate-cw', [ this.keepRow(v) ]),
+			set.box(_('Good to Know'), 'info', [
+				note(_('Lights'), this.legend()),
+				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another tunnel on the same tab, it moves there; for another kind of VPN, turn it off first.')),
+				note(_('Kill Switch'), _('While a VPN with the Kill Switch is enabled, the devices behind this router never use the plain Internet connection for what it carries: all traffic with Route All on, else only the subnets of the tunnel (OpenVPN: only with Route All on). If the tunnel drops, their Internet stops. The router itself and Tailscale are not blocked.')),
+				note(_('WireGuard'), _('VPN Client and Site-to-Site tunnels are created and edited in LuCI, under Network > Interfaces, with the WireGuard protocol (Manage on the WireGuard tab).')),
+				note(_('IPv6'), _('A VPN with Route All on carries IPv6 only if its provider does: Proton VPN does, NordVPN does not. Otherwise the devices use IPv4 only meanwhile, so that their real IPv6 addresses never show.')),
+				note(_('Proton VPN'), _('Proton counts every connected server as a device. If one does not connect, your plan may allow fewer at the same time.'))
+			])
+		];
 	},
 
 	/*
@@ -303,12 +340,12 @@ return view.extend({
 
 		return E('div', { 'class': 'u-vpnrun' }, [
 			this.remoteLine(!!r),
-			set.info(r ? _('%s carries all traffic. Only one VPN can do that at a time (Route All). Turn Route All on for another tunnel on the same tab and it moves there; for another kind of VPN, turn it off here first. VPNs with Route All off stay connected next to it.').format(vpnName(r.kind, r.name)) :
-				_('No VPN carries all traffic. Several VPNs can be enabled, but only one at a time can have Route All on.')),
-			r ? this.keepRow(v) : '',
+			set.info(r ? _('%s carries all traffic. VPNs with Route All off stay connected next to it.').format(vpnName(r.kind, r.name)) :
+				_('No VPN carries all traffic: the devices use the plain Internet connection.')),
 			!r && v.boot_off?.length ? set.info(_('The router restarted, and Route All of %s was turned off for safety. The devices use the plain Internet connection: turn Route All on again if you want it.').format(v.boot_off.map((b) => vpnName(b.kind, b.name)).join(', '))) : '',
 			v.fallback ? set.info(_('%s does not answer (its server is down, or the subscription or key is no longer valid). Without the Kill Switch, the traffic uses the plain Internet connection until it answers again.').format(vpnName(r?.kind, r?.name))) : '',
 			v.v6_blocked ? set.info(_('While %s carries all traffic, the devices behind this router get no IPv6 to the Internet (they use IPv4, through the VPN): their IPv6 addresses are your provider\'s and would leave without the VPN.').format(vpnName(r?.kind, r?.name))) : '',
+			v.v6_tunnel ? set.info(_('%s carries IPv6 too: the devices behind this router use IPv4 and IPv6 through the VPN.').format(vpnName(r?.kind, r?.name))) : '',
 			...recent.map((b) => set.info(_('%s: Route All of %s was turned off, because %s already carried all traffic. It stays connected.')
 				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name))))
 		]);
@@ -425,7 +462,7 @@ return view.extend({
 			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
 			set.table([
 				/* the same columns as AmneziaWG */
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name'], client && s.route_allowed_ips == '0') ],
+				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name'], client && s.route_allowed_ips == '0', s['.name']) ],
 				[ _('Server'), (s) => set.vpnServer((lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
 					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-'), () => this.where?.[s['.name']]) ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
@@ -435,11 +472,7 @@ return view.extend({
 				/* a Site-to-Site tunnel routes only its subnets: no Route All */
 				client ? [ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s['.name'])) ] : null,
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
-			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.')),
-			rows.length ? set.info(client ?
-				_('Kill Switch: while this VPN is enabled, the networks behind this router reach the Internet only through it. If the tunnel drops, their Internet stops instead of falling back to the plain connection (IPv4 and IPv6). The router itself and Tailscale are not blocked. Turn the VPN off to use the plain connection again.') :
-				_('Kill Switch: while this VPN is enabled, traffic to its remote subnets never leaves by the plain Internet connection, even when the tunnel is down.')) : '',
-			set.info(_('This page lists these tunnels; create and edit them under Network > Interfaces with the WireGuard protocol.'))
+			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.'))
 		], [ [ _('Manage'), L.url('admin/network/network') ] ]) ];
 	},
 

@@ -374,7 +374,7 @@ q() { ip netns exec npc nslookup -type=a np.smoke 2606:4700:4700::1111 2>&1 | gr
 echo "before=$(q)"
 echo "direct=$(ip netns exec npc nslookup -type=a np.smoke fd77::1 2>&1 | grep -c 192.0.2.7)"
 sed -n "/^v6_dns() {/,/^}/p;/^v6_load() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/v6dns.sh; . /tmp/v6dns.sh
-v6_load eth9 "$(v6_dns eth9 wg9)" && v6_load eth9 "$(v6_dns eth9 wg9)" && echo LOADED; nft list table inet np_vpn6; echo "chains=$(nft list table inet np_vpn6 | grep -c "chain v6")"
+v6_load eth9 "$(v6_dns eth9 wg9)" && v6_load eth9 "$(v6_dns eth9 wg9)" && echo LOADED; v6_load eth9 "" wg9 && echo "nat6=$(nft list table inet np_vpn6 | grep -c "oifname .wg9. masquerade")"; v6_load eth9 "$(v6_dns eth9 wg9)" "" && echo "nonat=$(nft list table inet np_vpn6 | grep -c masquerade)"; nft list table inet np_vpn6; echo "chains=$(nft list table inet np_vpn6 | grep -c "chain v6")"
 ip link add npt2 type veth peer name npt3; ip link set npt3 up; ip link set npt2 up; ip -6 addr add 2001:db8:77::1/64 dev npt2 nodad
 v6_load eth9 "$(v6_dns eth9 wg9)"; echo "own=$(ip netns exec npc nslookup -type=a np.smoke 2001:db8:77::53 2>&1 | grep -c 192.0.2.7)"; ip link del npt2
 st() { echo "state $1: input-rule=$(nft list chain inet fw4 input | grep -c npt0) table=$(nft list table inet np_vpn6 2>/dev/null | grep -c "chain v6") listen=$(netstat -lnu | grep -c "fd77::1:53") dnsmasq=$(pgrep dnsmasq | head -n1) route=$(ip -6 route show dev npt0 | grep -c 2001:db8:99::2)"; }
@@ -384,6 +384,8 @@ nft delete table inet np_vpn6; ip netns del npc; ip link del npt0 2>/dev/null; u
 if ! grep -q '^SKIP' "$W/v6dns.txt"; then
 	grep -q '^before=0$' "$W/v6dns.txt" || bad "IPv6 DNS: the test device reached the server without the rules"
 	grep -q '^LOADED$' "$W/v6dns.txt" || bad "IPv6 DNS: nft refused the rules"
+	grep -q '^nat6=1$' "$W/v6dns.txt" || bad "VPN IPv6: a tunnel that carries it is not masqueraded"
+	grep -q '^nonat=0$' "$W/v6dns.txt" || bad "VPN IPv6: the block is refused without an IPv6 tunnel"
 	grep -q '^chains=3$' "$W/v6dns.txt" || bad "IPv6 DNS: a reload did not leave exactly the block and the two DNS chains"
 	grep -q '^own=0$' "$W/v6dns.txt" || bad "IPv6 DNS: a DNS server in another own network was taken over"
 	grep -q '^after=1$' "$W/v6dns.txt" || bad "IPv6 DNS: the router does not answer for a blocked IPv6 server"
@@ -470,6 +472,17 @@ done
 cp /tmp/net.sav /etc/config/network; rm -f /tmp/net.sav /etc/amneziawg/smk*.conf' > "$W/awg5.txt" 2>&1; cat "$W/awg5.txt"
 grep -q '^SKIP' "$W/awg5.txt" || for t in 'save0=true' 'save4=true' 'save5=false .*most' 'again=true' 'twice=false .*already imported'; do grep -qE "^$t" "$W/awg5.txt" || bad "AmneziaWG tunnels: no '$t'"; done
 
+log "WireGuard: the server's route is the Primary's, also while another tunnel is the default"
+S 'mkdir -p /lib/netifd/proto; cat > /lib/netifd/proto/wireguard.sh; chmod 755 /lib/netifd/proto/wireguard.sh' < "$TOP/files/lib/netifd/proto/wireguard.sh"
+S 'ip link add npwg type dummy 2>/dev/null && ip link set npwg up && ip route add default dev npwg metric 0 || { echo SKIP; exit 0; }
+sed -n "/^wg_hostroute() {/,/^}/p" /lib/netifd/proto/wireguard.sh > /tmp/wh.sh; . /tmp/wh.sh
+P=$(cat /var/run/neophoenix/primary 2>/dev/null); D=$(ubus -S call network.interface.$P status | jsonfilter -e "@.l3_device"); echo "primary=$P dev=$D"
+wg_hostroute 192.0.2.9 && wg_hostroute 192.0.2.9 && echo "route=$(ip route show 192.0.2.9 | grep -c " dev $D ") of $(ip route show 192.0.2.9 | grep -c .)"; ip route show 192.0.2.9
+ip route add 192.0.2.10/32 dev npwg; wg_hostroute 192.0.2.10; echo "moved=$(ip route show 192.0.2.10 | grep -c " dev $D ") left=$(ip route show 192.0.2.10 | grep -c npwg)"
+ip addr add 198.51.100.1/24 dev npwg; wg_hostroute 198.51.100.50 && echo TOOK; echo "local=$(ip route show 198.51.100.50 | grep -c .)"
+ip route del 192.0.2.9; ip route del 192.0.2.10; ip link del npwg' > "$W/wgroute.txt" 2>&1; cat "$W/wgroute.txt"
+grep -q '^SKIP' "$W/wgroute.txt" || for t in 'route=1 of 1' 'moved=1 left=0' 'local=0'; do grep -q "^$t" "$W/wgroute.txt" || bad "WireGuard server route: no '$t'"; done
+
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
 S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
 log() { echo "log: $*"; }
@@ -482,11 +495,12 @@ vpn_dns "wireguard wgt"; sleep 3; cat "$F"; echo "norm=$(grep -c "^server=1.1.1.
 pgrep dnsmasq >/dev/null && echo RUNNING; logread | grep "using nameserver" | tail -n 4
 VD=",\"dns-server\":[\"10.2.0.1\"]"; vpn_dns "wireguard wgt"; echo "own=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
 P=$(pgrep dnsmasq | head -n1); sleep 2; P=$(pgrep dnsmasq | head -n1); vpn_dns "wireguard wgt"; [ "$P" = "$(pgrep dnsmasq | head -n1)" ] && echo SAME
+VD=; uci set network.wgt.cortex_provider=proton; uci add_list network.wgt.cortex_dns=10.2.0.1; uci add_list network.wgt.cortex_dns=2a07:b944::2:1; vpn_dns "wireguard wgt"; echo "pro=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
 tailscale() { echo "{\"CorpDNS\":$TD}"; }; TD=true; vpn_dns "tailscale exit-node"; echo "tson=$(grep -c "^server=100.100.100.100@tailscale0" "$F") other=$(grep "^server=" "$F" | grep -vc 100.100.100.100)"
 TD=false; vpn_dns "tailscale exit-node"; echo "tsoff=$(grep -c "^server=1.1.1.1@tailscale0" "$F") magic=$(grep -c 100.100.100.100 "$F")"
 vpn_dns ""; sleep 3; [ -f "$F" ] && echo LEFT; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo RESOLVES
 uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d/cron start' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
-for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
+for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'pro=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
 grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
 
 log "Tailscale comes back after an update: a first failed try is repeated"

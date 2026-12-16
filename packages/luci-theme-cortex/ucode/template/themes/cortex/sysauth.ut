@@ -4,23 +4,22 @@
  Licensed to the public under the Apache License 2.0.
 -#}
 
-{% const cx = {}; include('header', { blank_page: true, cx_out: cx }) %}
+{% const cx = { login: true }; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 {# the default names Beryl7 / BerylAX shown as "Beryl 7" / "Beryl AX" #}
 {% const hostlabel = match(board.hostname ?? '', /^Flint2$/i) ? 'Flint 2' : ((m) => m ? `Beryl ${uc(m[1])}` : (board.hostname ?? ''))(match(board.hostname ?? '', /^Beryl(7|AX)$/i)); %}
 {# the product photo is of the Beryl 7 (GL-MT3600BE) or, in their images, the Beryl AX (GL-MT3000) or Flint 2 (GL-MT6000); other boards get the name alone #}
 {% const photo = match(board.model ?? '', /MT3600BE|MT3000|MT6000/) ? `${media}/router.png?v=${cx.v}` : null; %}
 
-<link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
 <main class="u-login">
 <section class="u-login-pane">
 	<div class="u-login-head">
 		{% if (cx.brand?.svg): %}
 		<span class="u-login-logo" style="aspect-ratio:{{ cx.brand.r }};--u-logo-src:url('{{ cx.brand.url }}')" role="img" aria-label="{{ _('Logo') }}"></span>
 		{% elif (cx.brand): %}
-		<img class="u-login-logo" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
+		<img class="u-login-logo" height="40" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
 		{% else %}
-		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
+		<svg class="u-login-mark" width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
 		{% endif %}
 		{# the router's name; on wide screens it moves under the photo #}
 		<h1 class="u-login-ver">{{ striptags(hostlabel) }}</h1>
@@ -72,7 +71,7 @@
 	</form>
 
 	{# the OpenWrt logo, "White & Blue" colourway; the only OpenWrt mention on this page #}
-	<svg class="u-login-owrt" viewBox="0 0 1154.613 304.8" role="img" aria-label="OpenWrt"><use href="{{ media }}/openwrt-logo.svg?v={{ cx.v }}#logo"/></svg>
+	<svg class="u-login-owrt" width="84" height="22" viewBox="0 0 1154.613 304.8" role="img" aria-label="OpenWrt"><use href="{{ media }}/openwrt-logo.svg?v={{ cx.v }}#logo"/></svg>
 </section>
 <aside class="u-login-hero" aria-hidden="true">
 	{% if (photo): %}
@@ -81,5 +80,13 @@
 	<p class="u-login-name">{{ striptags(hostlabel) }}</p>
 </aside>
 </main>
+{# the page fades in once its pictures are there, after 0.4 s in any case (login.css) #}
+<script>(function() {
+	var m = document.querySelector('.u-login'), show = function() { m.classList.add('ready'); };
+	var load = function(u) { return new Promise(function(ok) { var i = new Image(); i.onload = i.onerror = ok; i.src = u; }); };
+	var urls = [ {{ sprintf('%J', cx.brand ? cx.brand.url : `${media}/logo.svg`) }}, {{ sprintf('%J', `${media}/openwrt-logo.svg?v=${cx.v}`) }} ];
+	if (window.matchMedia('(min-width: 769px)').matches) urls.push({{ sprintf('%J', photo ?? `${media}/logo.svg`) }});
+	Promise.all(urls.map(load)).then(show, show);
+})();</script>
 
 {% include('footer', { blank_page: true }) %}

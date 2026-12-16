@@ -98,7 +98,7 @@ return baseclass.extend({
 			!st.installed ? set.info(_('AmneziaWG is not installed in this firmware.')) : '',
 			set.table([
 				[ _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
-					set.status(s.disabled != '1' && !!live[s['.name']], set.live(() => label(s, at(s))), s.route_allowed_ips == '0') ]) ],
+					set.status(s.disabled != '1' && !!live[s['.name']], set.live(() => label(s, at(s))), s.route_allowed_ips == '0', s['.name']) ]) ],
 				/* the server's address; its city and provider (looked up through the tunnel) as the tip */
 				[ _('Server'), (s) => set.vpnServer(peer(s['.name'])?.endpoint || '-', () => at(s)?.cc,
 					() => [ at(s)?.city, at(s)?.isp ].filter(Boolean).join(' · ')) ],
@@ -114,7 +114,6 @@ return baseclass.extend({
 				[ '', (s) => E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s, at(s))),
 					'data-tip': _('Remove'), 'click': () => this.remove(s) }, [ data.icon('trash-2') ]) ]
 			], rows, null, _('No AmneziaWG tunnels yet.')),
-			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled, the networks behind this router never use the plain Internet connection for what the tunnel carries (all traffic, or only its subnets when Route All is off), even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
 			rows.length >= MAX ? set.info(_('%d of %d tunnels are in use: remove one to import another.').format(rows.length, MAX)) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed && rows.length < MAX ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);

@@ -526,10 +526,46 @@ const methods = {
 	   flags on the VPN page: { name: "IN" }. Asked through the tunnel itself, as
 	   cortex.awg does for AmneziaWG, kept in /tmp for an hour (no answer: 5
 	   minutes). Only tunnels that take all addresses: the others (servers,
-	   Site-to-Site) do not reach the Internet. */
+	   Site-to-Site) do not reach the Internet. Tailscale exit nodes as
+	   "exit:<node id>": asked while one is in use, then remembered. */
 	vpn_where: {
 		call: function() {
 			const dir = '/tmp/cortex-vpn-geo', out = {}, full = {};
+			const ask = (f, dev, to, known) => {
+				/* the question's own mark, taken over after a minute */
+				if (time() - +trim(readfile(`${f}.busy`) ?? '0') < 60) return;
+				system(`mkdir -p ${dir}`);
+				writefile(`${f}.busy`, `${time()}`);
+				const q = match(to, /^[A-Za-z0-9_.:-]*$/) ? to : '';
+				system(`(r=$(curl -s -m 8 --interface '${dev}' https://geo.svc.ui.com/geo 2>/dev/null); ` +
+					/* (no answer: a country already known stays) */
+					`case "$r" in {*}) ;; *) ${known ? 'exit 0' : 'r=null'} ;; esac; ` +
+					`printf '{"to":"%s","time":%s,"geo":%s}' '${q}' "$(date +%s)" "$r" > '${f}.n' && ` +
+					`mv '${f}.n' '${f}') >/dev/null 2>&1 &`);
+			};
+			const exits = (o) => {
+				const keep = '/etc/cortex/exit-countries.json', f = `${dir}/exit-node.json`;
+				let known = {}, g = null, id = null;
+				try { known = json(readfile(keep) ?? '{}') ?? {}; } catch (e) { known = {}; }
+				if (trim(readfile('/var/run/neophoenix/vpn.running') ?? '') == 'tailscale exit-node') {
+					const p = popen('tailscale debug prefs 2>/dev/null', 'r');
+					try { id = json(p?.read('all') ?? 'null')?.ExitNodeID; } catch (e) { id = null; }
+					p?.close();
+				}
+				if (match(id ?? '', /^[A-Za-z0-9]{4,40}$/)) {
+					try { g = json(readfile(f) ?? 'null'); } catch (e) { g = null; }
+					if (g && g.to != id) g = null;
+					const cc = match(g?.geo?.country_code ?? '', /^[A-Za-z]{2}$/) ? uc(g.geo.country_code) : null;
+					if (cc && known[id] != cc) {
+						known[id] = cc;
+						system('mkdir -p /etc/cortex');
+						writefile(keep, sprintf('%J', known));
+					}
+					if (!g || time() - (g.time ?? 0) >= (cc ? 3600 : 300)) ask(f, 'tailscale0', id, cc);
+				}
+				for (let n, cc in known) o[`exit:${n}`] = cc;
+				return o;
+			};
 			const c = cursor();
 			c.load('network');
 			c.foreach('network', null, (s) => {
@@ -548,18 +584,9 @@ const methods = {
 				if (match(g?.geo?.country_code ?? '', /^[A-Za-z]{2}$/)) out[n] = uc(g.geo.country_code);
 				if (s.disabled == '1' || !access(`/sys/class/net/${n}`)) return;
 				if (g && time() - (g.time ?? 0) < (out[n] ? 3600 : 300)) return;
-				/* the question's own mark, taken over after a minute */
-				const b = +trim(readfile(`${f}.busy`) ?? '0');
-				if (time() - b < 60) return;
-				system(`mkdir -p ${dir}`);
-				writefile(`${f}.busy`, `${time()}`);
-				const q = match(to, /^[A-Za-z0-9_.:-]*$/) ? to : '';
-				system(`(r=$(curl -s -m 8 --interface '${n}' https://geo.svc.ui.com/geo 2>/dev/null); ` +
-					`case "$r" in {*}) ;; *) r=null ;; esac; ` +
-					`printf '{"to":"%s","time":%s,"geo":%s}' '${q}' "$(date +%s)" "$r" > '${f}.n' && ` +
-					`mv '${f}.n' '${f}') >/dev/null 2>&1 &`);
+				ask(f, n, to, out[n]);
 			});
-			return out;
+			return exits(out);
 		}
 	},
 

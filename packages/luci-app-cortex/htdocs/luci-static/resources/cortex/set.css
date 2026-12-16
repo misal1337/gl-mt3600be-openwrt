@@ -641,6 +641,8 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-tsexit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
 .u-tsexit > select { width: auto; min-width: 180px; max-width: 100%; margin: 0 12px 0 0; }
 .u-vleg { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: -4px 0 12px; color: var(--u-t2); font-size: 12px; }
+.u-vnote { margin: 0 0 14px; max-width: 900px; line-height: 20px; }
+.u-vnote > .u-vleg { margin: 4px 0 0; }
 .u-vleg > span { display: inline-flex; align-items: center; gap: 6px; }
 .u-vtab > .u-vlight[hidden] { display: none; }
 /* narrow screens: the VPN tabs scroll inside their box, clear of the menu button */

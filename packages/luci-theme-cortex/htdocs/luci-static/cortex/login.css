@@ -14,7 +14,13 @@ body.cx-blank { background: #fff; color: #212327; color-scheme: light; }
 	grid-template-columns: minmax(360px, 31.4%) 1fr;
 	min-height: 100vh;
 	min-height: 100dvh;
+	opacity: 0;
+	animation: u-login-in .18s ease-out .4s forwards;
 }
+/* (sysauth.ut: its pictures are loaded) */
+.u-login.ready { animation-delay: 0s; }
+@keyframes u-login-in { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .u-login { opacity: 1; animation: none; } }
 
 .u-login-pane { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 88px 40px 28px; }
 .u-login-head { margin-bottom: 52px; text-align: center; }

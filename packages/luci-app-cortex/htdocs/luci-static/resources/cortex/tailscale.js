@@ -167,7 +167,7 @@ return baseclass.extend({
 
 		return set.box(_('Tailscale'), 'waypoints', [
 			E('p', { 'class': 'u-muted' }, [ _('Connects this router to your tailnet: reach your LAN from anywhere, use another device as an exit node, or offer this router as one.') ]),
-			table, up ? E('div', { 'class': 'u-tsexit' }, [ E('span', {}, [ _('Exit Node') ]), pick, all ? E('span', {}, [ _('Route All') ]) : '', all ]) : '', ...health, taildrop, version
+			table, up ? E('div', { 'class': 'u-tsexit' }, [ E('span', {}, [ _('Exit Node') ]), this.exitFlag(this.exitNow), pick, all ? E('span', {}, [ _('Route All') ]) : '', all ]) : '', ...health, taildrop, version
 		], links);
 	},
 
@@ -432,7 +432,7 @@ return baseclass.extend({
 				[ _('OS'), (x) => x.os || '-' ],
 				[ _('Connection'), (x) => !x.online ? '-' : x.direct ? _('Direct') : x.relay ? _('Relay (%s)').format(x.relay) : '-' ],
 				[ _('Traffic'), (x) => `↓ ${bytes(x.rx)} ↑ ${bytes(x.tx)}` ],
-				[ _('Exit Node'), (x) => x.exit_node ? set.chip(_('In use'), 'ok') : x.exit_node_option ? _('Available') : '-' ]
+				[ _('Exit Node'), (x) => E('span', { 'class': 'u-vsrv' }, [ this.exitFlag(x), x.exit_node ? set.chip(_('In use'), 'ok') : x.exit_node_option ? _('Available') : '-' ]) ]
 			], peers, null, _('No other devices in the tailnet.'))
 		], null, 'ts-devices');
 	},
@@ -442,7 +442,11 @@ return baseclass.extend({
 	 * have: on sends all traffic through the node picked; only one VPN can do
 	 * that at a time. Applied at once; the choice is kept while off.
 	 */
+	/* where an exit node is: its own word (Mullvad), else as found when it was used */
+	exitFlag(x) { return x?.exit_node_option ? set.flag(x.country || this.host?.where?.[`exit:${x.id}`]) : ''; },
+
 	exitControls(up) {
+		this.exitNow = null;
 		const s = this.s, p = s.prefs || {}, exits = (s.backend?.peers || []).filter((x) => x.exit_node_option);
 		if (!up || !exits.length)
 			return [ E('span', { 'class': 'u-muted' }, [ _('None offered in your tailnet') ]), '' ];
@@ -450,6 +454,7 @@ return baseclass.extend({
 		const isOn = (x) => !!(x?.exit_node_id || x?.exit_node_ip);
 		let on = isOn(p);
 		const cur = exits.filter((x) => on ? x.id == p.exit_node_id || x.ips.indexOf(p.exit_node_ip) >= 0 : x.id == s.exit_node)[0] || (!on && exits.length == 1 ? exits[0] : null);
+		this.exitNow = cur;
 		const run = (node, v) => {
 			sel.disabled = sw.disabled = true;
 			return Promise.resolve(v && !on ? this.host?.vpnBusy?.('tailscale', 'exit-node') : null).then((err) => this.act(err ? Promise.resolve({ ok: false, error: err }) : callExit(node, v)))

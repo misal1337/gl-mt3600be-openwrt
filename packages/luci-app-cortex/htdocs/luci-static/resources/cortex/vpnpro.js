@@ -39,8 +39,18 @@ const PRO = {
 };
 
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
+/* of each provider, all connected at the same time, one of them with Route All */
+const MAX = 5;
 const peerOf = (n) => uci.sections('network', `wireguard_${n}`)[0];
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
+/* the country in a server's name, before the router has looked it up: Proton
+   NL-FREE#1, US-CA#12, CH-US#1 (Secure Core: out in the second one); Nord us1234.nordvpn.com */
+const serverCc = (kind, n) => {
+	const m = kind == 'proton' ? /^([A-Z]{2})(?:-([A-Z]{2})(?=#))?/.exec(n || '') : /^([a-z]{2})(?:-([a-z]{2}))?\d/.exec(n || '');
+	const c = (m?.[2] && (kind != 'proton' || /^(CH|IS|SE)$/.test(m[1])) ? m[2] : m?.[1] || '').toUpperCase();
+
+	return c == 'UK' ? 'GB' : c;
+};
 const country = (cc) => { try { return new Intl.DisplayNames([ L.env.lang || 'en', 'en' ], { type: 'region' }).of(cc.toUpperCase()); } catch (e) { return cc; } };
 
 /* wg-quick text -> { key, addresses, dns, mtu, peer: { key, psk, ips, host, port }, server } */
@@ -86,13 +96,16 @@ function parseConf(text) {
 	return r;
 }
 
-/* the country of a Proton server: "NL#14" -> Netherlands, "CH-NL#1" (Secure Core) -> Netherlands via Switzerland */
+/* the country of a Proton server: "NL#14" -> Netherlands, "CH-NL#1" (Secure Core) -> Netherlands via Switzerland,
+   "NL-FREE#1" -> Netherlands */
 function protonLabel(server, file) {
-	const m = /^([A-Z]{2})(?:-([A-Z]{2}))?/.exec(server || '') ||
+	const m = /^([A-Z]{2})(?:-([A-Z]{2})(?![A-Z]))?/.exec(server || '') ||
 		/(?:^|[-_ ])([A-Z]{2})(?:-([A-Z]{2}))?(?:-FREE)?[-_#]\d+(?:\.conf)?$/i.exec(file || '');
 	if (!m) return '';
-	const exit = m[2] || m[1];
-	return m[2] ? _('%s via %s').format(country(exit), country(m[1])) : country(exit);
+	/* Secure Core enters in Switzerland, Iceland or Sweden; "US-CA#12" is a state */
+	const core = m[2] && /^(CH|IS|SE)$/i.test(m[1]);
+	const exit = core ? m[2] : m[1];
+	return core ? _('%s via %s').format(country(exit), country(m[1])) : country(exit);
 }
 
 return baseclass.extend({
@@ -117,14 +130,14 @@ return baseclass.extend({
 
 		dom.content(this.root, [ set.box(p.name, 'shield', [
 			E('p', { 'class': 'u-muted' }, [ this.kind == 'proton' ?
-				_('Proton VPN through WireGuard. Import the WireGuard configuration files from your Proton account, one for each server or country you want.') :
-				_('NordVPN through NordLynx (WireGuard). Sign in once with an access token from your Nord Account, then add the countries you want.') ]),
+				_('Proton VPN through WireGuard. Import the WireGuard configuration files from your Proton account, one for each server or country you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.').format(MAX) :
+				_('NordVPN through NordLynx (WireGuard). Sign in once with an access token from your Nord Account, then add the countries you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.').format(MAX) ]),
 			set.table([
 				[ _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
-					set.status(s.disabled != '1' && !!live[s['.name']], s.cortex_label || s['.name'], s.route_allowed_ips == '0') ]) ],
+					set.status(s.disabled != '1' && !!live[s['.name']], s.cortex_label || s['.name'], s.route_allowed_ips == '0', s['.name']) ]) ],
 				[ _('Server'), (s) => { const pe = peerOf(s['.name']) || {};
 					const ep = lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : pe.endpoint_host ? `${pe.endpoint_host}:${pe.endpoint_port || 51820}` : '-';
-					return set.vpnServer(ep, () => this.host?.where?.[s['.name']], () => s.cortex_server); } ],
+					return set.vpnServer(ep, () => this.host?.where?.[s['.name']] || serverCc(this.kind, s.cortex_server), () => s.cortex_server); } ],
 				[ _('Last Handshake'), (s) => set.live(() => { const t = +(lp(s)?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); }) ],
 				[ _('Traffic'), (s) => set.live(() => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-') ],
@@ -137,9 +150,8 @@ return baseclass.extend({
 					E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(s.cortex_label || s['.name']),
 						'data-tip': _('Remove'), 'click': (ev) => { ev.stopPropagation(); this.remove(s); } }, [ data.icon('trash-2') ]) ]) ]
 			], rows, null, this.kind == 'proton' ? _('No Proton VPN servers yet. Import a configuration file to add one.') : _('No NordVPN countries yet.')),
-			rows.length ? set.info(_('Kill Switch: while this VPN is enabled, the networks behind this router reach the Internet only through it. If the tunnel drops, their Internet stops instead of falling back to the plain connection. The router itself and Tailscale are not blocked.')) : '',
-			this.kind == 'nord' && rows.length ? set.info(_('NordVPN does not carry IPv6: while it carries all traffic, the devices behind this router use IPv4 only.')) : ''
-		], [ [ this.kind == 'proton' ? _('Import') : _('Add Country'), () => this.kind == 'proton' ? this.importProton() : this.addNord() ] ]) ]);
+			rows.length >= MAX ? set.info(_('%d of %d tunnels are in use: remove one to import another.').format(rows.length, MAX)) : '',
+		], rows.length >= MAX ? null : [ [ this.kind == 'proton' ? _('Import') : _('Add Country'), () => this.kind == 'proton' ? this.importProton() : this.addNord() ] ]) ]);
 	},
 
 	/* Route All on a WireGuard tunnel: the interface flag (vpnguard, kill switch) and the peer's routes */
@@ -175,15 +187,17 @@ return baseclass.extend({
 
 	/* a new tunnel: interface, its peer, zone and LAN forwarding (staged);
 	   carrying all traffic unless another VPN already does */
-	async create(c, label, server, extra) {
+	async create(c, label, server, extra, next) {
 		const sid = this.freeName();
-		const busy = await this.host?.vpnBusy?.('wireguard', sid);
+		const busy = next || await this.host?.vpnBusy?.('wireguard', sid);
 
 		uci.add('network', 'interface', sid);
 		uci.set('network', sid, 'proto', 'wireguard');
 		uci.set('network', sid, 'private_key', c.key);
 		uci.set('network', sid, 'addresses', c.addresses);
-		if (c.dns.length) uci.set('network', sid, 'dns', c.dns);
+		/* the provider's DNS answers inside the tunnel only: used while Route All
+		   is on (neophoenix-vpnguard), never as one of the connections' servers */
+		if (c.dns.length) uci.set('network', sid, 'cortex_dns', c.dns);
 		/* the file's MTU is a ceiling: neophoenix-vpnmtu fits the tunnel to the
 		   connection below it (a set mtu would never be measured) */
 		if (c.mtu) uci.set('network', sid, 'cortex_mtu_max', String(c.mtu));
@@ -286,16 +300,27 @@ return baseclass.extend({
 					try { return { x, c: parseConf(x.text) }; }
 					catch (e) { throw new Error(x.name ? `${x.name}: ${e.message}` : e.message); }
 				});
+				if (this.tunnels().length + parsed.length > MAX)
+					throw new Error(_('%d tunnels are the most: %d more can be added.').format(MAX, MAX - this.tunnels().length));
+				/* the same key at the same server twice: they would cut each other off */
+				const slot = (key, host, port) => `${key} ${host}:${port || 51820}`;
+				const seen = {};
+				this.tunnels().forEach((s) => { const pe = peerOf(s['.name']) || {}; seen[slot(s.private_key, pe.endpoint_host, pe.endpoint_port)] = s.cortex_label || s['.name']; });
+				for (const { x, c } of parsed) {
+					const k = slot(c.key, c.peer.host, c.peer.port);
+					if (seen[k]) throw new Error(_('This configuration is already imported (%s).').format(seen[k]));
+					seen[k] = x.name || c.server || c.peer.host;
+				}
 				let busy = null;
 				for (const { x, c } of parsed) {
 					const label = (list.length == 1 && (v.label || '').trim()) || protonLabel(c.server, x.name) || x.name.replace(/\.conf$/i, '') || 'Proton VPN';
-					/* the first one carries all traffic (unless another VPN does); the rest wait, off */
-					const r = await this.create(c, label, c.server);
-					busy = busy || r.busy;
-					if (c !== parsed[0].c) uci.set('network', r.sid, 'disabled', '1');
+					/* the first one carries all traffic (unless another VPN does), the rest connect next to it */
+					const first = c === parsed[0].c;
+					const r = await this.create(c, label, c.server, null, !first);
+					if (first) busy = r.busy;
 				}
 				if (busy) ui.addNotification(null, E('p', {}, [ _('Imported with Route All off: %s').format(busy) ]), 'info');
-				else if (parsed.length > 1) ui.addNotification(null, E('p', {}, [ _('%d servers imported: the first is enabled, turn on another to switch to it.').format(parsed.length) ]), 'info');
+				else if (parsed.length > 1) ui.addNotification(null, E('p', {}, [ _('%d servers imported: the first has Route All, the others are connected next to it.').format(parsed.length) ]), 'info');
 			}
 		}));
 	},
@@ -322,7 +347,7 @@ return baseclass.extend({
 				help: _('Used once, to get this account\'s NordLynx key. It is not stored on the router.'),
 				validate: (v) => /^[A-Za-z0-9_-]{16,128}$/.test(v) ? null : _('Paste the access token from the Nord Account.') });
 		}
-		f.select('country', _('Country'), '0', choices, { help: _('The least busy NordVPN server in this country. Add more countries to switch between them.') });
+		f.select('country', _('Country'), '0', choices, { help: _('The least busy NordVPN server in this country. Add more countries (up to %d) to switch between them.').format(MAX) });
 
 		const title = _('Add NordVPN Country');
 		cui.drawer(title, (close) => set.editor({

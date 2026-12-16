@@ -28,10 +28,15 @@ const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(
 
 const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
 const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard', openvpn: 'openvpn' };
+/* WireGuard tunnels of a provider (cortex_provider) */
+const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN' };
+const proOf = (s) => PRO_NAME[s?.cortex_provider] ? s.cortex_provider : null;
+/* AmneziaWG tunnels without a name of their own: the country they exit in */
+let exits = {};
 
 /* the VPNs' own logos (in colour), a generic network icon for the rest */
 function netIcon(n) {
-	const logo = /^tailscale/.test(n) ? 'tailscale' : VPN_LOGO[uci.get('network', n, 'proto')];
+	const logo = /^tailscale/.test(n) ? 'tailscale' : proOf(uci.get('network', n)) || VPN_LOGO[uci.get('network', n, 'proto')];
 	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
 }
 
@@ -42,8 +47,9 @@ function label(n) {
 	/* a VPN tunnel: the service's name; with several of one kind, its own name too */
 	const proto = uci.get('network', n, 'proto');
 	if (VPN_NAME[proto]) {
-		const same = uci.sections('network', 'interface').filter((x) => x.proto == proto).length;
-		return same > 1 ? `${VPN_NAME[proto]} · ${uci.get('network', n, 'cortex_label') || n}` : VPN_NAME[proto];
+		const pro = proOf(uci.get('network', n)), kind = PRO_NAME[pro] || VPN_NAME[proto];
+		const same = uci.sections('network', 'interface').filter((x) => x.proto == proto && proOf(x) == pro).length;
+		return same > 1 || pro ? `${kind} · ${uci.get('network', n, 'cortex_label') || exits[n] || n}` : kind;
 	}
 	return n.length <= 4 ? n.toUpperCase() : n;
 }
@@ -51,12 +57,15 @@ function label(n) {
 /* addresses of every device: netifd does not know the ones tailscaled sets */
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
 
+const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
+const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
+
 /* the address ranges Tailscale gives every tailnet */
 const TAILNET4 = '100.64.0.0/10', TAILNET6 = 'fd7a:115c:a1e0::/48';
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(), L.resolveDefault(callDevices(), {}) ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(), L.resolveDefault(callDevices(), {}), L.resolveDefault(callVpn(), null), L.resolveDefault(callLights(), null) ]);
 	},
 
 	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
@@ -69,7 +78,10 @@ return view.extend({
 		});
 	},
 
-	render([ , , ifaces, leases, devs ]) {
+	render([ , , ifaces, leases, devs, vpn, lights ]) {
+		/* tunnels that are up but whose server does not answer: red, as on the VPN page */
+		this.dead = lights?.dead || [];
+		exits = vpn?.names || {};
 		this.devs = devs || {};
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
@@ -88,6 +100,22 @@ return view.extend({
 	/* local networks: not loopback, not WAN-type, not in the wan zone */
 	nets() {
 		return uci.sections('network', 'interface').filter((s) => s['.name'] != 'loopback' && !WAN_PROTO.test(s.proto || '') && this.zoneOf(s['.name'])?.name != 'wan');
+	},
+
+	state(s) {
+		const n = s['.name'], el = set.status(this.live[n]?.up, label(n));
+
+		/* (a VPN server waits for its clients: no fault) */
+		if (s.disabled != '1' && !s.listen_port && this.dead.indexOf(n) >= 0) el.querySelector('.u-dot').className = 'u-dot bad';
+		return el;
+	},
+
+	/* the list: the local networks, then every VPN tunnel (WireGuard, Proton
+	   VPN, NordVPN and OpenVPN are not local networks to the editor's checks) */
+	listed() {
+		const l = this.nets();
+
+		return l.concat(uci.sections('network', 'interface').filter((s) => /^(wireguard|openvpn)$/.test(s.proto || '') && l.indexOf(s) < 0));
 	},
 
 	/* the network whose subnet holds this browser's address (cx-remote), else the page's host */
@@ -186,7 +214,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			set.box(null, null, set.table([
-				[ _('Name'), (s) => E('span', { 'class': 'u-nw-name' }, [ netIcon(s['.name']), set.status(this.live[s['.name']]?.up, label(s['.name'])) ]), 'u-nwc-n' ],
+				[ _('Name'), (s) => E('span', { 'class': 'u-nw-name' }, [ netIcon(s['.name']), this.state(s) ]), 'u-nwc-n' ],
 				/* UniFi shows the VLAN ID column once a second VLAN exists */
 				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; }, 'u-nwc-v' ] : null,
 				[ _('Router'), () => host, 'u-nwc-r' ],
@@ -195,7 +223,7 @@ return view.extend({
 				[ _('DHCP'), (s) => { const d = this.dhcpOf(s['.name']); return d && d.ignore != '1' ? _('Server') : _('None'); }, 'u-nwc-d' ],
 				[ _('IP Leases'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? `${p.used} / ${p.size}` : null; }, 'u-nwc-l' ],
 				[ _('Available'), (s) => { const p = this.pool(s, this.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
-			].filter(Boolean), this.nets(), (s) => this.isTunnel(s) ? location.assign(this.tunnelUrl(s)) : this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
+			].filter(Boolean), this.listed(), (s) => this.isTunnel(s) ? location.assign(this.tunnelUrl(s)) : this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
 			this.globals(),
 			set.links([

@@ -86,6 +86,8 @@ function peer(p) {
 		id: p.ID, name: split(rtrim(p.DNSName ?? '', '.'), '.')[0] || p.HostName, host: p.HostName,
 		dns: rtrim(p.DNSName ?? '', '.'), ips: p.TailscaleIPs ?? [],
 		os: p.OS, online: !!p.Online, exit_node: !!p.ExitNode, exit_node_option: !!p.ExitNodeOption,
+		/* (Mullvad's exit nodes say where they are) */
+		country: p.Location?.CountryCode || null,
 		last_seen: p.LastSeen, rx: p.RxBytes, tx: p.TxBytes, relay: p.Relay, direct: p.CurAddr || null
 	} : null;
 }

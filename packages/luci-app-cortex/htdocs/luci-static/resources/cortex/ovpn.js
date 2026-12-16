@@ -56,7 +56,7 @@ return baseclass.extend({
 			E('p', { 'class': 'u-muted' }, [ _('For VPN providers and company servers that offer OpenVPN. Import the .ovpn configuration from your provider. Where a provider also offers WireGuard (Proton VPN, NordVPN), WireGuard is faster.') ]),
 			!st.installed ? set.info(_('OpenVPN is not installed in this firmware.')) : '',
 			set.table([
-				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [ set.status(on(s), label(s), s.route_allowed_ips == '0') ]) ],
+				[ _('Name'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [ set.status(on(s), label(s), s.route_allowed_ips == '0', s['.name']) ]) ],
 				[ _('Server'), (s) => set.vpnServer(live[s['.name']]?.server || '-', () => this.host?.where?.[s['.name']]) ],
 				[ _('Transport'), (s) => transport(live[s['.name']]?.proto) ],
 				[ _('Connected'), (s) => set.live(() => { const t = now(s)?.up;
@@ -71,7 +71,6 @@ return baseclass.extend({
 					E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s)),
 						'data-tip': _('Remove'), 'click': () => this.remove(s) }, [ data.icon('trash-2') ]) ]) ]
 			], rows, null, _('No OpenVPN tunnels yet.')),
-			rows.length ? set.info(_('Kill Switch: while the tunnel is enabled and Route All is on, the networks behind this router never use the plain Internet connection, even when the tunnel is down. The router itself and Tailscale are not blocked.')) : '',
 			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},

@@ -577,9 +577,10 @@ return baseclass.extend({
 
 	chip: (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]),
 
-	/* part: connected, but not carrying all traffic (a VPN's row, blue as the light on its tab) */
-	status(on, txt, part) {
-		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? part ? ' info' : ' ok' : ''}` }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
+	/* part: connected, but not carrying all traffic (a VPN's row, blue as the light on its tab);
+	   tun: a VPN tunnel, its dot follows the router (vpn.js, lights) */
+	status(on, txt, part, tun) {
+		return E('span', { 'class': 'u-stat' }, [ E('span', { 'class': `u-dot${on ? part ? ' info' : ' ok' : ''}`, 'data-tun': tun || null }), ' ', txt || (on ? _('Enabled') : _('Disabled')) ]);
 	},
 
 	/*
@@ -824,9 +825,18 @@ return baseclass.extend({
 	 * /usr/sbin/neophoenix-killswitch): a switch for a table cell. A click
 	 * stages it (Save & Apply, with rollback) and does not open the row.
 	 */
+	/* a country's flag ("NL"), or nothing when it is not known */
+	flag(cc) {
+		const c = String(cc || '').toLowerCase();
+		if (!/^[a-z]{2}$/.test(c)) return '';
+		const img = E('img', { 'class': 'u-vsrv-logo u-flag', 'alt': c.toUpperCase(), 'width': 16, 'height': 16, 'src': L.resource(`cortex/flags/${c}.svg`) });
+		img.addEventListener('error', () => img.remove());
+		return img;
+	},
+
 	/* a server's address with the flag of the country the VPN exits in (cc: a
-	   function, asked again by the page's poll). Not known: its network's logo
-	   (by AS number, as the dashboard shows ISPs). One tip for flag and address:
+	   function, asked again by the page's poll). Not known: no picture,
+	   never an ISP's logo. One tip for flag and address:
 	   the caller's (tip: a function), else the network's name */
 	vpnServer(text, cc, tip) {
 		const ip = (/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/.exec(text || '') || /^\[([0-9a-fA-F:]+)\](?::\d+)?$/.exec(text || '') || [])[1];
@@ -835,10 +845,8 @@ return baseclass.extend({
 		const flag = () => {
 			const c = String(cc?.() || '').toLowerCase();
 			if (!/^[a-z]{2}$/.test(c) || c == shown) return;
-			const img = E('img', { 'class': 'u-vsrv-logo u-flag', 'alt': c.toUpperCase(), 'width': 16, 'height': 16, 'src': L.resource(`cortex/flags/${c}.svg`) });
-			img.addEventListener('error', () => img.remove());
 			shown = c;
-			dom.content(slot, [ img ]);
+			dom.content(slot, [ this.flag(c) ]);
 		};
 		if (text == '-' || (!ip && !cc && !tip)) return text;
 		const cell = E('span', { 'class': 'u-vsrv' }, [ slot, text ]);
@@ -855,12 +863,6 @@ return baseclass.extend({
 			if (!(+r?.asn > 0)) return;
 			net = r.name ? `${r.name} · ASN ${+r.asn}` : `ASN ${+r.asn}`;
 			follow();
-			if (shown) return;
-			const img = E('img', { 'class': 'u-vsrv-logo', 'alt': '', 'width': 16, 'height': 16, 'loading': 'lazy', 'referrerpolicy': 'no-referrer',
-				'src': `https://static.ui.com/asn/${+r.asn}_101x101.png` });
-			/* no logo for this AS: a globe */
-			img.addEventListener('error', () => img.replaceWith(data.icon('globe')));
-			slot.appendChild(img);
 		});
 		return cell;
 	},

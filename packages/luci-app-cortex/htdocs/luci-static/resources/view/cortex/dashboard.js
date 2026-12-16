@@ -458,7 +458,9 @@ return view.extend({
 		this.vpnKey = JSON.stringify([ this.vpnSt?.running ?? null, !!this.vpnSt?.fallback ]);
 		poll.add(() => L.resolveDefault(callVpn(), this.vpnSt).then((v) => {
 			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback ]);
+			const v6 = this.vpnSt?.v6_addr;
 			this.vpnSt = v;
+			if (k == this.vpnKey && v6 != v?.v6_addr && !this.vpnBusy) this.draw();
 			if (k != this.vpnKey && !this.vpnBusy) {
 				this.vpnKey = k;
 				this.vswEl = null;
@@ -1679,7 +1681,8 @@ return view.extend({
 		const noNet = onVpn && vr.kind == 'tailscale' && !seen?.name && seen?.error == 'no answer';
 		const ip4 = seen?.addr ? seen.addr : srv ? (srv.indexOf(':') < 0 ? srv : null) : (ui?.['ipv4-address'] || [])[0]?.address;
 		/* a tunnel's own IPv6 only (not the router's from the LAN prefix) */
-		const ip6 = srv ? (srv.indexOf(':') >= 0 ? srv : null) : onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
+		/* (through the tunnel when it carries IPv6: the one the Internet sees) */
+		const ip6 = onVpn && this.vpnSt?.v6_tunnel && this.vpnSt.v6_addr ? this.vpnSt.v6_addr : srv ? (srv.indexOf(':') >= 0 ? srv : null) : onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
 		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */

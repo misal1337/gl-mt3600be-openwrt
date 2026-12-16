@@ -36,7 +36,7 @@
 	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
 	let cxsum = 0;
 
-	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
+	for (let f in [ `${media}/cascade.css`, `${media}/login.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
 		const st = fs.stat(docroot + f);
 		if (st) cxsum += st.mtime + st.size;
 	}
@@ -338,6 +338,10 @@
 		</script>
 		<link rel="preload" href="{{ media }}/fonts/{{ CXFONTS[cxfont] }}" as="font" type="font/woff2" crossorigin>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
+{# the sign-in page's styles: in the head, so nothing of it is drawn before they are there #}
+{% if (cx_out?.login): %}
+		<link rel="stylesheet" href="{{ media }}/login.css?v={{ cxv }}">
+{% endif %}
 		{% if (cxfav?.type == 'file'): %}
 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
 		{% else %}

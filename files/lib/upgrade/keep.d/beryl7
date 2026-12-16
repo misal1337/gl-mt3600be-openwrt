@@ -13,3 +13,4 @@
 /etc/beryl7-banip-done
 # the dashboard's hourly Internet health line (31 days)
 /etc/cortex/health.log
+/etc/cortex/exit-countries.json
