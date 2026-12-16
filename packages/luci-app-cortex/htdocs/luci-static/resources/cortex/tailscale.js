@@ -329,7 +329,7 @@ return baseclass.extend({
 		f.check('keep', _('Keep Login'), !!this.s.keep, _('Keep the Tailscale login through factory resets and firmware flashes'), {
 			help: _('A copy of this router\'s Tailscale login is kept in a small flash area that a factory reset or a flash does not erase. Afterwards the router reinstalls Tailscale once online and returns as the same device, with the same name and Tailscale IP. While this is on, a factory reset does not remove the router from your tailnet: before you sell or give it away, turn this off, or remove the router in the Tailscale admin console. The GL.iNet recovery page (U-Boot) may erase it.') });
 
-		return set.box(_('Factory Reset'), 'refresh', [ f.node,
+		return set.box(_('Factory Reset'), 'refresh-cw', [ f.node,
 			E('div', { 'class': 'u-slinks' }, [
 				btn(_('Save'), async (ev) => {
 					const on = !!f.values().keep;

@@ -180,7 +180,7 @@ const methods = {
 				const r = good(e) && e.id == id(u) ? e : good(m) && m.id == id(u) ? m : (e?.id == id(u) ? e : null);
 				if (r) wans[u[0]] = { asn: r.asn ?? null, name: r.name ?? null, org: r.org ?? null, country: r.country ?? null,
 					timezone: r.timezone ?? null, source: r.source ?? null, nat4: r.nat4 ?? null, error: good(r) ? null : (r.error ?? null),
-					...(u[4] ? { addr: r.addr ?? null } : {}) };
+					...(u[4] ? { addr: r.addr ?? null, addr6: r.addr6 ?? null } : {}) };
 			}
 
 			/* automatic time zone: a known zone that is not the router's (cortex-tz picks the non-VPN one) */

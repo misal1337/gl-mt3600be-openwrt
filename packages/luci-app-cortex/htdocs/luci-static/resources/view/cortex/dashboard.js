@@ -1682,7 +1682,7 @@ return view.extend({
 		const ip4 = seen?.addr ? seen.addr : srv ? (srv.indexOf(':') < 0 ? srv : null) : (ui?.['ipv4-address'] || [])[0]?.address;
 		/* a tunnel's own IPv6 only (not the router's from the LAN prefix) */
 		/* (through the tunnel when it carries IPv6: the one the Internet sees) */
-		const ip6 = onVpn && this.vpnSt?.v6_tunnel && this.vpnSt.v6_addr ? this.vpnSt.v6_addr : srv ? (srv.indexOf(':') >= 0 ? srv : null) : onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
+		const ip6 = onVpn && this.vpnSt?.v6_tunnel && this.vpnSt.v6_addr ? this.vpnSt.v6_addr : seen?.addr6 ? seen.addr6 : srv ? (srv.indexOf(':') >= 0 ? srv : null) : onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 		const u = this.upd;
 		/* NeoPhoenix (this firmware's release), the OpenWrt it is built on and its Linux kernel */

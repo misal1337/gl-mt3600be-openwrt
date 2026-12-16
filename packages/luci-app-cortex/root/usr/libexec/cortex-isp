@@ -344,6 +344,9 @@ function lookup(iface, dev, multi) {
 			r.addr = match(ask_text(c), /(^|\n)ip=([0-9.]+)/)?.[2] ?? null;
 			if (r.addr) break;
 		}
+	/* an exit node may carry IPv6 too (a tunnel's: neophoenix-vpnguard knows) */
+	if (r.asn && iface == 'tailscale' && access('/usr/bin/curl'))
+		r.addr6 = match(ask_text(CURL(dev, 'https://[2606:4700:4700::1111]/cdn-cgi/trace')), /(^|\n)ip=([0-9a-fA-F:]*:[0-9a-fA-F:]*)/)?.[2] ?? null;
 	return r;
 }
 

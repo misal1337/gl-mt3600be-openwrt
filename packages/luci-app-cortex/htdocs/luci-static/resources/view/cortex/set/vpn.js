@@ -314,7 +314,7 @@ return view.extend({
 
 		return [
 			set.box(_('Status'), 'monitor-check', [ this.vpnLine() || set.info(_('The router did not answer. Reload the page.')) ]),
-			set.box(_('After a Restart'), 'rotate-cw', [ this.keepRow(v) ]),
+			set.box(_('After a Restart'), 'power', [ this.keepRow(v) ]),
 			set.box(_('Good to Know'), 'info', [
 				note(_('Lights'), this.legend()),
 				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another tunnel on the same tab, it moves there; for another kind of VPN, turn it off first.')),
