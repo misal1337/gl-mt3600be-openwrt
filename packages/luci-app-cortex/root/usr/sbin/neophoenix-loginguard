@@ -147,11 +147,16 @@ if (!setup()) {
 	log('The sign-in lock could not be set up');
 	exit(1);
 }
+
+const tail = popen('echo $$; exec logread -f', 'r');
+const tpid = +tail.read('line');
 scan();
 
-const tail = popen('exec logread -f', 'r');
 uloop.handle(tail, () => {
 	if (!length(tail.read('line'))) exit(1);	/* logd restarted: procd starts this again */
 	scan();
 }, uloop.ULOOP_READ);
 uloop.run();
+
+// stopped: logread too, or closing the pipe waits for it until procd kills both
+if (tpid > 1) system([ 'kill', `${tpid}` ]);

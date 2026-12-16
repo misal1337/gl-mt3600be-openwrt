@@ -710,6 +710,8 @@ log "sign-in lock: 10 wrong passwords (last: it locks this host out, SSH too)"
 [ -n "${OVERLAY:-}" ] && S 'sh; /etc/init.d/rpcd restart; /etc/init.d/neophoenix-loginguard restart; sleep 4' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/90_neophoenix-loginguard"
 code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":"wrong"}]}' "http://127.0.0.1:$HTTPP/ubus")
 echo "$code" | grep -q -- -32002 || bad "/ubus session.login still answers: $code"
+S '/etc/init.d/neophoenix-loginguard restart; sleep 2; ps w | grep "[l]oginguard"; echo "logreads=$(pgrep -f "logread -f" | wc -l)"; logread | grep "loginguard.*not stopped on SIGTERM" | tail -1' | tee "$W/lg.txt"
+grep -q "/usr/sbin/neophoenix-loginguard" "$W/lg.txt" || bad "neophoenix-loginguard does not stop and start within 2 seconds"
 S 'pgrep -f neophoenix-loginguard >/dev/null' || bad "neophoenix-loginguard is not running"
 S 'passwd -S root 2>/dev/null; printf "lockpass1\nlockpass1\n" | passwd root >/dev/null 2>&1; nft flush set inet np_login lock4; (sleep 40; nft list set inet np_login lock4 > /tmp/lock4.txt; nft flush set inet np_login lock4) >/dev/null 2>&1 </dev/null &'
 for i in $(seq 1 9); do curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 3
