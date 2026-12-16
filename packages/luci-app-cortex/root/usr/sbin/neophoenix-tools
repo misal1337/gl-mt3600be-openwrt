@@ -607,24 +607,6 @@ share_apply() {
 
 # ---- cron -----------------------------------------------------------------
 
-# The fan starts at 70 C (the kernel's own: 40 C on the Beryl 7, 60 C on the
-# Beryl AX): the lowest temperature the kernel ties to the fan. Nothing else
-# about the fan is changed.
-fan_start() {
-	local z c n t low= at=
-	for z in /sys/class/thermal/thermal_zone*; do [ "$(cat "$z/type" 2>/dev/null)" = cpu-thermal ] && break; done
-	for c in "$z"/cdev[0-9]*; do
-		case "${c##*/}" in *_*) continue ;; esac
-		[ "$(cat "$c/type" 2>/dev/null)" = pwm-fan ] || continue
-		n=$(cat "${c}_trip_point" 2>/dev/null)
-		t=$(cat "$z/trip_point_${n}_temp" 2>/dev/null)
-		[ -n "$t" ] || continue
-		[ -z "$low" ] || [ "$t" -lt "$low" ] && { low=$t; at=$n; }
-	done
-	[ -n "$at" ] && [ "$low" -lt 70000 ] && echo 70000 > "$z/trip_point_${at}_temp"
-	return 0
-}
-
 cron_apply() {
 	local lines= en t days h m dow need=0
 	config_get en reboot enabled 0
@@ -713,7 +695,6 @@ tick) tick ;;
 tsmark) tsmark ;;
 dmz) dmz_apply ;;
 boot)
-	fan_start
 	# the switch's position at boot: its action happens as if just moved
 	p=$(switch_now) && [ "$(uci -q get neophoenix.switch.action)" != none ] && switch_do "$p"
 	config_load neophoenix
