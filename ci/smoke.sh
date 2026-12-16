@@ -707,11 +707,14 @@ grep -q "^rules=3" "$W/w4.txt" && grep -q "^reply: .*via 198.51.100.1 dev w4up" 
 	grep -q "^again: .*via 198.51.100.1 dev w4up" "$W/w4.txt" && grep -q "^left=0" "$W/w4.txt" || bad "a WAN's IPv4 answers do not leave by that WAN while a VPN runs"
 
 log "sign-in lock: 10 wrong passwords (last: it locks this host out, SSH too)"
-[ -n "${OVERLAY:-}" ] && S 'sh; /etc/init.d/rpcd restart; /etc/init.d/neophoenix-loginguard restart; sleep 4' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/90_neophoenix-loginguard"
+[ -n "${OVERLAY:-}" ] && S 'sh; /etc/init.d/rpcd restart; /etc/init.d/neophoenix-loginguard restart; sleep 10' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/90_neophoenix-loginguard"
 code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":"wrong"}]}' "http://127.0.0.1:$HTTPP/ubus")
 echo "$code" | grep -q -- -32002 || bad "/ubus session.login still answers: $code"
-S '/etc/init.d/neophoenix-loginguard restart; sleep 2; ps w | grep "[l]oginguard"; echo "logreads=$(pgrep -f "logread -f" | wc -l)"; logread | grep "loginguard.*not stopped on SIGTERM" | tail -1' | tee "$W/lg.txt"
-grep -q "/usr/sbin/neophoenix-loginguard" "$W/lg.txt" || bad "neophoenix-loginguard does not stop and start within 2 seconds"
+# (OVERLAY: the copy of the earlier build has 10 s to go before this one is judged)
+S 'p() { ubus call service list "{\"name\":\"neophoenix-loginguard\"}" | jsonfilter -e "@[*].instances[*].pid"; }
+	a=$(p); /etc/init.d/neophoenix-loginguard restart; sleep 2; b=$(p); echo "old=$a new=$b"; kill -0 "$a" 2>/dev/null && echo "old still there"
+	[ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] && ! kill -0 "$a" 2>/dev/null && echo RESTART_OK' | tee "$W/lg.txt"
+grep -q RESTART_OK "$W/lg.txt" || bad "neophoenix-loginguard does not stop and start within 2 seconds"
 S 'pgrep -f neophoenix-loginguard >/dev/null' || bad "neophoenix-loginguard is not running"
 S 'passwd -S root 2>/dev/null; printf "lockpass1\nlockpass1\n" | passwd root >/dev/null 2>&1; nft flush set inet np_login lock4; (sleep 40; nft list set inet np_login lock4 > /tmp/lock4.txt; nft flush set inet np_login lock4) >/dev/null 2>&1 </dev/null &'
 for i in $(seq 1 9); do curl -s -m 15 -o /dev/null -w '%{http_code} %{time_total}s\n' -d 'luci_username=root&luci_password=wrong' "$U/"; done; sleep 3
