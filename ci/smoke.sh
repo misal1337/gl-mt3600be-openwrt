@@ -85,6 +85,9 @@ if [ -n "${OVERLAY:-}" ]; then
 	for d in "$T"/packages/*/ucode; do [ -d "$d" ] && cp -r "$d"/. "$O/usr/share/ucode/luci/"; done
 	find "$O" -type f ! -name "*.png" ! -name "*.webp" ! -name "*.jpg" ! -name "*.ico" ! -name "*.gz" -exec sed -i 's/\r$//' {} +
 	tar -C "$O" -cf - . | S 'tar -C / -xf -' && echo "overlaid $(find "$O" -type f | wc -l) files"
+	# what installing the packages does besides the files
+	S '/etc/init.d/neophoenix-vpnboot enable'
+	S 'sh' < "$T/packages/cortex-tailscale/files/uci-defaults"
 fi
 
 log "programs and services of our packages are executable"
