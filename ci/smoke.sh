@@ -225,6 +225,11 @@ S "/usr/sbin/openvpn --version | head -n 1
    ubus call cortex.ovpn save '{\"name\":\"a;b\",\"text\":\"x\"}' | jsonfilter -e '@.error'
    ubus call cortex.ovpn save '$JN' | jsonfilter -e '@.ok'
    grep -c '^dev ovpn9\$' /etc/openvpn/ovpn9.ovpn; grep -c '^up \|^script-security' /etc/openvpn/ovpn9.ovpn
+   # an import not applied yet keeps its file (2.0 deleted it, the tunnel never connected); an old one nothing uses goes
+   ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] && echo FRESH_KEPT
+   touch -d '2026-01-01 00:00:00' /etc/openvpn/ovpn9.ovpn; mkdir -p /var/run/rpcd/uci-npsmoke; echo network.ovpn9=interface > /var/run/rpcd/uci-npsmoke/network
+   ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] && echo STAGED_KEPT
+   rm -rf /var/run/rpcd/uci-npsmoke
    ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] || echo SWEPT" > "$W/ovpn.txt" 2>&1; cat "$W/ovpn.txt"
 grep -q "^OpenVPN 2\." "$W/ovpn.txt" || bad "openvpn did not install"
 grep -q "^true$" "$W/ovpn.txt" || bad "cortex.ovpn status: not installed"
@@ -232,6 +237,8 @@ grep -q "^true true true tcp .*script-security.*up\|^true true true tcp .*up.*sc
 grep -q "names a file on another computer" "$W/ovpn.txt" || bad "cortex.ovpn took a file outside the configuration"
 grep -q "server configuration" "$W/ovpn.txt" || bad "cortex.ovpn took a server configuration"
 grep -q "^invalid name$" "$W/ovpn.txt" || bad "cortex.ovpn save took a bad name"
+grep -q FRESH_KEPT "$W/ovpn.txt" || bad "cortex.ovpn deleted a file just imported"
+grep -q STAGED_KEPT "$W/ovpn.txt" || bad "cortex.ovpn deleted the file of a tunnel with a staged change"
 grep -q SWEPT "$W/ovpn.txt" || bad "cortex.ovpn kept the file of an unconfigured tunnel"
 
 log "cortex.extra: LEDs, certificates, MTU detection (answers, never hangs)"
