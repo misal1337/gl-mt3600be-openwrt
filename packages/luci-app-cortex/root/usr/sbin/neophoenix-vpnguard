@@ -34,6 +34,7 @@ DDNS_OFF=$RUN/ddns.paused
 FAILS=$RUN/vpn.fails
 FALLBACK=$RUN/vpn.fallback
 V6DEV=$RUN/vpn.v6block
+WAN4=$RUN/vpn.wan4
 PROBE=0
 log() { logger -t neophoenix "$*"; }
 
@@ -95,53 +96,47 @@ ddns_gate() {
 	esac
 }
 
-# Remote access from the Internet (Settings > Internet: np_wan_web4/6) goes
-# off when a VPN starts to carry all traffic, and what was switched off comes
-# back when that VPN is turned off. Not for Tailscale and a plain WireGuard
-# tunnel (Proton VPN and NordVPN are WireGuard with cortex_provider: they
-# count). Once per VPN, kept in neophoenix.webgate.vpn: switched on again by
-# hand while it runs, it stays on, also after a restart and when the VPN
-# goes off. A tunnel that is enabled but down now (a restart, a dead
-# server) is still that VPN: nothing is opened for it. Only these two rules
-# are touched: the router over Tailscale always stays reachable.
-web_gate() { # $1: the running VPN ("kind name") or empty
-	local n=${1#* } was sid T=/tmp/neophoenix-webgate done=""
+# The router's own answers from a WAN's IPv4 address (remote access, a
+# Dynamic DNS name) leave by that WAN while a VPN carries all traffic, not by
+# the tunnel, where they would be lost; IPv6 has this always (hotplug
+# 35-neophoenix-v6src). Only what the router itself sends from that address:
+# the devices' traffic never matches (iif lo). A LAN, VPN Server or Tailscale
+# device that opens the router by that address is answered where it is
+# (preference 986, 987; never a default, nor OpenVPN's two halves of one).
+wan4_back() { # $1: the running VPN ("kind name") or empty
+	local z net st a gw dev t=230 want=""
 	case "$1" in
-	amneziawg\ *|openvpn\ *) ;;
-	wireguard\ *) [ -n "$(uci -q get "network.$n.cortex_provider")" ] || n="" ;;
-	*) n="" ;;
+	wireguard\ *|amneziawg\ *|openvpn\ *)
+		z=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)
+		for net in ${z:+$(uci -q get "firewall.$z.network")}; do
+			st=$(ubus -S call "network.interface.$net" status 2>/dev/null)
+			dev=$(echo "$st" | jsonfilter -e '@.l3_device' 2>/dev/null)
+			a=$(echo "$st" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+			gw=$(echo "$st" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+			[ -n "$dev" ] && [ -n "$a" ] || continue
+			[ "$gw" = 0.0.0.0 ] && gw=""
+			want="$want$t $a $dev $gw
+"
+			t=$((t + 1))
+		done ;;
 	esac
-	was=$(uci -q get neophoenix.webgate.vpn)
-	[ "$n" = "$was" ] && return 0
-	if [ -z "$n" ] && [ -z "$1" ] && [ -n "$(uci -q get "network.$was.proto")" ] &&
-		[ "$(uci -q get "network.$was.disabled")" != 1 ] && [ "$(uci -q get "network.$was.route_allowed_ips")" != 0 ] &&
-		[ "$(ubus -S call "network.interface.$was" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" != true ]; then
-		return 0
+	if [ "$(printf '%s' "$want")" = "$(cat "$WAN4" 2>/dev/null)" ]; then
+		# (a WAN that went down and came back took its route with it)
+		[ -z "$want" ] || ! printf '%s' "$want" | while read -r t _; do
+			[ -n "$(ip route show table "$t" 2>/dev/null)" ] || echo missing
+		done | grep -q . && return 0
 	fi
-	rm -rf "$T"; mkdir -p "$T"
-	for sid in np_wan_web4 np_wan_web6; do
-		[ "$(uci -q get "firewall.$sid")" = rule ] || continue
-		if [ -n "$n" ]; then
-			[ "$(uci -q get "firewall.$sid.enabled")" = 0 ] && continue
-			uci -t "$T" set "firewall.$sid.enabled=0"
-			uci -t "$T" set "firewall.$sid.cortex_vpnoff=1"
-		else
-			[ "$(uci -q get "firewall.$sid.cortex_vpnoff")" = 1 ] || continue
-			uci -t "$T" delete "firewall.$sid.cortex_vpnoff"
-			# (never open without a root password)
-			[ -n "$(sed -n 's/^root:\([^:]*\):.*/\1/p' /etc/shadow 2>/dev/null)" ] && uci -q -t "$T" delete "firewall.$sid.enabled"
-		fi
-		done="$done IPv${sid#np_wan_web}"
+	for t in 986 987 988; do while ip rule del pref $t 2>/dev/null; do :; done; done
+	[ -f "$WAN4" ] && while read -r t _; do ip route flush table "$t" 2>/dev/null; done < "$WAN4"
+	rm -f "$WAN4"
+	[ -n "$want" ] || return 0
+	printf '%s' "$want" | while read -r t a dev gw; do
+		ip route replace default ${gw:+via "$gw"} dev "$dev" ${gw:+onlink} table "$t" || continue
+		ip rule add pref 986 from "$a" iif lo lookup 52 suppress_prefixlength 0
+		ip rule add pref 987 from "$a" iif lo lookup main suppress_prefixlength 1
+		ip rule add pref 988 from "$a" iif lo lookup "$t"
 	done
-	uci -t "$T" set neophoenix.webgate=webgate
-	if [ -n "$n" ]; then uci -t "$T" set "neophoenix.webgate.vpn=$n"; else uci -q -t "$T" delete neophoenix.webgate.vpn; fi
-	uci -t "$T" commit neophoenix
-	[ -n "$done" ] && uci -t "$T" commit firewall
-	rm -rf "$T"
-	[ -n "$done" ] || return 0
-	/etc/init.d/firewall reload >/dev/null 2>&1
-	if [ -n "$n" ]; then log "Remote access switched off ($done ): $1 carries all traffic"
-	else log "Remote access switched on again ($done ): the VPN is off"; fi
+	printf '%s' "$want" > "$WAN4"
 }
 
 # Route All really routes all: Multi-WAN's policy rules (pref 2001+, the
@@ -457,7 +452,7 @@ check() {
 	v6_block "$eff"
 	vpn_dns "$eff"
 	ddns_gate "$run"
-	web_gate "$run"
+	wan4_back "$run"
 	echo "$list" | while read -r k n; do
 		[ -n "$k" ] && [ "$k $n" != "$run" ] || continue
 		stop_vpn "$k" "$n" ${run% *} ${run#* }

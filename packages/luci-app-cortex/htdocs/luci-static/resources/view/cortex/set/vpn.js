@@ -59,6 +59,14 @@ const peerUla = (srv, ip4) => {
 const v6mode = (s) => s?.cortex_ip6share == '1' ? 'lan' : ula6(s) ? 'private' : 'off';
 const enVal = (s, on) => on ? (s && s.disabled != '1' ? (s.disabled ?? null) : null) : '1';
 
+/* a Dynamic DNS service's name as it is opened, or '' */
+const ddnsName = (d) => {
+	const dom = String(d.domain || ''), at = dom.indexOf('@');
+	const h = d.lookup_host || (d.service_name == 'cloudflare.com-v4' && at >= 0 ? (at > 0 ? `${dom.slice(0, at)}.${dom.slice(at + 1)}` : dom.slice(1)) : dom);
+
+	return /^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(h) ? h : '';
+};
+
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load(),
@@ -85,11 +93,7 @@ return view.extend({
 			isp?.wans?.wan?.nat4 === true);
 		/* the router's Dynamic DNS name for that address family, if any */
 		const ddns = (six) => uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (d.use_ipv6 == '1') == six &&
-			[ 'wan', 'wan6', 'wan_6' ].some((i) => d.interface == i || d.ip_network == i)).map((d) => {
-			const dom = String(d.domain || ''), at = dom.indexOf('@');
-
-			return d.lookup_host || (d.service_name == 'cloudflare.com-v4' && at >= 0 ? (at > 0 ? `${dom.slice(0, at)}.${dom.slice(at + 1)}` : dom.slice(1)) : dom);
-		}).filter((h) => /^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(h))[0] || '';
+			[ 'wan', 'wan6', 'wan_6' ].some((i) => d.interface == i || d.ip_network == i)).map(ddnsName).filter(Boolean)[0] || '';
 
 		this.ddnsName = unreachable ? (this.pfx6 ? ddns(true) : '') : ddns(false) || ddns(true);
 		this.wanIp = this.ddnsName || (unreachable && this.pfx6 ? `${this.pfx6}::1` : v4);
@@ -217,6 +221,25 @@ return view.extend({
 	},
 
 	/*
+	 * Remote Access (Settings > Internet) is on: the router opens from the
+	 * Internet, also while a VPN runs. The Dynamic DNS names that lead to it,
+	 * by the address families it is open for.
+	 */
+	remoteLine(running) {
+		const fam = [ 4, 6 ].filter((n) => { const r = uci.get('firewall', `np_wan_web${n}`); return r && r.enabled != '0'; });
+		if (!fam.length) return '';
+		const names = [ ...new Set(uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && fam.indexOf(d.use_ipv6 == '1' ? 6 : 4) >= 0).map(ddnsName).filter(Boolean)) ];
+		const f = fam.map((n) => `IPv${n}`).join(_(' and '));
+
+		return E('div', { 'class': 'u-sinfo warn' }, [ cui.icon('triangle-alert'), E('span', {}, [
+			names.length ? _('Remote Access is on (%s). This router can be opened from the Internet at: %s.').format(f, names.join(', ')) :
+				_('Remote Access is on (%s). This router can be opened from the Internet at its own address. No Dynamic DNS name leads to it.').format(f), ' ',
+			running ? (names.length ? _('It stays that way while the VPN runs, and these names show your real Internet address.') : _('It stays that way while the VPN runs.')) :
+				_('A VPN does not change this.'), ' ',
+			_('To close it, turn off Remote Access in Settings › Internet.') ]) ]);
+	},
+
+	/*
 	 * One VPN at a time (neophoenix-vpnguard on the router): which one carries
 	 * the traffic now, and the ones turned off because another was running.
 	 */
@@ -228,6 +251,7 @@ return view.extend({
 		const recent = (v.blocked || []).filter((b) => Date.now() / 1000 - b.time < 86400).reverse();
 
 		return E('div', { 'class': 'u-vpnrun' }, [
+			this.remoteLine(!!r),
 			set.info(r ? _('%s carries all traffic. Only one VPN can do that at a time (Route All): turn it off before you turn on Route All for another one. VPNs with Route All off can run next to it.').format(vpnName(r.kind, r.name)) :
 				_('No VPN carries all traffic. Several VPNs can be enabled, but only one at a time can have Route All on.')),
 			v.fallback ? set.info(_('%s does not answer (its server is down, or the subscription or key is no longer valid). Without the Kill Switch, the traffic uses the plain Internet connection until it answers again.').format(vpnName(r?.kind, r?.name))) : '',

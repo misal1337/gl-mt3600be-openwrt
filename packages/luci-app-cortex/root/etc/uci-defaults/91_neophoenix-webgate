@@ -1,0 +1,12 @@
+#!/bin/sh
+# 1.17 switched remote access off while a VPN ran; since 1.18 it stays on.
+# What 1.17 had switched off when the router was updated comes back (never
+# without a root password).
+for s in np_wan_web4 np_wan_web6; do
+	[ "$(uci -q get firewall.$s.cortex_vpnoff)" = 1 ] || continue
+	uci delete firewall.$s.cortex_vpnoff
+	[ -n "$(sed -n 's/^root:\([^:]*\):.*/\1/p' /etc/shadow 2>/dev/null)" ] && uci -q delete firewall.$s.enabled
+	uci commit firewall
+done
+uci -q delete neophoenix.webgate && uci commit neophoenix
+exit 0

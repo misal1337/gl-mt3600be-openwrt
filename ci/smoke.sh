@@ -693,6 +693,19 @@ if [ "${SHOT:-}" = 1 ]; then
 	NODE_PATH="$W/node_modules" node "$TOP/ci/shots.js" "$U" shotpass1 "$TOP/out/shots/berylax" berylax || bad "Beryl AX screenshots failed"
 fi
 
+log "remote access over IPv4 while a VPN carries all traffic (neophoenix-vpnguard wan4_back)"
+S 'sed -n "/^wan4_back() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/w4.sh; . /tmp/w4.sh; WAN4=/tmp/w4.state
+	ip link add w4up type dummy; ip addr add 198.51.100.2/24 dev w4up; ip link set w4up up; ip link add w4vpn type dummy; ip link set w4vpn up
+	ubus() { echo "{\"l3_device\":\"w4up\",\"ipv4-address\":[{\"address\":\"198.51.100.2\",\"mask\":24}],\"route\":[{\"target\":\"0.0.0.0\",\"mask\":0,\"nexthop\":\"198.51.100.1\"}]}"; }
+	uci() { case "$*" in *show*) echo "firewall.@zone[1].name='"'"'wan'"'"'" ;; *) echo wan ;; esac; }
+	ip route add 203.0.113.0/24 dev w4vpn
+	wan4_back "amneziawg x"; wan4_back "amneziawg x"; echo "rules=$(ip rule | grep -c "from 198.51.100.2 iif lo")"
+	echo "reply: $(ip route get 192.0.2.9 from 198.51.100.2)"; echo "lan: $(ip route get 203.0.113.9 from 198.51.100.2)"
+	ip link set w4up down; ip link set w4up up; wan4_back "amneziawg x"; echo "again: $(ip route get 192.0.2.9 from 198.51.100.2)"
+	wan4_back ""; echo "left=$(ip rule | grep -c "from 198.51.100.2 iif lo")"; ip link del w4up; ip link del w4vpn' 2>&1 | tee "$W/w4.txt"
+grep -q "^rules=3" "$W/w4.txt" && grep -q "^reply: .*via 198.51.100.1 dev w4up" "$W/w4.txt" && grep -q "^lan: .*dev w4vpn" "$W/w4.txt" &&
+	grep -q "^again: .*via 198.51.100.1 dev w4up" "$W/w4.txt" && grep -q "^left=0" "$W/w4.txt" || bad "a WAN's IPv4 answers do not leave by that WAN while a VPN runs"
+
 log "sign-in lock: 10 wrong passwords (last: it locks this host out, SSH too)"
 [ -n "${OVERLAY:-}" ] && S 'sh; /etc/init.d/rpcd restart; /etc/init.d/neophoenix-loginguard restart; sleep 4' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/90_neophoenix-loginguard"
 code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":"wrong"}]}' "http://127.0.0.1:$HTTPP/ubus")
