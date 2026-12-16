@@ -566,10 +566,12 @@ v6_block() {
 	esac
 	devs=${devs# }
 	# the block and the DNS rules first: the question below can take seconds
+	# ($2 = first: only that, before anything else follows the VPN)
 	if [ -n "$devs" ] && [ "$(head -n1 "$V6DEV" 2>/dev/null)" != "$devs" ]; then
 		tun=$(cat "$V6TUN" 2>/dev/null); [ "$tun" = "$n" ] || tun=""
 		v6_load "$devs" "$(v6_dns "$devs" "$n")" "$tun" || v6_load "$devs" "" "$tun"
 	fi
+	[ "$2" != first ] || return 0
 	tun=$(v6_tunnel "$run")
 	[ -z "$devs" ] || { dns=$(v6_dns "$devs" "$n"); key="$devs${tun:+
 tunnel $tun}${dns:+
@@ -714,6 +716,7 @@ check() {
 	wireguard\ *|amneziawg\ *|openvpn\ *) [ "$(health "${run#* }" "${run% *}")" = down ] && eff="" ;;
 	*) rm -f "$FAILS" "$FALLBACK" ;;
 	esac
+	[ -z "$eff" ] || v6_block "$eff" first
 	case "$run" in
 	wireguard\ *|amneziawg\ *|openvpn\ *) vpn_zone "${run#* }" ;;
 	tailscale\ *) ts_lan ;;

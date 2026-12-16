@@ -111,6 +111,17 @@ dev_of() {
 # new address at the next packet; WireGuard roams). Runs on every call, so
 # a route netifd puts back is corrected at the next event.
 # moved=1: also drop the router's conntrack entries from the tunnels' ports.
+# unblock_old: an "unreachable" route (below) whose address is no tunnel's server
+# any more (removed, or the server moved) goes, or nothing could reach it again.
+unblock_old() {
+	local a eps
+	ip route show type unreachable 2>/dev/null | grep -q 'metric 65000' || return 0
+	eps=$(vpn_list | while read -r i t; do $t show "$i" endpoints 2>/dev/null; done | awk '{print $2}')
+	ip route show type unreachable 2>/dev/null | awk '/metric 65000/ { print $2 }' | while read -r a; do
+		echo "$eps" | grep -qF "$a:" || ip route del unreachable "$a" metric 65000 2>/dev/null
+	done
+}
+
 vpn_follow() {
 	local p=$1 moved=$2 pdev gw gw6 pm i t ep cur port
 	pdev=$(dev_of "$p")
@@ -119,6 +130,7 @@ vpn_follow() {
 	# a point-to-point link (PPPoE) has no gateway: 0.0.0.0 ("via 0.0.0.0" fails)
 	[ "$gw" = 0.0.0.0 ] && gw=
 	pm=$(ip route show default dev "$pdev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
+	unblock_old
 	vpn_list | while read -r i t; do
 		# an OpenVPN tunnel over TCP: its connection dies with the old one, so it
 		# reconnects at once (SIGUSR1, netifd's renew) rather than at its timeout
@@ -136,11 +148,12 @@ vpn_follow() {
 			# missing: every packet for the server went back into the tunnel)
 			[ -n "$cur" ] || $t show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' || continue
 			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] &&
-				ip route show "$ep/32" | grep -q ^unreachable && continue
+				{ [ "$t" = neophoenix-ovpn ] || ip route show "$ep/32" | grep -q ^unreachable; } && continue
 			while ip route del "$ep/32" 2>/dev/null; do :; done
 			# (unreachable: when the connection goes, its route goes with it, and the server
 			# would be "reached" through the tunnel itself: its packets went round in it)
-			ip route add unreachable "$ep/32" metric 65000 2>/dev/null
+			# (not for OpenVPN: its proto would not take it away when it stops)
+			[ "$t" = neophoenix-ovpn ] || ip route add unreachable "$ep/32" metric 65000 2>/dev/null
 			ip route add "$ep/32" ${gw:+via "$gw"} dev "$pdev" proto static ${pm:+metric "$pm"} 2>/dev/null
 			echo "$cur" | grep -q " dev $pdev\( \|$\)" || log "VPN $i: server $ep now through $p ($pdev)"
 		done
