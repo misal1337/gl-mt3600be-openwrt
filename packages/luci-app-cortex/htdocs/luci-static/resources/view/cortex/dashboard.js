@@ -1377,7 +1377,7 @@ return view.extend({
 
 		return E('div', { 'class': 'u-dvalert', 'role': 'alert' }, [ cui.icon('triangle-alert'), E('div', {}, [
 			E('strong', {}, [ _('%s has stopped answering').format(this.vpnTitle(r)) ]),
-			E('div', {}, [ v.fallback ? _('Your devices now use the normal Internet connection, with your real address, until the VPN answers again.') :
+			E('div', {}, [ !v.killswitch ? _('Your devices now use the normal Internet connection, with your real address, until the VPN answers again.') :
 				_('The Kill Switch is blocking the Internet for your devices until the VPN answers again. To get online now, turn Route All and the Kill Switch off.') ]),
 			E('a', { 'href': `${L.url('admin/settings/vpn')}#info` }, [ _('Open VPN Settings') ]) ]) ]);
 	},
@@ -1392,8 +1392,8 @@ return view.extend({
 		const sel = this.vpnSel;
 		const viaIsp = via && this.isp?.enabled ? this.isp.wans?.[via.interface] : null;
 		const viaName = via ? (data.wanLabel(via.interface) || data.connName(via.interface)) : _('Internet');
-		const fb = !!this.vpnSt?.fallback;
-		const key = [ vr.kind, vr.name, title, via?.interface, viaIsp?.asn, viaIsp?.name, sel, !!via?.up, fb, !!this.vpnBusy ].join('|');
+		const fb = !!this.vpnSt?.fallback, dead = fb || !!this.vpnSt?.dead;
+		const key = [ vr.kind, vr.name, title, via?.interface, viaIsp?.asn, viaIsp?.name, sel, !!via?.up, fb, dead, !!this.vpnBusy ].join('|');
 
 		if (this.vswEl?.dataset.key == key) return this.vswEl;
 
@@ -1410,7 +1410,7 @@ return view.extend({
 			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
 				b('wan', [ E('i', { 'class': `u-dwsw-d${via?.up ? ' up' : ''}` }), img, E('span', { 'class': 'u-dvpn-n' }, [ viaIsp?.name || viaName ]) ],
 					viaIsp?.name ? `${viaName} · ${viaIsp.name}` : viaName),
-				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
+				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !dead ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
 					fb ? _('%s does not answer: the traffic uses %s until it does.').format(title, viaName) : title)
 			]),
 			tgl
@@ -1765,7 +1765,7 @@ return view.extend({
 						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : `globe:${ui?.interface}`,
 							() => wIsp ? this.ispTag(wIsp) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 							!fadeIn) ]),
-						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
+						isAct ? this.ispEl : onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, false, ui?.interface) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],

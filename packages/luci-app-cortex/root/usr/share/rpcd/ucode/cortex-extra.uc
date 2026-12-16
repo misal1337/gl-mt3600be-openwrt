@@ -684,7 +684,7 @@ const methods = {
 	   "done" | "none", ms, down, up, error }. start: a new test in the background
 	   (neophoenix-vpntest, about 12 seconds, one at a time); else its result */
 	vpn_test: {
-		args: { name: 'name', start: false },
+		args: { name: 'name', start: false, node: 'node' },
 		call: function(req) {
 			const n = req.args?.name ?? '', dir = '/tmp/cortex-vpn-test';
 
@@ -697,14 +697,15 @@ const methods = {
 				const ts = n == 'tailscale', dev = ts ? 'tailscale0' : n;
 				const c = cursor(), proto = c.get('network', n, 'proto');
 
-				/* a client tunnel, or the exit node while it is in use */
-				if (ts ? trim(readfile('/var/run/neophoenix/vpn.running') ?? '') != 'tailscale exit-node' :
-				    !(proto in [ 'wireguard', 'amneziawg', 'openvpn' ]) || c.get('network', n, 'listen_port'))
+				/* an exit node not in use forwards nothing: only the delay to it */
+				const node = ts && trim(readfile('/var/run/neophoenix/vpn.running') ?? '') != 'tailscale exit-node' ? req.args?.node ?? '' : null;
+				if (node != null ? !match(node, /^100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/) : !ts &&
+				    (!(proto in [ 'wireguard', 'amneziawg', 'openvpn' ]) || c.get('network', n, 'listen_port')))
 					return { state: 'none', error: 'invalid VPN' };
 				if (!access(`/sys/class/net/${dev}`)) return { state: 'done', error: 'not connected' };
 				system(`mkdir -p ${dir}; rm -f '${dir}/${n}.json'`);
 				writefile(`${dir}/running`, n);
-				system(`/usr/libexec/neophoenix-vpntest '${n}' '${dev}' >/dev/null 2>&1 &`);
+				system(`/usr/libexec/neophoenix-vpntest '${n}' '${dev}'${node != null ? ` node ${node}` : ''} >/dev/null 2>&1 &`);
 				return { state: 'running' };
 			}
 

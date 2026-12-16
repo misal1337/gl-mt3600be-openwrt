@@ -73,6 +73,12 @@ return baseclass.extend({
 		dom.content(r.ip6, [ up && ips.filter((a) => a.indexOf(':') >= 0)[0] || '-' ]);
 		dom.content(r.on, [ s.installed ? this.enabledSwitch() : '-' ]);
 		dom.content(r.all, [ all || '-' ]);
+		document.querySelector('.u-vtest[data-vpn="tailscale"]')?.cxShow?.();
+	},
+
+	/* the picked exit node's address, while it can be reached (the Test button) */
+	exitAddr() {
+		return this.exitNow?.online && v4(this.exitNow.ips) || null;
 	},
 
 	stop() {

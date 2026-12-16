@@ -25,7 +25,7 @@
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
-import { readfile, writefile, unlink, mkdir, chmod, popen, access, lsdir } from 'fs';
+import { readfile, writefile, unlink, mkdir, chmod, popen, access, lsdir, stat } from 'fs';
 import { cursor } from 'uci';
 
 const DIR = '/etc/openvpn';
@@ -169,10 +169,14 @@ const methods = {
 				ours[s['.name']] = true;
 				tunnels[s['.name']] = stat_of(s['.name']);
 			});
-			/* files of tunnels no longer configured (removed and applied) */
+			/* files of tunnels no longer configured (removed and applied). Not one
+			   just imported, or with a change of its tunnel still staged or waiting
+			   for its confirmation (a rollback brings the tunnel back) */
 			for (let f in (lsdir(DIR) ?? [])) {
 				const m = match(f, /^([a-z][a-z0-9_]{0,14})\.ovpn$/);
-				if (m && !ours[m[1]]) unlink(`${DIR}/${f}`);
+				if (m && !ours[m[1]] && time() - (stat(`${DIR}/${f}`)?.mtime ?? 0) > 120 &&
+				    sh(`grep -l 'network[.]${m[1]}[.=]' /var/run/rpcd/uci-*/network /var/run/rpcd/snapshot-delta/network 2>/dev/null`) == '')
+					unlink(`${DIR}/${f}`);
 			}
 
 			return { installed, version: installed ? trim(split(sh('/usr/sbin/openvpn --version 2>/dev/null'), '\n')[0] ?? '') : null, tunnels };

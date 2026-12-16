@@ -47,8 +47,20 @@ V6ADDR=$RUN/vpn.v6addr	# "<tunnel> <address>": the IPv6 address the Internet see
 BOOTOFF=$RUN/vpn.bootoff
 TSBOOT=$RUN/vpn.tsboot
 WAN4=$RUN/vpn.wan4
+DONE=$RUN/vpn.done	# the VPN the last finished check set everything up for
 PROBE=0
+PROBED=""	# "<tunnel> ok|down": asked before the lock was taken
 log() { logger -t neophoenix "$*"; }
+
+# One check in the background, for callers that must not wait: rpcd serves one
+# request at a time, and a check can restart the DNS services, whose scripts ask
+# rpcd themselves. While one runs, no other is started.
+later() {
+	(
+		flock -n 9 || exit 0
+		check
+	) 9>/tmp/neophoenix-vpnguard.lock </dev/null >/dev/null 2>&1 &
+}
 
 # the VPNs carrying all traffic now: "kind name" (kind: wireguard, amneziawg, tailscale)
 active() {
@@ -364,8 +376,14 @@ tunnel_ok() {
 # again; with it, it stays blocked. Prints "ok" or "down".
 health() {
 	local n=$1 k=$2 f
+	# the Kill Switch turned on while the WAN stood in: blocked from now on
+	if [ -f "$FALLBACK" ] && [ "$(uci -q get "network.$n.cortex_killswitch")" = 1 ]; then
+		rm -f "$FALLBACK"
+		log "VPN: $k $n still does not answer, and its Kill Switch is on now: nothing goes past it"
+	fi
 	[ "$PROBE" = 1 ] || { [ -f "$FALLBACK" ] && echo down || echo ok; return; }
-	if tunnel_ok "$n"; then
+	case "$PROBED" in "$n ok") true ;; "$n down") false ;; *) tunnel_ok "$n" ;; esac
+	if [ $? = 0 ]; then
 		# (back after an outage: its IPv6 is asked about at once)
 		[ ! -f "$FAILS" ] || rm -f "$V6FAIL"
 		rm -f "$FAILS"
@@ -732,17 +750,20 @@ check() {
 		[ -n "$k" ] && [ "$k $n" != "$run" ] || continue
 		stop_vpn "$k" "$n" ${run% *} ${run#* }
 	done
+	echo "$run" > "$DONE"
 }
 
 case "$1" in
 status)
-	(
-		flock -x 9
-		check
-	) 9>/tmp/neophoenix-vpnguard.lock
+	# asked by the web pages through rpcd: answers at once, the work follows (later)
+	list=$(active)
 	run=$(cat "$CUR" 2>/dev/null)
+	[ -n "$run" ] && echo "$list" | grep -qxF "$run" || run=$(echo "$list" | head -n1)
+	later
 	printf '{"running":'
 	[ -n "$run" ] && printf '{"kind":"%s","name":"%s"}' "${run% *}" "${run#* }" || printf 'null'
+	# ready: the routes, DNS and firewall follow it already
+	printf ',"ready":%s' "$([ -f "$DONE" ] && [ "$(cat "$DONE")" = "$run" ] && echo true || echo false)"
 	printf ',"ddns_paused":%s' "$([ -f "$DDNS_OFF" ] && echo true || echo false)"
 	printf ',"fallback":%s' "$([ -f "$FALLBACK" ] && echo true || echo false)"
 	printf ',"dead":%s' "$([ "$(cat "$FAILS" 2>/dev/null || echo 0)" -ge 3 ] && echo true || echo false)"
@@ -785,9 +806,9 @@ off)
 		*) exit 1 ;;
 		esac
 		log "VPN: Route All of $2 $3 turned off from the dashboard"
-		sleep 1
-		check
 	) 9>/tmp/neophoenix-vpnguard.lock || exit 1
+	sleep 1
+	later
 	;;
 keep)
 	T=/tmp/neophoenix-vpnkeep
@@ -823,6 +844,12 @@ ddns)
 	;;
 *)
 	PROBE=1
+	# asked before the lock: a dead server takes many seconds
+	run=$(cat "$CUR" 2>/dev/null)
+	case "$run" in
+	wireguard\ *|amneziawg\ *|openvpn\ *)
+		tunnel_ok "${run#* }" && PROBED="${run#* } ok" || PROBED="${run#* } down" ;;
+	esac
 	(
 		flock -x 9
 		check

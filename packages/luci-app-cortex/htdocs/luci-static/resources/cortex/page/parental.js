@@ -116,7 +116,7 @@ return baseclass.extend({
 				return l.length + a.mac.length ? null : _('Pick at least one device.');
 			} });
 		f.check('always', _('Pause Internet'), s?.always == '1', _('Block now, whatever the schedule'));
-		f.multi('days', _('Days'), s ? L.toArray(s.days) : DAYS.map(([ k ]) => k), DAYS, { show: (v) => !v.always,
+		f.multi('days', _('Days'), L.toArray(s?.days).length ? L.toArray(s.days) : DAYS.map(([ k ]) => k), DAYS, { show: (v) => !v.always,
 			validate: (v, a) => a.always || v.length ? null : _('Pick at least one day.') });
 		f.input('start', _('Blocked From'), s?.start || '21:00', { type: 'time', show: (v) => !v.always,
 			validate: (v) => TIME.test(v) ? null : _('Enter a time, e.g. 21:00.') });

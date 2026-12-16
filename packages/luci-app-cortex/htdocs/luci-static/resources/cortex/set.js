@@ -1049,7 +1049,7 @@ return baseclass.extend({
 		for (let i = 0; i < 14; i++) {
 			await pause(1000);
 			r = await L.resolveDefault(callCheck(sid, false), r);
-			if (!main) main = (await L.resolveDefault(callVpnNow(), null))?.running?.name == sid;
+			if (!main) main = await L.resolveDefault(callVpnNow(), null).then((v) => v?.running?.name == sid && v.ready !== false);
 			if (r?.ms != null && main) break;
 		}
 		if (r?.ms != null && main)

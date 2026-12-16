@@ -31,7 +31,7 @@ const callKeep = rpc.declare({ object: 'cortex.extra', method: 'vpn_keep', param
 const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights' });
 const callWhere = rpc.declare({ object: 'cortex.extra', method: 'vpn_where' });
 const callIps = rpc.declare({ object: 'cortex.extra', method: 'vpn_ips' });
-const callTest = rpc.declare({ object: 'cortex.extra', method: 'vpn_test', params: [ 'name', 'start' ] });
+const callTest = rpc.declare({ object: 'cortex.extra', method: 'vpn_test', params: [ 'name', 'start', 'node' ] });
 const callTs = rpc.declare({ object: 'cortex.tailscale', method: 'status' });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
@@ -327,17 +327,21 @@ return view.extend({
 
 	/*
 	 * Delay and speed of one VPN, through it whether or not it has Route All.
+	 * Tailscale (node: the address of the exit node picked): without Route All nothing
+	 * but the delay to that device can be measured, as only an exit node in use forwards.
 	 * The result stays until the page is left (in this.tests over redraws).
 	 */
-	testCell(n, off) {
+	testCell(n, off, node) {
 		const t = (this.tests ??= {})[n] ??= {};
-		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': _('Measure the delay and speed through this VPN, without turning Route All on. Takes about 15 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
+		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': node ? _('Measure the delay to this exit node. With Route All on, also the speed through it: that takes about 15 seconds and uses data.') :
+			_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 15 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
 		const out = E('span', {});
 		const el = E('span', { 'class': 'u-vtest', 'data-vpn': n }, [ btn, out ]);
 		const show = () => {
 			const any = Object.values(this.tests).some((x) => x.run);
 			const mb = (v) => v == null ? '-' : v >= 100 ? String(Math.round(v)) : String(v);
-			const r = t.res;
+			/* (another exit node was picked: not its result) */
+			const r = node && t.res?.node != node() ? null : t.res;
 
 			btn.disabled = !!off?.() || any;
 			/* the ring takes the label's place: the button keeps its size */
@@ -345,22 +349,24 @@ return view.extend({
 			dom.content(btn, t.run ? [ E('span', { 'class': 'u-spin', 'aria-hidden': 'true' }), E('span', {}, [ _('Test') ]) ] : [ _('Test') ]);
 			dom.content(out, t.run ? [ _('Testing…') ] : !r ? [] : r.error || r.down == null && r.ms == null ?
 				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : _('No answer') ]) ] :
-				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.down == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
+				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.delay ? _('speed needs Route All') : r.down == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
 		};
 		const all = () => this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
 
 		el.cxShow = show;
 		btn.addEventListener('click', async () => {
+			const to = node?.() || '';
 			t.run = true;
 			t.res = null;
 			all();
-			let r = await L.resolveDefault(callTest(n, true), null);
+			let r = await L.resolveDefault(callTest(n, true, to), null);
 			for (let i = 0; i < 25 && r?.state == 'running'; i++) {
 				await new Promise((ok) => window.setTimeout(ok, 2000));
-				r = await L.resolveDefault(callTest(n, false), r);
+				r = await L.resolveDefault(callTest(n, false, ''), r);
 			}
 			t.run = false;
 			t.res = r?.state == 'done' ? r : { error: r?.state == 'busy' ? 'busy' : 'failed' };
+			t.res.node = to;
 			all();
 		});
 		show();
@@ -403,7 +409,7 @@ return view.extend({
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
 			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ],
-			[ _('Delay and Speed'), (s) => s2s(s) ? '-' : s.ts ? (this.vpn?.running?.kind == 'tailscale' ? this.testCell('tailscale') : '-') : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
+			[ _('Delay and Speed'), (s) => s2s(s) ? '-' : s.ts ? this.testCell('tailscale', () => !tailscale.exitAddr(), () => tailscale.exitAddr()) : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
 		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
 	},
 

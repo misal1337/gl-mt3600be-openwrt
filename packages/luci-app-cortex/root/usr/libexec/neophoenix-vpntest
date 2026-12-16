@@ -46,6 +46,15 @@ measure() {
 	RATE=$(awk -v n="$((b - a))" -v t="$((t - s))" 'BEGIN { printf "%.1f", n * 8 / t / 10000 }')
 }
 
+# "node <address>": the delay to a Tailscale device (the last answer: on the
+# direct way, if there is one). Firewall and routes of the device do not matter
+if [ "$3" = node ]; then
+	ms=$(tailscale ping --c 6 --timeout 2s "$4" 2>/dev/null | sed -n 's/^pong .* in \([0-9.]*\)ms$/\1/p' | tail -1)
+	[ -n "$ms" ] || { put '"error":"no answer"'; exit 0; }
+	put "\"ms\":$(awk -v m="$ms" 'BEGIN { printf "%.0f", m }'),\"down\":null,\"up\":null,\"delay\":true"
+	exit 0
+fi
+
 # the quickest of the public DNS servers: a VPN server may send one of them a longer way
 ms=""
 for h in 9.9.9.9 208.67.222.222 1.1.1.1; do
