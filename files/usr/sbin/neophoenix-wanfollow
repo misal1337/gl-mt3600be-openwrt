@@ -131,14 +131,18 @@ vpn_follow() {
 		[ "$(uci -q get "network.$i.nohostroute")" = 1 ] && continue
 		for ep in $($t show "$i" endpoints 2>/dev/null | awk '{print $2}' | sed -E 's/^\[?([^]]*)\]?:[0-9]+$/\1/'); do
 			case "$ep" in *:*|"(none)"|"") continue ;; esac	# IPv4 servers (IPv6 ones keep netifd's route)
-			cur=$(ip route show "$ep/32" 2>/dev/null)
+			cur=$(ip route show "$ep/32" 2>/dev/null | grep -v ^unreachable)
 			# no host route: only a tunnel that routes everything needs one (it was
 			# missing: every packet for the server went back into the tunnel)
 			[ -n "$cur" ] || $t show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' || continue
-			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] && continue
+			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] &&
+				ip route show "$ep/32" | grep -q ^unreachable && continue
 			while ip route del "$ep/32" 2>/dev/null; do :; done
+			# (unreachable: when the connection goes, its route goes with it, and the server
+			# would be "reached" through the tunnel itself: its packets went round in it)
+			ip route add unreachable "$ep/32" metric 65000 2>/dev/null
 			ip route add "$ep/32" ${gw:+via "$gw"} dev "$pdev" proto static ${pm:+metric "$pm"} 2>/dev/null
-			log "VPN $i: server $ep now through $p ($pdev)"
+			echo "$cur" | grep -q " dev $pdev\( \|$\)" || log "VPN $i: server $ep now through $p ($pdev)"
 		done
 	done
 }

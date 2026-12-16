@@ -477,11 +477,11 @@ S 'mkdir -p /lib/netifd/proto; cat > /lib/netifd/proto/wireguard.sh; chmod 755 /
 S 'ip link add npwg type dummy 2>/dev/null && ip link set npwg up && ip route add default dev npwg metric 0 || { echo SKIP; exit 0; }
 sed -n "/^wg_hostroute() {/,/^}/p" /lib/netifd/proto/wireguard.sh > /tmp/wh.sh; . /tmp/wh.sh
 P=$(cat /var/run/neophoenix/primary 2>/dev/null); D=$(ubus -S call network.interface.$P status | jsonfilter -e "@.l3_device"); echo "primary=$P dev=$D"
-wg_hostroute 192.0.2.9 && wg_hostroute 192.0.2.9 && echo "route=$(ip route show 192.0.2.9 | grep -c " dev $D ") of $(ip route show 192.0.2.9 | grep -c .)"; ip route show 192.0.2.9
+wg_hostroute 192.0.2.9 && wg_hostroute 192.0.2.9 && echo "route=$(ip route show 192.0.2.9 | grep -c " dev $D ") of $(ip route show 192.0.2.9 | grep -c " dev ") blocked=$(ip route show 192.0.2.9 | grep -c ^unreachable)"; ip route show 192.0.2.9
 ip route add 192.0.2.10/32 dev npwg; wg_hostroute 192.0.2.10; echo "moved=$(ip route show 192.0.2.10 | grep -c " dev $D ") left=$(ip route show 192.0.2.10 | grep -c npwg)"
 ip addr add 198.51.100.1/24 dev npwg; wg_hostroute 198.51.100.50 && echo TOOK; echo "local=$(ip route show 198.51.100.50 | grep -c .)"
-ip route del 192.0.2.9; ip route del 192.0.2.10; ip link del npwg' > "$W/wgroute.txt" 2>&1; cat "$W/wgroute.txt"
-grep -q '^SKIP' "$W/wgroute.txt" || for t in 'route=1 of 1' 'moved=1 left=0' 'local=0'; do grep -q "^$t" "$W/wgroute.txt" || bad "WireGuard server route: no '$t'"; done
+for a in 192.0.2.9 192.0.2.10; do while ip route del $a 2>/dev/null; do :; done; done; ip link del npwg' > "$W/wgroute.txt" 2>&1; cat "$W/wgroute.txt"
+grep -q '^SKIP' "$W/wgroute.txt" || for t in 'route=1 of 1 blocked=1' 'moved=1 left=0' 'local=0'; do grep -q "^$t" "$W/wgroute.txt" || bad "WireGuard server route: no '$t'"; done
 
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
 S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh

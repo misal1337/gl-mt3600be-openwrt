@@ -56,7 +56,7 @@ ensure_key_is_generated() {
 wg_hostroute() {
 	local p st dev gw m cur
 	ip -4 route show table main to match "$1" 2>/dev/null |
-		grep -qvE "^(default|0\.0\.0\.0/1|128\.0\.0\.0/1|$1)( |\$)" && return 1
+		grep -qvE "^(unreachable|default|0\.0\.0\.0/1|128\.0\.0\.0/1|$1)( |\$)" && return 1
 	p=$(cat /var/run/neophoenix/primary 2>/dev/null)
 	[ -n "$p" ] || return 1
 	st=$(ubus -S call "network.interface.$p" status 2>/dev/null) || return 1
@@ -66,10 +66,13 @@ wg_hostroute() {
 	[ -n "$dev" ] && [ -n "$gw" ] || return 1
 	# a point-to-point link (PPPoE) has no gateway: 0.0.0.0
 	[ "$gw" = 0.0.0.0 ] && gw=
-	cur=$(ip -4 route show "$1/32" 2>/dev/null)
-	[ "$(echo "$cur" | wc -l)" = 1 ] && case "$cur " in *"${gw:+ via $gw} dev $dev "*) return 0 ;; esac
+	cur=$(ip -4 route show "$1/32" 2>/dev/null | grep -v ^unreachable)
+	ip -4 route show "$1/32" 2>/dev/null | grep -q ^unreachable && [ "$(echo "$cur" | wc -l)" = 1 ] && case "$cur " in *"${gw:+ via $gw} dev $dev "*) return 0 ;; esac
 	m=$(ip -4 route show default dev "$dev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
 	while ip -4 route del "$1/32" 2>/dev/null; do :; done
+	# (unreachable: when the connection goes, its route goes with it, and the server
+	# would be "reached" through the tunnel itself: its packets went round in it)
+	ip -4 route add unreachable "$1/32" metric 65000 2>/dev/null
 	ip -4 route add "$1/32" ${gw:+via "$gw"} dev "$dev" proto static ${m:+metric "$m"}
 }
 

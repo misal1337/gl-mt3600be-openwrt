@@ -162,6 +162,9 @@ awg_hostroute() {
 	[ "$gw" = 0.0.0.0 ] && gw=
 	m=$(ip -4 route show default dev "$dev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
 	while ip -4 route del "$1/32" 2>/dev/null; do :; done
+	# (unreachable: when the connection goes, its route goes with it, and the server
+	# would be "reached" through the tunnel itself: its packets went round in it)
+	ip -4 route add unreachable "$1/32" metric 65000 2>/dev/null
 	ip -4 route add "$1/32" ${gw:+via "$gw"} dev "$dev" proto static ${m:+metric "$m"}
 }
 
