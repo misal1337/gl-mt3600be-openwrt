@@ -459,7 +459,15 @@ return view.extend({
 		poll.add(() => L.resolveDefault(callVpn(), this.vpnSt).then((v) => {
 			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback ]);
 			this.vpnSt = v;
-			if (k != this.vpnKey && !this.vpnBusy) { this.vpnKey = k; this.vswEl = null; this.draw(); }
+			if (k != this.vpnKey && !this.vpnBusy) {
+				this.vpnKey = k;
+				this.vswEl = null;
+				/* another VPN or server: its address and ISP are asked anew */
+				const n = v?.running?.kind == 'tailscale' ? 'tailscale' : v?.running?.name;
+				if (n && this.isp?.wans) delete this.isp.wans[n];
+				this.ispAsked = 0;
+				this.draw();
+			}
 		}), 10);
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
 		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
@@ -766,8 +774,9 @@ return view.extend({
 	/* the shown connection has no ISP yet (it just came up, or changed):
 	   ask the router now (it starts the lookup) and again until it answers,
 	   instead of waiting for the five-minute poll or a page refresh */
-	ispNeed(iface) {
-		if (!this.isp?.enabled || !iface || this.isp.wans?.[iface]?.name || this.ispBusy)
+	ispNeed(iface, vpn) {
+		const w = this.isp?.wans?.[iface];
+		if (!this.isp?.enabled || !iface || (w?.name && (!vpn || w.addr)) || this.ispBusy)
 			return;
 		if (Date.now() - (this.ispAsked || 0) < 20000)
 			return;
@@ -1394,7 +1403,7 @@ return view.extend({
 			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
 				b('wan', [ E('i', { 'class': `u-dwsw-d${via?.up ? ' up' : ''}` }), img, E('span', { 'class': 'u-dvpn-n' }, [ viaIsp?.name || viaName ]) ],
 					viaIsp?.name ? `${viaName} · ${viaIsp.name}` : viaName),
-				b('vpn', [ E('i', { 'class': `u-dwsw-d${vpnIf.up && !fb ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
+				b('vpn', [ E('i', { 'class': `u-dwsw-d${vr.kind == 'tailscale' ? ' exit' : vpnIf.up && !fb ? ' up' : ''}` }), vpnlogos.logo(logoKey, 'u-dvpn-logo'), E('span', { 'class': 'u-dvpn-n' }, [ title ]) ],
 					fb ? _('%s does not answer: the traffic uses %s until it does.').format(title, viaName) : title)
 			]),
 			tgl
@@ -1664,7 +1673,11 @@ return view.extend({
 		/* on the VPN's button: the server's address (the VPN page's Server), not
 		   the tunnel's own; its network as the ISP below */
 		const srv = onVpn ? vr.server || null : null;
-		const ip4 = srv ? (srv.indexOf(':') < 0 ? srv : null) : (ui?.['ipv4-address'] || [])[0]?.address;
+		/* through the VPN (or exit node): the address the Internet sees and its
+		   ISP, else the server's; an exit node nothing gets out through says so */
+		const seen = onVpn ? this.isp?.wans?.[ui.interface] || null : null;
+		const noNet = onVpn && vr.kind == 'tailscale' && !seen?.name && seen?.error == 'no answer';
+		const ip4 = seen?.addr ? seen.addr : srv ? (srv.indexOf(':') < 0 ? srv : null) : (ui?.['ipv4-address'] || [])[0]?.address;
 		/* a tunnel's own IPv6 only (not the router's from the LAN prefix) */
 		const ip6 = srv ? (srv.indexOf(':') >= 0 ? srv : null) : onVpn ? (ui['ipv6-address'] || [])[0]?.address || null : this.uplinkIp6(s, ui);
 		const since = this.periodStart ? new Date(this.periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
@@ -1686,10 +1699,10 @@ return view.extend({
 		const isp = this.ispTop(ui?.interface);
 		/* the shown connection's own ISP (each WAN is looked up through itself) */
 		const sIsp = srv && this.vpnIsp?.addr == srv && this.vpnIsp.name ? this.vpnIsp : null;
-		const own = srv ? sIsp : this.isp?.enabled ? this.isp.wans?.[ui?.interface] : null;
+		const own = seen?.name && seen.addr ? seen : srv ? sIsp : this.isp?.enabled ? this.isp.wans?.[ui?.interface] : null;
 		const wIsp = own?.name ? own : isAct ? isp : null;
-		if (srv) this.serverIsp(srv);
-		else if (!own?.name) this.ispNeed(ui?.interface);
+		if (srv && own != seen) this.serverIsp(srv);
+		if (onVpn ? !(seen?.name && seen.addr) : !own?.name) this.ispNeed(ui?.interface, onVpn);
 		const ai = (name) => (this.chanai?.radios || []).filter((x) => x.name == name)[0];
 		const widths = (r) => {
 			const cur = (/(\d+)$/.exec(r.htmode || '') || [])[1];
@@ -1745,7 +1758,7 @@ return view.extend({
 							!fadeIn) ]),
 						isAct ? this.ispEl : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('IPv4 Address'), this.addr(ip4, 4, false, ui?.interface) ],
+					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, false, ui?.interface) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						this.usageEl() ],

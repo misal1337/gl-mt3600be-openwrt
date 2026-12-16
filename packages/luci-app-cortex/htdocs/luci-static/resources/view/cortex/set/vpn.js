@@ -138,7 +138,7 @@ return view.extend({
 
 	/*
 	 * The light on each VPN's tab: green while one of its tunnels carries all
-	 * traffic (Tailscale: an exit node), else red while one is enabled but
+	 * traffic (Tailscale: green when connected, blue with an exit node), else red while one is enabled but
 	 * not connected (for 15 seconds, so nothing flashes while it connects),
 	 * else orange while one is connected; none without settings or with all
 	 * switched off. WireGuard's servers count as connected while they run.
@@ -180,13 +180,23 @@ return view.extend({
 		} catch (e) { return down ? 'down' : ''; }
 	},
 
+	legend() {
+		return E('div', { 'class': 'u-vleg' }, [ [ 'up', _('Connected, Route All on (Tailscale: connected)') ], [ 'part', _('Connected, Route All off') ],
+			[ 'exit', _('Tailscale exit node in use') ], [ '', _('Enabled, not connected') ] ].map(([ c, t ]) =>
+			E('span', {}, [ E('i', { 'class': `u-dwsw-d ${c}` }), t ])));
+	},
+
 	lights() {
 		this.root?.querySelectorAll('.u-vlight').forEach((el) => {
 			const st = this.light(el.dataset.vpn);
 
 			el.hidden = !st;
-			el.classList.toggle('up', st == 'all');
-			el.classList.toggle('part', st == 'up');
+			const ts = el.dataset.vpn == 'tailscale';
+
+			/* Tailscale is fine without an exit node: green, and blue with one */
+			el.classList.toggle('up', st == (ts ? 'up' : 'all'));
+			el.classList.toggle('part', st == 'up' && !ts);
+			el.classList.toggle('exit', st == 'all' && ts);
 			el.setAttribute('title', st == 'all' ? (el.dataset.vpn == 'tailscale' ? _('Connected, exit node in use') : _('Connected, Route All on')) :
 				st == 'up' ? (el.dataset.vpn == 'tailscale' ? _('Connected, no exit node') : _('Connected, Route All off')) : st ? _('Enabled, not connected') : '');
 		});
@@ -204,6 +214,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.keepTab(); this.draw(); }, 'u-stabs u-cap-ol'),
+			this.legend(),
 			this.vpnLine(),
 			...(this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
 				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :

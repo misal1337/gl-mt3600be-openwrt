@@ -52,6 +52,17 @@ function enabled() {
  * IPv4 default route, as [ iface, device, gateway, metric ], the one with
  * the lowest-metric default route (it carries the traffic) first.
  */
+/* a VPN's server as the kernel uses it now: another server is another
+   connection, looked up anew ("" for a connection that is no VPN) */
+const VPNS = { wireguard: 'wg', amneziawg: 'awg', openvpn: '/usr/sbin/neophoenix-ovpn' };
+function vpn_server(iface, proto) {
+	if (!(proto in VPNS) || !match(iface, /^[A-Za-z0-9_.-]{1,32}$/)) return '';
+	const p = popen(`${VPNS[proto]} show '${iface}' endpoints 2>/dev/null`, 'r');
+	const ep = match(p?.read('all') ?? '', /\t\[?([0-9a-fA-F:.]+)\]?:[0-9]+/)?.[1] ?? '';
+	p?.close();
+	return substr(replace(ep, /:/g, '-'), 0, 32);
+}
+
 function uplinks() {
 	const p = popen('ubus call network.interface dump 2>/dev/null', 'r');
 	let d = null;
@@ -66,7 +77,7 @@ function uplinks() {
 		const r = filter(i.route ?? [], (x) => x.target == '0.0.0.0' && x.mask == 0)[0];
 		if (r)
 			/* a route without its own metric (ubus leaves 0 out) has the interface's */
-			push(out, [ i.interface, i.l3_device ?? i.device ?? '', r.nexthop ?? '', +(r.metric ?? i.metric ?? 0) ]);
+			push(out, [ i.interface, i.l3_device ?? i.device ?? '', i.proto in VPNS ? vpn_server(i.interface, i.proto) : r.nexthop ?? '', +(r.metric ?? i.metric ?? 0), i.proto in VPNS ]);
 	}
 
 	/* a Tailscale exit node carries the traffic: its default route is in
@@ -77,8 +88,14 @@ function uplinks() {
 	const tsd = ts?.read('all') ?? '';
 	ts?.close();
 	const srt = sort(out, (a, b) => (a[3] - b[3]) || (a[0] < b[0] ? -1 : 1));
-	if (match(tsd, /(^|\n)default dev tailscale0/))
-		push(srt, [ 'tailscale', 'tailscale0', 'exit', 1e9 ]);
+	if (match(tsd, /(^|\n)default dev tailscale0/)) {
+		/* which exit node: another one is another connection, looked up anew */
+		const pp = popen('tailscale debug prefs 2>/dev/null', 'r');
+		let pr = null;
+		try { pr = json(pp?.read('all') ?? 'null'); } catch (e) { pr = null; }
+		pp?.close();
+		push(srt, [ 'tailscale', 'tailscale0', match(pr?.ExitNodeID || pr?.ExitNodeIP || '', /^[A-Za-z0-9.]{1,32}$/)?.[0] ?? 'exit', 1e9, true ]);
+	}
 
 	return srt;
 }
@@ -135,7 +152,8 @@ const methods = {
 			   device and gateway, or one older than a day */
 			const need = filter(ups, (u) => {
 				const e = c?.wans?.[u[0]];
-				return !good(e) || e.id != id(u) || now - (e.time ?? 0) > MAX_AGE || !('timezone' in e) || !('nat4' in e);
+				return !good(e) || e.id != id(u) || now - (e.time ?? 0) > MAX_AGE || !('timezone' in e) || !('nat4' in e) ||
+					(u[4] && !e.addr);
 			});
 			const needKey = join('@', sort(map(need, id)));
 			let tries = null;
@@ -161,7 +179,8 @@ const methods = {
 				const e = c?.wans?.[u[0]], m = k[u[0]];
 				const r = good(e) && e.id == id(u) ? e : good(m) && m.id == id(u) ? m : (e?.id == id(u) ? e : null);
 				if (r) wans[u[0]] = { asn: r.asn ?? null, name: r.name ?? null, org: r.org ?? null, country: r.country ?? null,
-					timezone: r.timezone ?? null, source: r.source ?? null, nat4: r.nat4 ?? null, error: good(r) ? null : (r.error ?? null) };
+					timezone: r.timezone ?? null, source: r.source ?? null, nat4: r.nat4 ?? null, error: good(r) ? null : (r.error ?? null),
+					...(u[4] ? { addr: r.addr ?? null } : {}) };
 			}
 
 			/* automatic time zone: a known zone that is not the router's (cortex-tz picks the non-VPN one) */
