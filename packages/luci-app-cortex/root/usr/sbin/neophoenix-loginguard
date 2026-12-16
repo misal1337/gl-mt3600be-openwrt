@@ -128,13 +128,29 @@ function line(msg) {
 }
 
 // whole messages with their numbers, not the text of logread (a line break in
-// a message would look like a message of its own)
+// a message would look like a message of its own), asked for every 2 seconds:
+// "logread -f" does not pass lines on at once everywhere
+const read = (n) => ubus.call('log', 'read', { lines: n, stream: false, oneshot: true })?.log;
+let silent = 0;
+
 function scan() {
-	const l = ubus.call('log', 'read', { lines: 200, stream: false, oneshot: true })?.log ?? [];
-	if (last < 0 || (length(l) && l[-1].id < last)) {	/* started, or the log was */
-		last = length(l) ? l[-1].id : 0;
+	let l = read(50);
+	if (type(l) != 'array') {
+		if (++silent >= 15) {	/* no log for 30 s: a lock that counts nothing must not look alive */
+			log('The sign-in lock cannot read the log, starting it again');
+			exit(1);
+		}
 		return;
 	}
+	silent = 0;
+	const newest = length(l) ? l[-1].id : 0;
+	if (last < 0) {		/* started: only what comes from now on */
+		last = newest;
+		return;
+	}
+	if (newest < last) last = 0;		/* logd was restarted */
+	if (newest == last) return;
+	if (l[0].id > last + 1) l = read(5000) ?? l;	/* more than 50 since the last time */
 	for (let e in l)
 		if (e.id > last) {
 			last = e.id;
@@ -147,16 +163,6 @@ if (!setup()) {
 	log('The sign-in lock could not be set up');
 	exit(1);
 }
-
-const tail = popen('echo $$; exec logread -f', 'r');
-const tpid = +tail.read('line');
 scan();
-
-uloop.handle(tail, () => {
-	if (!length(tail.read('line'))) exit(1);	/* logd restarted: procd starts this again */
-	scan();
-}, uloop.ULOOP_READ);
+const every = uloop.interval(2000, scan);
 uloop.run();
-
-// stopped: logread too, or closing the pipe waits for it until procd kills both
-if (tpid > 1) system([ 'kill', `${tpid}` ]);
