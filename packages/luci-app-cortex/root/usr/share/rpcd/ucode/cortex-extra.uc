@@ -646,7 +646,13 @@ const methods = {
 				system(`mkdir -p ${dir}`);
 				writefile(`${f}.busy`, `${time()}`);
 				const ask = (fam, host) => `$(curl -${fam} -s -m 6 --interface '${n}' 'https://${host}/cdn-cgi/trace' 2>/dev/null | sed -n 's/^ip=\\([0-9A-Fa-f:.]*\\)$/\\1/p')`;
-				system(`(a=${ask(4, 'speed.cloudflare.com')}; b=; grep -v '^fe80' /proc/net/if_inet6 | grep -q ' ${n}$' && b=${ask(6, '[2606:4700:4700::1111]')}; ` +
+				/* Route All off: the router has no IPv6 route into the tunnel. This
+				   question alone gets one, in a table only packets bound to the
+				   tunnel's device look at, and it is taken away again */
+				const DST = '2606:4700:4700::1111', rule = `oif '${n}' lookup 94 pref 984`, route = `${DST}/128 dev '${n}' table 94 metric ${id}`;
+				const on6 = all ? '' : `ip -6 rule del ${rule} 2>/dev/null; ip -6 route replace ${route}; ip -6 rule add ${rule}; `;
+				const off6 = all ? '' : `ip -6 rule del ${rule}; ip -6 route del ${route}; `;
+				system(`(a=${ask(4, 'speed.cloudflare.com')}; b=; grep -v '^fe80' /proc/net/if_inet6 | grep -q ' ${n}$' && { ${on6}b=${ask(6, `[${DST}]`)}; ${off6}}; ` +
 					`printf '{"id":${id},"all":${all},"time":%s,"v4":"%s","v6":"%s"}' "$(date +%s)" "$a" "$b" > '${f}.n' && mv '${f}.n' '${f}') >/dev/null 2>&1 &`);
 			});
 			return out;
