@@ -65,7 +65,14 @@ return baseclass.extend({
 				'change': (ev) => {
 					set.put('neophoenix', s['.name'], 'always', ev.target.checked ? '1' : null);
 					ev.target.disabled = true;
-					uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true));
+					set.toast('busy', _('Saving…'));
+					set.liveApply().then((ok) => {
+						if (ok === null) return;
+						if (!ok) ev.target.checked = !ev.target.checked;
+						ev.target.disabled = false;
+						ok ? set.toast('ok', ev.target.checked ? _('The Internet is paused for these devices.') : _('The pause is over.'), 5000) :
+							set.toast('warn', _('The router could not be reached after this change, so your old settings are back.'), 15000);
+					}).catch((e) => { ev.target.disabled = false; set.toast('warn', _('This was not saved: %s').format(e?.message || e), 12000); });
 				} });
 
 			return E('label', { 'class': 'u-ks', 'click': (ev) => ev.stopPropagation() }, [ c ]);

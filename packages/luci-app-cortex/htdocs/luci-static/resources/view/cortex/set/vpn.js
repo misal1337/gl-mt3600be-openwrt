@@ -83,6 +83,22 @@ return view.extend({
 
 	render([ , , live, ifaces, routes, vpn, isp, , vl, ts ]) {
 		this.hasTs = !!ts?.installed;
+		set.vpnNames = vpn?.names;
+		/* a switch was saved without a reload: what the page says follows */
+		if (!this.follows) {
+			this.follows = true;
+			document.addEventListener('cortex-switched', () => Promise.all([ L.resolveDefault(callVpn(), this.vpn), set.ifaces(),
+				L.resolveDefault(callLights(), this.vl), this.tab == 'info' ? L.resolveDefault(callIps(), this.ips) : this.ips ]).then(([ v, ifs, vl, ips ]) => {
+				Object.assign(this, { vpn: v, ifs: ifs || [], vl, ips });
+				if (this.tab == 'info' && v) {
+					dom.content(this.lineEl, [ this.vpnLine() ]);
+					dom.content(this.keepEl, [ this.keepRow(v) ]);
+				}
+				this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
+				set.refreshLive(this.root);
+				this.lights();
+			}));
+		}
 		this.vl = vl;
 		this.routes = routes;
 		this.vpn = vpn;
@@ -323,8 +339,10 @@ return view.extend({
 			const mb = (v) => v == null ? '-' : v >= 100 ? String(Math.round(v)) : String(v);
 			const r = t.res;
 
-			btn.disabled = !!off || any;
-			btn.classList.toggle('spinning', !!t.run);
+			btn.disabled = !!off?.() || any;
+			/* the ring takes the label's place: the button keeps its size */
+			btn.classList.toggle('u-busy', !!t.run);
+			dom.content(btn, t.run ? [ E('span', { 'class': 'u-spin', 'aria-hidden': 'true' }), E('span', {}, [ _('Test') ]) ] : [ _('Test') ]);
 			dom.content(out, t.run ? [ _('Testing…') ] : !r ? [] : r.error || r.down == null && r.ms == null ?
 				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : _('No answer') ]) ] :
 				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.down == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
@@ -385,7 +403,7 @@ return view.extend({
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
 			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ],
-			[ _('Delay and Speed'), (s) => s2s(s) ? '-' : s.ts ? (this.vpn?.running?.kind == 'tailscale' ? this.testCell('tailscale') : '-') : this.testCell(s['.name'], s.disabled == '1') ]
+			[ _('Delay and Speed'), (s) => s2s(s) ? '-' : s.ts ? (this.vpn?.running?.kind == 'tailscale' ? this.testCell('tailscale') : '-') : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
 		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
 	},
 
@@ -399,9 +417,9 @@ return view.extend({
 		const note = (t, x) => E('p', { 'class': 'u-vnote' }, [ E('strong', {}, [ t ]), E('br'), x ]);
 
 		return [
-			set.box(_('Status'), 'monitor-check', [ this.vpnLine() || set.info(_('The router did not answer. Reload the page.')) ]),
+			set.box(_('Status'), 'monitor-check', [ this.lineEl = E('div', {}, [ this.vpnLine() || set.info(_('The router did not answer. Reload the page.')) ]) ]),
 			set.box(_('Your VPNs'), 'shield', [ this.vpnList() ]),
-			set.box(_('After a Restart'), 'power', [ this.keepRow(v) ]),
+			set.box(_('After a Restart'), 'power', [ this.keepEl = E('div', {}, [ this.keepRow(v) ]) ]),
 			set.box(_('Good to Know'), 'info', [
 				note(_('Lights'), this.legend()),
 				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another tunnel on the same tab, it moves there; for another kind of VPN, turn it off first.')),
@@ -531,7 +549,7 @@ return view.extend({
 					/* pause a client: its peer is left out of the interface (netifd skips
 					   disabled peers) until turned on again; its keys stay */
 					[ _('Active'), (r) => set.vpnSwitch(_('Active'), _('Turn off to pause this client: it cannot connect until you turn it on again. Its configuration stays valid.'),
-						r.p.disabled != '1', (v) => set.put('network', r.p['.name'], 'disabled', v ? null : '1')) ]
+						() => uci.get('network', r.p['.name'], 'disabled') != '1', (v) => set.put('network', r.p['.name'], 'disabled', v ? null : '1')) ]
 				], peers, (r) => this.editPeer(r.srv, r.p), _('No clients yet. Add one to get its configuration.'))
 			], [ [ _('Create New'), () => this.editPeer(servers[0]['.name'], null) ] ]) : ''
 		];

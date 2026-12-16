@@ -2156,11 +2156,10 @@ body.modal-overlay-active #modal_overlay {
 	left: 8px;
 	width: 16px;
 	height: 16px;
-	border: 2px solid currentColor;
-	border-right-color: transparent;
+	border: 2px solid rgba(var(--u-blue-rgb), .25);
+	border-top-color: var(--u-blue);
 	border-radius: 50%;
-	opacity: .7;
-	animation: cx-spin .7s linear infinite;
+	animation: cx-spin .9s linear infinite;
 }
 
 .btn.spinning::before,
@@ -2199,11 +2198,12 @@ body.modal-overlay-active #modal_overlay {
 }
 .u-toast.in { opacity: 1; transform: translate(-50%, 0); }
 .u-toast-i { flex: none; width: 16px; height: 16px; }
-.u-toast[data-kind="busy"] .u-toast-i { border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: cx-spin .7s linear infinite; }
+.u-toast[data-kind="busy"] .u-toast-i { border: 2px solid rgba(var(--u-blue-rgb), .25); border-top-color: var(--u-blue); border-radius: 50%; animation: cx-spin .9s linear infinite; }
 .u-toast[data-kind="ok"] .u-toast-i,
 .u-toast[data-kind="info"] .u-toast-i { background: var(--u-green); -webkit-mask: var(--u-tick) center / 14px no-repeat; mask: var(--u-tick) center / 14px no-repeat; }
 .u-toast[data-kind="info"] .u-toast-i { background: var(--u-blue); -webkit-mask-image: var(--u-i-info); mask-image: var(--u-i-info); -webkit-mask-size: 16px; mask-size: 16px; }
-.u-toast-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-toast[data-kind="warn"] .u-toast-i { background: var(--u-orange); -webkit-mask: var(--u-i-info) center / 16px no-repeat; mask: var(--u-i-info) center / 16px no-repeat; }
+.u-toast-t { overflow-wrap: anywhere; }
 @keyframes flash { 0% { opacity: 1; } 50% { opacity: .5; } 100% { opacity: 1; } }
 @keyframes fade-in { 0% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes fade-out { 0% { opacity: 1; } 100% { opacity: 0; } }
@@ -2922,6 +2922,16 @@ body.cx-blank {
 	*, *::before, *::after {
 		transition: none !important;
 		animation-duration: .01ms !important;
+		/* once: an endless one at this speed flickers */
+		animation-iteration-count: 1 !important;
+	}
+
+	/* a busy ring tells that something runs: it keeps turning, calmly */
+	.spinning::before,
+	.u-toast[data-kind="busy"] .u-toast-i,
+	.u-spin, .u-sqbtn.busy .cx-icon {
+		animation-duration: 1.2s !important;
+		animation-iteration-count: infinite !important;
 	}
 }
 

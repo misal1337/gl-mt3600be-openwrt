@@ -658,3 +658,12 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vname > select { width: auto; min-width: 150px; margin: 0; }
 .u-vtest { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .u-vname > .u-stat { display: inline-flex; align-items: center; gap: 6px; }
+/* a smooth busy ring; beside a switch being saved (then a tick), and in a button */
+.u-spin { display: inline-block; box-sizing: border-box; width: 14px; height: 14px; border: 2px solid rgba(var(--u-blue-rgb), .25); border-top-color: var(--u-blue); border-radius: 50%; animation: cx-spin .9s linear infinite; }
+.u-ks { position: relative; }
+.u-ksi { position: absolute; left: calc(100% + 6px); top: calc(50% - 7px); width: 14px; height: 14px; pointer-events: none; }
+.u-ksi.ok { background: var(--u-green); -webkit-mask: var(--u-tick) center / 14px no-repeat; mask: var(--u-tick) center / 14px no-repeat; }
+.u-vtest .btn.u-busy { position: relative; opacity: 1; }
+.u-vtest .btn.u-busy > span:last-child { visibility: hidden; }
+.u-vtest .btn.u-busy > .u-spin { position: absolute; left: calc(50% - 8px); top: calc(50% - 8px); width: 16px; height: 16px; }
+.u-switching .u-ks > input { pointer-events: none; }

@@ -659,6 +659,27 @@ const methods = {
 		}
 	},
 
+	/* after a switch on the VPN page: is the tunnel there, and does its server
+	   answer? { up, ms }. start: asks anew in the background (neophoenix-vpntest ping) */
+	vpn_check: {
+		args: { name: 'name', start: false },
+		call: function(req) {
+			const n = req.args?.name ?? '', dir = '/tmp/cortex-vpn-test';
+
+			if (!match(n, /^[A-Za-z0-9_.-]{1,15}$/) || !(cursor().get('network', n, 'proto') in [ 'wireguard', 'amneziawg', 'openvpn' ]))
+				return { up: false, ms: null };
+
+			const up = !!access(`/sys/class/net/${n}`), run = `${dir}/${n}.ask`, st = stat(run);
+			if (req.args?.start) system(`mkdir -p ${dir}; rm -f '${dir}/${n}.ping' '${run}'`);
+			const ms = trim(readfile(`${dir}/${n}.ping`) ?? '');
+			if (up && ms == '' && (req.args?.start || st == null || time() - st.mtime > 13)) {
+				writefile(run, '');
+				system(`/usr/libexec/neophoenix-vpntest '${n}' '${n}' ping >/dev/null 2>&1 &`);
+			}
+			return { up, ms: match(ms, /^[0-9]+$/) ? +ms : null };
+		}
+	},
+
 	/* the Test button of the VPN page's Info tab: { state: "running" | "busy" |
 	   "done" | "none", ms, down, up, error }. start: a new test in the background
 	   (neophoenix-vpntest, about 12 seconds, one at a time); else its result */

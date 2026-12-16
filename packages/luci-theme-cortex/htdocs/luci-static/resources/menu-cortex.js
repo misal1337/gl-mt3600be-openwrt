@@ -228,10 +228,11 @@ return baseclass.extend({
 		const ch = ui.changes;
 		const orig = ch.displayStatus;
 		const pre = (s) => s.split('%')[0].replace(/[\s…]+$/, '');
+		const SAVING = _('Saving… If the router stops answering, your old settings come back by themselves.');
 		const MAP = [
-			[ pre(_('Starting configuration apply…')), 'busy', _('Applying changes…') ],
-			[ pre(_('Applying configuration changes… %ds')), 'busy', _('Applying changes…') ],
-			[ pre(_('Configuration changes applied.')), 'ok', _('Changes applied') ],
+			[ pre(_('Starting configuration apply…')), 'busy', SAVING ],
+			[ pre(_('Applying configuration changes… %ds')), 'busy', SAVING ],
+			[ pre(_('Configuration changes applied.')), 'ok', _('Saved. Your changes are active.') ],
 			[ pre(_('Reverting configuration…')), 'busy', _('Reverting changes…') ],
 			[ pre(_('Changes have been reverted.')), 'ok', _('Changes reverted') ],
 			[ pre(_('There are no changes to apply')), 'info', _('No changes to apply') ]
@@ -249,6 +250,15 @@ return baseclass.extend({
 			/* LuCI reloads the page right after success: carry the toast over */
 			try { kind == 'ok' ? sessionStorage.setItem('u-toast', text) : sessionStorage.removeItem('u-toast'); } catch (e) {}
 		};
+		/* for pages that save without LuCI's reload (cortex/set.js liveApply): shown for ms, else until the next one */
+		let gone = null;
+		ch.cxToast = (kind, text, ms) => {
+			window.clearTimeout(gone);
+			if (!kind) return hide();
+			show(kind, text);
+			try { sessionStorage.removeItem('u-toast'); } catch (e) {}
+			if (ms) gone = window.setTimeout(hide, ms);
+		};
 		const hide = () => {
 			if (!box)
 				return;
@@ -257,6 +267,24 @@ return baseclass.extend({
 			b.classList.remove('in');
 			window.setTimeout(() => b.remove(), 250);
 		};
+
+		/* LuCI reloads the page after a save: back to where it was scrolled to */
+		const KEY = 'u-scroll';
+		document.addEventListener('uci-applied', () => {
+			try { sessionStorage.setItem(KEY, JSON.stringify([ location.pathname, window.scrollY, Date.now() ])); } catch (e) {}
+		});
+		try {
+			const [ path, y, t ] = JSON.parse(sessionStorage.getItem(KEY) || '[]');
+			sessionStorage.removeItem(KEY);
+			if (path == location.pathname && y > 0 && Date.now() - t < 20000) {
+				let n = 0;
+				const back = window.setInterval(() => {
+					const room = document.documentElement.scrollHeight - window.innerHeight;
+					if (window.scrollY > 0 || ++n > 50) return window.clearInterval(back);
+					if (room >= y || n == 50) { window.clearInterval(back); window.scrollTo(0, Math.min(y, room)); }
+				}, 100);
+			}
+		} catch (e) {}
 
 		let carried = null;
 		try { carried = sessionStorage.getItem('u-toast'); sessionStorage.removeItem('u-toast'); } catch (e) {}
@@ -269,7 +297,7 @@ return baseclass.extend({
 		ch.displayStatus = function(type, content) {
 			const t = String(type || '');
 			const text = (Array.isArray(content) ? '' : content?.textContent || '').trim();
-			const hit = /^notice\b/.test(t) && (!content ? [ '', 'busy', _('Applying changes…') ] : MAP.find((m) => m[0] && text.indexOf(m[0]) == 0));
+			const hit = /^notice\b/.test(t) && (!content ? [ '', 'busy', SAVING ] : MAP.find((m) => m[0] && text.indexOf(m[0]) == 0));
 
 			if (hit) {
 				/* LuCI pauses polling while its dialog is up; keep that */

@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require rpc';
+'require request';
 'require cortex.data as data';
 
 /*
@@ -466,25 +467,71 @@ const Form = baseclass.extend({
 
 let vpnApplying = false;	/* vpnSwitch */
 
+const callCheck = rpc.declare({ object: 'cortex.extra', method: 'vpn_check', params: [ 'name', 'start' ] });
+const callVpnNow = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
+const pause = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
+let moveNote = '';	/* vpnMove */
+const toast = (kind, text, ms) => ui.changes.cxToast?.(kind, text, ms);
+
 /*
- * A switch that applies itself stages and applies in one go: the top bar's
- * "Unsaved Changes" and "Paused" (header.ut's #indicators, cascade.css) have
- * nothing to ask meanwhile. LuCI's dialog stays until the page reloads; when it
- * closes without (the change failed), they show again.
+ * Save & Apply for a switch, without LuCI's page reload. The same requests as
+ * ui.changes.apply(true), in the same order and with the same waits: the router
+ * applies with a rollback timer, and only a page that still reaches it confirms.
+ * Not confirmed in time: the router puts the old settings back by itself.
+ * Saves what is staged first. Resolves true (saved), false (put back) or null (LuCI's own dialog took over:
+ * the change touches the connection this page is open through).
  */
-function quietBar() {
-	const root = document.documentElement;
-	let seen = false, n = 0;
+async function liveApply() {
+	const post = (what, query, timeout) => request.request(L.url('admin/uci', what), { method: 'post', query, timeout });
+	const auth = { sid: L.env.sessionid, token: L.env.token };
 
-	root.classList.add('u-switching');
-	const show = () => { clearInterval(t); root.classList.remove('u-switching'); };
-	const t = setInterval(() => {
-		const open = document.body.classList.contains('modal-overlay-active');
-		seen = seen || open;
-		if (seen ? !open : ++n > 20) show();
-	}, 500);
+	const clean = !Object.keys(await uci.changes()).length;	/* nothing else waited in Unsaved Changes */
+	await uci.save();
+	await ui.changes.init();
+	if (await ui.changes.checkConnectivityAffected()) {
+		ui.changes.apply(true);
+		return null;
+	}
 
-	return show;
+	const r = await post('apply_rollback', auth);
+	const deadline = Date.now() + L.env.apply_rollback * 1000;
+	if (r.status == 204) return true;	/* nothing to apply */
+	if (r.status != 200) throw new Error(r.responseText || r.statusText || String(r.status));
+	let tok = null;
+	try { tok = r.json(); } catch (e) {}
+	const confirm = () => post('confirm', typeof tok?.token == 'string' ? { token: tok.token } : undefined, L.env.apply_timeout * 1000).then((x) => x.status, () => 0);
+
+	await pause(L.env.apply_holdoff * 1000);
+	while (Date.now() < deadline) {
+		const st = await confirm();
+		if (st == 200 || st == 204) {
+			document.dispatchEvent(new CustomEvent('uci-applied'));
+			ui.changes.setIndicator(0);
+			return true;
+		}
+		await pause(1000);
+	}
+	toast('warn', _('The router does not answer. Without an answer it puts your old settings back…'));
+	for (let i = 0; i < 90; i++) {
+		/* 204: nothing waits for a confirmation any more */
+		if (await confirm() == 204) break;
+		await pause(1000);
+	}
+	/* put back, or confirmed after all with only the answer lost? After a
+	   rollback the change is staged again; once confirmed nothing is */
+	const left = Object.keys(await uci.changes());
+	if (!left.length) {
+		ui.changes.setIndicator(0);
+		return true;
+	}
+	/* not left staged: the next switch would apply it again */
+	if (clean) {
+		await post('revert', auth);
+		uci.unload(left);
+		await uci.load(left);
+	}
+	await ui.changes.init();
+	return false;
 }
 
 /* the VPN services' names; a WireGuard tunnel of a provider (cortex_provider) has its name */
@@ -532,6 +579,16 @@ return baseclass.extend({
 	bits2mask: (b) => n2ip(b ? (0xffffffff << (32 - b)) >>> 0 : 0),
 
 	/* "a.b.c.d/nn" from an interface's ipaddr/netmask (either style) */
+	/* a VPN tunnel's own address (fam: 4 or 6) in the lists of networks: live
+	   from netifd, else as set; null without one */
+	tunnelAddr(s, live, fam) {
+		if (!VPN_NAME[s.proto]) return null;
+		const now = live?.[fam == 4 ? 'ipv4-address' : 'ipv6-address'] || [];
+		const own = now.length ? now.map((x) => `${x.address}/${x.mask}`) : L.toArray(s.addresses).filter((x) => (x.indexOf(':') >= 0) == (fam == 6));
+
+		return own.length ? E('span', { 'data-tip': _('This router\'s address on the tunnel') }, [ own.join(', ') ]) : null;
+	},
+
 	cidr(s) {
 		const ip = L.toArray(s?.ipaddr)[0];
 
@@ -911,13 +968,20 @@ return baseclass.extend({
 		return n.length <= 4 ? n.toUpperCase() : n;
 	},
 
+	liveApply: liveApply,
+	toast: toast,
+
 	/* a switch in a VPN table row (Enabled, Route All, Kill Switch, Active):
-	   applied at once (Save & Apply with rollback, as the Apply button does:
-	   a VPN switched on must not wait for a second click). guard(on) may return an error
-	   text (another VPN runs): the switch goes back and the text shows */
-	vpnSwitch(label, tip, on, put, guard) {
+	   saved at once with the router's rollback (liveApply), and the page stays
+	   as it is: a ring beside the switch, then a tick and what came of it.
+	   on(): its state in the settings. guard(on) may return an error text
+	   (another VPN runs): the switch goes back and the text shows.
+	   done(on): a promise of [ kind, text ], the result to tell */
+	vpnSwitch(label, tip, on, put, guard, done) {
+		const mark = E('span', { 'class': 'u-ksi', 'aria-hidden': 'true' });
+		const set = (st) => { mark.className = `u-ksi${st == 'busy' ? ' u-spin' : st ? ` ${st}` : ''}`; };
 		const c = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': label,
-			'checked': on ? '' : null,
+			'checked': on() ? '' : null,
 			'click': (ev) => ev.stopPropagation(),
 			'keydown': (ev) => ev.stopPropagation(),
 			'change': async (ev) => {
@@ -929,22 +993,69 @@ return baseclass.extend({
 					return;
 				}
 				vpnApplying = true;
-				const sw = [ ...document.querySelectorAll('.u-ks input.u-toggle:not(:disabled)') ];
-				const lock = (x) => { vpnApplying = x; sw.concat(t).forEach((c) => { c.disabled = x; }); };
-				lock(true);
-				const err = guard ? await Promise.resolve(guard(v)).catch((e) => e.message || String(e)) : null;
-				if (err) {
-					t.checked = !v;
-					lock(false);
-					ui.addNotification(null, E('p', {}, [ err ]), 'danger');
-					return;
+				moveNote = '';
+				/* the top bar's Unsaved Changes has nothing to ask meanwhile (cascade.css) */
+				document.documentElement.classList.add('u-switching');
+				set('busy');
+				let ok = false;
+				try {
+					const err = guard ? await Promise.resolve(guard(v)).catch((e) => e.message || String(e)) : null;
+					if (err) {
+						t.checked = !v;
+						toast('warn', err, 9000);
+						return;
+					}
+					put(v);
+					toast('busy', _('Saving…'));
+					ok = await liveApply();
+					if (ok === null) return;
+					/* the settings as the router has them now, in every switch of the page */
+					uci.unload('network');
+					await uci.load('network');
+					document.querySelectorAll('.u-ks > input.u-toggle').forEach((x) => x.cxSync?.());
+					document.dispatchEvent(new CustomEvent('cortex-switched'));
+					if (!ok) {
+						toast('warn', _('The router could not be reached after this change, so your old settings are back.'), 15000);
+						return;
+					}
+					set('ok');
+					const [ kind, text ] = done ? await done(v) : [ 'ok', _('Saved. Your changes are active.') ];
+					if (kind != 'ok') set('');
+					toast(kind, text, kind == 'ok' ? 5000 : 12000);
+					document.dispatchEvent(new CustomEvent('cortex-switched'));
+				} catch (e) {
+					toast('warn', _('This was not saved: %s').format(e?.message || e), 12000);
+				} finally {
+					vpnApplying = false;
+					document.documentElement.classList.remove('u-switching');
+					if (ok) window.setTimeout(() => { if (mark.classList.contains('ok')) set(''); }, 4000);
+					else set('');
 				}
-				put(v);
-				const show = quietBar();
-				uci.save().then(() => ui.changes.init()).then(() => ui.changes.apply(true)).catch((e) => { show(); throw e; }).finally(() => lock(false));
 			} });
 
-		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c ]);
+		c.cxSync = () => { c.checked = !!on(); };
+
+		return E('label', { 'class': 'u-ks', 'data-tip': tip, 'click': (ev) => ev.stopPropagation() }, [ c, mark ]);
+	},
+
+	/* whether tunnel sid works now: [ kind, text ] for the notice (asked
+	   through the tunnel, up to 12 seconds); all: it must carry all traffic too */
+	async vpnWorks(sid, all) {
+		const name = this.netLabel(sid, this.vpnNames);
+		const note = moveNote;
+		let r = await L.resolveDefault(callCheck(sid, true), null), main = !all;
+
+		toast('busy', _('Saved. Checking %s…').format(name));
+		for (let i = 0; i < 14; i++) {
+			await pause(1000);
+			r = await L.resolveDefault(callCheck(sid, false), r);
+			if (!main) main = (await L.resolveDefault(callVpnNow(), null))?.running?.name == sid;
+			if (r?.ms != null && main) break;
+		}
+		if (r?.ms != null && main)
+			return [ 'ok', (all ? _('All traffic goes through %s now (%d ms).') : _('%s is connected (%d ms).')).format(name, r.ms) + note ];
+		return [ 'warn', (!r?.up ? _('Saved, but %s is not connected yet.') : r.ms == null ? _('Saved, but the server of %s does not answer.') :
+			_('Saved, but %s does not carry all traffic yet.')).format(name) + note ];
 	},
 
 	/* Route All of a tunnel on or off, staged */
@@ -964,32 +1075,38 @@ return baseclass.extend({
 		this.vpnRoute(from, false);
 		const ks = uci.get('network', from, 'cortex_killswitch') == '1' && uci.get('network', to, 'cortex_killswitch') != '1';
 		if (ks) this.put('network', to, 'cortex_killswitch', '1');
-		ui.addNotification(null, E('p', {}, [ _('Route All moves from %s to %s. %s stays connected.').format(fromName, toName, fromName),
-			ks ? ` ${_('The Kill Switch is turned on for %s too.').format(toName)}` : '' ]), 'info');
+		moveNote = ` ${_('%s stays connected.').format(fromName)}${ks ? ` ${_('The Kill Switch is turned on for %s too.').format(toName)}` : ''}`;
 	},
 
 	/* Enabled: the tunnel connects (network.<sid>.disabled). Another VPN
 	   carries all traffic: this one connects next to it, its Route All off */
 	vpnEnabled(sid, guard) {
-		return this.vpnSwitch(_('Enabled'), _('Connect this tunnel'), uci.get('network', sid, 'disabled') != '1',
+		return this.vpnSwitch(_('Enabled'), _('Connect this tunnel'), () => uci.get('network', sid, 'disabled') != '1',
 			(v) => this.put('network', sid, 'disabled', v ? null : '1'),
 			guard ? async (v) => {
 				if (v && uci.get('network', sid, 'route_allowed_ips') != '0' && await guard()) this.vpnRoute(sid, false);
 				return null;
-			} : null);
+			} : null, (v) => v ? this.vpnWorks(sid, false) : [ 'ok', _('%s is off.').format(this.netLabel(sid, this.vpnNames)) ]);
 	},
 
 	/* Route All: all Internet traffic through it (network.<sid>.route_allowed_ips) */
 	vpnRouteAll(sid, guard) {
 		return this.vpnSwitch(_('Route All'), _('Send all Internet traffic of the networks behind this router through this tunnel. Only one VPN can do this at a time.'),
-			uci.get('network', sid, 'route_allowed_ips') != '0',
+			() => uci.get('network', sid, 'route_allowed_ips') != '0',
 			(v) => this.vpnRoute(sid, v),
-			guard ? (v) => v && uci.get('network', sid, 'disabled') != '1' ? guard() : null : null);
+			guard ? (v) => v && uci.get('network', sid, 'disabled') != '1' ? guard() : null : null, (v) => this.routeDone(sid, v));
+	},
+
+	routeDone(sid, v) {
+		const name = this.netLabel(sid, this.vpnNames);
+		return v ? uci.get('network', sid, 'disabled') == '1' ? [ 'ok', _('Saved. %s is off: Route All applies once it is enabled.').format(name) ] : this.vpnWorks(sid, true) :
+			[ 'ok', _('%s no longer carries all traffic.').format(name) ];
 	},
 
 	killSwitch(sid) {
 		return this.vpnSwitch(_('Kill Switch'), _('Block the Internet for the networks behind this router when this VPN is down, instead of using the plain connection'),
-			uci.get('network', sid, 'cortex_killswitch') == '1', (v) => this.put('network', sid, 'cortex_killswitch', v ? '1' : null));
+			() => uci.get('network', sid, 'cortex_killswitch') == '1', (v) => this.put('network', sid, 'cortex_killswitch', v ? '1' : null), null,
+			(v) => [ 'ok', (v ? _('The Kill Switch is on for %s.') : _('The Kill Switch is off for %s.')).format(this.netLabel(sid, this.vpnNames)) ]);
 	},
 
 	/* Pending UCI changes for these configs, as a count. */

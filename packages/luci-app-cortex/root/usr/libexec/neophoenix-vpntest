@@ -5,6 +5,7 @@
 # and changes no route. The speed is what the tunnel's counters move while
 # four connections load it, after a second to get going: about 12 seconds in all.
 # Writes /tmp/cortex-vpn-test/<interface>.json:
+# (with a third word, "ping": see below)
 #   { time, ms, down, up } (Mbit/s; null: no answer) or { time, error }
 # Licensed to the public under the Apache License 2.0.
 
@@ -12,6 +13,18 @@ N=$1 D=$2 DIR=/tmp/cortex-vpn-test
 case "$N$D" in ""|*[!A-Za-z0-9_.-]*) exit 1 ;; esac
 [ -d "/sys/class/net/$D" ] || exit 1
 mkdir -p "$DIR"
+
+# "ping": only whether it answers, for the notice after a switch on the VPN page
+if [ "$3" = ping ]; then
+	for i in 1 2 3 4 5 6; do
+		for h in 9.9.9.9 208.67.222.222; do
+			m=$(ping -q -I "$D" -c 1 -W 1 "$h" 2>/dev/null | sed -n 's|.*= *[0-9.]*/\([0-9]*\).*|\1|p')
+			[ -z "$m" ] || { echo "$m" > "$DIR/$N.ping"; exit 0; }
+		done
+	done
+	exit 0
+fi
+
 PIDS=""
 trap 'kill $PIDS 2>/dev/null; rm -f "$DIR/running"' EXIT
 trap 'exit 1' INT TERM

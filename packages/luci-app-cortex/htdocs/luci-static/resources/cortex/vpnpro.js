@@ -161,13 +161,13 @@ return baseclass.extend({
 	routeAll(s) {
 		const sid = s['.name'];
 		return set.vpnSwitch(_('Route All'), _('Send all Internet traffic of the networks behind this router through this tunnel. Only one VPN can do this at a time.'),
-			uci.get('network', sid, 'route_allowed_ips') != '0',
+			() => uci.get('network', sid, 'route_allowed_ips') != '0',
 			(v) => {
 				set.put('network', sid, 'route_allowed_ips', v ? null : '0');
 				const pe = peerOf(sid);
 				if (pe) set.put('network', pe['.name'], 'route_allowed_ips', v ? '1' : '0');
 			},
-			(v) => v && uci.get('network', sid, 'disabled') != '1' ? this.switchTo(s) : null);
+			(v) => v && uci.get('network', sid, 'disabled') != '1' ? this.switchTo(s) : null, (v) => set.routeDone(sid, v));
 	},
 
 	/* Another server of the same provider carrying all traffic: Route All moves

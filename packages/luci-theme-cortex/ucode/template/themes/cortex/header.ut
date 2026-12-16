@@ -203,6 +203,12 @@
 <html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}" data-cx-font="{{ cxfont }}">
 	<head>
 		<meta charset="utf-8">
+		{#- The browser's own backdrop until the page is painted: without this it
+		    is white for a moment at each page change in dark mode (seen in
+		    Firefox when the rest of the page takes longer). cx_mode: the mode
+		    chosen in this browser (the script below), else the theme's. -#}
+		{% const cxm = http.getcookie('cx_mode'); %}
+		<meta name="color-scheme" content="{{ cxm == 'dark' || cxm == 'light' ? cxm : cxm == 'auto' ? 'light dark' : darkpref == 'true' ? 'dark' : darkpref == 'false' ? 'light' : 'light dark' }}">
 		<title>{{ striptags(`${hostlabel}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="darkreader-lock">
@@ -218,6 +224,7 @@
 					var dark = (m === 'dark' || (m === 'auto' && mq.matches));
 					var tc = document.querySelector('meta[name="theme-color"]');
 					root.setAttribute('data-cx-mode', m);
+					try { document.cookie = 'cx_mode=' + m + '; path=/; max-age=31536000; SameSite=Lax'; } catch (e) {}
 					root.setAttribute('data-darkmode', dark ? 'true' : 'false');
 					/* the page colour before cascade.css has loaded: without it
 					   the browser paints its default white first, and a page
