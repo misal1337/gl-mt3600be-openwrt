@@ -817,7 +817,7 @@ ip rule show pref 970 | grep -q . || { nft list table inet np_routes >/dev/null 
 for t in RT_MARK RT_RULE RT_STRICT RT_OFF; do grep -q "^$t$" "$W/rt25.txt" || bad "routes: no $t"; done
 
 log "the Kill Switch and the devices' DNS"
-S 'apk add ip-full ip-bridge kmod-veth >/dev/null 2>&1; modprobe veth 2>/dev/null; sh -s' < "$TOP/ci/ks-dns-test.sh" > "$W/ksdns.txt" 2>&1; cat "$W/ksdns.txt"
+S 'apk add ip-full ip-bridge kmod-veth wireguard-tools kmod-wireguard >/dev/null 2>&1; modprobe veth 2>/dev/null; sh -s' < "$TOP/ci/ks-dns-test.sh" > "$W/ksdns.txt" 2>&1; cat "$W/ksdns.txt"
 grep -q SKIP "$W/ksdns.txt" || for t in KS_UP KS_DOWN KS_AGAIN KS_OFF; do grep -q "^$t$" "$W/ksdns.txt" || bad "Kill Switch and DNS: no $t"; done
 
 log "the IPv6 check with two IPv6 connections"
