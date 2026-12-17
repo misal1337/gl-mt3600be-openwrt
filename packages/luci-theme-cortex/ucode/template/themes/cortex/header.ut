@@ -581,9 +581,18 @@
 						} catch (e) {}
 					}
 
-					/* what a click on the old picture meant: the same thing at the same place */
+					/* what a click on the old picture meant: the same thing in the new page,
+					   found by its text and its row's (the place can have moved), and only
+					   when there is exactly one */
 					var HIT = 'button,[role=button],[role=tab],tr,summary,label,select,input';
-					function name(e) { return e && [ e.tagName, e.type, e.getAttribute('aria-label'), (e.textContent || '').trim().slice(0, 120) ].join('|'); }
+					function text(e) { return (e && e.textContent || '').replace(/\s+/g, ' ').trim(); }
+					function name(e) {
+						var row = e.tagName == 'TR' ? null : e.closest('tr,li,section,.u-box');
+						/* a row goes by its first cells: its numbers change all the time */
+						var id = row && row.tagName == 'TR' ? text(row.cells[0]) + '/' + text(row.cells[1]) : row ? text(row).slice(0, 40) : '';
+						var own = e.tagName == 'TR' ? text(e.cells[0]) + '/' + text(e.cells[1]) + '/' + text(e.cells[2]) : text(e).slice(0, 120);
+						return [ e.tagName, e.type, e.getAttribute('aria-label'), own, id ].join('|');
+					}
 					function swap() {
 						if (!snap) return;
 						var w = want;
@@ -591,11 +600,12 @@
 						snap.remove();
 						snap = want = null;
 						if (!w || !view()) return;
-						var e = document.elementFromPoint(w.x, w.y), hit = e && e.closest(HIT);
-						if (!hit || name(hit) != w.n) return;
+						var all = Array.prototype.filter.call(view().querySelectorAll(HIT), function(e) { return name(e) == w; });
+						if (all.length != 1) return;
+						var hit = all[0], r = hit.getBoundingClientRect();
 						/* never a switch: rows of them look alike */
 						if (/^(INPUT|SELECT)$/.test(hit.tagName)) { if (!/^(checkbox|radio)$/.test(hit.type)) hit.focus(); }
-						else if (!hit.querySelector('input')) e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: w.x, clientY: w.y }));
+						else if (!hit.querySelector('input')) hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: r.left + 8, clientY: r.top + 8 }));
 					}
 					function watch() {
 						var v = view(), t = now();
@@ -627,7 +637,7 @@
 									ev.preventDefault();
 									ev.stopPropagation();
 									var h = ev.target.closest(HIT);
-									want = h ? { x: ev.clientX, y: ev.clientY, n: name(h) } : null;
+									want = h ? name(h) : null;
 								}, true);
 							}
 						} catch (e) { if (snap) snap.remove(); snap = null; root.classList.remove('cx-kept'); }
