@@ -135,10 +135,16 @@ function check(text) {
 function store(name, text) {
 	const out = [ `# NeoPhoenix: imported OpenVPN configuration for "${name}"`, `dev ${name}`, 'dev-type tun' ];
 
+	let cipher = null, data = false;
 	for (let d in lines(text)) {
 		if (!d.block && DROP[d.word]) continue;
+		if (!d.block && d.word == 'cipher') cipher = d.args[0];
+		if (!d.block && match(d.word, /^(data|ncp)-ciphers/)) data = true;
 		push(out, d.line);
 	}
+	/* an older file names one cipher: since OpenVPN 2.6 that alone is not used
+	   with a server that does not negotiate (Private Internet Access) */
+	if (!data && match(cipher ?? '', /^aes-(128|192|256)-(cbc|gcm)$/i)) push(out, `data-ciphers-fallback ${cipher}`);
 	return join('\n', out) + '\n';
 }
 
