@@ -64,8 +64,7 @@ return view.extend({
 					[ _('Status'), (s) => set.status(s.enabled != '0') ]
 				], sets, (s) => this.edit(s), _('No objects yet.')),
 				set.links([ [ _('Create New Object'), () => this.edit(null) ], [ _('Policy Table'), L.url('admin/settings/policy/table') ] ])
-			]),
-			set.box(_('Compared with UniFi'), 'info', set.info(_('UniFi\'s Object Manager also attaches intents to an object (block or allow the Internet, route through a WAN or VPN, limit or prioritise traffic, schedules) and creates the policies and routes by itself; it can also group clients, apps, domains and regions. OpenWrt has no such layer: create the policies and routes yourself and match the object in them.')))
+			])
 		]);
 	},
 

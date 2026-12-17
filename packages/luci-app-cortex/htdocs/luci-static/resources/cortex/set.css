@@ -449,8 +449,7 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-pt-clear { align-self: flex-start; }
 .u-pt-main { min-width: 0; }
 .u-pt-main > .u-slinks, .u-pt-main > .u-sinfo { margin-top: 12px; }
-.u-pt-kinds { display: grid; gap: 8px; margin-bottom: 16px; }
-.u-pt-kinds .btn { justify-content: flex-start; }
+.u-pt-kinds { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-bottom: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--u-div); }
 @media (max-width: 768px) {
 	.u-pt { grid-template-columns: minmax(0, 1fr); }
 	.u-pt-side { padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--u-div); }

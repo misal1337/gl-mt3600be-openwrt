@@ -3,7 +3,6 @@
 'require cortex.data as data';
 'require dom';
 'require uci';
-'require ui';
 'require cortex.set as set';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
@@ -15,7 +14,8 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
  * Settings > Policy Engine > Policy Table (UniFi Network 11.1): every
  * policy in one table: firewall rules (and, with View Default Policies,
  * the zone verdicts and masquerading), port forwards, NAT rules, DNS
- * records, policy-based routes and static routes, with 11.1's filter
+ * records, routes (devices by a chosen connection or VPN, policy-based and
+ * static ones), with 11.1's filter
  * column (Policy Type, Action, Protocols, Source, Destination, Interface).
  * Firewall rules, port forwards and DNS records open their editors in the
  * drawer; edits are staged as UCI. Replaces Firewall & Security
@@ -27,15 +27,22 @@ const on = (s) => s.enabled != '0';
 const list = (v) => L.toArray(v).join(' ').split(/[\s,]+/).filter(Boolean);
 const proto = (s) => L.toArray(s.proto).join(' ').toLowerCase() || 'tcp udp';
 const protoVal = (s, p) => s && proto(s) == p ? (s.proto ?? null) : (p == 'tcp udp' ? [ 'tcp', 'udp' ] : p);
-const TYPES = [ [ 'all', _('All Policies') ], [ 'dns', _('DNS Records') ], [ 'rule', _('Firewall') ], [ 'nat', _('NAT Rules') ],
-	[ 'pbr', _('Policy-Based Routes') ], [ 'redirect', _('Port Forwarding') ], [ 'route', _('Static Routes') ] ];
-const TNAME = Object.fromEntries(TYPES);
+const TYPES = [ [ 'all', _('All Policies') ], [ 'rule', _('Firewall') ], [ 'route', _('Route') ], [ 'nat', _('NAT') ], [ 'dns', _('DNS') ], [ 'redirect', _('Port Forwarding') ] ];
+const IP4 = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/;
+const vNets = (v) => list(v).every((x) => IP4.test(x) && x.split(/[./]/).every((n, i) => +n <= (i < 4 ? 255 : 32)));
 const FACETS = [ [ 'action', _('Action') ], [ 'proto', _('Protocols') ], [ 'src', _('Source') ], [ 'dst', _('Destination') ], [ 'iface', _('Interface') ] ];
 
 return view.extend({
 	load() {
-		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null), set.quiet(uci.load('neophoenix'), null), L.resolveDefault(callIsp(), null) ])
-			.then(([ m, , , isp ]) => { this.isp = isp; return m; });
+		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null), set.quiet(uci.load('neophoenix'), null), L.resolveDefault(callIsp(), null),
+			L.resolveDefault(data.load(false, { bandwidth: false }), null) ])
+			.then(([ m, , , isp, snap ]) => {
+				this.isp = isp;
+				/* the devices to pick from: [ MAC, name (address) ] */
+				m.devices = (snap?.clients || []).filter((c) => !c.gateway && !c.llonly && c.mac).map((c) => [ c.mac.toUpperCase(), c.ip && c.ip != c.display ? `${c.display} (${c.ip})` : c.display ])
+					.sort((x, y) => x[1].localeCompare(y[1]));
+				return m;
+			});
 	},
 
 	render(m) {
@@ -75,7 +82,7 @@ return view.extend({
 			out.push({ type: 'nat', sub: t == 'MASQUERADE' ? _('Masquerade NAT') : _('Source NAT'), name: s.name || s['.name'], enabled: on(s),
 				action: fw.ACTION[t == 'MASQUERADE' ? 'SNAT' : t] || t, proto: s.proto ? m.protoText(s) : _('All'), srcZone: s.src ? m.label(s.src) : '',
 				src: list(s.src_ip), dstZone: s.dest ? m.label(s.dest) : '', dst: list(s.dest_ip), dport: list(s.dest_port),
-				iface: s.device || (s.src ? nets(s.src) : ''), open: go(s['.type'] == 'nat' ? 'admin/network/firewall/snats' : 'admin/network/firewall/forwards') });
+				iface: s.device || (s.src ? nets(s.src) : ''), open: s['.type'] == 'nat' ? () => this.editNat(s) : go('admin/network/firewall/forwards') });
 		});
 
 		uci.sections('dhcp', 'domain').concat(uci.sections('dhcp', 'cname')).forEach((s) => {
@@ -84,10 +91,14 @@ return view.extend({
 
 			out.push({ type: 'dns', sub: cname ? _('DNS Alias (CNAME)') : String(to || '').indexOf(':') >= 0 ? _('DNS Host (AAAA)') : _('DNS Host (A)'),
 				name: (cname ? s.cname : s.name) || s['.name'], enabled: true, action: _('Resolve'), proto: '', srcZone: '', src: [], dstZone: '',
-				dst: list(to), dport: [], iface: '', open: cname ? go('admin/network/dhcp') : () => this.editDns(s) });
+				dst: list(to), dport: [], iface: '', open: () => this.editDns(s) });
 		});
 
-		uci.sections('network', 'rule').concat(uci.sections('network', 'rule6')).forEach((s) => out.push({ type: 'pbr', sub: _('Policy-Based Route'),
+		uci.sections('neophoenix', 'route').forEach((s) => out.push({ type: 'route', sub: _('Route'), name: s.name || s['.name'], enabled: on(s),
+			action: _('Route via %s').format(this.wayName(s.iface)), proto: _('All'), srcZone: '', src: list(s.src).map((x) => this.srcName(x)),
+			dstZone: '', dst: list(s.dest), dport: [], iface: this.wayName(s.iface), open: () => this.editRoute(s) }));
+
+		uci.sections('network', 'rule').concat(uci.sections('network', 'rule6')).forEach((s) => out.push({ type: 'route', sub: _('Policy-Based Route'),
 			name: s.name || _('Lookup table %s').format(s.lookup || '-'), enabled: s.disabled != '1', action: _('Route'), proto: s.ipproto || _('All'),
 			srcZone: '', src: list(s.src), dstZone: '', dst: list(s.dest), dport: list(s.dest_port), iface: (s.in || s.out || '').toUpperCase(),
 			open: go('admin/network/routes') }));
@@ -186,24 +197,25 @@ return view.extend({
 		]);
 	},
 
-	/* 11.1's Create New Policy: pick the kind first */
-	create() {
+	/* Create Policy: the kind is chosen at the top of the form. Per-device
+	   speed limits and switch-level rules are not offered: the first would
+	   turn off the hardware acceleration for everyone, the second needs a
+	   managed switch. */
+	create(kind) {
 		const back = () => this.list();
-		const pick = (icon, label, fn) => E('button', { 'type': 'button', 'class': 'btn', 'click': () => { ui.hideModal(); fn(); } }, [ cui.icon(icon), label ]);
 
-		ui.showModal(_('Create New Policy'), [
-			E('div', { 'class': 'u-pt-kinds' }, [
-				pick('shield', _('Firewall Policy'), () => fw.editRule(this.root, this.m, null, null, back)),
-				pick('external-link', _('Port Forward'), () => this.editFwd(null)),
-				pick('globe', _('DNS Record'), () => this.editDns(null)),
-				pick('route', _('Static Route'), () => location.href = `${L.url('admin/settings/policy/routing')}#new`),
-				pick('arrow-down-up', _('NAT Rule (LuCI)'), () => location.href = L.url('admin/network/firewall/snats'))
-			]),
-			E('div', { 'class': 'right' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]) ])
-		]);
+		this.kind = kind || this.kind || 'rule';
+		return this.kind == 'redirect' ? this.editFwd(null) : this.kind == 'dns' ? this.editDns(null) : this.kind == 'nat' ? this.editNat(null) :
+			this.kind == 'route' ? this.editRoute(null) : fw.editRule(this.root, this.m, null, { top: this.kinds() }, back);
+	},
+
+	kinds() {
+		return E('div', { 'class': 'u-pt-kinds', 'role': 'radiogroup', 'aria-label': _('Policy Type') }, TYPES.slice(1).map(([ k, t ]) => E('label', { 'class': 'u-fcheck' }, [
+			E('input', { 'type': 'radio', 'name': 'u-pt-kind', 'checked': k == this.kind ? '' : null, 'change': () => this.create(k) }), E('span', {}, [ t ]) ])));
 	},
 
 	host(s, title, f, save, remove) {
+		if (!s) f.node.insertBefore(this.kinds(), f.node.firstChild);
 		cui.drawer(title, (close) => set.editor({
 			title, creating: !s, applyLabel: !s ? _('Add') : null, form: f,
 			back: () => { close(); this.list(); },
@@ -212,51 +224,157 @@ return view.extend({
 		}));
 	},
 
-	/* a DNS host record (dnsmasq "domain": name -> address) */
+	/* ---- routes: devices, networks or destinations by a chosen way
+	   (neophoenix "route", /usr/sbin/neophoenix-routes) ---- */
+
+	/* the ways out: Internet connections in WAN Priority's order, then the
+	   VPN tunnels that lead to the Internet */
+	ways() {
+		const peers = (n) => [ 'wireguard', 'amneziawg' ].flatMap((p) => uci.sections('network', `${p}_${n}`));
+		const wans = set.wanOrder().map((n) => [ n, data.connName(n), set.ispLogo(set.ispOf(this.isp, n)), set.ispOf(this.isp, n)?.name || _('Internet') ]);
+		const vpns = uci.sections('network', 'interface').filter((s) => s.proto == 'openvpn' || /^(wireguard|amneziawg)$/.test(s.proto || '') &&
+			peers(s['.name']).some((p) => p.endpoint_host && list(p.allowed_ips).indexOf('0.0.0.0/0') >= 0))
+			.map((s) => [ s['.name'], set.netLabel(s['.name']), null, s.disabled == '1' || s.auto == '0' ? _('VPN, off') : _('VPN') ]);
+
+		return wans.concat(vpns);
+	},
+
+	wayName(n) {
+		return (this.ways().filter(([ w ]) => w == n)[0] || [ n, n || '-' ])[1];
+	},
+
+	srcName(x) {
+		const v = x.slice(x.indexOf(':') + 1);
+
+		return /^mac:/.test(x) ? (this.m.devices.filter(([ m ]) => m == v.toUpperCase())[0]?.[1] || v) : /^net:/.test(x) ? data.connName(v) : v;
+	},
+
+	editRoute(s) {
+		const f = new set.Form();
+		const ways = this.ways();
+		const src = list(s?.src), dst = list(s?.dest);
+		const of = (k) => src.filter((x) => x.startsWith(`${k}:`)).map((x) => x.slice(k.length + 1));
+		const macs = of('mac').map((x) => x.toUpperCase());
+		/* a device that is not around now stays in the list */
+		const devs = this.m.devices.concat(macs.filter((x) => !this.m.devices.some(([ v ]) => v == x)).map((x) => [ x, x ]));
+		const nets = set.lans().filter((n) => !/^(tailscale|zerotier|docker)/.test(n['.name'])).map((n) => [ n['.name'], data.connName(n['.name']) ]);
+		const kind = macs.length ? 'mac' : of('net').length ? 'net' : of('ip').length ? 'ip' : s ? 'any' : 'mac';
+
+		if (s?.iface && !ways.some(([ w ]) => w == s.iface)) ways.push([ s.iface, s.iface, null, _('Not set up any more') ]);
+
+		f.input('name', _('Name'), s?.name || '', { validate: (v) => v ? null : _('Enter a name.') });
+		f.check('enabled', _('Enabled'), s ? on(s) : true, _('Off pauses the route'));
+		f.pick('iface', _('Interface / VPN Tunnel'), s?.iface || ways[0]?.[0], ways, { help: _('The way this traffic takes. A VPN can stay without Route All: only what is chosen here uses it.'),
+			validate: (v) => v ? null : _('Set up an Internet connection or a VPN first.') });
+		f.radios('src_kind', _('Source'), kind, [ [ 'any', _('Any') ], [ 'mac', _('Device') ], [ 'net', _('Network') ], [ 'ip', _('IP') ] ],
+			{ validate: (v, a) => v == 'any' && a.dst_kind == 'any' ? _('Pick a source or a destination: everything at once is Route All (VPN) or WAN Priority.') : null });
+		f.multi('macs', '', macs, devs, { show: (v) => v.src_kind == 'mac', validate: (v) => v.length ? null : _('Pick at least one device.') });
+		f.multi('nets', '', of('net'), nets, { show: (v) => v.src_kind == 'net', validate: (v) => v.length ? null : _('Pick at least one network.') });
+		f.input('ips', '', of('ip').join(' '), { show: (v) => v.src_kind == 'ip', placeholder: '192.168.8.20 192.168.8.64/27',
+			validate: (v) => v && vNets(v) ? null : _('IPv4 addresses or subnets.') });
+		f.radios('dst_kind', _('Destination'), dst.length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'ip', _('IP') ] ]);
+		f.input('dest', '', dst.join(' '), { show: (v) => v.dst_kind == 'ip', placeholder: '203.0.113.0/24', validate: (v) => v && vNets(v) ? null : _('IPv4 addresses or subnets.') });
+		f.check('strict', _('When It Is Down'), s ? s.strict == '1' : false, _('Stop this traffic instead of using the normal connection'));
+		f.text('', E('div', { 'class': 'u-fhelp' }, [ _('Your own networks stay reachable. Devices with a route use IPv4 to the Internet; their name lookups still go through the router.') ]));
+		f.text('', set.links([ [ _('Static Routes'), L.url('admin/settings/policy/routing') ] ]));
+
+		this.host(s, s ? (s.name || _('Route')) : _('Create Route'), f, (v) => {
+			const sid = s ? s['.name'] : uci.add('neophoenix', 'route');
+			const put = (k, x) => set.put('neophoenix', sid, k, x);
+
+			put('name', v.name);
+			put('enabled', v.enabled ? (s?.enabled == '1' ? '1' : null) : '0');
+			put('iface', v.iface);
+			put('src', v.src_kind == 'mac' ? v.macs.map((x) => `mac:${x}`) : v.src_kind == 'net' ? v.nets.map((x) => `net:${x}`) : v.src_kind == 'ip' ? list(v.ips).map((x) => `ip:${x}`) : []);
+			put('dest', v.dst_kind == 'ip' ? list(v.dest) : []);
+			put('strict', v.strict ? '1' : null);
+		}, s ? () => uci.remove('neophoenix', s['.name']) : null);
+	},
+
+	/* a source NAT rule (fw4 "nat"; IPv4): src is the zone the traffic leaves by */
+	editNat(s) {
+		const f = new set.Form();
+		const tgt = (s?.target || 'MASQUERADE').toUpperCase();
+
+		f.input('name', _('Name'), s?.name || '', { validate: (v) => v ? null : _('Enter a name.') });
+		f.check('enabled', _('Enabled'), s ? on(s) : true);
+		f.radios('target', _('Action'), tgt, [ [ 'MASQUERADE', _('Masquerade') ], [ 'SNAT', _('Source NAT') ], [ 'ACCEPT', _('No NAT') ] ],
+			{ help: _('Masquerade uses the address of the outgoing connection, Source NAT the address you enter, No NAT keeps the device\'s own address.') });
+		f.input('snat_ip', _('New Source Address'), s?.snat_ip || '', { show: (v) => v.target == 'SNAT', placeholder: '203.0.113.10', validate: (v) => set.IP4.test(v) ? null : _('Enter an IPv4 address.') });
+		f.pick('src', _('Outgoing Zone'), s ? (s.src || '*') : 'wan', this.m.zones().map((z) => set.zoneChoice(z, this.isp)).concat([ [ '*', _('Any Zone') ] ]));
+		f.input('src_ip', _('Source'), list(s?.src_ip).join(' '), { placeholder: _('Any'), validate: (v) => !v || IP4.test(v) ? null : _('An IPv4 address or subnet.') });
+		f.input('dest_ip', _('Destination'), list(s?.dest_ip).join(' '), { placeholder: _('Any'), validate: (v) => !v || IP4.test(v) ? null : _('An IPv4 address or subnet.') });
+		f.radios('proto', _('Protocol'), s ? (!s.proto || /^(all|any|\*)$/.test(proto(s)) ? 'all' : proto(s)) : 'all',
+			[ [ 'all', _('All') ], [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ] ].concat(s?.proto && !/^(all|any|\*|tcp udp|tcp|udp)$/.test(proto(s)) ? [ [ proto(s), proto(s) ] ] : []));
+		f.input('dest_port', _('Destination Port'), s?.dest_port || '', { show: (v) => /tcp|udp/.test(v.proto), placeholder: _('Any'), validate: (v) => set.vPort(v) });
+
+		this.host(s, s ? (s.name || _('NAT')) : _('Create NAT Rule'), f, (v) => {
+			const sid = s ? s['.name'] : uci.add('firewall', 'nat');
+			const put = (k, x) => set.put('firewall', sid, k, x);
+
+			put('name', v.name);
+			put('enabled', v.enabled ? (s?.enabled == '1' ? '1' : null) : '0');
+			put('family', s?.family || 'ipv4');
+			put('target', v.target);
+			put('snat_ip', v.target == 'SNAT' ? v.snat_ip : null);
+			put('src', v.src);
+			put('src_ip', v.src_ip);
+			put('dest_ip', v.dest_ip);
+			put('proto', v.proto == 'all' ? 'all' : list(v.proto));
+			put('dest_port', /tcp|udp/.test(v.proto) ? v.dest_port : null);
+		}, s ? () => uci.remove('firewall', s['.name']) : null);
+	},
+
+	/* a DNS record of the router: a name's address (dnsmasq "domain"), or
+	   another name for a host it knows ("cname") */
 	editDns(s) {
 		const f = new set.Form();
+		const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
+		const vHost = (v) => HOST.test(v) ? null : _('Enter a host name.');
+		const rec = s?.['.type'] == 'cname' ? 'cname' : 'domain';
 
-		f.input('name', _('Domain Name'), s?.name || '', { placeholder: 'nas.lan', validate: (v) => /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(v) ? null : _('Enter a host name.') });
-		f.input('ip', _('IP Address'), s?.ip || '', { placeholder: '192.168.1.20', validate: (v) => set.IP4.test(v) || /^[0-9a-fA-F:]+$/.test(v) && v.indexOf(':') >= 0 ? null : _('Enter an IPv4 or IPv6 address.') });
+		if (!s) f.radios('rec', _('Record'), rec, [ [ 'domain', _('Address (A / AAAA)') ], [ 'cname', _('Alias (CNAME)') ] ]);
+		f.input('name', _('Domain Name'), (rec == 'cname' ? s.cname : s?.name) || '', { placeholder: 'nas.lan', validate: vHost });
+		f.input('ip', _('IP Address'), s?.ip || '', { show: (v) => (v.rec || rec) == 'domain', placeholder: '192.168.1.20',
+			validate: (v) => set.IP4.test(v) || /^[0-9a-fA-F:]+$/.test(v) && v.indexOf(':') >= 0 ? null : _('Enter an IPv4 or IPv6 address.') });
+		f.input('target', _('Points To'), s?.target || '', { show: (v) => (v.rec || rec) == 'cname', placeholder: 'server.lan', validate: vHost,
+			help: _('A name this router knows itself: a device of your network or another record here.') });
 
-		this.host(s, s ? s.name : _('Create DNS Record'), f, (v) => {
-			const sid = s ? s['.name'] : uci.add('dhcp', 'domain');
+		this.host(s, s ? (s.name || s.cname) : _('Create DNS Record'), f, (v) => {
+			const kind = v.rec || rec;
+			const sid = s ? s['.name'] : uci.add('dhcp', kind);
 
-			set.put('dhcp', sid, 'name', v.name);
-			set.put('dhcp', sid, 'ip', v.ip);
+			set.put('dhcp', sid, kind == 'cname' ? 'cname' : 'name', v.name);
+			set.put('dhcp', sid, kind == 'cname' ? 'target' : 'ip', kind == 'cname' ? v.target : v.ip);
 		}, s ? () => uci.remove('dhcp', s['.name']) : null);
 	},
 
 	/*
 	 * The port-forward editor in the drawer, in the 10.6 policy order:
 	 * Name, Source Zone (any or IP) with its port, Action, Destination
-	 * (forward IP and port), then IP version and protocol. Values fw4's DNAT
-	 * cannot match are shown disabled.
+	 * (forward IP and port), then IP version and protocol. Only what fw4's
+	 * DNAT can match is offered.
 	 */
 	editFwd(s) {
 		const f = new set.Form();
 		/* each zone with what is in it: WAN 1 · AT&T, WAN 2 · Verizon (WAN Priority order) */
 		const zones = this.m.zones().map((z) => set.zoneChoice(z, this.isp));
 		const lan = (/^(\d+\.\d+\.\d+)\./.exec(L.toArray(uci.get('network', 'lan', 'ipaddr'))[0] || '') || [])[1];
-		const NA = true;
 
 		f.input('name', _('Name'), s?.name || '', { validate: (v) => v ? null : _('Enter a name.') });
 		f.check('enabled', _('Enabled'), s ? on(s) : true);
 		f.head(_('Source Zone'));
 		f.pick('src', '', s?.src || 'wan', zones, { help: _('Where the connections come from; normally the Internet (WAN). A forward from the WAN zone opens the port on every connection in it.') });
-		f.radios('src_kind', '', L.toArray(s?.src_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'device', _('Device'), NA ], [ 'ip', _('IP') ] ]);
+		f.radios('src_kind', '', L.toArray(s?.src_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'ip', _('IP') ] ]);
 		f.input('src_ip', '', L.toArray(s?.src_ip).join(' '), { show: (v) => v.src_kind == 'ip', placeholder: '203.0.113.0/24',
 			validate: (v, all) => all.src_kind != 'ip' || (v && v.split(/\s+/).every((x) => /^[\d.]+(\/\d+)?$/.test(x))) ? null : _('IPv4 addresses or subnets.') });
-		f.radios('src_pk', _('Port'), 'specific', [ [ 'any', _('Any'), NA ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ],
-			{ help: _('A port forward always matches one external port or range.') });
-		f.input('src_dport', '', s?.src_dport || '', { placeholder: '8080', validate: (v) => set.vPort(v, true) });
+		f.input('src_dport', _('Port'), s?.src_dport || '', { placeholder: '8080', help: _('One external port or a range.'), validate: (v) => set.vPort(v, true) });
 		f.head(_('Action'));
 		f.radios('action', '', 'fwd', [ [ 'fwd', _('Forward') ] ]);
 		f.head(_('Destination'));
 		f.input('dest_ip', _('Forward IP'), s?.dest_ip || '', { placeholder: lan ? `${lan}.20` : '192.168.1.20', validate: (v) => set.vIp(v, true) });
 		f.input('dest_port', _('Forward Port'), s?.dest_port || '', { placeholder: _('same'), validate: (v) => set.vPort(v) });
 		f.head('');
-		f.radios('family', _('IP Version'), 'ipv4', [ [ 'any', _('Both'), NA ], [ 'ipv4', 'IPv4' ], [ 'ipv6', 'IPv6', NA ] ], { help: _('Port forwarding (DNAT) applies to IPv4.') });
 		f.radios('proto', _('Protocol'), s ? proto(s) : 'tcp udp', [ [ 'tcp udp', 'TCP/UDP' ], [ 'tcp', 'TCP' ], [ 'udp', 'UDP' ] ]);
 		f.fold();
 		f.pick('dest', _('Destination Zone'), s ? (s.dest ?? '') : 'lan', [ [ '', _('Automatic') ] ].concat(zones), { adv: true });

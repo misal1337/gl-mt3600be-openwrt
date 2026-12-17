@@ -686,7 +686,8 @@ return baseclass.extend({
 		const objs = uci.sections('firewall', 'ipset').map((x) => x.name).filter(Boolean);
 		const ob = (d) => so && !so.neg && so.dir == d;
 		const objChoices = objs.concat(so && objs.indexOf(so.name) < 0 ? [ so.name ] : []).map((n) => [ n, n ]);
-		const sk = ob('src') ? 'object' : list(r?.src_ip).length && list(r?.src_mac).length ? 'both' : list(r?.src_mac).length ? 'mac' : list(r?.src_ip).length ? 'ip' : 'any';
+		const devs = m.devices || [];
+		const sk = ob('src') ? 'object' : list(r?.src_ip).length && list(r?.src_mac).length ? 'both' : list(r?.src_mac).length ? (list(r.src_mac).every((x) => devs.some(([ v ]) => v == x.toUpperCase())) ? 'device' : 'mac') : list(r?.src_ip).length ? 'ip' : 'any';
 		/* a new policy matches every protocol, as UniFi's; fw4's own default for a rule without proto is TCP/UDP */
 		const pk = r ? protoKey(r) : 'all';
 		const sched = !r ? 'always' : (r.start_date || r.stop_date || list(r.monthdays).length || r.utc_time == '1') ? 'custom'
@@ -695,23 +696,24 @@ return baseclass.extend({
 
 		/* FP03: the 10.6 policy panel order: Name, Source Zone, Action,
 		   Destination Zone, then IP version, protocol and the conditions.
-		   Choices fw4 cannot match (devices, networks, apps, domains,
-		   regions, port lists) are shown disabled. */
-		const NA = true;
+		   Only what fw4 can match is offered. */
 
 		f.input('name', _('Name'), r?.name || '', { validate: (v) => v ? null : _('Enter a name.') });
 		f.check('enabled', _('Enabled'), r ? on(r) : true);
 
 		f.head(_('Source Zone'));
 		f.select('src', '', src0, zones);
-		f.radios('src_kind', '', sk, [ [ 'any', _('Any') ], [ 'device', _('Device'), NA ], [ 'network', _('Network'), NA ], [ 'ip', _('IP') ], [ 'mac', _('MAC') ],
-			[ 'object', _('Object'), !objChoices.length ] ].concat(sk == 'both' ? [ [ 'both', _('IP and MAC') ] ] : []));
+		f.radios('src_kind', '', sk, [ [ 'any', _('Any') ] ].concat(devs.length ? [ [ 'device', _('Device') ] ] : [], [ [ 'ip', _('IP') ], [ 'mac', _('MAC') ] ], objChoices.length ? [ [ 'object', _('Object') ] ] : [],
+			sk == 'both' ? [ [ 'both', _('IP and MAC') ] ] : []));
+		if (devs.length)
+			f.multi('src_dev', '', sk == 'device' ? list(r.src_mac).map((x) => x.toUpperCase()) : [], devs, { show: (v) => v.src_kind == 'device',
+				validate: (v) => v.length ? null : _('Pick at least one device.') });
 		f.select('src_obj', '', ob('src') ? so.name : objs[0] || '', objChoices, { show: (v) => v.src_kind == 'object' });
 		f.input('src_ip', '', list(r?.src_ip).join(' '), { show: (v) => v.src_kind == 'ip' || v.src_kind == 'both', placeholder: '192.168.1.20 192.168.1.0/24',
 			validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
 		f.input('src_mac', '', list(r?.src_mac).join(' '), { show: (v) => v.src_kind == 'mac' || v.src_kind == 'both', placeholder: '02:00:00:00:00:01',
 			validate: (v) => v && list(v).every((x) => /^!?([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(x)) ? null : _('MAC addresses like 02:00:00:00:00:01.') });
-		f.radios('src_pk', _('Port'), list(r?.src_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ], { show: tcpudp });
+		f.radios('src_pk', _('Port'), list(r?.src_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ] ], { show: tcpudp });
 		f.input('src_port', '', list(r?.src_port).join(' '), { show: (v) => tcpudp(v) && v.src_pk == 'specific', placeholder: '1024-65535', validate: (v) => v ? vPorts(v) : _('Enter a port.') });
 
 		f.head(_('Action'));
@@ -724,11 +726,10 @@ return baseclass.extend({
 
 		f.head(_('Destination Zone'));
 		f.select('dest', '', dest0, zones, { validate: (v, all) => v == GW && all.src == GW ? _('Source and destination cannot both be the gateway.') : null });
-		f.radios('dest_kind', '', ob('dest') ? 'object' : list(r?.dest_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'app', _('App'), NA ], [ 'ip', _('IP') ], [ 'domain', _('Domain'), NA ], [ 'region', _('Region'), NA ],
-			[ 'object', _('Object'), !objChoices.length ] ], { validate: (v, a) => v == 'object' && a.src_kind == 'object' ? _('fw4 matches one object per policy: pick it for the source or the destination.') : null });
+		f.radios('dest_kind', '', ob('dest') ? 'object' : list(r?.dest_ip).length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'ip', _('IP') ] ].concat(objChoices.length ? [ [ 'object', _('Object') ] ] : []), { validate: (v, a) => v == 'object' && a.src_kind == 'object' ? _('fw4 matches one object per policy: pick it for the source or the destination.') : null });
 		f.select('dest_obj', '', ob('dest') ? so.name : objs[0] || '', objChoices, { show: (v) => v.dest_kind == 'object' });
 		f.input('dest_ip', '', list(r?.dest_ip).join(' '), { show: (v) => v.dest_kind == 'ip', placeholder: '192.168.1.20', validate: (v) => v ? vAddrs(v) : _('Enter one or more addresses.') });
-		f.radios('dest_pk', _('Port'), list(r?.dest_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ], [ 'list', _('List'), NA ] ], { show: tcpudp });
+		f.radios('dest_pk', _('Port'), list(r?.dest_port).length ? 'specific' : 'any', [ [ 'any', _('Any') ], [ 'specific', _('Specific') ] ], { show: tcpudp });
 		f.input('dest_port', '', list(r?.dest_port).join(' '), { show: (v) => tcpudp(v) && v.dest_pk == 'specific', placeholder: '443 8000-8080', validate: (v) => v ? vPorts(v) : _('Enter a port.') });
 
 		f.head('');
@@ -753,14 +754,6 @@ return baseclass.extend({
 		if (list(r?.icmp_type).length)
 			f.text(_('ICMP Types'), list(r.icmp_type).join(', '), { show: (v) => /icmp/.test(v.proto == 'custom' ? v.proto_custom : ''), help: _('Kept as is.') });
 
-		/* FP03: the 10.6 match options. fw4 accepts return traffic before any
-		   policy and has no IPsec match or description field, so those
-		   choices are shown unavailable with the reason. */
-		f.radios('ctstate', _('Connection State'), 'all', [ [ 'all', _('All') ], [ 'ret', _('Return Traffic'), NA ], [ 'custom', _('Custom'), NA ] ],
-			{ help: _('Return traffic of allowed connections always passes before the policies, so a policy applies to new connections.') });
-		const ipsec = f.check('ipsec', '', false, _('Match IPsec'), { help: _('Unavailable: fw4 cannot match IPsec traffic.') });
-		ipsec.row.querySelector('input').disabled = true;
-		ipsec.row.querySelector('label').classList.add('u-fdis');
 		f.check('log', _('Syslog Logging'), r?.log == '1', _('Log matching packets'));
 
 		f.radios('sched', _('Schedule'), sched, [ [ 'always', _('Always') ], [ 'daily', _('Daily') ], [ 'weekly', _('Weekly') ] ].concat(sched == 'custom' ? [ [ 'custom', _('Custom (kept as is)') ] ] : []));
@@ -768,8 +761,8 @@ return baseclass.extend({
 		f.input('start_time', _('From'), r?.start_time || '', { show: (v) => v.sched == 'daily' || v.sched == 'weekly', placeholder: '08:00', validate: vTime });
 		f.input('stop_time', _('To'), r?.stop_time || '', { show: (v) => v.sched == 'daily' || v.sched == 'weekly', placeholder: '17:00',
 			validate: (v, all) => vTime(v) || (all.sched == 'daily' && !v && !all.start_time ? _('Enter a start or end time.') : null), help: _('Router time (System › Time Zone).') });
-		f.text(_('Description'), E('textarea', { 'class': 'cbi-input-textarea', 'rows': 3, 'disabled': '', 'aria-label': _('Description') }),
-			{ help: _('Unavailable: fw4 keeps no description for a policy; describe it in the name.') });
+
+		if (!r && pre?.top) f.node.insertBefore(pre.top, f.node.firstChild);
 
 		return this.host(r ? (r.name || _('Firewall Policy')) : _('Create Policy'), {
 			title: r ? (r.name || _('Firewall Policy')) : _('Create Policy'),
@@ -797,7 +790,7 @@ return baseclass.extend({
 					put('src', v.src == GW ? null : v.src);
 					put('dest', v.dest == GW || (v.dest == ANY && v.src == GW && r && !r.src && !r.dest) ? null : v.dest);
 					put('src_ip', v.src_kind == 'ip' || v.src_kind == 'both' ? list(v.src_ip) : null);
-					put('src_mac', v.src_kind == 'mac' || v.src_kind == 'both' ? list(v.src_mac) : null);
+					put('src_mac', v.src_kind == 'device' ? v.src_dev : v.src_kind == 'mac' || v.src_kind == 'both' ? list(v.src_mac) : null);
 					put('src_port', tu && v.src_pk == 'specific' ? list(v.src_port) : null);
 					put('dest_ip', v.dest_kind == 'ip' ? list(v.dest_ip) : null);
 					put('dest_port', tu && v.dest_pk == 'specific' ? list(v.dest_port) : null);

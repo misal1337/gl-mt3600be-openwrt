@@ -805,6 +805,14 @@ cat "$W/f24.txt"
 for t in INCLUDE BLOCKVPN ONCE LISTED DNSUP REMOVED HIDDEN NOALIAS ZTSTUB LOGSIZE IP6CHECK; do grep -q "^$t$" "$W/f24.txt" || bad "2.4 fixes: no $t"; done
 grep -q NODDNS "$W/f24.txt" || { grep -q '^ddns=set/9.9.9.9/$' "$W/f24.txt" && grep -q '^ddnsback=\.$' "$W/f24.txt"; } || bad "Dynamic DNS for the web page's name: wrong DNS server"
 
+log "Routes: a device by a chosen connection, off again (2.5)"
+S 'cp /etc/config/neophoenix /tmp/np.sav; /etc/init.d/neophoenix-routes enable; /etc/init.d/neophoenix-routes start
+uci set neophoenix.t9=route; uci set neophoenix.t9.name=T9; uci set neophoenix.t9.iface=wan; uci set neophoenix.t9.strict=1; uci add_list neophoenix.t9.src=mac:02:00:00:00:00:09; uci add_list neophoenix.t9.dest=192.0.2.0/24; uci commit neophoenix; reload_config; sleep 5
+nft list chain inet np_routes pre | grep -q "02:00:00:00:00:09.*192.0.2.0/24.*mark set" && echo RT_MARK; ip rule show pref 970 | grep -q "lookup 151" && echo RT_RULE; ip route show table 151 | grep -q "unreachable default" && echo RT_STRICT
+uci delete neophoenix.t9; uci commit neophoenix; reload_config; sleep 5
+ip rule show pref 970 | grep -q . || { nft list table inet np_routes >/dev/null 2>&1 || echo RT_OFF; }; mv /tmp/np.sav /etc/config/neophoenix' | tee "$W/rt25.txt"
+for t in RT_MARK RT_RULE RT_STRICT RT_OFF; do grep -q "^$t$" "$W/rt25.txt" || bad "routes: no $t"; done
+
 log "VLAN networks: DHCP through a VLAN-filtering bridge on the base's real netifd (1.5 lost the LAN here)"
 S 'sh -s' < "$TOP/ci/vlan-dhcp-test.sh" > "$W/vlandhcp.txt" 2>&1; cat "$W/vlandhcp.txt"
 grep -q '^L1 yes' "$W/vlandhcp.txt" || bad "VLAN DHCP test: no lease even on a plain bridge (test setup broken)"
