@@ -169,6 +169,8 @@ return view.extend({
 		this.keepTab();
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
+		/* Create New on the Settings overview */
+		if (h == 'new-server') this.editServer(null);
 
 		return this.root;
 	},
