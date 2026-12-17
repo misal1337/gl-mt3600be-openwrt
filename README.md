@@ -4,9 +4,9 @@
 
 Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: OpenWrt with a clean, familiar web interface. No GL.iNet software and no cloud services: the router contacts only what you turn on. Free, with updates from this page's releases.
 
-![NeoPhoenix dashboard](docs/screenshots/01-dashboard.png)
+![NeoPhoenix dashboard](docs/screenshots/1-dashboard.png)
 
-<sub>All screenshots use example data: documentation IP addresses, made-up device names and keys, and AT&amp;T and Verizon only as example ISPs.</sub>
+<sub>Public addresses and names are blurred or removed. ZeroTier, shown in some of them, comes with the next version.</sub>
 
 ## Features
 
@@ -56,10 +56,10 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 
 | | |
 |:-:|:-:|
-| [![Internet](docs/screenshots/02-internet.png)](docs/screenshots/02-internet.png)<br>**Internet**: WAN and Wi-Fi repeater, failover | [![Repeater](docs/screenshots/03-repeater.png)](docs/screenshots/03-repeater.png)<br>**Repeater**: connected at full Wi-Fi speed |
-| [![Tailscale](docs/screenshots/04-tailscale.png)](docs/screenshots/04-tailscale.png)<br>**Tailscale**: devices and nearest relays | [![AmneziaWG](docs/screenshots/05-amneziawg.png)](docs/screenshots/05-amneziawg.png)<br>**AmneziaWG** tunnel |
-| [![Networks](docs/screenshots/06-networks.png)](docs/screenshots/06-networks.png)<br>**Networks** | [![WiFi](docs/screenshots/07-wifi.png)](docs/screenshots/07-wifi.png)<br>**Wi-Fi** |
-| [![Management](docs/screenshots/08-management.png)](docs/screenshots/08-management.png)<br>**Management** | [![Login](docs/screenshots/00-login.png)](docs/screenshots/00-login.png)<br>**Sign in** |
+| [![Dashboard](docs/screenshots/1-dashboard.png)](docs/screenshots/1-dashboard.png)<br>**Dashboard** | [![Dashboard with a VPN carrying all traffic](docs/screenshots/2-dashboard-vpn.png)](docs/screenshots/2-dashboard-vpn.png)<br>**Dashboard with a VPN carrying all traffic** |
+| [![Topology](docs/screenshots/3-topology.png)](docs/screenshots/3-topology.png)<br>**Topology** | [![Overview](docs/screenshots/4-overview.png)](docs/screenshots/4-overview.png)<br>**Overview** |
+| [![Networks](docs/screenshots/5-networks.png)](docs/screenshots/5-networks.png)<br>**Networks** | [![Internet](docs/screenshots/6-internet.png)](docs/screenshots/6-internet.png)<br>**Internet** |
+| [![Repeater](docs/screenshots/7-repeater.png)](docs/screenshots/7-repeater.png)<br>**Repeater** | [![VPN](docs/screenshots/8-vpn.png)](docs/screenshots/8-vpn.png)<br>**VPN** |
 
 ## Install
 
