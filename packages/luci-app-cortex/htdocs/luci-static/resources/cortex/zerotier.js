@@ -50,8 +50,10 @@ return baseclass.extend({
 		if (s) this.s = s;
 		clearTimeout(this.timer);
 		const st = this.s?.live?.state, moving = this.s?.enabled && (!st || [ 'starting', 'offline', 'asking', 'approve' ].indexOf(st) >= 0);
-		if (moving && this.node?.isConnected)
+		const inRow = this.cells?.name.isConnected;
+		if (moving && (inRow || this.node?.isConnected))
 			this.timer = setTimeout(() => this.status().then((n) => this.tick(n)), 2000);
+		if (inRow && s && key(old) != key(s)) this.drawRow();
 		if (!this.node?.isConnected) return;
 		if (old && s && key(old) == key(s)) {
 			const t = this.node.querySelector('.u-zttr');
@@ -79,7 +81,9 @@ return baseclass.extend({
 			return this.status();
 		}).then((s) => {
 			if (s) this.s = s;
-			if (this.node?.isConnected) { this.draw(); this.tick(); }
+			if (this.node?.isConnected) this.draw();
+			if (this.cells?.name.isConnected) this.drawRow();
+			this.tick();
 			this.host?.lights?.();
 		}).catch((e) => ui.addNotification(null, E('p', {}, [ e.message || String(e) ]), 'danger'));
 	},
@@ -126,11 +130,21 @@ return baseclass.extend({
 			notfound: _('Network not found'), noaddress: _('No address yet'), clash: _('Not used: same addresses as another network'), error: _('ZeroTier reported an error') }[st] ?? (st == 'up' ? null : _('Starting'));
 	},
 
-	/* its row in the Info tab's list */
+	/* its row in the Summary tab's list: the cells, filled again by tick() */
 	row() {
-		const t = this.stateText();
-		return { name: E('span', { 'class': 'u-vname' }, [ set.status(this.up(), 'ZeroTier', true), t ? E('span', { 'class': 'u-muted' }, [ t ]) : '' ]),
-			ip4: this.up() && this.s.live.address || '-', on: this.enabledSwitch() };
+		this.cells = { name: E('span', { 'class': 'u-vname' }), ip4: E('span', {}), on: E('span', {}) };
+		this.drawRow();
+		window.setTimeout(() => this.tick(), 0);
+		return this.cells;
+	},
+
+	drawRow() {
+		const c = this.cells, t = this.stateText(), ip = this.up() && this.s.live.address || '-', was = c.ip4.textContent;
+		dom.content(c.name, [ set.status(this.up(), 'ZeroTier', true), t ? E('span', { 'class': 'u-muted' }, [ t ]) : '' ]);
+		dom.content(c.on, [ this.enabledSwitch() ]);
+		if (was == ip) return;
+		dom.content(c.ip4, [ ip ]);
+		if (was && ip != '-') set.appear(c.ip4);
 	},
 
 	draw() {
