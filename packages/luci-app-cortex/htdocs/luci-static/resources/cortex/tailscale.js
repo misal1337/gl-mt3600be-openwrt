@@ -201,7 +201,7 @@ return baseclass.extend({
 		const taildrop = !s.taildrop ? '' : s.taildrop.drive ?
 			set.info(_('Taildrop: files sent to this router are stored in %s%s.').format(s.taildrop.folder,
 				s.taildrop.files ? ` (${_('%d files').format(s.taildrop.files)})` : '')) :
-			set.info(_('Taildrop is off: plug in a USB drive to receive files (they are stored in its Taildrop folder). Your other devices still list this router as a target; sending to it fails until a drive is plugged in.'));
+			set.info(_('Taildrop is off, files sent to this router are refused: its own storage is too small. To receive files, plug in a USB drive with FAT32, NTFS or ext4; they are stored in its Taildrop folder. Your other devices list this router as a target either way.'));
 		const version = E('p', { 'class': 'u-muted' }, [ `Tailscale ${s.version || '-'}`, s.latest && s.version && s.latest != s.version.split('-')[0] ?
 			E('span', {}, [ ' · ', set.chip(_('%s available').format(s.latest), 'warn'), ' ',
 				E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.act(callJob('install'), _('Updating Tailscale…')) }, [ _('Update') ]) ]) : '' ]);

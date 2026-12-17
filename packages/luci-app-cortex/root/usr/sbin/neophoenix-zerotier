@@ -1,0 +1,221 @@
+#!/usr/bin/ucode
+// neophoenix-zerotier: ZeroTier next to everything else on this router
+// (Settings > VPN > ZeroTier; OpenWrt's zerotier package, its own service
+// stays off). One network, IPv4. Settings: neophoenix.zerotier
+//   enabled, network (16 hex digits), lan (its devices may open this router
+//   and the LAN), allowed (the ranges accepted from the network, set here)
+//
+//   prepare   before zerotier-one starts: its home in /var/lib/zerotier-one
+//             (memory; only its identity is kept, /etc/neophoenix-zerotier)
+//   watch     next to it: the state for the page, the ranges, the rules
+//   cleanup   after it stopped
+//   firewall  its zone, made when a network is joined, removed with it
+//
+// The interface is always ztnp0: Tailscale and ZeroTier both leave interfaces
+// named zt... alone, so neither runs inside the other. ZeroTier's own packets
+// never use a VPN or Tailscale (interfacePrefixBlacklist). A range the network
+// hands out is used only when nothing else here has it (cortex.clash): until
+// then ZeroTier is told to set no address (allowManaged=0), later only these
+// ranges, so a change on ZeroTier's side cannot take the LAN away either.
+//   985  to <range> -> main: its routes before Multi-WAN, Route All and an
+//        exit node, which would send the answers out to the Internet
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { readfile, writefile, rename, mkdir, unlink, access, popen, chmod, lsdir } from 'fs';
+import { cursor } from 'uci';
+import { run, range, common, ranges, against } from 'cortex.clash';
+
+const HOME = '/var/lib/zerotier-one', KEEP = '/etc/neophoenix-zerotier', DIR = '/var/run/neophoenix';
+const STATE = `${DIR}/zerotier.json`, DEV = 'ztnp0', PREF = 985, PORT = 9993;
+
+function log(m) { system([ 'logger', '-t', 'neophoenix', m ]); }
+
+function conf() {
+	const c = cursor(), g = (k) => c.get('neophoenix', 'zerotier', k);
+	const n = lc(g('network') ?? '');
+	return { enabled: g('enabled') == '1', network: match(n, /^[0-9a-f]{16}$/) ? n : null, lan: g('lan') == '1',
+		allowed: filter(split(g('allowed') ?? '', ' '), (x) => range(x)) };
+}
+
+// saved from a directory of its own: changes waiting in the web page stay there
+function save(pkg, fn) {
+	const d = `/tmp/neophoenix-zt-${pkg}`;
+	mkdir(d);
+	const c = cursor('/etc/config', d);
+	c.load(pkg);
+	fn(c);
+	c.commit(pkg);
+	system([ 'rm', '-rf', d ]);
+}
+
+function put(file, text) {
+	if (readfile(file) == text) return false;
+	writefile(`${file}.n`, text);
+	rename(`${file}.n`, file);
+	return true;
+}
+
+// every VPN's interface, set up now: the file is read again when it changes
+function local_conf() {
+	const c = cursor(), no = [ 'tailscale', 'tun', 'tap', 'wg', 'awg' ];
+	c.foreach('network', 'interface', (s) => {
+		if (s.proto in [ 'wireguard', 'amneziawg', 'openvpn' ] && !(s['.name'] in no)) push(no, s['.name']);
+	});
+	return put(`${HOME}/local.conf`, sprintf('%J', { settings: { primaryPort: PORT, portMappingEnabled: false, softwareUpdate: 'disable', interfacePrefixBlacklist: no } }));
+}
+
+function prepare() {
+	const c = conf();
+	if (!c.network) exit(1);
+	system([ 'rm', '-rf', HOME ]);
+	system([ 'mkdir', '-p', `${HOME}/networks.d`, KEEP, DIR ]);
+	chmod(KEEP, 0o700);
+	chmod(HOME, 0o700);
+	const id = `${KEEP}/identity.secret`;
+	if (!length(trim(readfile(id) ?? ''))) {
+		system(`umask 077; zerotier-idtool generate ${id}.n >/dev/null 2>&1`);
+		if (!length(trim(readfile(`${id}.n`) ?? ''))) { log('ZeroTier: could not make its identity'); exit(1); }
+		chmod(`${id}.n`, 0o600);
+		rename(`${id}.n`, id);
+	}
+	system(`umask 077; cp ${id} ${HOME}/identity.secret`);
+	writefile(`${HOME}/devicemap`, `${c.network}=${DEV}\n`);
+	writefile(`${HOME}/networks.d/${c.network}.conf`, '');
+	writefile(`${HOME}/networks.d/${c.network}.local.conf`,
+		`allowManaged=${length(c.allowed) ? join(',', c.allowed) : '0'}\nallowGlobal=0\nallowDefault=0\nallowDNS=0\n`);
+	local_conf();
+	writefile(STATE, sprintf('%J', { state: 'starting', network: c.network, time: time() }));
+}
+
+function rules(want) {
+	const have = [];
+	for (let l in split(run(`ip rule show pref ${PREF}`), '\n')) {
+		const r = range(match(l, / to ([0-9.\/]+) /)?.[1]);
+		if (r) push(have, r.cidr);
+	}
+	for (let r in have) if (!(r in want)) system(`ip rule del pref ${PREF} to ${r}`);
+	for (let r in want) if (!(r in have)) system(`ip rule add pref ${PREF} to ${r} lookup main`);
+}
+
+function cli(what) {
+	try { return json(run(`zerotier-cli -D${HOME} -j ${what}`)); } catch (e) { return null; }
+}
+
+function firewall() {
+	const c = conf(), want = !!c.network;
+	let changed = false;
+	save('firewall', (u) => {
+		let zone = null;
+		const fwd = {};
+		u.foreach('firewall', 'zone', (s) => { if (s.name == 'zerotier') zone = s; });
+		u.foreach('firewall', 'forwarding', (s) => { if (s.src == 'zerotier' || s.dest == 'zerotier') fwd[`${s.src} ${s.dest}`] = s['.name']; });
+		if (!want) {
+			for (let k, n in fwd) { u.delete('firewall', n); changed = true; }
+			if (zone) { u.delete('firewall', zone['.name']); changed = true; }
+			return;
+		}
+		const input = c.lan ? 'ACCEPT' : 'REJECT';
+		let z = zone?.['.name'];
+		if (!z) {
+			z = u.add('firewall', 'zone');
+			const o = { name: 'zerotier', device: [ DEV ], output: 'ACCEPT', forward: 'REJECT', masq: '1', mtu_fix: '1' };
+			for (let k, v in o) u.set('firewall', z, k, v);
+		}
+		if (zone?.input != input) { u.set('firewall', z, 'input', input); changed = true; }
+		const pair = (src, dest, on) => {
+			const n = fwd[`${src} ${dest}`];
+			if (on == !!n) return;
+			changed = true;
+			if (!on) { u.delete('firewall', n); return; }
+			const f = u.add('firewall', 'forwarding');
+			u.set('firewall', f, 'src', src);
+			u.set('firewall', f, 'dest', dest);
+		};
+		pair('lan', 'zerotier', true);
+		pair('zerotier', 'lan', c.lan);
+	});
+	if (changed) system('/etc/init.d/firewall reload >/dev/null 2>&1');
+}
+
+// what the network hands out: its routes to itself and the address here
+function offered(n) {
+	const out = [], seen = {};
+	const add = (s) => {
+		const r = range(s);
+		// the default route and the Internet's addresses are never taken from a
+		// network: private ones, and those ZeroTier counts as such (28.0.0.0/7 ...)
+		const a = r ? r.base >> 24 : 0, b = r ? (r.base >> 16) & 255 : 0;
+		if (!r || r.len < 7 || seen[r.cidr] || !(a in [ 10, 6, 11, 21, 22, 25, 26, 28, 29, 30, 51, 55, 56 ] ||
+			(a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168) || (a == 100 && b >= 64 && b < 128))) return;
+		seen[r.cidr] = true;
+		push(out, r);
+	};
+	for (let a in (n.assignedAddresses ?? [])) add(a);
+	for (let r in (n.routes ?? [])) add(r.target);
+	return out;
+}
+
+function clashes(offer) {
+	const out = [], list = filter(ranges(), (r) => r.kind != 'zerotier');
+	// Tailscale drops this whole range from every other interface
+	if (system('pidof tailscaled >/dev/null') == 0)
+		push(list, { kind: 'tailscale', name: 'tailscale', dev: 'tailscale0', net: range('100.64.0.0/10'), table: '52' });
+	for (let o in offer)
+		for (let c in against({ kind: 'zerotier', name: 'zerotier', dev: DEV, net: o, table: 'main' }, list)) {
+			if (length(filter(out, (x) => x.range == o.cidr && x.with.name == c.with.name))) continue;
+			push(out, { range: o.cidr, both: c.both.cidr, with: { kind: c.with.kind, name: c.with.name, range: c.with.net.cidr } });
+		}
+	return out;
+}
+
+function same(a, b) { return join(' ', sort([ ...a ])) == join(' ', sort([ ...b ])); }
+
+function watch() {
+	let last = '', quiet = 0, told = '[ ]';
+	for (;;) {
+		const c = conf(), info = cli('info'), n = filter(cli('listnetworks') ?? [], (x) => x.id == c.network)[0];
+		const offer = n?.status == 'OK' ? offered(n) : [], bad = length(offer) ? clashes(offer) : [];
+		const blocked = map(bad, (b) => b.range), good = filter(map(offer, (o) => o.cidr), (r) => !(r in blocked));
+		// without its own address nothing of the network works: all or nothing
+		const own = range(filter(n?.assignedAddresses ?? [], (a) => range(a))[0])?.cidr;
+		const accept = own && own in good ? good : [];
+		const state = !info ? 'starting' : !info.online ? 'offline' : !n ? 'starting' : n.status == 'OK' ?
+			(length(bad) && !length(accept) ? 'clash' : own ? 'up' : 'noaddress') :
+			({ ACCESS_DENIED: 'approve', NOT_FOUND: 'notfound', REQUESTING_CONFIGURATION: 'asking', AUTHENTICATION_REQUIRED: 'approve' }[n.status] ?? 'error');
+
+		const text = sprintf('%J', { state, network: c.network, name: n?.name || null, node: info?.address ?? null, version: info?.version ?? null,
+			public: n?.type == 'PUBLIC', address: state == 'up' ? split(filter(n.assignedAddresses, (a) => range(a))[0], '/')[0] : null,
+			ranges: accept, clash: bad });
+		put(STATE, text);
+		if (state != last && state in [ 'up', 'clash', 'approve', 'notfound' ]) log(`ZeroTier: ${state}${state == 'up' ? ` (${join(' ', accept)})` : ''}`);
+		const bads = sprintf('%J', bad);
+		if (bads != told) system('/usr/sbin/neophoenix-clash');
+		told = bads;
+		last = state;
+
+		if (n?.status == 'OK') {
+			rules(accept);
+			if (!same(accept, c.allowed)) {
+				save('neophoenix', (u) => {
+					if (length(accept)) u.set('neophoenix', 'zerotier', 'allowed', join(' ', accept));
+					else u.delete('neophoenix', 'zerotier', 'allowed');
+				});
+				// read only when ZeroTier starts
+				log(`ZeroTier: address ranges now ${length(accept) ? join(' ', accept) : 'none'}`);
+				system('(sleep 1; /etc/init.d/neophoenix-zerotier restart) >/dev/null 2>&1 &');
+				return;
+			}
+		}
+		local_conf();
+		quiet = state in [ 'up', 'clash' ] ? quiet + 1 : 0;
+		sleep(quiet > 3 ? 10000 : 3000);
+	}
+}
+
+const cmd = ARGV[0];
+if (cmd == 'prepare') prepare();
+else if (cmd == 'watch') watch();
+else if (cmd == 'firewall') firewall();
+else if (cmd == 'cleanup') { rules([]); unlink(STATE); }
+else { warn('usage: neophoenix-zerotier prepare | watch | firewall | cleanup\n'); exit(1); }

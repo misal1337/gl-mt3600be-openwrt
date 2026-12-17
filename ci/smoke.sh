@@ -91,7 +91,7 @@ if [ -n "${OVERLAY:-}" ]; then
 fi
 
 log "programs and services of our packages are executable"
-S 'for f in /etc/init.d/cortex-* /usr/sbin/cortex-* /usr/libexec/cortex-*; do [ -e "$f" ] && { [ -x "$f" ] && echo "ok   $f" || echo "NOTEXEC $f"; }; done' | tee "$W/exec.txt"
+S 'for f in /etc/init.d/cortex-* /etc/init.d/neophoenix-* /usr/sbin/cortex-* /usr/sbin/neophoenix-* /usr/libexec/cortex-* /usr/libexec/neophoenix-*; do [ -e "$f" ] && { [ -x "$f" ] && echo "ok   $f" || echo "NOTEXEC $f"; }; done' | tee "$W/exec.txt"
 grep -q "^NOTEXEC" "$W/exec.txt" && bad "not executable (git mode 100644?): $(grep '^NOTEXEC' "$W/exec.txt" | cut -d' ' -f2 | tr '\n' ' ')"
 
 log "repeater stability settings (62-cortex-repeater-stable)"
@@ -194,6 +194,47 @@ for o in cortex.update cortex.repeater cortex.tailscale; do
 	echo "$out" | grep -q '^{' && echo "ok   $o status" || { bad "$o status: $(echo "$out" | head -n 5)"; }
 done
 S 'ubus call cortex.update status' | grep -q '"installed"' || bad "cortex.update status has no 'installed'"
+
+log "ZeroTier: joining, the ranges it may use, leaving (a network's answers made up)"
+S 'apk add zerotier ip-full >/dev/null 2>&1; true'
+S 'cat > /tmp/zt.sh' <<'ZT'
+rm -f /usr/bin/zerotier-cli
+cat > /usr/bin/zerotier-cli <<'X'
+#!/bin/sh
+case "$*" in *info*) echo '{"address":"d6058e309a","online":true,"version":"1.16.2"}';; *) cat /tmp/zt.net;; esac
+X
+chmod +x /usr/bin/zerotier-cli
+net() { echo "[{\"id\":\"1234567890abcdef\",\"name\":\"t\",\"status\":\"OK\",\"type\":\"PRIVATE\",\"assignedAddresses\":[\"$1\"],\"routes\":[{\"target\":\"$2\",\"via\":null},{\"target\":\"0.0.0.0/0\",\"via\":\"172.28.0.1\"}]}]" > /tmp/zt.net; }
+st() { jsonfilter -i /var/run/neophoenix/zerotier.json -e '@.state'; }
+LAN=$(ip -4 -o addr show br-lan | awk '{print $4}' | head -n1)
+echo "bad=$(ubus call cortex.zerotier join '{"network":"xyz","lan":false}' | jsonfilter -e '@.ok')"
+net 172.28.5.5/16 172.28.0.0/16
+ubus call cortex.zerotier join '{"network":"1234567890abcdef","lan":true}' >/dev/null; sleep 14
+echo "up=$(st) allowed=$(uci -q get neophoenix.zerotier.allowed) conf=$(head -n1 /var/lib/zerotier-one/networks.d/*.local.conf)"
+ip rule show pref 985 | grep -q "to 172.28.0.0/16 lookup main" && echo RULE
+uci show firewall | grep -q "src='zerotier'" && echo LANIN
+net "$LAN" "$(ip -4 route show dev br-lan proto kernel | awk '{print $1}' | head -n1)"; sleep 45
+echo "clash=$(st) held=$(jsonfilter -i /var/run/neophoenix/clash.json -e '@.clashes[0].held') allowed=$(uci -q get neophoenix.zerotier.allowed)"
+ubus call cortex.zerotier leave >/dev/null; sleep 6
+echo "left=$(uci show firewall | grep -c zerotier) rules=$(ip rule show pref 985 | wc -l) run=$(pidof zerotier-one | wc -w)"
+ZT
+S 'sh /tmp/zt.sh' 2>/dev/null | tee "$W/zt.txt"
+grep -q "^bad=false" "$W/zt.txt" || bad "ZeroTier: a wrong Network ID was taken"
+grep -q "^up=up allowed=172.28.0.0/16 conf=allowManaged=172.28.0.0/16" "$W/zt.txt" || bad "ZeroTier: a free range was not used"
+grep -q "^RULE" "$W/zt.txt" || bad "ZeroTier: no routing rule for its range"
+grep -q "^LANIN" "$W/zt.txt" || bad "ZeroTier: the LAN access was not set"
+grep -q "^clash=clash held=true allowed=$" "$W/zt.txt" || bad "ZeroTier: the LAN's own range was not refused"
+grep -q "^left=0 rules=0 run=0" "$W/zt.txt" || bad "ZeroTier: something stayed after leaving"
+
+log "Same addresses: the LAN stays reachable"
+# a device of Tailscale's name brings the LAN's range in its table, which comes first
+S 'L=$(ip -4 route show dev br-lan proto kernel | awk "{print \$1}" | head -n1); ip tuntap add tailscale0 mode tun; ip link set tailscale0 up
+   ip route add $L dev tailscale0 table 52; /usr/sbin/neophoenix-clash; echo "wins=$(jsonfilter -i /var/run/neophoenix/clash.json -e "@.clashes[0].wins")"
+   ip rule show pref 984 | grep -q "to $L lookup 97" && echo KEPT
+   ip route del $L dev tailscale0 table 52; ip link del tailscale0; /usr/sbin/neophoenix-clash
+   echo "after=$(ip rule show pref 984 | wc -l) clashes=$(jsonfilter -i /var/run/neophoenix/clash.json -e "@.clashes[0].wins")"' | tee "$W/clash.txt"
+grep -q "^wins=lan" "$W/clash.txt" && grep -q "^KEPT" "$W/clash.txt" || bad "same addresses: the LAN was not kept"
+grep -q "^after=0 clashes=$" "$W/clash.txt" || bad "same addresses: the rule stayed"
 
 log "OpenVPN: cortex.ovpn checks of an .ovpn, stored file"
 # the router's openvpn (ours, with the netifd protocol) is aarch64: the build

@@ -21,6 +21,7 @@
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ],
 				"cortex.tools": [ "status", "zapret", "sla" ],
+				"cortex.zerotier": [ "status" ],
 				"cortex.wol": [ "list" ]
 			},
 			"file": {
@@ -59,6 +60,7 @@
 				"system": [ "reboot" ],
 				"rc": [ "init" ],
 				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find", "root_password" ],
+				"cortex.zerotier": [ "join", "leave", "set" ],
 				"cortex.wol": [ "wake" ]
 			},
 			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab", "neophoenix-labels" ]

@@ -1,0 +1,86 @@
+#!/usr/bin/ucode
+// neophoenix-clash: two networks of this router with the same addresses (see
+// cortex.clash). Run by neophoenix-vpnguard (a tunnel came up or went down,
+// and every minute). It writes what the VPN page shows,
+// /var/run/neophoenix/clash.json, and while a VPN claims them keeps
+//   - the LAN's networks: their devices always reach the router, and
+//   - the gateway of an Internet connection
+// on their own device:
+//   984  to <range> -> table 97
+// Nothing is added without a clash. Two VPNs with the same range both stay on;
+// "wins" says which one the kernel sends it to.
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { readfile, writefile, rename, mkdir, unlink } from 'fs';
+import { run, range, ranges, against } from 'cortex.clash';
+
+const DIR = '/var/run/neophoenix', OUT = `${DIR}/clash.json`, RULES = `${DIR}/clash.rules`, PREF = 984, TABLE = 97;
+const list = ranges(), found = [], keep = {}, seen = {};
+
+mkdir(DIR);
+const side = (r) => ({ kind: r.kind, name: r.name, range: r.net.cidr });
+
+for (let i = 0; i < length(list); i++) {
+	const a = list[i];
+	for (let c in against(a, slice(list, i + 1))) {
+		const b = c.with, own = (r) => r.kind == 'lan' || r.kind == 'wan';
+		// two networks of the router itself are not this page's business
+		if (own(a) && own(b)) continue;
+		const mine = own(a) ? a : own(b) ? b : null;
+		let wins;
+		if (mine?.kind == 'lan') {
+			keep[mine.net.cidr] = `${mine.net.cidr} dev ${mine.dev} src ${mine.src}`;
+			wins = mine.name;
+		}
+		else {
+			// the gateway stays, the rest of the range goes where the kernel sends it
+			if (mine?.gw) keep[`${mine.gw}/32`] = `${mine.gw}/32 dev ${mine.dev} src ${mine.src}`;
+			let n = c.both.base + (c.both.len < 31 ? 1 : 0);
+			if (mine?.gw && n == range(mine.gw).base) n++;
+			const dev = match(run(`ip -4 route get ${n >> 24}.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}`), / dev ([^ ]+)/)?.[1];
+			wins = dev == a.dev ? a.name : dev == b.dev ? b.name : null;
+		}
+		// (Tailscale: one line for a subnet, not one for every device in it)
+		const k = `${a.name} ${b.name} ${c.both.cidr}`;
+		if (seen[k]) continue;
+		seen[k] = true;
+		if (length(found) < 8) push(found, { a: side(a), b: side(b), range: c.both.cidr, wins });
+	}
+}
+
+// ZeroTier's: not given its addresses while they clash
+let zt = null;
+try { zt = json(readfile(`${DIR}/zerotier.json`) ?? 'null'); } catch (e) {}
+for (let c in (zt?.clash ?? []))
+	push(found, { a: { kind: 'zerotier', name: 'zerotier', range: c.range }, b: c.with, range: c.both, wins: c.with.name, held: true });
+
+// A tunnel with the LAN's very range replaces the LAN's own route, and takes it
+// along when it goes: nobody in the LAN would reach the router until a restart.
+// Put back as soon as the range is free, before the rule above is taken away.
+for (let o in filter(list, (x) => x.kind == 'lan' && x.net.len < 32)) {
+	if (length(trim(run(`ip -4 route show exact ${o.net.cidr} table main`)))) continue;
+	if (system(`ip route add ${o.net.cidr} dev ${o.dev} proto kernel scope link src ${o.src}`) == 0)
+		system([ 'logger', '-t', 'neophoenix', `VPN: the route of ${o.name} (${o.net.cidr}) was gone with a tunnel of the same range: put back` ]);
+	else
+		keep[o.net.cidr] ??= `${o.net.cidr} dev ${o.dev} src ${o.src}`;
+}
+
+const want = join('\n', sort(values(keep)));
+if (want != trim(readfile(RULES) ?? '') || (length(want) && !match(run(`ip rule show pref ${PREF}`), /lookup/))) {
+	for (let i = 0; i < 32 && system(`ip rule del pref ${PREF} 2>/dev/null`) == 0; i++);
+	system(`ip route flush table ${TABLE} 2>/dev/null`);
+	for (let r in values(keep)) {
+		if (system(`ip route replace ${r} scope link table ${TABLE}`) == 0)
+			system(`ip rule add pref ${PREF} to ${split(r, ' ')[0]} lookup ${TABLE}`);
+	}
+	if (length(want)) writefile(RULES, want); else unlink(RULES);
+}
+
+const text = sprintf('%J', { clashes: found });
+if (text != readfile(OUT)) {
+	for (let f in found)
+		system([ 'logger', '-t', 'neophoenix', `VPN: ${f.a.name} (${f.a.range}) and ${f.b.name} (${f.b.range}) use the same addresses: ${f.range} goes to ${f.wins ?? 'neither'}` ]);
+	writefile(`${OUT}.n`, text);
+	rename(`${OUT}.n`, OUT);
+}

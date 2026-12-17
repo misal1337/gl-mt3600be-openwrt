@@ -40,6 +40,11 @@ const LOGOS = {
 		/* OpenVPN's orange ring and blue keyhole on a white badge */
 		"svg": "<rect width=\"24\" height=\"24\" rx=\"5.5\" fill=\"#fff\"/><svg x=\"2\" y=\"2\" width=\"20\" height=\"20\" viewBox=\"0 0 512 512\"><path fill=\"#F58220\" d=\"M134 461A231 231 0 1 1 378 461L364 365A147 147 0 1 0 148 365Z\"/><path fill=\"#0B3464\" d=\"M256 174a72 72 0 0 1 71 72c0 22-8 38-20 49l-26 22 27 154H203l28-154-26-24c-14-13-21-29-21-49a72 72 0 0 1 72-70z\"/></svg>"
 	},
+	"zerotier": {
+		"vb": "0 0 24 24",
+		/* ZeroTier's ring, stem and bar on its amber badge (drawn for this page) */
+		"svg": "<rect width=\"24\" height=\"24\" rx=\"5.5\" fill=\"#FFB441\"/><g fill=\"none\" stroke=\"#141414\" stroke-width=\"1.7\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12.6\" r=\"5.6\"/><path d=\"M6 4.6h12M12 4.6v15.8\"/></g>"
+	},
 	"amnezia": {
 		"vb": "0 0 24 24",
 		/* the emblem on a dark badge (it has white parts) */

@@ -10,7 +10,7 @@
 #     and IPv6, so a dropped tunnel blocks instead of leaking;
 #   - a Site-to-Site tunnel: its remote subnets never leave by a WAN device.
 # The router's own traffic (the tunnel handshake, DNS, updates) is not
-# blocked, and neither is Tailscale (tailscale0) traffic.
+# blocked, and neither is Tailscale (tailscale0) or ZeroTier (ztnp0) traffic.
 #
 # The rules sit in their own table, inet neophoenix_ks, so a firewall reload
 # does not remove them. WAN devices = the devices of the interfaces in a
@@ -40,7 +40,7 @@ wan_devs() {
 				[ -n "$d" ] && echo "$d"
 			done
 		done
-	done | grep -v '^tailscale' | sort -u
+	done | grep -v -e '^tailscale' -e '^ztnp' | sort -u
 }
 
 FULL=0 NETS4= NETS6= NAMES=

@@ -25,6 +25,9 @@ start_service() {
 	fi
 
 	mkdir -p /etc/tailscale /var/run/tailscale
+	# Taildrop: onto a USB drive or refused, never onto the flash; before
+	# tailscaled starts, which looks for the folder only then
+	[ -x /usr/sbin/neophoenix-taildrop ] && /usr/sbin/neophoenix-taildrop sync >/dev/null 2>&1
 	# the admin console's Update (c2n) runs the CLI from where tailscaled expects it:
 	# /usr/sbin/tailscaled -> /usr/bin/tailscale ("tailscale executable not found in expected place")
 	[ -x /usr/bin/tailscale ] || ln -sf /usr/sbin/tailscale /usr/bin/tailscale

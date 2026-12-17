@@ -46,7 +46,8 @@ server() {
 	config_foreach peer "wireguard_$1"
 }
 
-# Internet devices: the interfaces of masquerading zones, Tailscale's aside
+# Internet devices: the interfaces of masquerading zones, Tailscale's and
+# ZeroTier's aside
 inet_devs() {
 	local z n k d st
 	for z in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
@@ -60,7 +61,7 @@ inet_devs() {
 				[ -n "$d" ] && echo "$d"
 			done
 		done
-	done | grep -v '^tailscale' | sort -u
+	done | grep -v -e '^tailscale' -e '^ztnp' | sort -u
 }
 
 off() { nft delete table inet $T 2>/dev/null; rm -f /var/run/neophoenix-vpnacc.sig; }

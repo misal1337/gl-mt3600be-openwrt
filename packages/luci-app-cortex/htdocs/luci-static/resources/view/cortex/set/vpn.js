@@ -9,6 +9,7 @@
 'require cortex.ui as cui';
 'require cortex.wg as wg';
 'require cortex.tailscale as tailscale';
+'require cortex.zerotier as zerotier';
 'require cortex.awg as awg';
 'require cortex.vpnpro as vpnpro';
 'require cortex.ovpn as ovpn';
@@ -81,10 +82,11 @@ return view.extend({
 			L.resolveDefault(callLights(), null), L.resolveDefault(callTs(), null),
 			/* what the list shows, there with the page (10 to 20 ms each); Tailscale's
 			   answer takes 100: asked once drawn, its row starts with the last one known */
-			L.resolveDefault(callIps(), null), L.resolveDefault(callWhere(), null), awg.tick() ]);
+			L.resolveDefault(callIps(), null), L.resolveDefault(callWhere(), null), zerotier.status(), awg.tick() ]);
 	},
 
-	render([ , , live, ifaces, routes, vpn, isp, , vl, ts, ips, where ]) {
+	render([ , , live, ifaces, routes, vpn, isp, , vl, ts, ips, where, zt ]) {
+		zerotier.s = zt ?? zerotier.s;
 		tailscale.recall();
 		this.ips = ips ?? this.ips;
 		this.where = where ?? this.where;
@@ -135,7 +137,9 @@ return view.extend({
 				this.tab == 'amnezia' || this.tab == 'info' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
 				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl),
 				[ 'info', 'wireguard', 'proton', 'nord', 'openvpn', 'tailscale' ].indexOf(this.tab) >= 0 ? L.resolveDefault(callWhere(), this.where) : this.where,
-				this.tab == 'info' ? L.resolveDefault(callIps(), this.ips) : this.ips ]).then(([ l, ifs, , v, vl, w, ips ]) => {
+				this.tab == 'info' ? L.resolveDefault(callIps(), this.ips) : this.ips, zerotier.status() ]).then(([ l, ifs, , v, vl, w, ips, zt ]) => {
+				zerotier.tick(zt);
+				this.clashes(v);
 				this.ips = ips;
 				this.where = w;
 				this.vpn = v;
@@ -157,7 +161,8 @@ return view.extend({
 		const again = () => { try { return new URL(document.referrer).pathname == location.pathname; } catch (e) { return false; } };
 		if (!h && again()) try { h = sessionStorage.getItem('cortex-vpn-tab') || ''; } catch (e) {}
 		if (!h) h = 'info';
-		this.tab = [ 'info', 'proton', 'nord', 'tailscale', 'amnezia', 'openvpn', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		this.tab = [ 'info', 'proton', 'nord', 'tailscale', 'zerotier', 'amnezia', 'openvpn', 'routes' ].indexOf(h) >= 0 ? h : 'wireguard';
+		if (this.tab == 'routes' && !this.hasRoutes()) this.tab = 'info';
 		/* a Proton VPN or NordVPN tunnel from the Networks page: its own tab */
 		const wgn = /^wg=([\w.-]+)$/.exec(h)?.[1], pro = wgn && uci.get('network', wgn, 'cortex_provider');
 		if (pro == 'proton' || pro == 'nord') this.tab = pro;
@@ -167,6 +172,10 @@ return view.extend({
 		this.draw();
 
 		return this.root;
+	},
+
+	hasRoutes() {
+		return uci.sections('pbr', 'policy').length > 0;
 	},
 
 	keepTab() {
@@ -187,6 +196,12 @@ return view.extend({
 			const st = this.vl?.tailscale || '';
 
 			return st == 'up' ? (r?.kind == 'tailscale' ? 'all' : 'up') : st == 'down' ? this.downFor(id, true) : (this.downFor(id, false), '');
+		}
+
+		if (id == 'zerotier') {
+			const st = zerotier.light();
+
+			return st == 'down' ? this.downFor(id, true) : (this.downFor(id, false), st);
 		}
 
 		const st = uci.sections('network', 'interface').filter((s) => s.disabled != '1' && s.auto != '0' && (
@@ -249,16 +264,19 @@ return view.extend({
 	draw() {
 		/* each VPN's own logo, its light on the corner */
 		const lg = (n) => () => E('span', { 'class': 'u-vtab' }, [ vpnlogos.logo(n), E('i', { 'class': 'u-dwsw-d u-vlight', 'data-vpn': n, 'hidden': '' }) ]);
-		const tabs = [ { id: 'info', label: _('Info'), icon: 'info' }, { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
-			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
-			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
+		const tabs = [ { id: 'info', label: _('Summary'), icon: 'info' }, { id: 'wireguard', label: _('WireGuard'), logo: lg('wireguard') },
+			{ id: 'tailscale', label: _('Tailscale'), logo: lg('tailscale') }, { id: 'zerotier', label: _('ZeroTier'), logo: lg('zerotier') },
 			{ id: 'openvpn', label: _('OpenVPN'), logo: lg('openvpn') },
-			{ id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } ];
+			{ id: 'proton', label: _('Proton VPN'), logo: lg('proton') }, { id: 'nord', label: _('NordVPN'), logo: lg('nord') },
+			{ id: 'amnezia', label: _('AmneziaWG'), logo: lg('amnezia') },
+			/* not offered any more: only where routes were set up before, to change or delete them */
+			this.hasRoutes() ? { id: 'routes', label: _('VPN Routes'), icon: 'waypoints' } : null ].filter(Boolean);
 		if (this.tab != 'tailscale' && this.tab != 'info') tailscale.stop();
 
 		dom.content(this.root, [
 			cui.cap(tabs, this.tab, (t) => { this.tab = t; history.replaceState(null, '', `#${t}`); this.keepTab(); this.draw(); }, 'u-stabs u-cap-ol'),
-			...(this.tab == 'info' ? this.infoTab() : this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
+			this.clashEl = E('div', {}, this.clashLines(this.vpn)),
+			...(this.tab == 'info' ? this.infoTab() : this.tab == 'proton' || this.tab == 'nord' ? vpnpro.render(this, this.tab) : this.tab == 'tailscale' ? tailscale.render(this) : this.tab == 'zerotier' ? zerotier.render(this) : this.tab == 'amnezia' ? awg.render(this) : this.tab == 'openvpn' ? ovpn.render(this) :
 				this.tab == 'routes' ? [ this.routesNode ??= vpnroutes.render(this.routes) ] :
 				/* WireGuard: the server and its clients, then client and Site-to-Site tunnels */
 				[ ...this.serverTab(), ...this.tunnelTab(true), ...this.tunnelTab(false) ])
@@ -399,12 +417,12 @@ return view.extend({
 	/*
 	 * Every client VPN set up on this router, one below the other: its
 	 * country, the addresses the Internet sees through it, and the switches of its own tab.
-	 * Tailscale last, with its exit node.
+	 * Tailscale with its exit node, ZeroTier with its state.
 	 */
 	vpnList() {
 		const rows = uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg' || s.proto == 'openvpn' || (s.proto == 'wireguard' && !s.listen_port));
-		const order = (s) => [ 'proton', 'nord' ].indexOf(s.cortex_provider) + 1 || { wireguard: 3, amneziawg: 4, openvpn: 5 }[s.proto];
-		rows.sort((a, b) => order(a) - order(b));
+		/* in the order of the tabs */
+		const order = (s) => s.zt ? 3 : s.ts ? 2 : { proton: 5, nord: 6 }[s.cortex_provider] || { wireguard: 1, openvpn: 4, amneziawg: 7 }[s.proto];
 		/* a Site-to-Site tunnel takes only its subnets: no Route All */
 		const s2s = (s) => !s.ts && s.proto == 'wireguard' && !wg.peers(s['.name']).some(full);
 		const mod = (s) => s.proto == 'amneziawg' ? awg : s.proto == 'openvpn' ? ovpn : s.cortex_provider ? vpnpro : null;
@@ -420,12 +438,15 @@ return view.extend({
 		if (!this.ips) L.resolveDefault(callIps(), null).then((r) => { this.ips = r || {}; set.refreshLive(this.root); });
 
 		if (this.hasTs) rows.push({ ts: tailscale.renderRow(this) });
+		zerotier.host = this;
+		if (zerotier.joined()) rows.push({ zt: true, ts: Object.assign({ ip6: '-', all: '-' }, zerotier.row()) });
+		rows.sort((a, b) => order(a) - order(b));
 
 		return set.table([
 			[ _('VPN'), (s) => {
 				const el = s.ts ? s.ts.name : name(s);
 				if (!s.ts) el.firstChild.lastChild.replaceWith(set.vpnServer(set.netLabel(s['.name'], this.vpn?.names), () => cc(s)));
-				return E('span', { 'class': 'u-vcell' }, [ vpnlogos.logo(s.ts ? 'tailscale' : logo(s)), el ]);
+				return E('span', { 'class': 'u-vcell' }, [ vpnlogos.logo(s.zt ? 'zerotier' : s.ts ? 'tailscale' : logo(s)), el ]);
 			}, 'u-vn' ],
 			[ _('IPv4'), (s) => s.ts ? s.ts.ip4 : addr(s, 'v4'), 'u-vip4' ],
 			[ _('IPv6'), (s) => s.ts ? s.ts.ip6 : addr(s, 'v6'), 'u-vip6' ],
@@ -433,12 +454,12 @@ return view.extend({
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
 			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ],
-			[ _('Delay and Speed'), (s) => s2s(s) ? '-' : s.ts ? this.testCell('tailscale', () => !tailscale.exitAddr(), () => tailscale.exitAddr()) : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
+			[ _('Delay and Speed'), (s) => s.zt || s2s(s) ? '-' : s.ts ? this.testCell('tailscale', () => !tailscale.exitAddr(), () => tailscale.exitAddr()) : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
 		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
 	},
 
 	/*
-	 * The Info tab, where the page starts: what the VPNs do now, Keep Route
+	 * The Summary tab (#info), where the page starts: what the VPNs do now, Keep Route
 	 * All, and what holds for all of them. The VPNs' own tabs have no notices.
 	 */
 	infoTab() {
@@ -454,11 +475,39 @@ return view.extend({
 				note(_('Lights'), this.legend()),
 				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another tunnel on the same tab, it moves there; for another kind of VPN, turn it off first.')),
 				note(_('Kill Switch'), _('While a VPN with the Kill Switch is enabled, the devices behind this router never use the plain Internet connection for what it carries: all traffic with Route All on, else only the subnets of the tunnel (OpenVPN: only with Route All on). If the tunnel drops, their Internet stops. The router itself and Tailscale are not blocked.')),
+				note(_('Same addresses'), _('Two networks must not use the same address range. If they do, this page says so, and your LAN always keeps its own: you can still open the router.')),
 				note(_('WireGuard'), _('VPN Client and Site-to-Site tunnels are created and edited in LuCI, under Network > Interfaces, with the WireGuard protocol (Manage on the WireGuard tab).')),
 				note(_('IPv6'), _('A VPN with Route All on carries IPv6 only if its provider does: Proton VPN does, NordVPN does not. Otherwise the devices use IPv4 only meanwhile, so that their real IPv6 addresses never show.')),
 				note(_('Proton VPN'), _('Proton counts every connected server as a device. If one does not connect, your plan may allow fewer at the same time.'))
 			])
 		];
+	},
+
+	/*
+	 * Networks with the same addresses (neophoenix-clash on the router): which
+	 * two, who gets the traffic, and what to change. On every tab.
+	 */
+	clashLines(v) {
+		const who = (x) => x.kind == 'lan' ? _('your network %s').format(set.netLabel(x.name)) : x.kind == 'wan' ? _('the Internet connection %s').format(set.netLabel(x.name)) :
+			x.kind == 'tailscale' ? 'Tailscale' : x.kind == 'zerotier' ? 'ZeroTier' : vpnName(x.kind, x.name);
+
+		return (v?.clashes || []).map((c) => {
+			const own = [ c.a, c.b ].filter((x) => x.kind == 'lan' || x.kind == 'wan')[0], vpn = own == c.a ? c.b : c.a;
+			const win = [ c.a, c.b ].filter((x) => x.name == c.wins)[0];
+			const then = c.held ? _('ZeroTier does not use that range, so nothing else is disturbed. Change the range of the network on ZeroTier\'s website, or the other one here.') :
+				own?.kind == 'lan' ? _('Your network keeps these addresses, so the router and its devices stay reachable; the devices with them behind %s are not. Give your network another range in Settings › Networks, or change it on the other side.').format(who(vpn)) :
+				own ? _('The Internet connection keeps working. Other devices at these addresses are looked for behind %s only.').format(win ? who(win) : who(vpn)) :
+				win ? _('Traffic to these addresses goes to %s only. Change the range of one of them.').format(who(win)) : _('Change the range of one of them.');
+
+			return E('div', { 'class': 'u-sinfo warn' }, [ cui.icon('triangle-alert'), E('span', {}, [
+				E('strong', {}, [ _('%s and %s use the same addresses (%s).').format(who(c.a), who(c.b), c.range).replace(/^./, (x) => x.toUpperCase()) ]), ' ', then ]) ]);
+		});
+	},
+
+	clashes(v) {
+		const k = JSON.stringify(v?.clashes || []);
+		if (this.clashEl && k != this.clashKey) dom.content(this.clashEl, this.clashLines(v));
+		this.clashKey = k;
 	},
 
 	/*

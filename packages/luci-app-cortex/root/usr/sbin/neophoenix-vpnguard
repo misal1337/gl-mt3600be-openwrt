@@ -785,6 +785,8 @@ check() {
 		[ -n "$k" ] && [ "$k $n" != "$run" ] || continue
 		stop_vpn "$k" "$n" ${run% *} ${run#* }
 	done
+	# two networks with the same addresses: noted, and the LAN kept reachable
+	[ ! -x /usr/sbin/neophoenix-clash ] || /usr/sbin/neophoenix-clash
 	echo "$run" > "$DONE"
 	report "$run" > "$STATUS.n" && mv "$STATUS.n" "$STATUS"
 }

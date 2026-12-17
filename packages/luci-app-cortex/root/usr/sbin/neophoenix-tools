@@ -230,6 +230,7 @@ dmz_apply() {
 	config_foreach exc_rule rule
 	tsp=$(uci -q get tailscale.settings.port)
 	EXC="$EXC${EXC:+, }udp . ${tsp:-41641}"
+	[ "$(uci -q get neophoenix.zerotier.enabled)" = 1 ] && EXC="$EXC, udp . 9993"
 	devs=$(wan_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
 	sig="$ip|$devs|$EXC"
 	[ "$sig" = "$(cat "$RUN/dmz.sig" 2>/dev/null)" ] && nft list table inet $DMZ >/dev/null 2>&1 && return 0

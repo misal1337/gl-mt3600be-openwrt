@@ -485,6 +485,8 @@ const methods = {
 				p?.close();
 			}
 			r ??= { running: null, blocked: [] };
+			/* networks with the same addresses (neophoenix-clash) */
+			try { r.clashes = json(readfile('/var/run/neophoenix/clash.json') ?? 'null')?.clashes ?? []; } catch (e) { r.clashes = []; }
 			/* AmneziaWG tunnels without a name of their own: the country they exit
 			   in, as the VPN page's table shows them (found by cortex.awg) */
 			r.names = {};

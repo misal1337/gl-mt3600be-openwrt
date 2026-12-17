@@ -34,7 +34,9 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - The Wi-Fi country is set from your Internet location after a reset
 
 ### VPN and remote access
-- **Tailscale** (official build): login link or auth key, exit node, subnet routes, Network Check with the nearest relays, Taildrop to a USB drive, updates from the admin console, and a login that can survive a factory reset
+- **Tailscale** (official build): login link or auth key, exit node, subnet routes, Network Check with the nearest relays, Taildrop to a USB drive (FAT32, NTFS or ext4; refused without one), updates from the admin console, and a login that can survive a factory reset
+- **ZeroTier**: join a network with its ID and choose whether its devices may open the router and your LAN
+- **Address clashes** between your LAN and any VPN are shown, and your LAN always stays reachable
 - **AmneziaWG**: import from the Amnezia app; shows the country, server and last handshake
 - **WireGuard** tunnels; **Route All** and **Kill Switch** switches on every VPN, one VPN carrying all traffic at a time
 - **Dynamic DNS** (Cloudflare and more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own
@@ -43,7 +45,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 ### Network and security
 - **Networks**: LAN, guest and IoT networks, VLANs, and every VPN tunnel by name
 - **CyberSecure**: Region Blocking by country, Parental Controls, Content Filter, encrypted DNS
-- **Policy Engine**: zones, firewall policies and VPN routes
+- **Policy Engine**: zones and firewall policies
 - **File Sharing** from a USB drive: Samba, DLNA and WebDAV
 
 ### Management

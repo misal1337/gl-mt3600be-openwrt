@@ -5,12 +5,16 @@
 # OpenWrt tailscaled always stages incoming files in <statedir>/files
 # (/etc/tailscale/files, on flash; only NAS systems get a direct folder).
 # That path is made a link:
-#   - a USB drive is mounted (writable, 64 MB free or more): to the hidden
+#   - a USB drive is mounted (FAT32, NTFS, ext4 or APFS, writable, 64 MB
+#     free or more; OpenWrt has no driver for APFS, so such a drive is never
+#     mounted and counts as none): to the hidden
 #     folder .taildrop-inbox on the drive; the service neophoenix-taildrop
 #     moves each finished file into the folder Taildrop at the drive's root
 #     ("tailscale file get --loop", same-named files get a number);
 #   - no drive: to a plain file, so tailscaled cannot create its folder and
 #     refuses every incoming file at once (the sender sees the send fail).
+# tailscaled looks for the folder only when it starts: its service asks for
+# "sync" first, and a drive plugged in later restarts it once (check).
 # Other devices still list the router as a send target: Tailscale decides
 # that on the sending device (every device of the same user), the router
 # cannot hide itself.
@@ -26,14 +30,14 @@ STATE=/var/run/neophoenix/taildrop.drive
 MIN_KB=65536
 log() { logger -t neophoenix "$*"; }
 
-# the first writable USB/SD file system under /mnt with room to spare
+# the first writable USB file system under /mnt with room to spare
 drive() {
 	local dev mp fs opts free
 	while read -r dev mp fs opts _; do
-		case "$dev" in /dev/sd*|/dev/mmcblk*) ;; *) continue ;; esac
+		case "$dev" in /dev/sd*) ;; *) continue ;; esac
 		case "$mp" in /mnt/*) ;; *) continue ;; esac
 		case ",$opts," in *,ro,*) continue ;; esac
-		case "$fs" in ext2|ext3|ext4|exfat|ntfs|ntfs3|vfat|f2fs|btrfs|hfsplus|xfs) ;; *) continue ;; esac
+		case "$fs" in vfat|ntfs|ntfs3|ext4|apfs) ;; *) continue ;; esac
 		free=$(df -k "$mp" 2>/dev/null | awk 'NR==2 {print $4}')
 		[ -n "$free" ] && [ "$free" -ge $MIN_KB ] || continue
 		# really writable (a drive with errors is often remounted read-only later)
@@ -49,9 +53,16 @@ point() {
 	cur=$(readlink "$INBOX" 2>/dev/null)
 	[ "$cur" = "$want" ] && return 0
 	# a real folder (first run): files still in it move along, then it goes
-	if [ -d "$INBOX" ] && [ ! -L "$INBOX" ]; then
-		[ -d "$want" ] && cp -a "$INBOX"/. "$want"/ 2>/dev/null
-		rm -rf "$INBOX"
+	# (without a drive files already received are kept aside, not deleted)
+	if [ -d "$INBOX" ] && [ ! -L "$INBOX" ] && ! rmdir "$INBOX" 2>/dev/null; then
+		if [ -d "$want" ] && cp -a "$INBOX"/. "$want"/ 2>/dev/null; then
+			rm -rf "$INBOX"
+		elif [ -z "$(find "$INBOX" -type f | head -n1)" ]; then
+			rm -rf "$INBOX"
+		else
+			mv "$INBOX" "/etc/tailscale/received-$(date +%s)"
+			log "Taildrop: files received before are kept in /etc/tailscale/received-*"
+		fi
 	fi
 	ln -sfn "$want" "$INBOX"
 }
@@ -85,7 +96,13 @@ sync)
 check)
 	m=$(drive)
 	[ "$m" = "$(cat "$STATE" 2>/dev/null)" ] && [ "$(readlink "$INBOX" 2>/dev/null)" = "${m:+$m/.taildrop-inbox}${m:-$OFF}" ] && exit 0
+	old=$(cat "$STATE" 2>/dev/null)
 	[ -x /etc/init.d/neophoenix-taildrop ] && /etc/init.d/neophoenix-taildrop restart
+	# tailscaled started without a folder to receive into: it looks again
+	if [ -n "$m" ] && [ "$m" != "$old" ] && pidof tailscaled >/dev/null; then
+		log "Taildrop: a USB drive was plugged in, Tailscale restarts to use it"
+		/etc/init.d/tailscale restart
+	fi
 	;;
 status)
 	m=$(cat "$STATE" 2>/dev/null)
