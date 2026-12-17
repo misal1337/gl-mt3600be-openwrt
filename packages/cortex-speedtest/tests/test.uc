@@ -150,6 +150,22 @@ const curve = [ [ 0, 0 ], [ 1000, 2500000 ], [ 2000, 15000000 ], [ 10000, 115000
 
 eq(st.throughput(curve), 100, 'throughput skips the ramp');
 eq(st.throughput([ [ 0, 0 ] ]), null, 'throughput needs two samples');
+
+/* a curve from Mbit/s, one a second */
+const rates = (l) => {
+	const c = [ [ 0, 0 ] ];
+
+	for (let i = 0; i < length(l); i++) push(c, [ (i + 1) * 1000, c[i][1] + l[i] * 125000 ]);
+
+	return c;
+};
+
+eq(st.throughput(rates([ 10, 40, 80, 160, 300, 400, 400, 400, 400, 400 ])), 400, 'a slow ramp is left out');
+eq(st.throughput(rates([ 400, 400, 400, 400, 100, 100, 100, 100, 100, 100 ])), 175, 'a line that slows down is not made faster');
+eq(st.throughput(rates([ 50, 100 ])), 81.3, 'a short phase as before');
+ok(st.ramping(rates([ 10, 20, 40, 60, 90, 120, 150, 200, 250, 300 ])), 'still speeding up');
+ok(!st.ramping(rates([ 10, 200, 400, 400, 390, 400, 410, 400, 405, 400 ])), 'steady');
+ok(!st.ramping(rates([ 10, 100 ])), 'too short to tell');
 eq(st.live_rate(curve, 1000), 100, 'live rate over the last second');
 eq(st.round1(12.345), 12.3, 'round1');
 

@@ -19,7 +19,8 @@
 .u-sbox-b { display: grid; grid-template-rows: 1fr; }
 .u-sbox.shut .u-sbox-b { grid-template-rows: 0fr; }
 .u-sbox-inner { min-height: 0; overflow: hidden; }
-.u-stbl-wrap { overflow-x: auto; }
+/* (a swipe past its end is not the browser's Back) */
+.u-stbl-wrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
 .u-stbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .u-stbl th { height: 32px; padding: 0 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t1); font-weight: 600; line-height: 16px; text-align: left; white-space: nowrap; }
 .u-stbl td { height: 32px; padding: 2px 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t2); white-space: nowrap; }
@@ -657,6 +658,15 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vcell, .u-vname { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .u-vname > select { width: auto; min-width: 150px; margin: 0; }
 .u-vtest { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+/* (room for the addresses, which come a moment after the page) */
+.u-stbl .u-vip4 { min-width: 130px; }
+.u-stbl .u-vip6 { min-width: 200px; }
+/* the result: always as wide as its widest text (data-w, one a line), so that
+   the columns stay where they are; while it runs, how far it is below */
+.u-vres { position: relative; display: inline-block; font-variant-numeric: tabular-nums; }
+.u-vres::after { content: attr(data-w); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
+.u-vprog { position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; border-radius: 2px; background: rgba(var(--u-blue-rgb), .2); overflow: hidden; }
+.u-vprog > i { display: block; height: 100%; border-radius: 2px; background: var(--u-blue); transition: width 1s linear; }
 .u-vname > .u-stat { display: inline-flex; align-items: center; gap: 6px; }
 /* a smooth busy ring; beside a switch being saved (then a tick), and in a button */
 .u-spin { display: inline-block; box-sizing: border-box; width: 14px; height: 14px; border: 2px solid rgba(var(--u-blue-rgb), .25); border-top-color: var(--u-blue); border-radius: 50%; animation: cx-spin .9s linear infinite; }

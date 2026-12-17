@@ -335,7 +335,13 @@ return view.extend({
 		const t = (this.tests ??= {})[n] ??= {};
 		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': node ? _('Measure the delay to this exit node. With Route All on, also the speed through it: that takes about 20 seconds and uses data.') :
 			_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 20 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
-		const out = E('span', {});
+		/* (the texts that set its width: the widest there can be) */
+		const out = E('span', { 'class': 'u-vres', 'data-w': [ '8888 ms · ↓ 8888 ↑ 8888 Mbps', `888 ms · ${_('speed needs Route All')}`, `888 ms · ${_('speed not available')}`,
+			_('Another test is running'), _('Not finished. Try again.') ].join('\n') });
+		/* the bar stays the same element over a test, so that it glides */
+		const bar = E('i', {}), prog = E('span', { 'class': 'u-vprog', 'aria-hidden': 'true' }, [ bar ]);
+		const txt = E('span', {});
+		out.appendChild(txt);
 		const el = E('span', { 'class': 'u-vtest', 'data-vpn': n }, [ btn, out ]);
 		const show = () => {
 			const any = Object.values(this.tests).some((x) => x.run);
@@ -347,8 +353,16 @@ return view.extend({
 			/* the ring takes the label's place: the button keeps its size */
 			btn.classList.toggle('u-busy', !!t.run);
 			dom.content(btn, t.run ? [ E('span', { 'class': 'u-spin', 'aria-hidden': 'true' }), E('span', {}, [ _('Test') ]) ] : [ _('Test') ]);
-			dom.content(out, t.run ? [ _('Testing…') ] : !r ? [] : r.error || r.down == null && r.ms == null ?
-				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : r.error == 'failed' ? _('The test did not finish. Try again.') : _('No answer') ]) ] :
+			/* so far: the delay, then each speed as it is measured */
+			const l = t.run ? t.live : null;
+			if (t.run) {
+				bar.style.width = `${l?.pct ?? 0}%`;
+				if (!prog.parentNode) out.appendChild(prog);
+			}
+			else prog.remove();
+			const so = (v) => v == null ? '…' : mb(v);
+			dom.content(txt, t.run ? [ l?.ms == null && l?.down == null ? _('Testing…') : `${l.ms == null ? '-' : l.ms} ms · ↓ ${so(l.down)} ↑ ${so(l.up)} Mbps` ] : !r ? [] : r.error || r.down == null && r.ms == null ?
+				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : r.error == 'failed' ? _('Not finished. Try again.') : _('No answer') ]) ] :
 				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.delay ? _('speed needs Route All') : r.down == null && r.up == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
 		};
 		const all = () => this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
@@ -357,12 +371,16 @@ return view.extend({
 		btn.addEventListener('click', async () => {
 			const to = node?.() || '';
 			t.run = true;
-			t.res = null;
+			t.res = t.live = null;
 			all();
 			let r = await L.resolveDefault(callTest(n, true, to), null);
-			for (let i = 0; i < 25 && r?.state == 'running'; i++) {
-				await new Promise((ok) => window.setTimeout(ok, 2000));
+			for (let i = 0; i < 55 && r?.state == 'running'; i++) {
+				await new Promise((ok) => window.setTimeout(ok, 1000));
 				r = await L.resolveDefault(callTest(n, false, ''), r);
+				if (r?.live) {
+					t.live = r.live;
+					all();
+				}
 			}
 			t.run = false;
 			t.res = r?.state == 'done' ? r : { error: r?.state == 'busy' ? 'busy' : 'failed' };
@@ -403,8 +421,8 @@ return view.extend({
 				if (!s.ts) el.firstChild.lastChild.replaceWith(set.vpnServer(set.netLabel(s['.name'], this.vpn?.names), () => cc(s)));
 				return E('span', { 'class': 'u-vcell' }, [ vpnlogos.logo(s.ts ? 'tailscale' : logo(s)), el ]);
 			} ],
-			[ _('IPv4'), (s) => s.ts ? s.ts.ip4 : addr(s, 'v4') ],
-			[ _('IPv6'), (s) => s.ts ? s.ts.ip6 : addr(s, 'v6') ],
+			[ _('IPv4'), (s) => s.ts ? s.ts.ip4 : addr(s, 'v4'), 'u-vip4' ],
+			[ _('IPv6'), (s) => s.ts ? s.ts.ip6 : addr(s, 'v6'), 'u-vip6' ],
 			[ _('Enabled'), (s) => s.ts ? s.ts.on : set.vpnEnabled(s['.name'], s2s(s) ? null : () => this.vpnBusy(s.proto, s['.name'])) ],
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],

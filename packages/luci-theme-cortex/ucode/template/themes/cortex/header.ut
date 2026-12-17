@@ -602,8 +602,11 @@
 					}
 					function swap() {
 						if (!snap) return;
-						var w = want;
+						var w = want, W = '.u-stbl-wrap';
 						root.classList.remove('cx-kept');
+						/* a table already scrolled sideways stays so */
+						var old = snap.querySelectorAll(W), cur = view() ? view().querySelectorAll(W) : [];
+						if (old.length == cur.length) old.forEach(function(x, i) { if (x.scrollLeft) cur[i].scrollLeft = x.scrollLeft; });
 						snap.remove();
 						snap = want = null;
 						if (w) press(w, now() + 4000);

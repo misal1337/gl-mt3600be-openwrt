@@ -116,10 +116,26 @@ function at(samples, t) {
 	return prev[1];
 }
 
+/* a connection far away or slow to get going is still speeding up at the end
+   of the phase: it goes on, EXTRA_MS at most */
+export const STEADY_MS = 4000, EXTRA_MS = 5000;
+
+export function ramping(samples) {
+	const end = samples[length(samples) - 1][0];
+
+	if (end < 2 * STEADY_MS) return false;
+
+	const mid = at(samples, end - STEADY_MS / 2);
+	const last = samples[length(samples) - 1][1] - mid, before = mid - at(samples, end - STEADY_MS);
+
+	return last > before * 1.1;
+};
+
 /*
  * Throughput of a phase in Mbit/s from cumulative samples, leaving out the
  * TCP ramp-up: the first `ramp` share of the phase (default 20%, at least
- * one sample interval).
+ * one sample interval), and more of it while that makes the rest faster (how
+ * long it takes depends on the line and the server), down to STEADY_MS.
  */
 export function throughput(samples, ramp) {
 	const n = length(samples);
@@ -132,9 +148,12 @@ export function throughput(samples, ramp) {
 	if (end - t0 < SAMPLE_MS)
 		return end > 0 ? round1(samples[n - 1][1] * 8 / end / 1000) : null;
 
-	const bytes = samples[n - 1][1] - at(samples, t0);
+	let best = 0;
 
-	return round1(bytes * 8 / (end - t0) / 1000);
+	for (let t = t0; t == t0 || t <= end - STEADY_MS; t += SAMPLE_MS)
+		best = max(best, (samples[n - 1][1] - at(samples, t)) / (end - t));
+
+	return round1(best * 8 / 1000);
 };
 
 /* current rate (Mbit/s) over the last `win` ms of the curve */
@@ -510,7 +529,8 @@ export function ping(s, tmo) {
 export function transfer(kind, conns, dur, tick, payload) {
 	const st = map(conns, (s) => ({ s: s, rem: 0, cur: null, left: 0, dead: false }));
 	const t0 = now();
-	const stop = t0 + min(dur, PHASE_MAX_MS);
+	let stop = t0 + min(dur, PHASE_MAX_MS);
+	const last = stop + EXTRA_MS;
 	const samples = [ [ 0, 0 ] ];
 	let total = 0, next = t0 + SAMPLE_MS, cancelled = false;
 
@@ -553,7 +573,10 @@ export function transfer(kind, conns, dur, tick, payload) {
 			}
 		}
 
-		if (t >= stop) break;
+		if (t >= stop) {
+			if (t >= last || !ramping(samples)) break;
+			stop = min(last, t + 1000);
+		}
 
 		const live = filter(st, (c) => !c.dead);
 
@@ -720,7 +743,7 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 			return refuse();
 
 	/* the module also stops by itself a little after the phase */
-	if (drv.start(dur + 2000) == null)
+	if (drv.start(dur + EXTRA_MS + 2000) == null)
 		return refuse();
 
 	const t0 = now();
@@ -747,7 +770,8 @@ export function transfer_kernel(kind, conns, dur, tick, drv) {
 			break;
 		}
 
-		if (s.ns / 1000000.0 >= dur || s.active == 0) break;
+		if (s.active == 0) break;
+		if (s.ns / 1000000.0 >= dur && (s.ns / 1000000.0 >= dur + EXTRA_MS || !ramping(samples))) break;
 	}
 
 	drv.stop();

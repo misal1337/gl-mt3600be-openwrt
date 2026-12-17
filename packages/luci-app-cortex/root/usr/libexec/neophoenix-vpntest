@@ -7,6 +7,7 @@
 # Writes /tmp/cortex-vpn-test/<interface>.json:
 # (with a third word, "ping": see below)
 #   { time, ms, down, up } (Mbit/s; null: not measured) or { time, error }
+# and every second while it runs <interface>.live: { pct, ms, down, up } so far
 # Licensed to the public under the Apache License 2.0.
 
 N=$1 D=$2 DIR=/tmp/cortex-vpn-test
@@ -26,10 +27,12 @@ if [ "$3" = ping ]; then
 fi
 
 PIDS=""
-trap 'kill $PIDS 2>/dev/null; rm -f "$DIR/running"' EXIT
+trap 'kill $PIDS 2>/dev/null; rm -f "$DIR/running" "$DIR/$N.live"' EXIT
 trap 'exit 1' INT TERM
 
 put() { printf '{"time":%s,%s}\n' "$(date +%s)" "$1" > "$DIR/$N.n" && mv "$DIR/$N.n" "$DIR/$N.json"; }
+# how far it is, for the page: live <percent> [<down> [<up>]]
+live() { printf '{"pct":%s,"ms":%s,"down":%s,"up":%s}\n' "$1" "${ms:-null}" "${2:-null}" "${3:-null}" > "$DIR/$N.l" && mv "$DIR/$N.l" "$DIR/$N.live"; }
 # hundredths of a second since the start of the router
 now() { read -r u _ < /proc/uptime; echo "${u%.*}${u#*.}"; }
 
@@ -42,13 +45,19 @@ again() { awk '/^Tcp:/ { n = $13 } END { print n + 0 }' /proc/net/snmp; }
 # null when it was cut short: no connection is left at the end, or the tunnel
 # started anew (its counters too)
 measure() {
-	local f="/sys/class/net/$D/statistics/$1" a b s t p left="" w=$((2 + ${ms:-100} / 100)) ra=0 rb=0 mtu
+	local f="/sys/class/net/$D/statistics/$1" a=0 b s=0 t p left="" w=$((2 + ${ms:-100} / 100)) ra=0 rb=0 mtu i=0 b0 t0 r
 	[ $w -le 4 ] || w=4
-	sleep $w
-	[ "$1" = rx_bytes ] || ra=$(again)
-	s=$(now); read -r a < "$f"
-	sleep 4
 	t=$(now); read -r b < "$f"
+	while [ $i -lt $((w + 4)) ]; do
+		[ $i != $w ] || { a=$b s=$t; [ "$1" = rx_bytes ] || ra=$(again); }
+		b0=$b t0=$t
+		sleep 1
+		i=$((i + 1))
+		t=$(now); read -r b < "$f"
+		# (a tunnel made anew counts from 0)
+		r=$(awk -v n="$((${b:-0} - ${b0:-0}))" -v t="$((t - t0))" 'BEGIN { printf "%.1f", (n > 0 && t > 0 ? n * 8 / t / 10000 : 0) }')
+		if [ "$1" = rx_bytes ]; then live $((20 + 40 * i / (w + 4))) "$r"; else live $((60 + 40 * i / (w + 4))) "$down" "$r"; fi
+	done
 	[ "$1" = rx_bytes ] || rb=$(again)
 	read -r mtu < "/sys/class/net/$D/mtu"
 	b=$((${b:-0} - (rb - ra) * ${mtu:-1400}))
@@ -91,12 +100,15 @@ ask() {
 probe() {
 	local h m
 	ms="" GET="" PIN="" WHY="" URL=https://speed.cloudflare.com
+	live 3
 	# the quickest of the public DNS servers: a VPN server may send one of them a longer way
 	for h in 9.9.9.9 208.67.222.222 1.1.1.1; do
 		m=$(ping -q -I "$D" -c 3 -i 0.3 -W 2 "$h" 2>/dev/null | sed -n 's|.*= *[0-9.]*/\([0-9.]*\)/.*|\1|p')
 		[ -z "$m" ] || ms=$(awk -v a="${ms:-$m}" -v b="$m" 'BEGIN { printf "%.0f", a < b ? a : b }')
 	done
+	live 12
 	ask "$URL/__down?bytes=50000000"
+	live 18
 	[ -z "$IP" ] || PIN="--resolve speed.cloudflare.com:443:$IP"
 	case "$CODE" in
 	200) GET="$URL/__down?bytes=50000000&n=[1-40]"; return 0 ;;

@@ -720,7 +720,11 @@ const methods = {
 
 			const st = stat(`${dir}/running`), busy = st != null && time() - st.mtime < 60 ? trim(readfile(`${dir}/running`) ?? '') : null;
 
-			if (busy != null) return { state: busy == n ? 'running' : 'busy' };
+			if (busy != null) {
+				let live = null;
+				if (busy == n && !req.args?.start) try { live = json(readfile(`${dir}/${n}.live`) ?? 'null'); } catch (e) { live = null; }
+				return { state: busy == n ? 'running' : 'busy', live };
+			}
 			if (req.args?.start) {
 				const ts = n == 'tailscale', dev = ts ? 'tailscale0' : n;
 				const c = cursor(), proto = c.get('network', n, 'proto');
