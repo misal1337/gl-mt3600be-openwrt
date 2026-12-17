@@ -4,7 +4,11 @@
  Licensed to the public under the Apache License 2.0.
 -#}
 
-		{% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
+{#- NeoPhoenix's own pages are never drawn in the stock look: they need this
+    theme, however they were opened (address bar, back button, after login) -#}
+{% const cx_classic = http.getcookie('cortex_classic') == '1' && !blank_page &&
+	!match(join('/', ctx?.path ?? []), /^admin\/(dashboard|topology|devices|clients|ports|insights|settings)(\/|$)/); -%}
+		{% if (cx_classic): %}
 {% include('themes/bootstrap/footer') %}
 {% elif (!blank_page): %}
 			</div>
@@ -12,7 +16,7 @@
 		</main>
 		<script>L.require('menu-cortex')</script>
 		{% endif %}
-{% if (!(http.getcookie('cortex_classic') == '1' && !blank_page)): %}
+{% if (!cx_classic): %}
 	</body>
 </html>
 {% endif %}

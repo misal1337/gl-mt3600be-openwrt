@@ -7,7 +7,11 @@
 {% import { getuid, getspnam, get_translations } from 'luci.core'; -%}
 {#- "LuCI" button (header): with the cortex_classic cookie the stock LuCI
     look (luci-theme-bootstrap) is shown for every page, with a link back. -#}
-{% if (http.getcookie('cortex_classic') == '1' && !blank_page): %}
+{#- NeoPhoenix's own pages are never drawn in the stock look: they need this
+    theme, however they were opened (address bar, back button, after login) -#}
+{% const cx_classic = http.getcookie('cortex_classic') == '1' && !blank_page &&
+	!match(join('/', ctx?.path ?? []), /^admin\/(dashboard|topology|devices|clients|ports|insights|settings)(\/|$)/); -%}
+{% if (cx_classic): %}
 {% include('themes/bootstrap/header', { media: replace(media, /[^/]+$/, 'bootstrap'), theme: 'bootstrap' }) %}
 {#- NeoPhoenix's own pages are drawn for this theme and look broken in the
     stock look: leave them out of its top menu (matched by link, so every
