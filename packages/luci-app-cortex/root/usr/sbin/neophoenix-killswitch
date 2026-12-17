@@ -13,9 +13,12 @@
 # blocked, and neither is Tailscale (tailscale0) or ZeroTier (ztnp0) traffic.
 #
 # The rules sit in their own table, inet neophoenix_ks, so a firewall reload
-# does not remove them. WAN devices = the devices of the interfaces in a
-# masquerading firewall zone that are not VPNs; they change with WAN, USB
-# and repeater uplinks, so this runs on every interface event (hotplug
+# does not remove them. They name the devices traffic may leave by (the LAN
+# side's and the VPNs'), and everything else is blocked: a WAN, USB or repeater
+# connection that comes up is blocked from its first packet, also at boot. (A
+# list of the WAN devices was always late: a connection that was down was not
+# on it, and the devices got out for a second or two when it returned.) VPNs
+# and LAN networks come and go, so this runs on every interface event (hotplug
 # 61-neophoenix-killswitch) and when network/firewall config is applied
 # (/etc/init.d/neophoenix-killswitch).
 #
@@ -27,20 +30,30 @@ VPN_PROTOS=" wireguard amneziawg tailscale openvpn none "
 
 log() { logger -t killswitch "$*"; }
 
-# WAN devices: interfaces of masquerading zones that are not VPNs
-wan_devs() {
+# devices traffic from the LAN side may leave by: those of the networks behind
+# the router (zones that do not masquerade, but never the zone "wan") and of
+# the VPNs. The names in the configuration count too: at boot nothing is up yet
+ok_devs() {
+	local z n d k st
 	for z in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=zone$/\1/p'); do
-		[ "$(uci -q get firewall.$z.masq)" = 1 ] || continue
+		[ "$(uci -q get firewall.$z.masq)" != 1 ] && [ "$(uci -q get firewall.$z.name)" != wan ] || continue
 		for d in $(uci -q get firewall.$z.device); do echo "$d"; done
-		for n in $(uci -q get firewall.$z.network); do
-			case "$VPN_PROTOS" in *" $(uci -q get network.$n.proto) "*) continue ;; esac
-			st=$(ifstatus "$n" 2>/dev/null) || continue
-			for k in l3_device device; do
-				d=$(echo "$st" | jsonfilter -e "@.$k" 2>/dev/null)
-				[ -n "$d" ] && echo "$d"
-			done
-		done
-	done | grep -v -e '^tailscale' -e '^ztnp' | sort -u
+		for n in $(uci -q get firewall.$z.network); do if_devs "$n"; done
+	done
+	for n in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+		echo "$n"; if_devs "$n"
+	done
+}
+
+if_devs() {
+	local st k d
+	d=$(uci -q get network.$1.device)
+	case "$d" in ''|@*) ;; *) echo "$d" ;; esac
+	st=$(ifstatus "$1" 2>/dev/null) || return 0
+	for k in l3_device device; do
+		d=$(echo "$st" | jsonfilter -e "@.$k" 2>/dev/null)
+		[ -n "$d" ] && echo "$d"
+	done
 }
 
 FULL=0 NETS4= NETS6= NAMES=
@@ -114,20 +127,20 @@ apply() {
 		return 0
 	fi
 	[ -f /etc/config/pbr ] && [ "$(uci -q get pbr.config.enabled)" = 1 ] && { config_load pbr; config_foreach pbr_bypass policy; }
-	devs=$(wan_devs | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
+	devs=$(ok_devs | grep -v '[^A-Za-z0-9_.@-]' | sort -u | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
 	sig="$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC"
 	[ "$sig" = "$(cat /var/run/neophoenix-ks.sig 2>/dev/null)" ] && nft list table inet $T >/dev/null 2>&1 && return 0
 	# keep the braces of the set out of a ${var:+...} expansion: the inner }
 	# would end the expansion and nft would reject the ruleset
-	wanset=
-	[ -n "$devs" ] && wanset="elements = { $devs }; "
+	okset=
+	[ -n "$devs" ] && okset="elements = { $devs }; "
 	{
 		echo "table inet $T {"
-		echo "	set wan { type ifname; ${wanset}}"
+		echo "	set ok { type ifname; ${okset}}"
 		echo "	chain forward {"
 		echo "		type filter hook forward priority filter - 5; policy accept;"
-		echo "		oifname != @wan return"
-		echo "		iifname @wan return"
+		echo "		oifname @ok return"
+		echo "		oifname { \"lo\", \"tailscale*\", \"ztnp*\" } return"
 		echo "		iifname \"tailscale*\" return"
 		[ -n "$BYMAC" ] && echo "		ether saddr { $BYMAC } return comment \"VPN route: plain connection\""
 		[ -n "$BY4" ] && echo "		ip saddr { $BY4 } return comment \"VPN route: plain connection\""
@@ -144,7 +157,7 @@ apply() {
 	# replace the whole table in one transaction: no moment without rules
 	if { nft list table inet $T >/dev/null 2>&1 && echo "delete table inet $T"; cat /var/run/neophoenix-ks.nft; } | nft -f -; then
 		echo "$sig" > /var/run/neophoenix-ks.sig
-		log "on for$NAMES ($( [ "$FULL" = 1 ] && echo "all traffic" || echo "subnets $NETS4 $NETS6" )), WAN devices: ${devs:-none yet}"
+		log "on for$NAMES ($( [ "$FULL" = 1 ] && echo "all traffic" || echo "subnets $NETS4 $NETS6" )), allowed out: ${devs:-none yet}"
 	else
 		log "could not load the rules"
 		return 1

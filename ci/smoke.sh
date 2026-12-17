@@ -363,7 +363,9 @@ commit network
 EOB
 /usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks' > "$W/ks.txt" 2>&1; cat "$W/ks.txt"
 grep -q 'kill switch: kstest' "$W/ks.txt" || bad "kill switch: no full-tunnel reject rule"
-grep -q 'elements = {.*"' "$W/ks.txt" || bad "kill switch: no WAN device in the set"
+grep -q 'oifname @ok return' "$W/ks.txt" && grep -q '"br-lan' "$W/ks.txt" || bad "kill switch: the LAN is not among the devices allowed out"
+# a connection that comes up later must be blocked from its first packet: no list of WANs
+S 'w=$(ifstatus wan | jsonfilter -q -e "@.l3_device" -e "@.device" | head -n1); [ -n "$w" ] && nft list set inet neophoenix_ks ok | grep -q "\"$w\"" && echo WANOK' | grep -q WANOK && bad "kill switch: the WAN is among the devices allowed out"
 S 'uci set network.kstest.disabled=1; uci commit network; /usr/sbin/neophoenix-killswitch apply; nft list table inet neophoenix_ks 2>&1' | grep -q 'kill switch' && bad "kill switch stays on for a disabled tunnel"
 S 'uci -q delete network.kstest; while uci -q delete network.@wireguard_kstest[0]; do :; done; uci commit network; /usr/sbin/neophoenix-killswitch apply'
 

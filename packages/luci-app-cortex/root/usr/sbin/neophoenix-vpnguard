@@ -578,7 +578,14 @@ v6_block() {
 			z=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)
 			for net in ${z:+$(uci -q get "firewall.$z.network")}; do
 				d=$(ubus -S call "network.interface.$net" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+				# a connection that is down has no device: the one configured, so
+				# it is blocked from its first packet when it returns
+				[ -n "$d" ] || d=$(uci -q get "network.$net.device" | grep -v '^@')
 				[ -n "$d" ] && case " $devs " in *" $d "*) ;; *) devs="$devs $d" ;; esac
+			done
+			# and those seen since the VPN took over (the repeater's has no name there)
+			for d in ${devs:+$(head -n1 "$V6DEV" 2>/dev/null)}; do
+				case " $devs " in *" $d "*) ;; *) devs="$devs $d" ;; esac
 			done
 		fi
 		;;
