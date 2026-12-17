@@ -718,6 +718,50 @@ cat "$W/pbr.txt"
 grep -q 'ether saddr 02:00:00:00:00:09 return' "$W/pbr.txt" || grep -q 'ether saddr { 02:00:00:00:00:09 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's MAC"
 grep -q 'ip saddr 192.168.1.9 return' "$W/pbr.txt" || grep -q 'ip saddr { 192.168.1.9 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's address"
 
+log "Blocking rules hold behind a VPN, DNS restarts, Dynamic DNS lookups, removed devices, ZeroTier's own service (2.4)"
+S 'sh -s' > "$W/f24.txt" 2>&1 <<'EOS'
+cp /etc/config/network /tmp/net.sav; cp /etc/config/firewall /tmp/fw.sav; cp /etc/config/dhcp /tmp/dhcp.sav; cp /etc/config/ddns /tmp/ddns.sav 2>/dev/null
+[ "$(uci -q get firewall.neophoenix_blocks.path)" ] && echo INCLUDE
+uci -q batch <<EOB
+set network.blktest=interface
+set network.blktest.proto=wireguard
+set firewall.blktest=rule
+set firewall.blktest.name=BlkTest
+set firewall.blktest.src=lan
+set firewall.blktest.dest=wan
+set firewall.blktest.proto=all
+set firewall.blktest.src_mac=02:00:00:00:00:07
+set firewall.blktest.target=DROP
+commit network
+commit firewall
+EOB
+/etc/init.d/firewall reload >/dev/null 2>&1; sleep 1
+nft list chain inet fw4 drop_to_wan | grep -q '"blktest".*NeoPhoenix: by a VPN too' && echo BLOCKVPN
+[ "$(nft list chain inet fw4 drop_to_wan | grep -c 'by a VPN too')" = 2 ] && echo ONCE
+grep -q 02:00:00:00:00:07 /var/run/neophoenix/blocks.list && echo LISTED
+/usr/libexec/neophoenix-dnsrestart; sleep 1; nslookup localhost 127.0.0.1 >/dev/null 2>&1 && echo DNSUP
+if [ -f /etc/config/ddns ]; then
+	uci set dhcp.@dnsmasq[0].cortex_webname=np.example.org; uci commit dhcp
+	for n in a b c; do uci set ddns.np$n=service; uci set ddns.np$n.enabled=0; uci set ddns.np$n.lookup_host=np.example.org; done
+	uci set ddns.npb.dns_server=9.9.9.9; uci set ddns.npc.lookup_host=other.example.org; uci commit ddns
+	/usr/libexec/neophoenix-ddnsdns quick
+	echo "ddns=$([ -n "$(uci -q get ddns.npa.dns_server)" ] && echo set)/$(uci -q get ddns.npb.dns_server)/$(uci -q get ddns.npc.dns_server)"
+	uci set ddns.npa.lookup_host=new.example.org; uci commit ddns; /usr/libexec/neophoenix-ddnsdns; echo "ddnsback=$(uci -q get ddns.npa.dns_server)."
+else echo NODDNS; fi
+for f in network firewall dhcp ddns; do n=${f/network/net}; n=${n/firewall/fw}; [ -f /tmp/$n.sav ] && mv /tmp/$n.sav /etc/config/$f; done
+/etc/init.d/firewall reload >/dev/null 2>&1
+ubus call cortex.clientid set_alias '{"mac":"02:00:00:00:00:08","name":"NPTest"}' >/dev/null
+ubus call cortex.clientid remove '{"mac":"02:00:00:00:00:08"}' | grep -q '"ok": true' && echo REMOVED
+ubus call cortex.clientid list | jsonfilter -e '@.removed[*]' | grep -q 02:00:00:00:00:08 && echo HIDDEN
+uci show cortex | grep -q NPTest || echo NOALIAS
+grep -q neophoenix-zerotier /etc/init.d/zerotier && echo ZTSTUB
+[ "$(uci -q get system.@system[0].log_size)" = 512 ] && echo LOGSIZE
+/usr/sbin/neophoenix-ip6check && echo IP6CHECK
+EOS
+cat "$W/f24.txt"
+for t in INCLUDE BLOCKVPN ONCE LISTED DNSUP REMOVED HIDDEN NOALIAS ZTSTUB LOGSIZE IP6CHECK; do grep -q "^$t$" "$W/f24.txt" || bad "2.4 fixes: no $t"; done
+grep -q NODDNS "$W/f24.txt" || { grep -q '^ddns=set/9.9.9.9/$' "$W/f24.txt" && grep -q '^ddnsback=\.$' "$W/f24.txt"; } || bad "Dynamic DNS for the web page's name: wrong DNS server"
+
 log "VLAN networks: DHCP through a VLAN-filtering bridge on the base's real netifd (1.5 lost the LAN here)"
 S 'sh -s' < "$TOP/ci/vlan-dhcp-test.sh" > "$W/vlandhcp.txt" 2>&1; cat "$W/vlandhcp.txt"
 grep -q '^L1 yes' "$W/vlandhcp.txt" || bad "VLAN DHCP test: no lease even on a plain bridge (test setup broken)"
