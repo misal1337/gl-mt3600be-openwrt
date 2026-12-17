@@ -10,6 +10,7 @@
 'require cortex.vlanui as vui';
 'require cortex.ui as cui';
 'require cortex.vpnlogos as vpnlogos';
+'require cortex.zerotier as zerotier';
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the
@@ -32,7 +33,7 @@ let exits = {};
 
 /* the VPNs' own logos (in colour), a generic network icon for the rest */
 function netIcon(n) {
-	const logo = /^tailscale/.test(n) ? 'tailscale' : set.vpnProvider(uci.get('network', n)) || VPN_LOGO[uci.get('network', n, 'proto')];
+	const logo = n == zerotier.NET['.name'] ? 'zerotier' : /^tailscale/.test(n) ? 'tailscale' : set.vpnProvider(uci.get('network', n)) || VPN_LOGO[uci.get('network', n, 'proto')];
 	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
 }
 
@@ -49,7 +50,7 @@ const TAILNET4 = '100.64.0.0/10', TAILNET6 = 'fd7a:115c:a1e0::/48';
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(), L.resolveDefault(callDevices(), {}), L.resolveDefault(callVpn(), null), L.resolveDefault(callLights(), null) ]);
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(), L.resolveDefault(callDevices(), {}), L.resolveDefault(callVpn(), null), L.resolveDefault(callLights(), null), zerotier.status().then((s) => { zerotier.s = s; }) ]);
 	},
 
 	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
@@ -87,6 +88,7 @@ return view.extend({
 	},
 
 	state(s) {
+		if (s == zerotier.NET) return zerotier.netCell('state');
 		const n = s['.name'], el = set.status(this.live[n]?.up, label(n));
 
 		/* (a VPN server waits for its clients: no fault) */
@@ -99,7 +101,7 @@ return view.extend({
 	listed() {
 		const l = this.nets();
 
-		return l.concat(uci.sections('network', 'interface').filter((s) => /^(wireguard|openvpn)$/.test(s.proto || '') && l.indexOf(s) < 0));
+		return zerotier.withNet(l.concat(uci.sections('network', 'interface').filter((s) => /^(wireguard|openvpn)$/.test(s.proto || '') && l.indexOf(s) < 0)), l.length);
 	},
 
 	/* the network whose subnet holds this browser's address (cx-remote), else the page's host */
@@ -140,6 +142,7 @@ return view.extend({
 	   address in it as the tip (tailscaled sets it, so it comes from the
 	   device, not from netifd) */
 	tail(s, fam) {
+		if (s == zerotier.NET) return zerotier.netCell(fam == 4 ? 'v4' : 'v6');
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
 		/* a WireGuard / AmneziaWG / OpenVPN tunnel: its own address on the
@@ -155,6 +158,7 @@ return view.extend({
 	/* a VPN tunnel (WireGuard, AmneziaWG) or Tailscale: no subnet, VLAN or
 	   DHCP of its own; its row opens the VPN page, not the network editor */
 	isTunnel(s) {
+		if (s == zerotier.NET) return true;
 		const dev = this.live[s['.name']]?.l3_device || this.live[s['.name']]?.device || s.device;
 
 		return /^(wireguard|amneziawg|openvpn)$/.test(s.proto || '') || /^tailscale/.test(dev || '');
@@ -164,6 +168,7 @@ return view.extend({
 	   AmneziaWG tab, or the WireGuard tab that lists it (server, client or
 	   site-to-site: the VPN page works that out from #wg=) */
 	tunnelUrl(s) {
+		if (s == zerotier.NET) return L.url('admin/settings/vpn') + '#zerotier';
 		if (s.proto == 'amneziawg') return L.url('admin/settings/vpn') + '#amnezia';
 		if (s.proto == 'openvpn') return L.url('admin/settings/vpn') + '#openvpn';
 		if (s.proto == 'wireguard') return L.url('admin/settings/vpn') + `#wg=${encodeURIComponent(s['.name'])}`;

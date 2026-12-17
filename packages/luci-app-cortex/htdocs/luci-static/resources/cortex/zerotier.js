@@ -67,6 +67,46 @@ return baseclass.extend({
 		this.draw();
 	},
 
+	/* Overview and Networks: ZeroTier among the networks (it has no section in
+	   /etc/config/network), after Tailscale, else after the local networks */
+	NET: { '.name': '@zerotier', proto: 'zerotier' },
+
+	withNet(list, locals) {
+		if (!this.joined()) return list;
+		const ts = list.map((s) => /^tailscale/.test(s.device || s['.name'])).lastIndexOf(true);
+		const at = ts >= 0 ? ts + 1 : locals;
+		return [ ...list.slice(0, at), this.NET, ...list.slice(at) ];
+	},
+
+	/* its cells there: state, range, IPv6; they follow the router while shown */
+	netCell(what) {
+		if (!this.netCells) this.netCells = { state: E('span', {}), v4: E('span', {}), v6: E('span', {}) };
+		clearTimeout(this.netTimer);
+		this.netTimer = setTimeout(() => this.netTick(), 4000);
+		this.drawNet();
+		return this.netCells[what];
+	},
+
+	netTick() {
+		if (!this.netCells.state.isConnected) return;
+		this.status().then((s) => {
+			if (s) this.s = s;
+			this.drawNet();
+			this.netTimer = setTimeout(() => this.netTick(), 4000);
+		});
+	},
+
+	drawNet() {
+		const l = this.up() ? this.s.live : {}, c = this.netCells, t = this.stateText(), a6 = l.address6;
+		const tip = (a) => a ? _('This router: %s').format(a) : null;
+		const k = JSON.stringify([ this.up(), t, l.ranges, l.address, a6 ]);
+		if (k == this.netKey && c.state.firstChild) return;
+		this.netKey = k;
+		dom.content(c.state, [ set.status(this.up(), 'ZeroTier'), t ? E('span', { 'class': 'u-muted' }, [ ' ', t ]) : '' ]);
+		dom.content(c.v4, [ E('span', { 'data-tip': tip(l.address) }, [ (l.ranges || []).join(', ') || '-' ]) ]);
+		dom.content(c.v6, [ E('span', { 'data-tip': tip(a6) }, [ a6 ? `${a6}/${/^fc/.test(a6) ? 40 : 88}` : '-' ]) ]);
+	},
+
 	render(host) {
 		this.host = host;
 		this.node = E('div', {});
@@ -164,7 +204,7 @@ return baseclass.extend({
 		this.devEl = E('div', {});
 		this.devKey = null;
 		this.drawDevices();
-		return set.box(_('Devices'), 'laptop', [ this.devEl,
+		return set.box(_('Devices'), 'users', [ this.devEl,
 			E('p', { 'class': 'u-muted' }, [ _('The devices this router has been in contact with since ZeroTier started. Every device of the network, with its name, is on ZeroTier\'s website under Members, with the same ZeroTier ID.') ]) ]);
 	},
 

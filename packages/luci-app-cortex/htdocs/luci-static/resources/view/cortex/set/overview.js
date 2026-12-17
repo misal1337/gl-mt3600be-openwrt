@@ -5,6 +5,7 @@
 'require cortex.set as set';
 'require cortex.vlanui as vlanui';
 'require cortex.ui as cui';
+'require cortex.zerotier as zerotier';
 'require rpc';
 
 /*
@@ -24,7 +25,7 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'wireless', 'system' ]), set.ifaces(), set.leases(),
 			L.resolveDefault(data.wireless(), null), L.resolveDefault(callInst(), {}),
-			L.resolveDefault(callVpn(), null), L.resolveDefault(callLights(), null) ]);
+			L.resolveDefault(callVpn(), null), L.resolveDefault(callLights(), null), zerotier.status().then((s) => { zerotier.s = s; }) ]);
 	},
 
 	render([ , , ifaces, leases, wireless, wgLive, vpn, lights ]) {
@@ -34,6 +35,7 @@ return view.extend({
 		/* as on the Networks page: the same names, and red when a tunnel's server does not answer */
 		const dead = lights?.dead || [];
 		const state = (s) => {
+			if (s == zerotier.NET) return zerotier.netCell('state');
 			const n = s['.name'], el = set.status(live[n]?.up, set.netLabel(n, vpn?.names));
 			if (s.disabled != '1' && !s.listen_port && dead.indexOf(n) >= 0) el.querySelector('.u-dot').className = 'u-dot bad';
 			return el;
@@ -70,8 +72,8 @@ return view.extend({
 		const isServer = (s) => s.listen_port && !set.vpnProvider(s);
 		const servers = wg.filter(isServer);
 		const lans = set.lans();
-		const nets = lans.concat(uci.sections('network', 'interface').filter((s) => lans.indexOf(s) < 0 &&
-			(s.proto == 'openvpn' || (s.proto == 'wireguard' && !isServer(s)))));
+		const nets = zerotier.withNet(lans.concat(uci.sections('network', 'interface').filter((s) => lans.indexOf(s) < 0 &&
+			(s.proto == 'openvpn' || (s.proto == 'wireguard' && !isServer(s))))), lans.length);
 
 		return E('div', { 'class': 'u-set u-ov' }, [
 			set.box(_('WiFi'), 'wifi', set.table([
@@ -91,12 +93,12 @@ return view.extend({
 				[ _('Router'), () => host ],
 				/* a Tailscale network: the tailnet's ranges (tailscaled sets the
 				   addresses, so netifd has none) */
-				[ _('Subnet'), (s) => set.tunnelAddr(s, live[s['.name']], 4) || set.subnet(s) || (/^tailscale/.test(s.device || '') ? '100.64.0.0/10' : null) ],
-				[ _('IPv6 Subnet'), (s) => { const t = set.tunnelAddr(s, live[s['.name']], 6); if (t) return t; const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : /^tailscale/.test(s.device || '') ? 'fd7a:115c:a1e0::/48' : null; } ],
+				[ _('Subnet'), (s) => s == zerotier.NET ? zerotier.netCell('v4') : set.tunnelAddr(s, live[s['.name']], 4) || set.subnet(s) || (/^tailscale/.test(s.device || '') ? '100.64.0.0/10' : null) ],
+				[ _('IPv6 Subnet'), (s) => { if (s == zerotier.NET) return zerotier.netCell('v6'); const t = set.tunnelAddr(s, live[s['.name']], 6); if (t) return t; const p = (live[s['.name']]?.['ipv6-prefix-assignment'] || [])[0]; return p ? `${p.address}/${p.mask}` : /^tailscale/.test(s.device || '') ? 'fd7a:115c:a1e0::/48' : null; } ],
 				[ _('DHCP'), (s) => dhcp(s['.name']) && dhcp(s['.name']).ignore != '1' ? _('Server') : _('None') ],
 				[ _('IP Leases'), (s) => { const pool = capacity(s); return pool ? `${pool.used} / ${pool.limit}` : null; } ],
 				[ _('Available'), (s) => { const pool = capacity(s); return pool ? Math.max(0, pool.limit - pool.used) : null; } ]
-			], nets, () => location.href = S('networks'), _('No local networks.')),
+			], nets, (s) => location.href = s == zerotier.NET ? `${S('vpn')}#zerotier` : S('networks'), _('No local networks.')),
 			[ [ _('Create New'), `${S('networks')}#new` ], [ _('IP Table'), L.url('admin/clients') ], [ _('Manage'), S('networks') ] ], 'ov-net'),
 
 			/* B01: the VPN table keeps its header when there is no server, as 10.6 */
