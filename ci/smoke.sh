@@ -806,11 +806,14 @@ for t in INCLUDE BLOCKVPN ONCE LISTED DNSUP REMOVED HIDDEN NOALIAS ZTSTUB LOGSIZ
 grep -q NODDNS "$W/f24.txt" || { grep -q '^ddns=set/9.9.9.9/$' "$W/f24.txt" && grep -q '^ddnsback=\.$' "$W/f24.txt"; } || bad "Dynamic DNS for the web page's name: wrong DNS server"
 
 log "Routes: a device by a chosen connection, off again (2.5)"
-S 'cp /etc/config/neophoenix /tmp/np.sav; /etc/init.d/neophoenix-routes enable; /etc/init.d/neophoenix-routes start
+S 'cp /etc/config/neophoenix /tmp/np.sav; /etc/init.d/neophoenix-routes enable
+uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }  # the x86 VM has no WAN of it
+/etc/init.d/neophoenix-routes start
 uci set neophoenix.t9=route; uci set neophoenix.t9.name=T9; uci set neophoenix.t9.iface=wan; uci set neophoenix.t9.strict=1; uci add_list neophoenix.t9.src=mac:02:00:00:00:00:09; uci add_list neophoenix.t9.dest=192.0.2.0/24; uci commit neophoenix; reload_config; sleep 5
 nft list chain inet np_routes pre | grep -q "02:00:00:00:00:09.*192.0.2.0/24.*mark set" && echo RT_MARK; ip rule show pref 970 | grep -q "lookup 151" && echo RT_RULE; ip route show table 151 | grep -q "unreachable default" && echo RT_STRICT
 uci delete neophoenix.t9; uci commit neophoenix; reload_config; sleep 5
-ip rule show pref 970 | grep -q . || { nft list table inet np_routes >/dev/null 2>&1 || echo RT_OFF; }; mv /tmp/np.sav /etc/config/neophoenix' | tee "$W/rt25.txt"
+ip rule show pref 970 | grep -q . || { nft list table inet np_routes >/dev/null 2>&1 || echo RT_OFF; }; mv /tmp/np.sav /etc/config/neophoenix
+[ "$(uci -q get network.wan.np_smoke)" = 1 ] && { uci delete network.wan; uci commit network; ubus call network reload; }; true' | tee "$W/rt25.txt"
 for t in RT_MARK RT_RULE RT_STRICT RT_OFF; do grep -q "^$t$" "$W/rt25.txt" || bad "routes: no $t"; done
 
 log "the IPv6 check with two IPv6 connections"
