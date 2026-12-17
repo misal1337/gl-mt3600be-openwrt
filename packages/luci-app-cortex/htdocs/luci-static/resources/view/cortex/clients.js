@@ -340,8 +340,8 @@ return view.extend({
 			cui.section(null, [
 				cui.ident({
 					glyph: canEdit ? E('button', {
-						'type': 'button', 'class': 'u-icon-edit', 'aria-label': _('Change Icon'),
-						'data-tip': _('Change Icon'), 'click': (ev) => this.iconPicker(c, ev.currentTarget)
+						'type': 'button', 'class': 'u-icon-edit', 'aria-label': _('Change Picture'),
+						'data-tip': _('Change Picture'), 'click': (ev) => this.iconPicker(c, ev.currentTarget)
 					}, [ picture, E('span', { 'class': 'u-icon-edit-badge' }, [ data.icon('pencil') ]) ]) : picture,
 					off: !c.online, cls: 'u-pid-l',
 					sub: c.mac, title: c.display,
@@ -373,8 +373,12 @@ return view.extend({
 		];
 	},
 
+	/* the pencil on the device's picture: an own picture, or one of the
+	   icons; an own picture is shown before any icon, so picking an icon
+	   (or Reset to automatic) removes it */
 	iconPicker(c, trigger) {
 		const current = c.ident?.override;
+		const own = !!c.ident?.image;
 		let selection = current, remote = false, saving = false, timer, request = 0;
 		const search = E('input', { type: 'search', class: 'cbi-input-text', maxlength: 96,
 			'placeholder': _('Search by name or vendor'), 'aria-label': _('Search by name or vendor') });
@@ -393,23 +397,21 @@ return view.extend({
 			(trigger.isConnected ? trigger : this.panel.node.querySelector('.u-icon-edit'))?.focus();
 		};
 
-		const write = async (value) => {
+		/* op() changes it on the router, then the page shows the result */
+		const run = async (op) => {
 			saving = true;
 			form.inert = true;
 			cancel.disabled = reset.disabled = save.disabled = true;
 
 			try {
-				const r = await data.setIconOverride(c.mac, value);
-
-				if (!r?.ok)
-					throw new Error(_('Could not save the icon.'));
+				await op();
 			}
 			catch (e) {
 				saving = false;
 				form.inert = false;
 				cancel.disabled = false;
-				reset.disabled = !current;
-				save.disabled = same(selection, current);
+				reset.disabled = !current && !own;
+				save.disabled = unchanged();
 				dom.content(status, e.message || _('Could not save the icon.'));
 				return;
 			}
@@ -422,11 +424,38 @@ return view.extend({
 			this.panel.node?.querySelector('.u-icon-edit')?.focus();
 		};
 
+		const write = (value) => run(async () => {
+			const r = await data.setIconOverride(c.mac, value);
+
+			if (!r?.ok)
+				throw new Error(_('Could not save the icon.'));
+			if (own)
+				await data.delImage(c.mac);
+		});
+		/* with an own picture any icon is a change, also the one set before */
+		const unchanged = () => !selection || (!own && !!same(selection, current));
+
+		const file = E('input', { 'type': 'file', 'accept': 'image/*', 'style': 'display:none', 'change': (ev) => {
+			const f = ev.target.files?.[0];
+
+			ev.target.value = '';
+			if (!f) return;
+			dom.content(status, _('Resizing and saving…'));
+			run(() => data.setImage(c.mac, f));
+		} });
+		const upload = E('div', { 'class': 'u-icon-own' }, [
+			cui.client(c, 48),
+			E('button', { 'type': 'button', 'class': 'btn', 'click': () => file.click() }, [ own ? _('Change Picture…') : _('Upload Picture…') ]),
+			own ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => run(() => data.delImage(c.mac)) }, [ _('Remove Picture') ]) : '',
+			file,
+			E('p', { 'class': 'u-fhelp' }, [ _('PNG, JPEG, WebP or SVG, up to 1 MB. It is resized and kept over firmware updates. Or pick an icon below.') ])
+		]);
+
 		const cancel = E('button', { type: 'button', class: 'btn', click: close }, [ _('Cancel') ]);
-		const reset = E('button', { type: 'button', class: 'btn', disabled: current ? null : '', click: () => write(null) },
+		const reset = E('button', { type: 'button', class: 'btn', disabled: current || own ? null : '', click: () => write(null) },
 			[ _('Reset to automatic') ]);
 		const save = E('button', { type: 'button', class: 'btn cbi-button-positive', disabled: '', click: () => write(selection) }, [ _('Save') ]);
-		const form = E('div', {}, [ E('div', { 'class': 'u-icon-filters' }, [ search, category ]), grid ]);
+		const form = E('div', {}, [ upload, E('div', { 'class': 'u-icon-filters' }, [ search, category ]), grid ]);
 
 		const render = (r) => {
 			dom.content(status, r.more ? _('Refine your search to see more devices.') :
@@ -438,7 +467,7 @@ return view.extend({
 					'click': () => {
 						selection = d;
 						grid.querySelectorAll('button').forEach((other) => other.setAttribute('aria-pressed', String(b === other)));
-						save.disabled = saving || !!same(selection, current);
+						save.disabled = saving || unchanged();
 					}
 				}, [
 					cui.client({ kind, dev: d.dev_id ? { id: d.dev_id } : null }, 48),
@@ -474,7 +503,7 @@ return view.extend({
 			timer = setTimeout(query, 200);
 		});
 		category.addEventListener('change', () => { clearTimeout(timer); query(); });
-		ui.showModal(_('Change Icon'), [ form, status, E('div', { 'class': 'right u-icon-actions' }, [ cancel, reset, save ]) ],
+		ui.showModal(_('Change Picture'), [ form, status, E('div', { 'class': 'right u-icon-actions' }, [ cancel, reset, save ]) ],
 			'u-icon-picker');
 		form.inert = true;
 
@@ -567,7 +596,7 @@ return view.extend({
 	handleReset: null,
 
 	/*
-	 * Settings (CL05), the 10.6 hierarchy: Name (Alias) / Groups / Note,
+	 * Settings (CL05), the 10.6 hierarchy: Name (Alias) / Vendor / Model / Note,
 	 * IP Settings, Quick Actions, then Block and Remove. Fixed IP, its DNS
 	 * record and Block are staged as ordinary UCI changes (dhcp host /
 	 * firewall rule) and take effect through LuCI's Unsaved Changes ->
@@ -582,15 +611,12 @@ return view.extend({
 		return [ cui.section(null, this.identity(c)), box ];
 	},
 
-	/* Name (Alias) and note (cortex-clientid), saved straight away;
-	   Groups are not a router feature and show the reference's empty state. */
+	/* Name (Alias), vendor, model and note (cortex-clientid), saved straight
+	   away; the picture is changed with the pencil on it (iconPicker) */
 	identity(c) {
-		const groups = [ E('label', { 'class': 'u-flabel' }, [ _('Groups') ]),
-			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': _('Client groups are not available on this router.') }, [ _('Create a Group') ]) ];
-
 		if (!this.snap.identify)
 			return [ E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
-				E('p', { 'class': 'u-muted' }, [ _('Install the cortex-clientid package to name devices and choose their icons.') ]), ...groups ];
+				E('p', { 'class': 'u-muted' }, [ _('Install the cortex-clientid package to name devices and choose their icons.') ]) ];
 
 		const alias = c.ident?.name_source == 'alias';
 		const msg = this.idMsg || [ '', '' ];
@@ -615,30 +641,9 @@ return view.extend({
 		};
 		const fail = (e) => { dom.content(status, e.message || String(e)); status.className = 'u-acts-msg u-bad'; };
 
-		/* an own picture: up to 1 MB picked, shrunk in the browser to the
-		   size of the other device pictures and stored as at most 20 KB */
-		const pic = E('input', { 'type': 'file', 'accept': 'image/*', 'style': 'display:none', 'change': (ev) => {
-			const f = ev.target.files?.[0];
-			ev.target.value = '';
-			if (!f) return;
-			dom.content(status, _('Resizing and saving…')); status.className = 'u-acts-msg';
-			data.setImage(c.mac, f).then(done(_('Picture saved.')), fail);
-		} });
-		const picRow = E('div', { 'class': 'u-acts-row u-pic' }, [
-			cui.client(c, 48, 'cx-icon u-glyph u-pic-prev'),
-			E('button', { 'type': 'button', 'class': 'btn', 'click': () => pic.click() }, [ legacy?.image ? _('Change Picture…') : _('Upload Picture…') ]),
-			legacy?.image ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () =>
-				data.delImage(c.mac).then(done(_('Picture removed.')), fail) }, [ _('Remove') ]) : '',
-			pic
-		]);
-
 		return [
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 			nameIn,
-			E('label', { 'class': 'u-flabel' }, [ _('Picture') ]),
-			picRow,
-			E('p', { 'class': 'u-fhelp' }, [ _('PNG, JPEG, WebP or SVG, up to 1 MB. It is resized to fit the other device pictures and stored in 20 KB or less. It is kept over firmware updates.') ]),
-			...groups,
 			E('label', { 'class': 'u-flabel' }, [ _('Vendor') ]),
 			vendorIn,
 			E('label', { 'class': 'u-flabel' }, [ _('Model') ]),

@@ -547,7 +547,6 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-acts-row { display: flex; align-items: center; gap: 8px; }
 .u-acts-row > input { flex: 1; min-width: 0; }
 .u-acts-row > .u-bad { flex: 1; }
-.u-pic .u-pic-prev { flex: none; width: 48px; height: 48px; object-fit: contain; }
 .u-acts-msg { margin-top: 12px; font-size: 11px; line-height: 16px; }
 .u-acts .u-link { margin-top: 6px; }
 .u-mt8 { margin-top: 8px; }
@@ -592,6 +591,9 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 }
 .u-icon-edit-badge .cx-icon { width: 12px; height: 12px; }
 .modal.u-icon-picker { width: min(640px, calc(100vw - 24px)); max-width: none; }
+.u-icon-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--u-div); }
+.u-icon-own .u-glyph { width: 48px; height: 48px; }
+.u-icon-own .u-fhelp { flex: 1 1 100%; margin: 0; }
 .u-icon-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .u-icon-filters input { flex: 1 1 200px; min-width: 0; }
 .u-icon-filters select { flex: 0 1 auto; }
