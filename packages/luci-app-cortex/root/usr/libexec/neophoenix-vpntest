@@ -6,12 +6,12 @@
 # four connections load it, after a second to get going: about 12 seconds in all.
 # Writes /tmp/cortex-vpn-test/<interface>.json:
 # (with a third word, "ping": see below)
-#   { time, ms, down, up } (Mbit/s; null: no answer) or { time, error }
+#   { time, ms, down, up } (Mbit/s; null: not measured) or { time, error }
 # Licensed to the public under the Apache License 2.0.
 
 N=$1 D=$2 DIR=/tmp/cortex-vpn-test
 case "$N$D" in ""|*[!A-Za-z0-9_.-]*) exit 1 ;; esac
-[ -d "/sys/class/net/$D" ] || exit 1
+[ -d "/sys/class/net/$D" ] || { [ "$3" = ping ] || rm -f "$DIR/running"; exit 1; }
 mkdir -p "$DIR"
 
 # "ping": only whether it answers, for the notice after a switch on the VPN page
@@ -33,16 +33,20 @@ put() { printf '{"time":%s,%s}\n' "$(date +%s)" "$1" > "$DIR/$N.n" && mv "$DIR/$
 # hundredths of a second since the start of the router
 now() { read -r u _ < /proc/uptime; echo "${u%.*}${u#*.}"; }
 
-# Mbit/s of a counter (rx_bytes, tx_bytes) over 4 s, 1 s after the load began
+# Mbit/s of a counter (rx_bytes, tx_bytes) over 4 s, 1 s after the load began.
+# null when it was cut short: no connection is left at the end, or the tunnel
+# started anew (its counters too)
 measure() {
-	local f="/sys/class/net/$D/statistics/$1" a b s t
+	local f="/sys/class/net/$D/statistics/$1" a b s t p left=""
 	sleep 1
 	s=$(now); read -r a < "$f"
 	sleep 4
 	t=$(now); read -r b < "$f"
+	for p in $PIDS; do grep -q . "/proc/$p/cmdline" 2>/dev/null && left=1; done
 	kill $PIDS 2>/dev/null
 	wait $PIDS 2>/dev/null
 	PIDS=""
+	[ -n "$left" ] && [ "${b:-0}" -gt "${a:-0}" ] || { RATE=null; return; }
 	RATE=$(awk -v n="$((b - a))" -v t="$((t - s))" 'BEGIN { printf "%.1f", n * 8 / t / 10000 }')
 }
 
@@ -55,28 +59,58 @@ if [ "$3" = node ]; then
 	exit 0
 fi
 
-# the quickest of the public DNS servers: a VPN server may send one of them a longer way
-ms=""
-for h in 9.9.9.9 208.67.222.222 1.1.1.1; do
-	m=$(ping -q -I "$D" -c 3 -i 0.3 -W 2 "$h" 2>/dev/null | sed -n 's|.*= *[0-9.]*/\([0-9.]*\)/.*|\1|p')
-	[ -z "$m" ] || ms=$(awk -v a="${ms:-$m}" -v b="$m" 'BEGIN { printf "%.0f", a < b ? a : b }')
-done
+# One request through the tunnel, its answer's headers only: CODE (000: none) and
+# IP, the address it came from. Without an answer to ping (some VPN servers pass
+# none) the time of the connection is the delay.
+ask() {
+	local u="$1" n c i
+	# (6: no DNS. It starts anew when Route All was just switched)
+	for i in 1 2 3; do
+		set -- $(curl -s -m 6 --max-filesize 1 --interface "$D" -o /dev/null -w '%{http_code} %{exitcode} %{time_namelookup} %{time_connect} %{remote_ip}' "$u" 2>/dev/null)
+		[ "$2" = 6 ] && [ $i != 3 ] && sleep 2 || break
+	done
+	CODE=${1:-000} n=$3 c=$4 IP=$5
+	WHY="$WHY $CODE/$2"
+	[ "$CODE" = 000 ] || [ -n "$ms" ] || ms=$(awk -v n="$n" -v c="$c" 'BEGIN { printf "%.0f", (c - n) * 1000 }')
+}
 
-URL=https://speed.cloudflare.com
-code() { curl -s -m 6 --interface "$D" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null; }
-GET="$URL/__down?bytes=50000000&n=[1-40]"
-if [ "$(code "$URL/__down?bytes=1000")" != 200 ]; then
+# What answers through the tunnel: ms, GET (the download), URL (Cloudflare, for
+# the upload), PIN (its address: a switch of Route All restarts the DNS). Asked
+# for the large file itself: after a few tests Cloudflare refuses those to an
+# address for an hour (429), while it still answers small ones and uploads.
+probe() {
+	local h m
+	ms="" GET="" PIN="" WHY="" URL=https://speed.cloudflare.com
+	# the quickest of the public DNS servers: a VPN server may send one of them a longer way
+	for h in 9.9.9.9 208.67.222.222 1.1.1.1; do
+		m=$(ping -q -I "$D" -c 3 -i 0.3 -W 2 "$h" 2>/dev/null | sed -n 's|.*= *[0-9.]*/\([0-9.]*\)/.*|\1|p')
+		[ -z "$m" ] || ms=$(awk -v a="${ms:-$m}" -v b="$m" 'BEGIN { printf "%.0f", a < b ? a : b }')
+	done
+	ask "$URL/__down?bytes=50000000"
+	[ -z "$IP" ] || PIN="--resolve speed.cloudflare.com:443:$IP"
+	case "$CODE" in
+	200) GET="$URL/__down?bytes=50000000&n=[1-40]"; return 0 ;;
+	429) ;;
 	# (Cloudflare refuses the addresses of some VPN servers)
-	URL=""
-	GET="https://proof.ovh.net/files/1Gb.dat"
-	[ "$(curl -s -m 6 -r 0-999 --interface "$D" -o /dev/null -w '%{http_code}' "$GET" 2>/dev/null)" = 206 ] || GET=""
-fi
-[ -n "$ms$GET" ] || { put '"error":"no answer"'; exit 0; }
+	*) URL="" ;;
+	esac
+	ask "https://proof.ovh.net/files/1Gb.dat"
+	[ "$CODE" != 200 ] || GET="https://proof.ovh.net/files/1Gb.dat?n=[1-40]"
+	[ -n "$ms$GET" ]
+}
+
+# (nothing at all within seconds: the tunnel was just starting anew, asked once more)
+s=$(now)
+probe || { [ $(($(now) - s)) -lt 1000 ] && sleep 3 && probe; } || {
+	logger -t neophoenix "VPN test: no answer through $N (no ping, Cloudflare and OVH:$WHY)"
+	put '"error":"no answer"'
+	exit 0
+}
 
 down=null up=null
 if [ -n "$GET" ]; then
 	for i in 1 2 3 4; do
-		curl -s -m 20 --interface "$D" -o /dev/null "$GET" >/dev/null 2>&1 &
+		curl -s -m 20 $PIN --interface "$D" -o /dev/null "$GET" >/dev/null 2>&1 &
 		PIDS="$PIDS $!"
 	done
 	measure rx_bytes
@@ -84,7 +118,7 @@ if [ -n "$GET" ]; then
 fi
 if [ -n "$URL" ]; then
 	for i in 1 2 3 4; do
-		curl -s -m 20 --interface "$D" -X POST -T /dev/zero -o /dev/null "$URL/__up" >/dev/null 2>&1 &
+		curl -s -m 20 $PIN --interface "$D" -X POST -T /dev/zero -o /dev/null "$URL/__up" >/dev/null 2>&1 &
 		PIDS="$PIDS $!"
 	done
 	measure tx_bytes

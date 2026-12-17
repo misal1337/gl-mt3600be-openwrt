@@ -348,8 +348,8 @@ return view.extend({
 			btn.classList.toggle('u-busy', !!t.run);
 			dom.content(btn, t.run ? [ E('span', { 'class': 'u-spin', 'aria-hidden': 'true' }), E('span', {}, [ _('Test') ]) ] : [ _('Test') ]);
 			dom.content(out, t.run ? [ _('Testing…') ] : !r ? [] : r.error || r.down == null && r.ms == null ?
-				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : _('No answer') ]) ] :
-				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.delay ? _('speed needs Route All') : r.down == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
+				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : r.error == 'failed' ? _('The test did not finish. Try again.') : _('No answer') ]) ] :
+				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.delay ? _('speed needs Route All') : r.down == null && r.up == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
 		};
 		const all = () => this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
 
