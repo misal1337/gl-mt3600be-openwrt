@@ -8,6 +8,16 @@
 # call as root; cortex.update resume is not open to the web.
 # Licensed under the GNU General Public License v2.0 only.
 
+# GET: the page asks whether the router has restarted since it got its pass
+# (503: not yet, the install is still saving the settings)
+if [ "$REQUEST_METHOD" != POST ]; then
+	b=$(jsonfilter -q -i /etc/cortex-update/resume.json -e '@.boot' 2>/dev/null)
+	if [ -n "$b" ] && [ "$b" = "$(cat /proc/sys/kernel/random/boot_id)" ]; then
+		printf 'Status: 503 Service Unavailable\r\nCache-Control: no-store\r\n\r\n'
+		exit 0
+	fi
+fi
+
 tok=
 len=${CONTENT_LENGTH:-0}
 case "$len" in ''|*[!0-9]*) len=0 ;; esac

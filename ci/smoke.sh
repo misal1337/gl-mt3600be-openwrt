@@ -585,6 +585,14 @@ S 'rm -f /tmp/firmware.bin; ubus call cortex.update file_check' > "$W/fc.txt" 2>
 grep -q 'no uploaded image' "$W/fc.txt" || bad "file_check without an upload"
 S 'head -c 4096 /dev/urandom > /tmp/firmware.bin; ubus call cortex.update file_check; rm -f /tmp/firmware.bin' > "$W/fc2.txt" 2>&1; cat "$W/fc2.txt"
 grep -q '"ok": false' "$W/fc2.txt" && grep -q 'sha256' "$W/fc2.txt" || bad "file_check accepted a random file"
+# the pass to stay signed in is not used up before the restart: the install packs that file
+S 'mkdir -p /etc/cortex-update; T=$(head -c 32 /dev/urandom | hexdump -ve "1/1 \"%02x\""); P=/etc/cortex-update/resume.json
+   put() { echo "{\"token\":\"$T\",\"username\":\"root\",\"acls\":{},\"t\":$(date +%s),\"boot\":\"$1\"}" > $P; }
+   put "$(cat /proc/sys/kernel/random/boot_id)"; ubus call cortex.update resume "{\"token\":\"$T\"}" | grep -q "not restarted" && [ -e $P ] && echo KEPT
+   REQUEST_METHOD=GET /www/cgi-bin/cortex-resume | grep -q "^Status: 503" && echo WAITS
+   put other; REQUEST_METHOD=GET /www/cgi-bin/cortex-resume | grep -q "^Status: 303" && echo READY
+   ubus call cortex.update resume "{\"token\":\"$T\"}" | grep -q "\"sid\"" && [ ! -e $P ] && echo USED' | tee "$W/resume.txt"
+for x in KEPT WAITS READY USED; do grep -q "^$x" "$W/resume.txt" || bad "update: the pass to stay signed in: $x failed"; done
 S 'ubus call cortex.update file_install "{\"sha256\":\"x\"}"' > "$W/fi.txt" 2>&1; cat "$W/fi.txt"
 grep -q '"ok": false' "$W/fi.txt" || bad "file_install without a checked image"
 

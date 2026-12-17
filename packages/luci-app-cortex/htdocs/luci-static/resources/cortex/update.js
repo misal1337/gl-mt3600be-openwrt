@@ -70,7 +70,9 @@ async function comeBack(pass, fallback) {
 	while (Date.now() - t0 < 900000) {
 		await sleep(3000);
 
-		try { await fetch(url, { cache: 'no-store', redirect: 'manual' }); }
+		/* 503: it answers, but has not restarted yet. Posting the pass now would
+		   take the file away that the install is saving */
+		try { if ((await fetch(url, { cache: 'no-store', redirect: 'manual' })).status == 503) continue; }
 		catch (e) { continue; }
 
 		const f = E('form', { 'method': 'post', 'action': url, 'style': 'display:none' }, [
@@ -265,6 +267,7 @@ function progressModal(st) {
 			if (pct != null) bar.firstChild.style.width = `${Math.max(0, Math.min(100, pct))}%`;
 		},
 		fail(msg) {
+			document.body.classList.remove('u-fwup');
 			ui.showModal(_('Update not installed'), [
 				E('p', {}, [ _('Nothing was written to the flash. The router keeps running %s.').format(installedLabel(st)) ]),
 				E('pre', { 'class': 'u-slot-out' }, [ msg || _('(no details)') ]),
@@ -294,26 +297,36 @@ function rebooting(st) {
    page as soon as the web server answers, so it starts only once the
    router is down. */
 async function awaitDown(st, pm) {
+	const r = await untilDown((p) => {
+		if (p?.phase == 'verifying') pm.set(_('Checking the image again…'), null);
+		if (p?.phase == 'installing') rebooting(st);
+	});
+
+	if (r) return pm.fail(r);
+	rebooting(st);
+	comeBack(pm.pass);
+}
+
+/* -> null once the router no longer answers (sysupgrade took it down), or why
+   the install failed. One lost answer is no restart: two in a row are. */
+async function untilDown(step) {
 	const t0 = Date.now();
-	let shown = false;
+	let last = null, lost = 0;
 
 	while (Date.now() - t0 < 600000) {
 		await sleep(2000);
 
-		let s;
+		let p;
 
-		try { s = await callStatus(); }
-		catch (e) { break; }
+		try { p = (await callStatus())?.progress; lost = 0; }
+		catch (e) { if (++lost > 1) break; continue; }
 
-		const p = s?.progress;
-
-		if (p?.phase == 'failed') return pm.fail(p.error);
-		if (p?.phase == 'verifying') pm.set(_('Checking the image again…'), null);
-		if (p?.phase == 'installing' && !shown) { rebooting(st); shown = true; }
+		if (p?.phase == 'failed') return p.error || _('The update process stopped unexpectedly.');
+		if (p?.phase != last) step(p);
+		last = p?.phase;
 	}
 
-	rebooting(st);
-	comeBack(pm.pass);
+	return null;
 }
 
 async function run(st, force) {
@@ -454,6 +467,7 @@ return baseclass.extend({
 	blackout: blackout,
 	getPass: getPass,
 	comeBack: comeBack,
+	untilDown: untilDown,
 
 	/* -> status, or null without the backend */
 	status() {

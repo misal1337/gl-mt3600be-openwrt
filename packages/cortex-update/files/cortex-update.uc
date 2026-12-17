@@ -31,7 +31,7 @@
 //   cortex-update status       print the summary rpcd's status returns
 //
 // Test options: --state DIR --release-file F --rom-key F --api URL
-// --sysupgrade CMD --spawn CMD --fwtool CMD --cacert F --allow-http
+// --sysupgrade CMD --settle SECONDS --fwtool CMD --cacert F --allow-http
 // --board NAME --meminfo F --self CMD (how to run this script again)
 // --file F (instead of /tmp/firmware.bin)
 // --settings JSON (instead of uci) --no-log
@@ -167,7 +167,7 @@ function spawn(args) {
 function passthrough() {
 	let a = '';
 
-	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'spawn', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log' ])
+	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'settle', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log' ])
 		if (O[k] != null) a += ` --${k} ${shq(O[k])}`;
 	for (let k in [ 'allow-http', 'no-log' ])
 		if (O[k]) a += ` --${k}`;
@@ -463,6 +463,50 @@ function cmd_download(o) {
 	return { ok: true, ready: true, tag: rel.tag, sha256: sha };
 }
 
+/*
+ * Hand the checked image to sysupgrade and stay until the restart ends this
+ * process (it runs in the background, the install lock held). sysupgrade saves
+ * the settings first and gives up when that fails, before anything is written:
+ * started on its own nobody learned of it, and the page said "Installing" until
+ * the next restart. The settings are packed a second time after such a failure (a
+ * file changed or went away meanwhile, or another backup ran).
+ */
+function flash(P, opt, img) {
+	let r;
+
+	for (let i = 0; i < 2; i++) {
+		r = run(`${O.sysupgrade ?? '/sbin/sysupgrade'} -v${opt} ${shq(img)}`);
+
+		if (r.rc == 0 || index(r.out, 'Failed to create the configuration backup') < 0)
+			break;
+
+		log('the settings could not be saved for the update' + (i ? '' : ', trying again'));
+		if (!i) sleep(3000);
+	}
+
+	/* 0: procd took over and restarts the router in a moment */
+	if (r.rc == 0) {
+		const settle = +(O.settle ?? 300);
+
+		if (!settle)
+			return { ok: true, installing: true, tag: P.tag };
+
+		for (let i = 0; i < settle; i++)
+			sleep(1000);
+	}
+
+	const why = filter(split(r.out, '\n'), (l) => match(l, /[Ff]ailed|rror|[Nn]o such|[Cc]annot|[Ii]nvalid|not /));
+
+	P.phase = 'failed';
+	P.error = r.rc == 0 ? 'the router did not restart into the new firmware' :
+		`the update stopped before anything was written: ${substr(join('; ', length(why) ? slice(why, -3) : slice(split(r.out, '\n'), -2)), 0, 300)}`;
+	progress(P);
+	unlock('install');
+	log(`install of ${P.tag} failed: ${P.error}`);
+
+	return { ok: false, error: P.error };
+}
+
 function cmd_install(o) {
 	const p = read_json(`${RUN}/progress.json`);
 	const st = read_json(`${RUN}/state.json`);
@@ -516,20 +560,7 @@ function cmd_install(o) {
 	progress(P);
 	log(`installing ${p.tag} over ${i.release ?? 'unknown'} (${i.flavour} build${o['force-flavour'] && i.flavour != 'release' ? ', flavour change confirmed' : ''}); settings kept`);
 
-	const spawn = O.spawn ?? '/sbin/start-stop-daemon';
-	const r = run(`${spawn} -S -b -x ${O.sysupgrade ?? '/sbin/sysupgrade'} -- -v ${shq(img)}`);
-
-	unlock('install');
-
-	if (r.rc != 0) {
-		P.phase = 'failed';
-		P.error = `could not start sysupgrade: ${r.out}`;
-		progress(P);
-
-		return { ok: false, error: P.error };
-	}
-
-	return { ok: true, installing: true, tag: p.tag };
+	return flash(P, '', img);
 }
 
 /* an image uploaded by hand */
@@ -636,20 +667,7 @@ function cmd_file(o) {
 		run('[ -x /usr/libexec/cortex-tailscale-keep ] && /usr/libexec/cortex-tailscale-keep erase');
 	}
 
-	const spawner = O.spawn ?? '/sbin/start-stop-daemon';
-	const r = run(`${spawner} -S -b -x ${O.sysupgrade ?? '/sbin/sysupgrade'} -- -v${opt} ${shq(img)}`);
-
-	unlock('install');
-
-	if (r.rc != 0) {
-		P.phase = 'failed';
-		P.error = `could not start sysupgrade: ${r.out}`;
-		progress(P);
-
-		return { ok: false, error: P.error };
-	}
-
-	return { ok: true, installing: true };
+	return flash(P, opt, img);
 }
 
 /* the run from cron, every 6 hours: a check; at the set time also the

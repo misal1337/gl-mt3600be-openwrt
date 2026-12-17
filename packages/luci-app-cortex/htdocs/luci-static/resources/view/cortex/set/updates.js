@@ -21,7 +21,6 @@
  */
 
 const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
-const callStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
 const callFileCheck = rpc.declare({ object: 'cortex.update', method: 'file_check' });
 const callFileInstall = rpc.declare({ object: 'cortex.update', method: 'file_install', params: [ 'sha256', 'mode' ] });
 const IMG = '/tmp/firmware.bin';
@@ -97,6 +96,7 @@ return view.extend({
 		const busy = p && [ 'downloading', 'verifying', 'installing' ].indexOf(p.phase) >= 0;
 		const status = st.checking ? E('span', { 'class': 'u-muted' }, [ _('Checking…') ]) :
 			busy ? E('span', {}, [ _('Installing') ]) :
+			p?.phase == 'failed' && !st.available ? E('span', { 'class': 'u-bad', 'data-tip': p.error }, [ _('Install Failed') ]) :
 			st.available ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => upd.show(st) }, [ st.compare == 'upgrade' ? _('Update Available') : _('Install %s').format(st.latest.tag) ]) :
 			st.error ? E('span', { 'class': 'u-bad', 'data-tip': st.error }, [ _('Check Failed') ]) :
 			st.compare == 'newer' ? E('span', {}, [ _('Newer than Release') ]) :
@@ -187,11 +187,11 @@ return view.extend({
 
 		ui.showModal(_('Installing firmware'), [ line ]);
 
-		const fail = (msg) => ui.showModal(_('Firmware not installed'), [
+		const fail = (msg) => { document.body.classList.remove('u-fwup'); ui.showModal(_('Firmware not installed'), [
 			E('p', {}, [ _('Nothing was written. The router keeps running its current firmware.') ]),
 			E('pre', { 'class': 'u-slot-out' }, [ msg || _('(no details)') ]),
-			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
-		]);
+			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => { ui.hideModal(); upd.status().then((s) => { if (s) this.st = s; this.draw(); }); } }, [ _('Close') ]) ])
+		]); };
 		const down = () => {
 			upd.blackout();
 			ui.showModal(_('Installing firmware'), [
@@ -200,29 +200,18 @@ return view.extend({
 					mode == 'essentials' ? _('The settings are reset, except the Tailscale login and SSL certificates: connect to the router again and open https://192.168.8.1.') :
 					_('The settings are reset: connect to the router again and open https://192.168.8.1.') ])
 			]);
-			upd.comeBack(keep ? pass : null, '192.168.8.1');
 		};
 
 		/* settings kept: signed in again after the restart (a pass first) */
 		return (keep ? upd.getPass() : Promise.resolve(null)).then((p) => { pass = p; return callFileInstall(r.sha256, mode); }).then(async (x) => {
 			if (!x?.ok) return fail(x?.error);
 
-			const t0 = Date.now();
+			/* the router saves the settings first: waited for until it is really down */
+			const why = await upd.untilDown((p) => { if (p?.phase == 'installing') down(); });
 
-			while (Date.now() - t0 < 120000) {
-				await sleep(1500);
-
-				let st;
-
-				try { st = await callStatus(); } catch (e) { return down(); }
-
-				const ph = st?.progress?.phase;
-
-				if (ph == 'failed') return fail(st.progress.error);
-				if (ph == 'installing') return down();
-			}
-
+			if (why) return fail(why);
 			down();
+			upd.comeBack(keep ? pass : null, '192.168.8.1');
 		}, (e) => fail(e?.message));
 	},
 

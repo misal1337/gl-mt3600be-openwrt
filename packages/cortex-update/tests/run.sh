@@ -1,7 +1,7 @@
 #!/bin/sh
 # Host-side tests: the library (test.uc), the CLI end to end against a fake
 # GitHub API and asset server (fake_server.py) with stand-ins for
-# sysupgrade and start-stop-daemon, and the web UI's Markdown renderer
+# sysupgrade, and the web UI's Markdown renderer
 # (md-test.js, with gjs or node when one is installed).
 set -ef
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,18 +32,19 @@ base=http://127.0.0.1:$port
 mode() { curl -fsS "$base/mode/$1" >/dev/null; }
 
 # stand-ins: sysupgrade -T passes unless $tmp/T-fail exists; sysupgrade -v
-# only records its arguments; start-stop-daemon -S -b -x CMD -- ARGS runs it
+# only records its arguments, and fails to save the settings as many times as
+# $tmp/V-fail says
 cat > "$tmp/sysupgrade" <<EOF
 #!/bin/sh
 if [ "\$1" = -T ]; then [ -e "$tmp/T-fail" ] && { echo "Image check failed."; exit 1; }; exit 0; fi
 echo "\$@" >> "$tmp/sysupgrade.log"
+n=\$(cat "$tmp/V-fail" 2>/dev/null || echo 0)
+[ "\$n" -gt 0 ] || exit 0
+echo \$((n - 1)) > "$tmp/V-fail"
+echo etc/config/network; echo 'tar: etc/x.json: No such file or directory'; echo 'Failed to create the configuration backup.'
+exit 1
 EOF
-cat > "$tmp/ssd" <<'EOF'
-#!/bin/sh
-[ "$1" = -S ] && [ "$2" = -b ] && [ "$3" = -x ] && [ "$5" = -- ] || { echo "bad args: $*"; exit 2; }
-cmd=$4; shift 5; exec "$cmd" "$@"
-EOF
-chmod +x "$tmp/sysupgrade" "$tmp/ssd"
+chmod +x "$tmp/sysupgrade"
 printf 'RELEASE=v2026.12.1\nFLAVOUR=release\n' > "$tmp/rel"
 printf 'RELEASE=dev-0123456789\nFLAVOUR=dev\n' > "$tmp/rel-dev"
 : > "$tmp/nokey"
@@ -62,7 +63,7 @@ S=$tmp/run
 cli() {
 	# the defaults first: a later --option overrides them
 	"$UCODE" -S $LIBS "$pkg/files/cortex-update.uc" --state "$S" --api "$base/repos/o/r/releases/latest" \
-		--allow-http --no-log --sysupgrade "$tmp/sysupgrade" --spawn "$tmp/ssd" --fwtool "$FWTOOL" \
+		--allow-http --no-log --sysupgrade "$tmp/sysupgrade" --settle 0 --fwtool "$FWTOOL" \
 		--meminfo "$tmp/mem" --cacert "$tmp/none" --self "$tmp/self" --spawn-log "$tmp/spawn.log" "$@"
 }
 j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$@"; }
@@ -159,9 +160,21 @@ check '[ "$(j $tmp/o "d[\"error\"].startswith(\"SHA-256 mismatch\")")" = True ] 
 cli download --wait $REL > "$tmp/o"
 cli install --force-flavour --wait $DEV > "$tmp/o"
 check '[ "$(j $tmp/o "d[\"installing\"]")" = True ]' 'install: dev build with --force-flavour'
-check 'grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'install: sysupgrade -v FILE (settings kept), detached'
+check 'grep -qx -- "-v $S/firmware.bin" $tmp/sysupgrade.log' 'install: sysupgrade -v FILE (settings kept)'
 check '[ "$(j $S/progress.json "d[\"phase\"]")" = installing ]' 'install: phase installing'
 rm -f "$tmp/sysupgrade.log"
+
+# sysupgrade cannot save the settings: once is tried again, twice is said
+cli download --wait $REL > "$tmp/o"
+echo 1 > "$tmp/V-fail"
+cli install --force-flavour --wait $DEV > "$tmp/o"
+check '[ "$(j $tmp/o "d[\"installing\"]")" = True ] && [ "$(wc -l < $tmp/sysupgrade.log)" = 2 ]' 'install: the settings are saved at the second try'
+cli download --wait $REL > "$tmp/o"
+echo 2 > "$tmp/V-fail"
+cli install --force-flavour --wait $DEV > "$tmp/o" || true
+check '[ "$(j $S/progress.json "d[\"phase\"]")" = failed ] && [ "$(j $S/progress.json "\"No such file\" in d[\"error\"]")" = True ]' 'install: a stopped install is failed, with the reason'
+check '[ ! -e $S/install.lock ]' 'install: the lock is released after it'
+rm -f "$tmp/V-fail" "$tmp/sysupgrade.log"
 
 # the auto-install gate, through "auto" (cron)
 mode newtag; age

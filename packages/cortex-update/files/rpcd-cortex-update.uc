@@ -79,7 +79,7 @@ function progress() {
 	if (!p) return null;
 
 	/* a worker that died leaves its last phase behind */
-	if (p.phase in [ 'downloading', 'verifying' ] && !up.busy(RUN, 'download') && !up.busy(RUN, 'install') &&
+	if (p.phase in [ 'downloading', 'verifying', 'installing' ] && !up.busy(RUN, 'download') && !up.busy(RUN, 'install') &&
 	    time() - (p.updated ?? 0) > 30) {
 		p.phase = 'failed';
 		p.error ??= 'the update process stopped unexpectedly';
@@ -158,10 +158,16 @@ function stage(req, values, commit) {
  * sysupgrade, mode 600). After the restart the page trades it (resume,
  * the one method open without a login) for a new session with the same
  * rights. A pass works once and only for 20 minutes; a wrong or expired
- * token gets nothing back and an expired pass is deleted.
+ * token gets nothing back and an expired pass is deleted. Before the restart
+ * (same boot id) it is left alone: the install is still packing the settings,
+ * this file among them, and stops when it goes away.
  */
 const RESUME = '/etc/cortex-update/resume.json';
 const RESUME_AGE = 1200;
+
+function boot_id() {
+	return trim(readfile('/proc/sys/kernel/random/boot_id') ?? '');
+}
 
 function rand_hex(n) {
 	const f = open('/dev/urandom', 'r');
@@ -194,7 +200,7 @@ function resume_pass(req) {
 		const f = open(tmp, 'w');
 		if (!f || !chmod(tmp, 0600))
 			return req.reply({ ok: false, error: 'could not save the pass' });
-		f.write(sprintf('%J', { token, username: user, acls: s.acls, t: time() }));
+		f.write(sprintf('%J', { token, username: user, acls: s.acls, t: time(), boot: boot_id() }));
 		f.close();
 		rename(tmp, RESUME);
 
@@ -209,6 +215,8 @@ function resume(req) {
 
 	if (!p)
 		return no;
+	if (p.boot && p.boot == boot_id())
+		return { ok: false, error: 'not restarted yet' };
 	if (time() - +(p.t ?? 0) > RESUME_AGE || time() < +(p.t ?? 0)) {
 		unlink(RESUME);
 		return no;
