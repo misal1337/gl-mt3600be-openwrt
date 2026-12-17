@@ -23,7 +23,10 @@
  * License 2.0.
  */
 
-const callStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
+const askStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
+/* the popup and the page ask at the same moment: one answer for both */
+let asking = null;
+const callStatus = () => asking ??= askStatus().finally(() => { asking = null; });
 const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
 const callDownload = rpc.declare({ object: 'cortex.update', method: 'download' });
 const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour' ] });

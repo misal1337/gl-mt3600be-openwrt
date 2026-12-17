@@ -51,7 +51,7 @@ return view.extend({
 		/* all at once: each .then() step would be another round trip, and the
 		   router answers the calls of each in turn */
 		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp' ]), set.quiet(uci.load('wireless'), null), set.quiet(uci.load('neophoenix'), null), wanform.load() ]),
-			set.ifaces(), set.ports(), data.labels().then(() => data.load()), hw.gpon(), hw.gponStatus(),
+			set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
 			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), Promise.all([ set.quiet(uci.load('g2425g-gpon'), null), set.quiet(uci.load('sqm'), null) ]).then(([ g ]) => g),
 			L.resolveDefault(callIsp(), null), mode.load(),
 			/* Multi-WAN (WAN Priority) by its own config: in Router mode the

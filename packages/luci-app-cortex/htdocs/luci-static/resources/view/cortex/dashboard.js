@@ -14,6 +14,7 @@
 'require cortex.latency as latency';
 'require cortex.dashw as dashw';
 'require cortex.hw as hw';
+'require cortex.update as update';
 'require cortex.vpnlogos as vpnlogos';
 
 /*
@@ -36,7 +37,6 @@
  */
 
 const callChanai = rpc.declare({ object: 'cortex.chanai', method: 'status', expect: { '': {} } });
-const callUpdate = rpc.declare({ object: 'cortex.update', method: 'status', expect: { '': {} } });
 /* the hourly Cloudflare latency per WAN (/usr/libexec/cortex-health) */
 const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
@@ -194,16 +194,16 @@ return view.extend({
 		const css = document.querySelector('link[data-cortex-dash]') || document.head.appendChild(
 			E('link', { 'rel': 'stylesheet', 'href': `${L.resource('cortex/dash.css')}?v=${L.env.resource_version}`, 'data-cortex-dash': '' }));
 
-		return Promise.all([ data.useStyles(), data.labels().then(() => data.load()), slot.status(),
+		return Promise.all([ data.useStyles(), data.load(), slot.status(),
 			L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'periods' ], 'json'), null),
 			L.resolveDefault(uci.load('nlbwmon').then(() => uci.get_first('nlbwmon', 'nlbwmon', 'database_interval')), null),
-			L.resolveDefault(callChanai(), null), L.resolveDefault(callUpdate(), null), latency.status(),
+			L.resolveDefault(callChanai(), null), update.status(), latency.status(),
 			L.resolveDefault(fs.read('/usr/share/nlbwmon/protocols'), ''),
 			/* and WAN Priority's order (neophoenix), for the rows under the chart:
 			   loaded in the same slot, as render() reads these by position */
 			L.resolveDefault(uci.load('sqm'), null).then((r) => L.resolveDefault(uci.load('neophoenix'), null).then(() => r)),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
-			L.resolveDefault(uci.load('ddns').then(() => callCerts()), []),
+			L.resolveDefault(uci.load('ddns'), null),
 			L.resolveDefault(callVpn(), null).then((v) => { this.vpnSt = v; }),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
@@ -268,10 +268,10 @@ return view.extend({
 			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);
 	},
 
-	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons, certs ]) {
+	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {
 		this.snap = snap;
 		this.isp = isp;
-		this.certs = certs || [];
+		this.certs = [];
 		this.devIcons = devIcons;
 		this.haveSqm = sqm != null;
 		this.snapAt = Date.now();
@@ -436,6 +436,9 @@ return view.extend({
 		});
 		zap();
 		poll.add(zap, 30);
+		/* the padlocks: asking openssl takes the router longer than the rest */
+		if (uci.sections('ddns', 'service').some((d) => d.enabled == '1'))
+			L.resolveDefault(callCerts(), []).then((c) => { if ((this.certs = c || []).length) this.draw(); });
 
 		this.draw();
 		this.history();
@@ -472,7 +475,7 @@ return view.extend({
 			}
 		}), 10);
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
-		poll.add(() => Promise.all([ L.resolveDefault(callUpdate(), this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
+		poll.add(() => Promise.all([ update.status().then((u) => u || this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
 			this.isp = isp;
 			this.updateSources();

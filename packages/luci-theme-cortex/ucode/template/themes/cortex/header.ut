@@ -158,6 +158,10 @@
 			fs.rename(tmpf, cachef);
 	}
 
+	/* a view of luci-app-cortex (the terminal and the setup wizard aside): its
+	   last look is shown until the new one is ready */
+	const cxown = match(vkey, /^cortex\//) && !(vkey in [ 'cortex/setup', 'cortex/set/terminal' ]);
+
 	/* the translation catalog, inline instead of a separate CGI request */
 	const tr = [];
 	get_translations((k, v) => push(tr, sprintf('"%08x":%J', k, v)));
@@ -338,6 +342,8 @@
 				});
 				return send.apply(x, args);
 			};
+			/* signed out: the pages kept for this tab (below) go too */
+			if (!S) try { for (var n = sessionStorage.length - 1; n >= 0; n--) { var q = sessionStorage.key(n); if (q && q.slice(0, 4) == 'cxs:') sessionStorage.removeItem(q); } } catch (e) {}
 			function pre(u) { var x = new XMLHttpRequest(); x.open('GET', u); x._cxpre = true; x.send(); }
 			if (menuNeeded && MU) pre(MU);
 			M.forEach(function(r) { var u = P + r + '?v=' + V; if (get(u) == null && !wait[u]) pre(u); });
@@ -348,6 +354,16 @@
 {# the sign-in page's styles: in the head, so nothing of it is drawn before they are there #}
 {% if (cx_out?.login): %}
 		<link rel="stylesheet" href="{{ media }}/login.css?v={{ cxv }}">
+{% endif %}
+{#- A Cortex view's own stylesheets, as its useStyles() would add them later (it
+    finds them by the same attribute): here the browser has them before it
+    draws, which the kept page (below) needs. -#}
+{% if (cxown): %}
+{% for (let c in [ 'dash', 'set', 'app' ]): %}
+{% if (c == 'app' || (c == 'dash' ? vkey == 'cortex/dashboard' : index(preload, 'cortex/set.js') >= 0)): %}
+		<link rel="stylesheet" href="{{ resource }}/cortex/{{ c }}.css?v={{ cxv }}" data-cortex-{{ c }}="">
+{% endif %}
+{% endfor %}
 {% endif %}
 		{% if (cxfav?.type == 'file'): %}
 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/cortex-custom/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
@@ -493,5 +509,140 @@
 				</noscript>
 
 				<div id="tabmenu" style="display:none"></div>
+				{% if (cxown): %}
+				{#- The kept page. A view draws only once the router has answered all
+				    it asks for (a few hundred ms, over a second while the router is
+				    busy). So the page as it last looked in this tab is shown at
+				    once, and the new one takes its place when it is drawn and its
+				    requests are answered. Only a picture: no settings are read from
+				    it, links work, a click on a button reaches the new page. Kept in
+				    sessionStorage (gone with the tab) for this session and version;
+				    saved changes drop all of it; passwords and keys in fields are
+				    left out. -#}
+				<script>
+				(function(TAG) {
+					var P = 'cxs:', KEY = P + location.pathname, root = document.documentElement, main = document.getElementById('maincontent');
+					var side = document.querySelector('#u-side.u-sidep'), X = XMLHttpRequest.prototype, send = X.send;
+					var ss, snap = null, want = null, busy = 0, idle = 0, shown = 0, touched = false, hash0 = location.hash, t0 = performance.now();
+					function now() { return performance.now(); }
+					function drop() { for (var i = ss.length - 1; i >= 0; i--) { var k = ss.key(i); if (k && k.indexOf(P) == 0) ss.removeItem(k); } }
+					try {
+						ss = window.sessionStorage;
+						if (ss.getItem('cxsv') != TAG) { drop(); ss.setItem('cxsv', TAG); }
+					} catch (e) { return; }
+
+					X.send = function() {
+						var done = false, end = function() { if (!done) { done = true; busy--; idle = now(); } };
+						busy++;
+						this.addEventListener('loadend', end);
+						try { return send.apply(this, arguments); } catch (e) { end(); throw e; }
+					};
+
+					/* stored markup, without anything that could run */
+					function nodes(html) {
+						var t = document.createElement('template');
+						t.innerHTML = html;
+						t.content.querySelectorAll('script,iframe,object,embed,base,meta,link').forEach(function(e) { e.remove(); });
+						t.content.querySelectorAll('*').forEach(function(e) {
+							Array.prototype.slice.call(e.attributes).forEach(function(a) {
+								if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) e.removeAttribute(a.name);
+							});
+							/* the new page's elements are the ones to be found by id */
+							if (!e.ownerSVGElement) e.removeAttribute('id');
+						});
+						return t.content;
+					}
+					function copy(el) {
+						var c = el.cloneNode(true), a = el.querySelectorAll('input,textarea,select'), b = c.querySelectorAll('input,textarea,select');
+						a.forEach(function(x, i) {
+							var y = b[i];
+							if (x.tagName == 'SELECT') {
+								for (var k = 0; k < x.options.length; k++) y.options[k].toggleAttribute('selected', x.options[k].selected);
+							}
+							else if (x.tagName == 'TEXTAREA') y.textContent = '';
+							else if (x.type == 'checkbox' || x.type == 'radio') y.toggleAttribute('checked', x.checked);
+							else if (x.type == 'password' || x.type == 'file') y.removeAttribute('value');
+							else y.setAttribute('value', x.value);
+						});
+						c.querySelectorAll('script').forEach(function(x) { x.remove(); });
+						return c.innerHTML;
+					}
+					function view() {
+						var v = document.getElementById('view'), f = v && v.firstElementChild;
+						return f && !v.querySelector(':scope > .spinning') ? v : null;
+					}
+					function keep() {
+						var v = view();
+						if (!v || touched || snap || document.hidden || hash0 || document.body.classList.contains('modal-overlay-active')) return;
+						try {
+							var s = JSON.stringify({ h: copy(v), s: side ? copy(side) : '' });
+							if (s.length > 600000) return;
+							try { ss.setItem(KEY, s); } catch (e) { drop(); ss.setItem(KEY, s); }
+						} catch (e) {}
+					}
+
+					/* what a click on the old picture meant: the same thing at the same place */
+					var HIT = 'button,[role=button],[role=tab],tr,summary,label,select,input';
+					function name(e) { return e && [ e.tagName, e.type, e.getAttribute('aria-label'), (e.textContent || '').trim().slice(0, 120) ].join('|'); }
+					function swap() {
+						if (!snap) return;
+						var w = want;
+						root.classList.remove('cx-kept');
+						snap.remove();
+						snap = want = null;
+						if (!w || !view()) return;
+						var e = document.elementFromPoint(w.x, w.y), hit = e && e.closest(HIT);
+						if (!hit || name(hit) != w.n) return;
+						/* never a switch: rows of them look alike */
+						if (/^(INPUT|SELECT)$/.test(hit.tagName)) { if (!/^(checkbox|radio)$/.test(hit.type)) hit.focus(); }
+						else if (!hit.querySelector('input')) e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: w.x, clientY: w.y }));
+					}
+					function watch() {
+						var v = view(), t = now();
+						if (v && !shown) shown = t;
+						if (snap && ((shown && (want || (!busy && t - idle > 90 && t - shown > 90) || t - shown > 2000)) || t - t0 > 15000)) swap();
+						if (shown && !snap && ((!busy && t - idle > 250) || t - shown > 2500)) {
+							(window.requestIdleCallback || window.setTimeout)(keep);
+							window.setInterval(keep, 20000);
+							return;
+						}
+						window.setTimeout(watch, shown ? 30 : 15);
+					}
+
+					/* #something opens a part of a page: never from or into the kept one
+					   (a page may name its first tab in the address by itself) */
+					if (!hash0) {
+						try {
+							var r = JSON.parse(ss.getItem(KEY) || 'null');
+							if (r && r.h) {
+								snap = document.createElement('div');
+								snap.id = 'cx-kept';
+								snap.setAttribute('aria-busy', 'true');
+								snap.appendChild(nodes(r.h));
+								main.appendChild(snap);
+								if (side && r.s) side.appendChild(nodes(r.s));
+								root.classList.add('cx-kept');
+								snap.addEventListener('click', function(ev) {
+									if (ev.target.closest('a[href],a[data-cx-href]')) return;
+									ev.preventDefault();
+									ev.stopPropagation();
+									var h = ev.target.closest(HIT);
+									want = h ? { x: ev.clientX, y: ev.clientY, n: name(h) } : null;
+								}, true);
+							}
+						} catch (e) { if (snap) snap.remove(); snap = null; root.classList.remove('cx-kept'); }
+					}
+					[ 'pointerdown', 'keydown' ].forEach(function(n) {
+						document.addEventListener(n, function(ev) {
+							var v = document.getElementById('view');
+							if ((v && v.contains(ev.target)) || (side && side.contains(ev.target))) touched = true;
+						}, true);
+					});
+					window.addEventListener('hashchange', function() { touched = true; });
+					document.addEventListener('uci-applied', function() { touched = true; try { drop(); } catch (e) {} });
+					watch();
+				})({{ sprintf('%J', `${cxv}:${ctx.authsession ?? ''}`) }});
+				</script>
+				{% endif %}
 		{% endif %}
 {% endif %}

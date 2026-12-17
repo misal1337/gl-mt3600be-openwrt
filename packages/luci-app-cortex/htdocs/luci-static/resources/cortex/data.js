@@ -503,7 +503,9 @@ return baseclass.extend({
 			quiet(callUci('network'), {}),
 			bandwidth ? identP.then((ident) => this.loadNlbw(ident)) : null,
 			identP,
-			this.deviceIcons()
+			this.deviceIcons(),
+			/* the connections' names, for build() and the views */
+			this.labels()
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbw, ident ]) => {
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
 

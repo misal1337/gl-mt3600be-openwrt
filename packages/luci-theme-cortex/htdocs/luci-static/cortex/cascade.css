@@ -2170,7 +2170,17 @@ body.modal-overlay-active #modal_overlay {
 	display: table;
 	margin: 18vh auto;
 	color: var(--cx-text-2);
+	/* only when it takes long: most pages are there before */
+	animation: cx-late .2s .6s both;
 }
+
+@keyframes cx-late { from { opacity: 0; } }
+
+/* the page as it last looked, until the new one is ready (header.ut): both in
+   one grid cell, the new one laid out but not seen */
+.cx-kept #maincontent { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.cx-kept :is(#view, #cx-kept) { grid-area: 99 / 1; min-width: 0; }
+.cx-kept #view, .cx-kept #view * { visibility: hidden !important; pointer-events: none; }
 
 @keyframes cx-spin { to { transform: rotate(360deg); } }
 
