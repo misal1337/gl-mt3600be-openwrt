@@ -78,7 +78,7 @@ nft list table inet neophoenix_ks 2>/dev/null | grep -q pia0 && echo PIA_KS
 old=$(uci get network.pia0.private_key); PIA_TOKEN_URL=https://10.99.0.2/api/client/v2/token /usr/sbin/neophoenix-pia check; [ "$(uci get network.pia0.private_key)" = "$old" ] && echo PIA_LEFT
 ip netns exec pia wg show wgs peers | while read -r k; do ip netns exec pia wg set wgs peer "$k" remove; done; touch $D/badtoken; n=$(wc -l < $D/signins)
 ifdown pia0; ifup pia0; sleep 66; PIA_TOKEN_URL=https://10.99.0.2/api/client/v2/token /usr/sbin/neophoenix-pia check; sleep 3
-[ "$(uci get network.pia0.private_key)" != "$old" ] && [ "$(wc -l < $D/signins)" -gt "$n" ] && pings && echo PIA_HEALED || { logread | grep -i 'Private Internet' | tail -n 3; cat $R/pia-state.json; }
+[ "$(uci get network.pia0.private_key)" != "$old" ] && [ "$(wc -l < $D/signins)" -gt "$n" ] && pings && echo PIA_HEALED || { logread | grep -i 'Private Internet' | tail -n 3; cat $R/pia-state.json; echo; }
 ! logread | grep -qF 'se"c' && ! ls $R | grep -qE 'pia\.(key|[0-9])' && echo PIA_CLEAN
 CALL pia_signout >/dev/null; [ ! -e $A ] && [ ! -e $R/pia.token ] && CALL pia_status | grep -q '"signed_in": false' && echo PIA_OUT
 
