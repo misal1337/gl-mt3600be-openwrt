@@ -58,6 +58,8 @@ const KEEP = '/etc/neophoenix/router';
 
 function drives() {
 	const out = [];
+	/* nothing plugged in: no need to look into every partition */
+	if (!length(filter(lsdir('/sys/block') ?? [], (n) => match(n, /^(sd|mmcblk|nvme)/)))) return out;
 	for (let l in split(sh('block info'), '\n')) {
 		const m = match(l, /^(\/dev\/(sd[a-z]+[0-9]*|mmcblk[0-9]+p[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)):(.*)$/);
 		if (!m) continue;
@@ -164,6 +166,9 @@ function to_router() {
 	return null;
 }
 
+/* whether this dnsmasq can fill nftables sets: asked once */
+let nftset = null;
+
 const methods = {
 	status: {
 		call: function() {
@@ -194,7 +199,7 @@ const methods = {
 					webdav: !!access('/usr/sbin/lighttpd') && !!access('/etc/init.d/neophoenix-webdav'),
 					conntrack: !!access('/usr/sbin/conntrack'),
 					switch: !!access('/etc/rc.button/BTN_0') && !!access('/sys/firmware/devicetree/base/gpio-keys/button-mode'),
-					nftset: index(sh('dnsmasq --version'), ' nftset') >= 0
+					nftset: (nftset ??= index(sh('dnsmasq --version'), ' nftset') >= 0)
 				}
 			};
 		}

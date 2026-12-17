@@ -420,6 +420,10 @@ return baseclass.extend({
 
 	/* Radio and association data, also used by Settings without client details. */
 	wireless() {
+		/* asked along with the first questions, for the networks seen last time */
+		const seen = memo('wifs') || [], ahead = {};
+		seen.forEach((n) => { ahead[n] = [ quiet(callAssoc(n), []), quiet(callIwinfo(n), {}) ]; });
+
 		return quiet(callWireless(), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
 			const radios = [];
 			const wifaces = [];
@@ -457,9 +461,12 @@ return baseclass.extend({
 				radios.push(radio);
 			});
 
+			const now = wifaces.filter((w) => w.up).map((w) => w.ifname);
+			if (now.join() != seen.join()) memo('wifs', now);
+
 			return Promise.all([
-				Promise.all(wifaces.map((w) => w.up ? quiet(callAssoc(w.ifname), []) : [])),
-				Promise.all(wifaces.map((w) => w.up ? quiet(callIwinfo(w.ifname), {}) : {}))
+				Promise.all(wifaces.map((w) => w.up ? ahead[w.ifname]?.[0] ?? quiet(callAssoc(w.ifname), []) : [])),
+				Promise.all(wifaces.map((w) => w.up ? ahead[w.ifname]?.[1] ?? quiet(callIwinfo(w.ifname), {}) : {}))
 			]).then(([ assocs, iw ]) => {
 				assocs.forEach((list, i) => { wifaces[i].clients = list || []; });
 				iw.forEach((x, i) => {

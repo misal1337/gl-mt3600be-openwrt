@@ -60,6 +60,9 @@ function sh(cmd) {
 
 const q = (s) => `'${replace(s, "'", "'\\''")}'`;
 
+/* certificate file -> { id, expires, issuer } (certs) */
+const cert_seen = {};
+
 function dfping() {
 	for (let p in [ '/usr/bin/ping', '/bin/ping', '/usr/sbin/ping' ]) {
 		if (!access(p, 'x')) continue;
@@ -204,34 +207,46 @@ const methods = {
 		call: function() {
 			const c = cursor();
 			c.load('acme');
-			const out = [];
+			const out = [], acme = lsdir('/etc/acme') ?? [];
+			let ps = null, logs = null;
+			/* asked once for all certificates */
+			const log_of = () => logs ??= sh('logread -e acme 2>/dev/null').out;
 			c.foreach('acme', 'cert', (s) => {
 				const d = type(s.domains) == 'array' ? s.domains[0] : s.domains;
 				if (!d) return;
 				const f = `/etc/ssl/acme/${d}.fullchain.crt`;
 				let expires = null, issuer = null;
-				if (access(f)) {
+				const st = stat(f), ct = st?.mtime ?? 0;
+				/* openssl takes the longest: asked again once the file is another one */
+				if (st && cert_seen[f]?.id == `${ct}-${st.size}-${st.inode}`) {
+					expires = cert_seen[f].expires;
+					issuer = cert_seen[f].issuer;
+				}
+				else if (st) {
 					const r = sh(`openssl x509 -noout -enddate -issuer -in ${q(f)}`);
 					const e = match(r.out, /notAfter=(.*)/), o = match(r.out, /O ?= ?([^,
 ]+)/);
 					expires = e ? e[1] : null;
 					issuer = o ? o[1] : null;
+					if (expires) cert_seen[f] = { id: `${ct}-${st.size}-${st.inode}`, expires, issuer };
 				}
 				/* in progress: an acme.sh for this domain runs (busybox ps shows the arguments) */
-				const running = s.cortex_manual != '1' && length(trim(sh(`ps w | grep -F acme.sh | grep -v grep | grep -F -- ${q(d)}`).out)) > 0;
+				const running = s.cortex_manual != '1' &&
+					length(filter(ps ??= filter(split(sh('ps w').out, '\n'), (l) => index(l, 'acme.sh') >= 0), (l) => index(l, d) >= 0)) > 0;
 				/* failed: acme's state moved aside after the certificate (if any) was written */
-				const ft = +trim(sh(`ls -d /etc/acme/${q(d)}_ecc.failed-* /etc/acme/${q(d)}.failed-* 2>/dev/null | sed 's/.*failed-//' | sort -n | tail -n 1`).out) || 0;
-				const ct = +trim(sh(`date -r ${q(f)} +%s 2>/dev/null`).out) || 0;
+				let ft = 0;
+				for (let n in acme)
+					for (let pre in [ `${d}_ecc.failed-`, `${d}.failed-` ])
+						if (index(n, pre) == 0) ft = max(ft, +substr(n, length(pre)) || 0);
 				let failed = null;
 				if (!running && ft > ct) {
-					const why = filter(split(sh("logread -e acme 2>/dev/null | grep -iE 'error|fail|invalid|timeout|timed out|refused|not found' | tail -n 3").out, '
-'), length);
+					const why = filter(split(log_of(), '\n'), (l) => match(l, /error|fail|invalid|timeout|timed out|refused|not found/i));
 					failed = { time: ft, reason: length(why) ? replace(replace(why[-1], /^.*?]: /, ''), /CF_Token="[^"]*"/g, 'CF_Token="…"') : null };
 				}
 				push(out, { section: s['.name'], domain: d, server: s.acme_server ?? 'letsencrypt', enabled: s.enabled != '0',
 					exists: !!access(f), expires, issuer, web: s.cortex_web == '1', manual: s.cortex_manual == '1', running, failed });
 			});
-			const log = filter(split(sh('logread -e acme 2>/dev/null | tail -n 6').out, '\n'), length);
+			const log = slice(filter(split(log_of(), '\n'), length), -6);
 			return { certs: out, log: map(log, (l) => replace(l, /CF_Token="[^"]*"/g, 'CF_Token="…"')) };
 		}
 	},
@@ -455,10 +470,20 @@ const methods = {
 	/* one VPN at a time: the one running and the ones turned off for it (neophoenix-vpnguard) */
 	vpn: {
 		call: function() {
-			const p = popen('/usr/sbin/neophoenix-vpnguard status 2>/dev/null', 'r');
+			/* rpcd answers one question at a time and asking the guard takes
+			   ~80 ms: its last check's answer is given (a check follows in the
+			   background), unless the settings changed since or it is old */
+			const f = '/var/run/neophoenix/vpn.status', t = stat(f)?.mtime ?? 0;
 			let r = null;
-			try { r = json(p?.read('all') ?? 'null'); } catch (e) { r = null; }
-			p?.close();
+			if (time() >= t && time() - t < 90 && !length(filter([ 'network', 'neophoenix', 'cortex-tailscale' ], (n) => (stat(`/etc/config/${n}`)?.mtime ?? 0) >= t)))
+				try { r = json(readfile(f) ?? 'null'); } catch (e) { r = null; }
+			if (r)
+				system('/usr/sbin/neophoenix-vpnguard later >/dev/null 2>&1 &');
+			else {
+				const p = popen('/usr/sbin/neophoenix-vpnguard status 2>/dev/null', 'r');
+				try { r = json(p?.read('all') ?? 'null'); } catch (e) { r = null; }
+				p?.close();
+			}
 			r ??= { running: null, blocked: [] };
 			/* AmneziaWG tunnels without a name of their own: the country they exit
 			   in, as the VPN page's table shows them (found by cortex.awg) */
@@ -536,10 +561,13 @@ const methods = {
 
 			let ts = '';
 			if (system('pidof tailscaled >/dev/null 2>&1') == 0) {
-				const p = popen('tailscale status --json --peers=false 2>/dev/null', 'r');
+				/* (~30 ms: the last answer is given, the next one fetched meanwhile) */
+				const f = '/tmp/cortex/ts-self.json', old = time() - (stat(f)?.mtime ?? 0);
+				const ask = `mkdir -p /tmp/cortex; tailscale status --json --peers=false > ${f}.n 2>/dev/null; mv ${f}.n ${f}`;
 				let s = null;
-				try { s = json(p?.read('all') ?? 'null'); } catch (e) { s = null; }
-				p?.close();
+				if (old >= 60 || old < 0) system(ask);
+				else if (old >= 4) system(`(${ask}) >/dev/null 2>&1 &`);
+				try { s = json(readfile(f) ?? 'null'); } catch (e) { s = null; }
 				ts = (s?.BackendState in [ 'NeedsLogin', 'NeedsMachineAuth', 'Stopped' ]) ? '' :
 					s?.BackendState == 'Running' && s?.Self?.Online ? 'up' : 'down';
 			}

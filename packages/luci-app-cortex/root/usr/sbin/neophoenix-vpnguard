@@ -48,6 +48,7 @@ BOOTOFF=$RUN/vpn.bootoff
 TSBOOT=$RUN/vpn.tsboot
 WAN4=$RUN/vpn.wan4
 DONE=$RUN/vpn.done	# the VPN the last finished check set everything up for
+STATUS=$RUN/vpn.status	# the answer to "status" after the last check (cortex.extra vpn reads it)
 PROBE=0
 PROBED=""	# "<tunnel> ok|down": asked before the lock was taken
 log() { logger -t neophoenix "$*"; }
@@ -718,6 +719,40 @@ vpn_zone() {
 	/etc/init.d/firewall reload >/dev/null 2>&1
 }
 
+# what "status" answers, for the VPN $1 ("kind name", or nothing)
+report() {
+	local run=$1 a k n sep t rk rn
+	printf '{"running":'
+	[ -n "$run" ] && printf '{"kind":"%s","name":"%s"}' "${run% *}" "${run#* }" || printf 'null'
+	# ready: the routes, DNS and firewall follow it already
+	printf ',"ready":%s' "$([ -f "$DONE" ] && [ "$(cat "$DONE")" = "$run" ] && echo true || echo false)"
+	printf ',"ddns_paused":%s' "$([ -f "$DDNS_OFF" ] && echo true || echo false)"
+	printf ',"fallback":%s' "$([ -f "$FALLBACK" ] && echo true || echo false)"
+	printf ',"dead":%s' "$([ "$(cat "$FAILS" 2>/dev/null || echo 0)" -ge 3 ] && echo true || echo false)"
+	printf ',"v6_blocked":%s' "$([ -s "$V6DEV" ] && [ ! -f "$V6TUN" ] && echo true || echo false)"
+	printf ',"v6_tunnel":%s' "$([ -f "$V6TUN" ] && echo true || echo false)"
+	a=$([ -f "$V6TUN" ] && sed -n "s/^$(cat "$V6TUN") \([0-9a-fA-F:]*\)$/\1/p" "$V6ADDR" 2>/dev/null)
+	[ -z "$a" ] || printf ',"v6_addr":"%s"' "$a"
+	[ -n "$run" ] && [ "$(uci -q get neophoenix.vpn.keep)" = "$run" ] && k=true || k=false
+	printf ',"keep":%s' "$k"
+	[ -n "$run" ] && [ "$(uci -q get "network.${run#* }.cortex_killswitch")" = 1 ] && k=true || k=false
+	printf ',"killswitch":%s' "$k"
+	printf ',"boot_off":['
+	sep=""
+	[ -f "$BOOTOFF" ] && while read -r k n; do
+		printf '%s{"kind":"%s","name":"%s"}' "$sep" "$k" "$n"
+		sep=","
+	done < "$BOOTOFF"
+	printf ']'
+	printf ',"blocked":['
+	sep=""
+	[ -f "$BLK" ] && while read -r t k n rk rn; do
+		printf '%s{"time":%s,"kind":"%s","name":"%s","by_kind":"%s","by_name":"%s"}' "$sep" "$t" "$k" "$n" "$rk" "$rn"
+		sep=","
+	done < "$BLK"
+	printf ']}\n'
+}
+
 check() {
 	local list run k n eff
 	list=$(active)
@@ -751,6 +786,7 @@ check() {
 		stop_vpn "$k" "$n" ${run% *} ${run#* }
 	done
 	echo "$run" > "$DONE"
+	report "$run" > "$STATUS.n" && mv "$STATUS.n" "$STATUS"
 }
 
 case "$1" in
@@ -760,37 +796,11 @@ status)
 	run=$(cat "$CUR" 2>/dev/null)
 	[ -n "$run" ] && echo "$list" | grep -qxF "$run" || run=$(echo "$list" | head -n1)
 	later
-	printf '{"running":'
-	[ -n "$run" ] && printf '{"kind":"%s","name":"%s"}' "${run% *}" "${run#* }" || printf 'null'
-	# ready: the routes, DNS and firewall follow it already
-	printf ',"ready":%s' "$([ -f "$DONE" ] && [ "$(cat "$DONE")" = "$run" ] && echo true || echo false)"
-	printf ',"ddns_paused":%s' "$([ -f "$DDNS_OFF" ] && echo true || echo false)"
-	printf ',"fallback":%s' "$([ -f "$FALLBACK" ] && echo true || echo false)"
-	printf ',"dead":%s' "$([ "$(cat "$FAILS" 2>/dev/null || echo 0)" -ge 3 ] && echo true || echo false)"
-	printf ',"v6_blocked":%s' "$([ -s "$V6DEV" ] && [ ! -f "$V6TUN" ] && echo true || echo false)"
-	printf ',"v6_tunnel":%s' "$([ -f "$V6TUN" ] && echo true || echo false)"
-	a=$([ -f "$V6TUN" ] && sed -n "s/^$(cat "$V6TUN") \([0-9a-fA-F:]*\)$/\1/p" "$V6ADDR" 2>/dev/null)
-	[ -z "$a" ] || printf ',"v6_addr":"%s"' "$a"
-	[ -n "$run" ] && [ "$(uci -q get neophoenix.vpn.keep)" = "$run" ] && k=true || k=false
-	printf ',"keep":%s' "$k"
-	[ -n "$run" ] && [ "$(uci -q get "network.${run#* }.cortex_killswitch")" = 1 ] && k=true || k=false
-	printf ',"killswitch":%s' "$k"
-	printf ',"boot_off":['
-	sep=""
-	[ -f "$BOOTOFF" ] && while read -r k n; do
-		printf '%s{"kind":"%s","name":"%s"}' "$sep" "$k" "$n"
-		sep=","
-	done < "$BOOTOFF"
-	printf ']'
-	printf ',"blocked":['
-	sep=""
-	[ -f "$BLK" ] && while read -r t k n rk rn; do
-		printf '%s{"time":%s,"kind":"%s","name":"%s","by_kind":"%s","by_name":"%s"}' "$sep" "$t" "$k" "$n" "$rk" "$rn"
-		sep=","
-	done < "$BLK"
-	printf ']}\n'
+	report "$run"
 	;;
+later) later ;;
 off)
+	rm -f "$STATUS"
 	(
 		flock -x 9
 		active | grep -qxF "$2 $3" || exit 1
