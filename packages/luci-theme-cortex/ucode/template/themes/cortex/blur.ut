@@ -1,9 +1,9 @@
 {#
- Cortex theme for LuCI - "Blur Public IPs" (the switch in the user menu, kept
- in the cookie cx_blur of this browser). Marks every public address the page
+ Cortex theme for LuCI - "Blur IPs" (the switch in the user menu, kept
+ in the cookie cx_blur of this browser). Marks every IP address the page
  shows, before it is painted; the stylesheet blurs the marks while the switch
- is on (html[data-cx-blur]). Nothing on the router changes. Private ranges
- (LAN, Tailscale, ZeroTier) and the documentation ranges stay readable.
+ is on (html[data-cx-blur]). Nothing on the router changes. Private addresses
+ too: ZeroTier's IPv6 address, for one, holds the ID of the network.
  This router's own domain names (Dynamic DNS, certificates) lead to its
  address: blurred too, with every name below them.
  Licensed to the public under the Apache License 2.0.
@@ -30,22 +30,28 @@
 <script>
 (function() {
 	var root = document.documentElement, obs = null;
-	/* 1.2.3.4, 1-2-3-4 (in an Internet provider's host names), 2001:... */
-	var IP = /\d{1,3}([.-])\d{1,3}\1\d{1,3}\1\d{1,3}|[23][0-9a-f]{3}:[0-9a-f]{0,4}:[0-9a-f:]*/gi;
+	/* 1.2.3.4, 1-2-3-4 (in an Internet provider's host names), 2001:..., fe80::1 */
+	var IP = /\d{1,3}([.-])\d{1,3}\1\d{1,3}\1\d{1,3}|(?:[0-9a-f]{0,4}:){2,}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4})/gi;
 	/* the router's own names, the longest first */
 	var NAMES = {{ replace(sprintf('%J', keys(names)), '<', '') }}.sort(function(a, b) { return b.length - a.length; });
 	var DOM = NAMES.length ? new RegExp('(?:[\\w*-]+\\.)*(?:' + NAMES.map(function(n) { return n.replace(/[.\-]/g, '\\$&'); }).join('|') + ')(?![\\w-]|\\.\\w)', 'gi') : null;
 	var INPUT = 'input, textarea, select';
 
-	function pub4(t) {
+	/* (a netmask, 0.0.0.0 and the documentation ranges are nobody's address) */
+	function ip4(t) {
 		var p = t.split(/[.-]/).map(Number), a = p[0], b = p[1], c = p[2];
 		if (p.some(function(n) { return n > 255; })) return false;
-		return !(a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b < 128) || (a == 169 && b == 254) ||
-			(a == 172 && b >= 16 && b < 32) || (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2)))) ||
-			(a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) || (a == 203 && b == 0 && c == 113));
+		return !(a == 0 || a == 255 || (a == 192 && b == 0 && c == 2) || (a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113));
 	}
 
-	/* [ [ start, end ], ... ] of the names and public addresses in a text */
+	/* not a MAC address or a time: "::" or all eight groups, or cut short with "…" */
+	function ip6(t, post) {
+		var n = t.split(':').length - 1;
+		if (/^(::|2000::)$/.test(t) || /^2001:0?db8:/i.test(t) || /:::/.test(t)) return false;
+		return /::/.test(t) || /\./.test(t) ? n <= 8 : n == 7 || (n < 7 && /^\u2026/.test(post) && /[0-9a-f]{3}/i.test(t));
+	}
+
+	/* [ [ start, end ], ... ] of the names and addresses in a text */
 	function find(s) {
 		var a = addrs(s), m;
 		if (!DOM || !s) return a;
@@ -61,12 +67,12 @@
 
 	function addrs(s) {
 		var out = [], m;
-		if (!s || s.length < 7) return out;
+		if (!s || s.length < 3) return out;
 		IP.lastIndex = 0;
 		while ((m = IP.exec(s))) {
 			var at = m.index, t = m[0], pre = s.slice(Math.max(0, at - 2), at), post = s.slice(at + t.length, at + t.length + 2), ok;
-			if (m[1]) ok = !/[0-9a-z]$|\d[.-]$/i.test(pre) && !/^\d|^[.-]\d/.test(post) && pub4(t);
-			else ok = !/[0-9a-z:]$/i.test(pre) && !/^2001:0?db8:/i.test(t) && !(/^2000::$/.test(t) && /^\/3/.test(post));
+			if (m[1]) ok = !/[0-9a-z]$|\d[.-]$/i.test(pre) && !/^\d|^[.-]\d/.test(post) && ip4(t);
+			else ok = !/[0-9a-z:]$/i.test(pre) && !/^[0-9a-z:]/i.test(post) && ip6(t, post);
 			if (ok) out.push([ at, at + t.length ]);
 			else IP.lastIndex = at + 1;
 		}

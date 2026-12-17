@@ -424,7 +424,7 @@
 					<button type="button" data-mode="auto">{{ _('System') }}</button>
 				</div>
 				<label class="u-um-item u-um-sw">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-eye-off"/></svg><span>{{ _('Blur Public IPs') }}</span>
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-eye-off"/></svg><span>{{ _('Blur IPs') }}</span>
 					<input type="checkbox" class="u-toggle" role="switch" id="u-blur"{{ http.getcookie('cx_blur') == '1' ? ' checked' : '' }}>
 				</label>
 				{% if (dispatcher.lookup('admin/system/reboot')): %}

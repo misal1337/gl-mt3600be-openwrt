@@ -670,6 +670,11 @@ return baseclass.extend({
 			const c = clients[mac];
 			const port = d.fdb[mac];
 
+			/* not in the neighbour table (AP mode: the router in front talks to
+			   it): the address the collector saw it use */
+			if (!c.ipaddrs.length && (c.wireless || c.seen) && idents[mac]?.ipaddr)
+				c.ipaddrs.push(idents[mac].ipaddr);
+
 			c.ip6addrs.sort((a, b) => rank6(a) - rank6(b));
 			c.ip = c.ipaddrs[0] || c.ip6addrs.filter((a) => !LL6_RE.test(a))[0] || c.ip6addrs[0] || '';
 

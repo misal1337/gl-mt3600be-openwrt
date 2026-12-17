@@ -3,7 +3,8 @@
 // and publish them for the rpcd object cortex.clientid.
 //
 // Sources: neighbour table and bridge FDB (presence, IPv4), passive DHCP and
-// mDNS capture on a packet socket (with the sender's MAC), active mDNS
+// mDNS capture on a packet socket (with the sender's MAC), the sender of
+// ARP requests (all there is for many clients in AP mode), active mDNS
 // browsing, reverse DNS against the upstream resolver, NetBIOS node status,
 // and the offline OUI table. Everything stays on the box.
 //
@@ -22,7 +23,8 @@
 // are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
 // 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
 // The same samples give each client's live rate (RUNDIR/rates.json),
-// which rpcd "list" hands to the UI as "rates".
+// which rpcd "list" hands to the UI as "rates". In AP mode the traffic is
+// bridged and nlbwmon does not see it: the Wi-Fi driver's counters are used.
 'use strict';
 
 import * as uloop from 'uloop';
@@ -39,7 +41,7 @@ import * as oui from 'cortex.clientid.oui';
 import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
-import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
+import { normmac, ip4num, num2ip4, u16, ip4, mac as mac_at } from 'cortex.clientid.wire';
 
 // The init script's reload sends SIGHUP, also to an instance procd has
 // only just started; by default that would kill it. Ignore it until the
@@ -167,7 +169,7 @@ let txid = 1 + (time() % 30000);
 let stats = { captured: 0, dhcp: 0, mdns: 0, mdns_parsed: 0, rdns_sent: 0, rdns_ok: 0, nb_sent: 0, nb_ok: 0, mdns_queries: 0, sweeps: 0 };
 let out_dirty = false, out_timer = null, persist_dirty = false, persist_last = 0;
 let last_mdns = -MDNS_MIN_GAP, last_browse = -MDNS_BROWSE, last_sweep = 0, last_refresh = -60;
-let ps = null, us = null, ds = null, ms = null, ubus = null;
+let ps = null, arps = null, us = null, ds = null, ms = null, ubus = null;
 let sock_handles = [], sock_bound = null, net_checked = 0;
 
 function next_id() {
@@ -331,6 +333,10 @@ function read_net() {
 
 	for (let a in rtnl.request(rtnl.const.RTM_GETADDR, rtnl.const.NLM_F_DUMP, { family: socket.AF_INET }) ?? []) {
 		if (a.dev != dev || !a.address)
+			continue;
+
+		// the rescue address of AP mode (169.254.8.1) is on the same bridge
+		if (index(a.address, '169.254.') == 0)
 			continue;
 
 		const p = split(a.address, '/');
@@ -647,6 +653,27 @@ function on_packet() {
 			on_dhcp(smac, payload, dport);
 		else if ((sport == 5353 || dport == 5353) && cfg.mdns)
 			on_mdns(smac, sip, payload);
+	}
+}
+
+// ARP for IPv4 over Ethernet: who asks tells its own address. (Broadcasts
+// only: the bridge keeps the rest between the two.)
+function on_arp() {
+	for (let i = 0; i < 64; i++) {
+		const addr = {};
+		const data = arps.recv(64, 0, addr);
+
+		if (data == null || !length(data))
+			break;
+
+		if (addr.packet_type == 4 || length(data) < 28 || u16(data, 2) != 0x0800 || ord(data, 4) != 6 || ord(data, 5) != 4)
+			continue;
+
+		const smac = mac_at(data, 8), sip = ip4(data, 14);
+
+		// (a probe for a free address, 0.0.0.0, is outside the subnet)
+		if (smac == uc(addr.address ?? '') && in_subnet(sip))
+			touch(smac, sip, true);
 	}
 }
 
@@ -1143,7 +1170,81 @@ const RATES = RUNDIR + '/rates.json';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
 
+// AP mode: what the Wi-Fi driver counted per station, added up over its
+// reconnects (a new association starts at 0 again). The station's upload is
+// what the radio received. Wired clients pass the bridge uncounted: none.
+const sta = {};
+
+function wifi_rows() {
+	const now = {};
+
+	for (let dev in ubus?.call('iwinfo', 'devices', {})?.devices ?? []) {
+		if (ubus.call('iwinfo', 'info', { device: dev })?.mode != 'Master')
+			continue;
+
+		for (let s in ubus.call('iwinfo', 'assoclist', { device: dev })?.results ?? []) {
+			const m = normmac(s.mac), rx = s.tx?.bytes, tx = s.rx?.bytes;
+
+			if (m && rx != null && tx != null)
+				now[dev + ' ' + m] = [ m, rx, tx ];
+		}
+	}
+
+	for (let k, v in now) {
+		const t = sta[v[0]] ??= { rx: 0, tx: 0, last: {} }, l = t.last[k] ?? [ null, 0, 0 ];
+
+		t.rx += v[1] >= l[1] ? v[1] - l[1] : v[1];
+		t.tx += v[2] >= l[2] ? v[2] - l[2] : v[2];
+		t.last[k] = v;
+	}
+
+	const rows = [];
+
+	for (let m in keys(sta)) {
+		for (let k in keys(sta[m].last))
+			if (!now[k])
+				delete sta[m].last[k];
+
+		if (length(sta[m].last))
+			push(rows, [ m, sta[m].rx, sta[m].tx, null ]);
+		else if (length(sta) > 256)
+			delete sta[m];
+	}
+
+	return rows;
+}
+
+let traffic_ap = null;
+
+function book_traffic(rows) {
+	const now = time();
+
+	hist.sample(traffic, now, rows);
+
+	// live rates for the UI (rpcd "list" serves them as "rates"), so the
+	// browser does not run nlbw itself
+	const o = { updated: now, rates: hist.rates(rate_state, now, rows) };
+
+	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
+		fs.rename(RATES + '.new', RATES);
+}
+
 function sample_traffic() {
+	const ap = cursor().get('neophoenix', 'mode', 'mode') == 'ap';
+
+	// the other counters: nothing to compare the last ones with
+	if (traffic_ap != null && ap != traffic_ap) {
+		for (let m in keys(traffic.totals)) delete traffic.totals[m];
+		for (let m in keys(rate_state)) delete rate_state[m];
+	}
+	traffic_ap = ap;
+
+	if (ap)
+		return book_traffic(wifi_rows());
+
+	if (!fs.access(NLBW, 'x'))
+		return;
+
 	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
 
 	if (!p)
@@ -1166,17 +1267,9 @@ function sample_traffic() {
 	if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
 		return;
 
-	const now = time();
 	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
 
-	hist.sample(traffic, now, rows);
-
-	// live rates for the UI (rpcd "list" serves them as "rates"), so the
-	// browser does not run nlbw itself
-	const o = { updated: now, rates: hist.rates(rate_state, now, rows) };
-
-	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
-		fs.rename(RATES + '.new', RATES);
+	book_traffic(rows);
 }
 
 function publish() {
@@ -1222,6 +1315,16 @@ function open_sockets() {
 	else {
 		log('packet socket:', socket.error());
 		ps = null;
+	}
+
+	arps = socket.create(socket.AF_PACKET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
+
+	if (arps && arps.bind({ family: socket.AF_PACKET, protocol: 0x0806, interface: net.dev, address: '' }))
+		push(sock_handles, uloop.handle(arps, timed('arp', on_arp), uloop.ULOOP_READ));
+	else {
+		log('arp socket:', socket.error());
+		arps?.close();
+		arps = null;
 	}
 
 	// Listen on the LAN only: both UDP sockets are tied to the LAN device,
@@ -1296,11 +1399,11 @@ function close_sockets() {
 	for (let h in sock_handles)
 		h?.delete();
 
-	for (let s in [ ps, us, ds, ms ])
+	for (let s in [ ps, arps, us, ds, ms ])
 		s?.close();
 
 	sock_handles = [];
-	ps = us = ds = ms = null;
+	ps = arps = us = ds = ms = null;
 	pending = {};
 	sweep_queue = [];
 }
@@ -1397,10 +1500,8 @@ out_timer = uloop.timer(2000, () => {
 
 uloop.interval(30000, timed('tick', tick));
 
-if (fs.access(NLBW, 'x')) {
-	uloop.timer(5000, timed('traffic', sample_traffic));
-	uloop.interval(30000, timed('traffic', sample_traffic));   // nlbwmon refreshes every 30 s
-}
+uloop.timer(5000, timed('traffic', sample_traffic));
+uloop.interval(30000, timed('traffic', sample_traffic));   // nlbwmon refreshes every 30 s
 
 uloop.interval(60000, timed('neigh', poll_neigh));
 uloop.interval(60000, check_net);

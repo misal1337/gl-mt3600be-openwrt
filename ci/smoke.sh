@@ -7,7 +7,7 @@
 #     must answer (catches plugins that fail to load: "not installed" pages);
 #   - logread must not show ucode/rpcd errors;
 #   - LuCI pages must render without "Unable to compile" / "Error loading
-#     theme", with and without Blur Public IPs.
+#     theme", with and without Blur IPs.
 # (cortex-chanai and cortex-speedtest need a Beryl kernel module: not tested here)
 # Usage: ci/smoke.sh <dir with our .apk files>
 set -uo pipefail

@@ -532,7 +532,7 @@ span.u-logo, span.u-login-logo {
 .u-um-sw { cursor: pointer; }
 .u-um-sw > .u-toggle { margin-left: auto; }
 
-/* Blur Public IPs (blur.ut marks the addresses). A field: its text only, and
+/* Blur IPs (blur.ut marks the addresses). A field: its text only, and
    readable while it is being edited. Safari does not filter parts of a
    drawing: left out there. */
 np-ip, [data-np-ip]:not(input):not(select):not(textarea) { transition: filter .2s var(--u-ease); }
