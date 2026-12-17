@@ -100,6 +100,15 @@ if [ -n "${OVERLAY:-}" ]; then
 	S 'sh' < "$T/packages/luci-app-cortex/root/etc/uci-defaults/93_neophoenix-blocks"
 	S 'sh' < "$T/files/etc/uci-defaults/34-beryl7-logsize"
 	S 'for i in clientid latency speedtest update; do /etc/init.d/cortex-$i restart; done; /etc/init.d/rpcd restart; sleep 3' >/dev/null 2>&1
+else
+	# a firmware build: its packages as they are, with the files that are in the
+	# image but in no package (programs and hooks, not its first-boot settings)
+	log "the image's own files"
+	O=$W/imgfiles; rm -rf "$O"; mkdir -p "$O"
+	(cd "$TOP/files" && tar -cf - usr/sbin usr/libexec etc/init.d etc/hotplug.d) | tar -C "$O" -xf -
+	find "$O" -type f -exec sed -i 's/\r$//' {} +
+	tar -C "$O" -cf - . | S 'tar -C / -xf -' && echo "$(find "$O" -type f | wc -l) files"
+	S 'sh' < "$TOP/files/etc/uci-defaults/34-beryl7-logsize"
 fi
 
 log "programs and services of our packages are executable"
