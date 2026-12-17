@@ -60,9 +60,10 @@ function ranges() {
 			continue;
 		}
 		if (devs[dev]) continue;
+		// (the LAN has a gateway in access point mode, and is still the LAN)
 		const gw = filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0)[0]?.nexthop;
 		for (let a in (i['ipv4-address'] ?? []))
-			push(out, { kind: gw || i.proto != 'static' ? 'wan' : 'lan', name: i.interface, dev, gw, src: a.address, net: range(`${a.address}/${a.mask}`), table: 'main' });
+			push(out, { kind: i.interface != 'lan' && (gw || i.proto != 'static') ? 'wan' : 'lan', name: i.interface, dev, gw, src: a.address, net: range(`${a.address}/${a.mask}`), table: 'main' });
 	}
 
 	const seen = {}, full = {};
