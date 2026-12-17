@@ -10,6 +10,11 @@
 #                    the normal way
 #     list src       mac:AA:BB:..  net:<network>  ip:<address or subnet>; none: all
 #     list dest      IPv4 addresses or subnets; none: the Internet
+#     list domain    domains with everything under them (instead of dest):
+#                    dnsmasq puts each address it answers with into a set of
+#                    the rules (nftset=), before the device has the answer. A
+#                    device that asks another DNS server is not covered; IPv6
+#                    addresses of the domain are refused, as below
 #
 # The first packet of a connection that matches gets a mark (bits 0x0f000000,
 # used by nobody else), an ip rule at 970 sends each mark to a table with one
@@ -38,16 +43,17 @@ log() { logger -t neophoenix "routes: $*"; }
 dev_of() { ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null; }
 is_up() { [ "$(ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ]; }
 
-N=0 WAYS= RULES= V6= PASS= ZONES=
+N=0 WAYS= RULES= V6= PASS= ZONES= SETS= DNSF=
 add() { eval "$1=\"\${$1:+\$$1, }\$2\""; }
 
 one() {
-	local en ifc strict src dest name x m v dev gw mac= ips= ifs= d= dst= way M
+	local en ifc strict src dest domain name x m v dev gw mac= ips= ifs= d= dst= dst6= way M
 	config_get en "$1" enabled 1
 	config_get ifc "$1" iface
 	config_get strict "$1" strict 0
 	config_get src "$1" src
 	config_get dest "$1" dest
+	config_get domain "$1" domain
 	[ "$en" != 0 ] && [ -n "$ifc" ] && [ -n "$(uci -q get "network.$ifc.proto")" ] || return 0
 	for x in $src; do
 		v=${x#*:}
@@ -63,7 +69,13 @@ one() {
 		echo "$x" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$' && add d "$x"
 	done
 	[ -z "$dest" ] || [ -n "$d" ] || return 0
+	v=
+	for x in $domain; do
+		echo "$x" | grep -qE '^([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,}$' && v="$v/$x"
+	done
+	[ -z "$domain" ] || [ -n "$v" ] || return 0
 
+	DOM=$v
 	dev=; gw=
 	if is_up "$ifc" && [ "$(cat "/var/run/mwan3track/$ifc/STATUS" 2>/dev/null)" != offline ]; then
 		dev=$(dev_of "$ifc"); gw=$(np_gw4 "$ifc")
@@ -86,6 +98,12 @@ one() {
 	config_get name "$1" name
 	name=$(echo "${name:-$1}" | sed 's/[^A-Za-z0-9 ._-]//g' | cut -c1-40)
 	[ -z "$d" ] || dst="ip daddr { $d } "
+	if [ -n "$DOM" ]; then
+		dst="ip daddr @d4_$1 "; dst6="ip6 daddr @d6_$1 "
+		SETS="$SETS $1"
+		DNSF="${DNSF}nftset=$DOM/4#inet#$T#d4_$1,6#inet#$T#d6_$1
+"
+	fi
 	for x in ${mac:+mac} ${ips:+ips} ${ifs:+ifs} ${src:-all}; do
 		case "$x" in
 		mac) v="ether saddr { $mac } " ;;
@@ -97,9 +115,24 @@ one() {
 		RULES="$RULES		${v}${dst}counter $m comment \"$name\"
 "
 		# IPv6 only where everything of the device goes the other way
-		case "$x" in mac|ifs|all) [ -n "$d" ] || V6="$V6		${v}counter reject with icmpv6 type admin-prohibited comment \"$name\"
+		case "$x" in mac|ifs|all) [ -n "$d" ] || V6="$V6		${v}${dst6}counter reject with icmpv6 type admin-prohibited comment \"$name\"
 " ;; esac
 	done
+}
+
+# dnsmasq told which domains fill which set; restarted only on a change (it
+# also forgets what it answered before: those addresses are in no set)
+dns_sets() {
+	local c f
+	c=$(grep -l '^conf-dir=' /var/etc/dnsmasq.conf.* 2>/dev/null | head -n1)
+	[ -n "$c" ] || return 0
+	f=$(sed -n 's/^conf-dir=\([^,]*\).*/\1/p' "$c" | head -n1)/neophoenix-routes.conf
+	# a dnsmasq without nftset would not start again with it
+	[ -z "$DNSF" ] || dnsmasq --version 2>/dev/null | grep -q ' nftset' || { log "domains need dnsmasq-full"; DNSF=; }
+	[ "$DNSF" = "$(cat "$f" 2>/dev/null)${DNSF:+
+}" ] && return 0
+	if [ -n "$DNSF" ]; then printf '%s' "$DNSF" > "$f"; else [ -e "$f" ] || return 0; rm -f "$f"; fi
+	/usr/libexec/neophoenix-dnsrestart 9>&-
 }
 
 rules_off() { while ip rule del pref $PREF 2>/dev/null; do :; done; }
@@ -108,7 +141,7 @@ apply() {
 	local key old t m way dev gw x a
 	config_load neophoenix
 	config_foreach one route
-	key="$WAYS$RULES$V6"
+	key="$WAYS$RULES$V6$DNSF"
 	old=$(cat "$RUN/routes.key" 2>/dev/null)
 	if [ "$key" = "$old" ]; then
 		[ -n "$key" ] || ip rule show pref $PREF | grep -q . || nft list table inet $T >/dev/null 2>&1 || return 0
@@ -117,13 +150,14 @@ apply() {
 		[ -n "$key" ] && nft list table inet $T >/dev/null 2>&1 && [ "$(ip rule show pref $PREF | wc -l)" = "$N" ] &&
 			! echo "$WAYS" | while read -r m way dev gw; do
 				[ -z "$m" ] || [ "$dev" = - ] || ip route show table $((TABLE + m)) | grep -q '^default' || echo lost
-			done | grep -q . && return 0
+			done | grep -q . && { dns_sets; return 0; }
 	fi
 	if [ -z "$RULES" ]; then
 		nft delete table inet $T 2>/dev/null
 		rules_off
 		for t in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ip route flush table $((TABLE + t)) 2>/dev/null; done
 		rm -f "$RUN/routes.key" "$RUN/routes.pass"
+		dns_sets
 		[ -x /usr/sbin/neophoenix-killswitch ] && /usr/sbin/neophoenix-killswitch apply
 		log "off"
 		return 0
@@ -143,12 +177,28 @@ apply() {
 	done
 	printf '%s' "$PASS" > "$RUN/routes.pass"
 	[ -x /usr/sbin/neophoenix-killswitch ] && /usr/sbin/neophoenix-killswitch apply
+	# the sets of the domains stay with what is in them: the table is emptied,
+	# not deleted, and only sets no longer used go
+	local defs= gone=
+	for x in $SETS; do
+		defs="$defs		set d4_$x { type ipv4_addr; }
+		set d6_$x { type ipv6_addr; }
+"
+	done
+	for x in $(nft list table inet $T 2>/dev/null | sed -n 's/^[[:space:]]*set \(d[46]_[A-Za-z0-9_]*\) {.*/\1/p'); do
+		case " $SETS " in *" ${x#d?_} "*) ;; *) gone="${gone}delete set inet $T $x
+" ;; esac
+	done
 	nft -f - <<-NFT || { log "the rules could not be loaded"; rm -f "$RUN/routes.key"; return 1; }
-	table inet $T
-	delete table inet $T
+	table inet $T {
+	$defs		chain pre { type filter hook prerouting priority mangle - 10; policy accept; }
+		chain v6 { type filter hook forward priority filter - 6; policy accept; }
+	}
+	flush chain inet $T pre
+	flush chain inet $T v6
+	$gone
 	table inet $T {
 		chain pre {
-			type filter hook prerouting priority mangle - 10; policy accept;
 			iifname != "br-*" return
 			meta nfproto != ipv4 return
 			ct direction reply return
@@ -156,7 +206,6 @@ apply() {
 			ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } return
 	$RULES	}
 		chain v6 {
-			type filter hook forward priority filter - 6; policy accept;
 			iifname != "br-*" return
 			ip6 daddr != 2000::/3 return
 			ct direction reply return
@@ -165,6 +214,7 @@ apply() {
 	}
 	NFT
 	printf '%s' "$key" > "$RUN/routes.key"
+	dns_sets
 	# open connections keep their old way otherwise
 	config_foreach cut_open route
 	log "$(echo "$RULES" | grep -c 'meta mark') in use: $(echo "$WAYS" | awk 'NF { print $2 "=" $3 }' | tr '\n' ' ')"

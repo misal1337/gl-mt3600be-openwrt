@@ -30,6 +30,7 @@ const protoVal = (s, p) => s && proto(s) == p ? (s.proto ?? null) : (p == 'tcp u
 const TYPES = [ [ 'all', _('All Policies') ], [ 'rule', _('Firewall') ], [ 'route', _('Route') ], [ 'nat', _('NAT') ], [ 'dns', _('DNS') ], [ 'redirect', _('Port Forwarding') ] ];
 const IP4 = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/;
 const vNets = (v) => list(v).every((x) => IP4.test(x) && x.split(/[./]/).every((n, i) => +n <= (i < 4 ? 255 : 32)));
+const DOMAIN = /^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,}$/i;
 const FACETS = [ [ 'action', _('Action') ], [ 'proto', _('Protocols') ], [ 'src', _('Source') ], [ 'dst', _('Destination') ], [ 'iface', _('Interface') ] ];
 
 return view.extend({
@@ -96,7 +97,7 @@ return view.extend({
 
 		uci.sections('neophoenix', 'route').forEach((s) => out.push({ type: 'route', sub: _('Route'), name: s.name || s['.name'], enabled: on(s),
 			action: _('Route via %s').format(this.wayName(s.iface)), proto: _('All'), srcZone: '', src: list(s.src).map((x) => this.srcName(x)),
-			dstZone: '', dst: list(s.dest), dport: [], iface: this.wayName(s.iface), open: () => this.editRoute(s) }));
+			dstZone: '', dst: list(s.domain).concat(list(s.dest)), dport: [], iface: this.wayName(s.iface), open: () => this.editRoute(s) }));
 
 		uci.sections('network', 'rule').concat(uci.sections('network', 'rule6')).forEach((s) => out.push({ type: 'route', sub: _('Policy-Based Route'),
 			name: s.name || _('Lookup table %s').format(s.lookup || '-'), enabled: s.disabled != '1', action: _('Route'), proto: s.ipproto || _('All'),
@@ -252,7 +253,7 @@ return view.extend({
 	editRoute(s) {
 		const f = new set.Form();
 		const ways = this.ways();
-		const src = list(s?.src), dst = list(s?.dest);
+		const src = list(s?.src), dst = list(s?.dest), dom = list(s?.domain);
 		const of = (k) => src.filter((x) => x.startsWith(`${k}:`)).map((x) => x.slice(k.length + 1));
 		const macs = of('mac').map((x) => x.toUpperCase());
 		/* a device that is not around now stays in the list */
@@ -272,8 +273,11 @@ return view.extend({
 		f.multi('nets', '', of('net'), nets, { show: (v) => v.src_kind == 'net', validate: (v) => v.length ? null : _('Pick at least one network.') });
 		f.input('ips', '', of('ip').join(' '), { show: (v) => v.src_kind == 'ip', placeholder: '192.168.8.20 192.168.8.64/27',
 			validate: (v) => v && vNets(v) ? null : _('IPv4 addresses or subnets.') });
-		f.radios('dst_kind', _('Destination'), dst.length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'ip', _('IP') ] ]);
+		f.radios('dst_kind', _('Destination'), dom.length ? 'dom' : dst.length ? 'ip' : 'any', [ [ 'any', _('Any') ], [ 'ip', _('IP') ], [ 'dom', _('Domain') ] ]);
 		f.input('dest', '', dst.join(' '), { show: (v) => v.dst_kind == 'ip', placeholder: '203.0.113.0/24', validate: (v) => v && vNets(v) ? null : _('IPv4 addresses or subnets.') });
+		f.input('domain', '', dom.join(' '), { show: (v) => v.dst_kind == 'dom', placeholder: 'example.com example.org',
+			help: _('With everything under it: example.com covers www.example.com too. Works for devices that use this router for DNS. A website often loads parts from other domains; add those too.'),
+			validate: (v) => v && list(v.replace(/,/g, ' ')).every((x) => DOMAIN.test(x)) ? null : _('Enter domains without https://, separated by spaces.') });
 		f.check('strict', _('When It Is Down'), s ? s.strict == '1' : false, _('Stop this traffic instead of using the normal connection'));
 		f.text('', E('div', { 'class': 'u-fhelp' }, [ _('Your own networks stay reachable. Devices with a route use IPv4 to the Internet; their name lookups still go through the router.') ]));
 		f.text('', set.links([ [ _('Static Routes'), L.url('admin/settings/policy/routing') ] ]));
@@ -287,6 +291,7 @@ return view.extend({
 			put('iface', v.iface);
 			put('src', v.src_kind == 'mac' ? v.macs.map((x) => `mac:${x}`) : v.src_kind == 'net' ? v.nets.map((x) => `net:${x}`) : v.src_kind == 'ip' ? list(v.ips).map((x) => `ip:${x}`) : []);
 			put('dest', v.dst_kind == 'ip' ? list(v.dest) : []);
+			put('domain', v.dst_kind == 'dom' ? list(v.domain.replace(/,/g, ' ')).map((x) => x.toLowerCase()) : []);
 			put('strict', v.strict ? '1' : null);
 		}, s ? () => uci.remove('neophoenix', s['.name']) : null);
 	},
