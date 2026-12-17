@@ -99,29 +99,44 @@ probe() {
 	[ -n "$ms$GET" ]
 }
 
-# (nothing at all within seconds: the tunnel was just starting anew, asked once more)
-s=$(now)
-probe || { [ $(($(now) - s)) -lt 1000 ] && sleep 3 && probe; } || {
-	logger -t neophoenix "VPN test: no answer through $N (no ping, Cloudflare and OVH:$WHY)"
-	put '"error":"no answer"'
-	exit 0
+# the whole test; OUT is its answer
+test_all() {
+	# (nothing at all within seconds: the tunnel was just starting anew, asked once more)
+	s=$(now)
+	probe || { [ $(($(now) - s)) -lt 1000 ] && sleep 3 && probe; } || {
+		logger -t neophoenix "VPN test: no answer through $N (no ping, Cloudflare and OVH:$WHY)"
+		OUT='"error":"no answer"'
+		return
+	}
+
+	down=null up=null
+	if [ -n "$GET" ]; then
+		for i in 1 2 3 4; do
+			curl -s -m 20 $PIN --interface "$D" -o /dev/null "$GET" >/dev/null 2>&1 &
+			PIDS="$PIDS $!"
+		done
+		measure rx_bytes
+		down=$RATE
+	fi
+	if [ -n "$URL" ]; then
+		for i in 1 2 3 4; do
+			curl -s -m 20 $PIN --interface "$D" -X POST -T /dev/zero -o /dev/null "$URL/__up" >/dev/null 2>&1 &
+			PIDS="$PIDS $!"
+		done
+		measure tx_bytes
+		up=$RATE
+	fi
+	OUT="\"ms\":${ms:-null},\"down\":$down,\"up\":$up"
 }
 
-down=null up=null
-if [ -n "$GET" ]; then
-	for i in 1 2 3 4; do
-		curl -s -m 20 $PIN --interface "$D" -o /dev/null "$GET" >/dev/null 2>&1 &
-		PIDS="$PIDS $!"
-	done
-	measure rx_bytes
-	down=$RATE
+# Switching Route All makes an AmneziaWG tunnel's device anew (a second or two
+# without one): what was asked or measured over the old one is lost, so once more
+dev_id() { cat "/sys/class/net/$D/ifindex" 2>/dev/null; }
+was=$(dev_id) began=$(now)
+test_all
+if [ "$(dev_id)" != "$was" ] && [ $(($(now) - began)) -lt 2500 ]; then
+	for i in 1 2 3 4 5; do [ -n "$(dev_id)" ] && break; sleep 1; done
+	sleep 1
+	test_all
 fi
-if [ -n "$URL" ]; then
-	for i in 1 2 3 4; do
-		curl -s -m 20 $PIN --interface "$D" -X POST -T /dev/zero -o /dev/null "$URL/__up" >/dev/null 2>&1 &
-		PIDS="$PIDS $!"
-	done
-	measure tx_bytes
-	up=$RATE
-fi
-put "\"ms\":${ms:-null},\"down\":$down,\"up\":$up"
+put "$OUT"
