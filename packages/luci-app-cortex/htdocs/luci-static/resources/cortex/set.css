@@ -688,3 +688,8 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vtest .btn.u-busy > span:last-child { visibility: hidden; }
 .u-vtest .btn.u-busy > .u-spin { position: absolute; left: calc(50% - 8px); top: calc(50% - 8px); width: 16px; height: 16px; }
 .u-switching .u-ks > input { pointer-events: none; }
+/* phones: the menu button lies over the top left corner of the first box; its
+   title starts beside it */
+@media (max-width: 768px) {
+	body.u-k-set .u-set > .u-sbox:first-child > .u-sbox-h { padding-left: 22px; }
+}

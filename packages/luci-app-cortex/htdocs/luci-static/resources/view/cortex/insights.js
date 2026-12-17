@@ -49,7 +49,10 @@ return view.extend({
 		});
 
 		this.periods = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
-		this.groupsBox = E('div');
+		/* as high as they were last time, until their data is there: the page
+		   does not jump when the lists and the chart arrive */
+		const h = cui.store('cortex.ins.h') || {};
+		this.groupsBox = E('div', { 'style': `min-height:${+h.groups || 400}px` });
 		this.sideBox = E('div', { 'class': 'u-ins-side' });
 		this.search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
@@ -65,7 +68,7 @@ return view.extend({
 		]);
 
 		this.table = new cui.Table([], { id: 'ins' });
-		this.chartBox = E('div', { 'class': 'u-ins-chart' });
+		this.chartBox = E('div', { 'class': 'u-ins-chart', 'style': this.stats === false ? '' : `min-height:${+h.chart || 280}px` });
 		this.flows = E('div', { 'class': 'u-ins-flows' });
 		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 
@@ -176,6 +179,7 @@ return view.extend({
 
 		if (!this.stats) {
 			dom.content(this.chartBox, '');
+			this.chartBox.style.minHeight = '';
 			return;
 		}
 
@@ -213,11 +217,26 @@ return view.extend({
 			if (values[0].filter((v) => v != null).length < 3) {
 				dom.content(this.chartBox, cui.empty('chart-no-axes-column', _('Needs More Data'),
 					_('The statistics service keeps available history in RAM and starts again after each reboot.')));
+				this.settle(this.chartBox, 'chart');
 				return;
 			}
 
 			this.chart.update({ times, values, labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
 			dom.content(this.chartBox, [ wan ? '' : E('p', { 'class': 'u-muted u-ins-src' }, [ _('No Internet connection is configured; showing the LAN bridge.') ]), this.chart.node ]);
+			this.settle(this.chartBox, 'chart');
+		});
+	},
+
+	/* a box has its content: its own height from now on, kept for the next visit */
+	settle(box, key) {
+		box.style.minHeight = '';
+		window.requestAnimationFrame(() => {
+			const h = cui.store('cortex.ins.h') || {};
+
+			if (box.offsetHeight > 0 && h[key] != box.offsetHeight) {
+				h[key] = box.offsetHeight;
+				cui.store('cortex.ins.h', h);
+			}
 		});
 	},
 
@@ -358,6 +377,7 @@ return view.extend({
 				this.draw();
 			}))) : '';
 		}));
+		if (this.raw !== undefined) this.settle(this.groupsBox, 'groups');
 
 		this.table.cols = this.columns(total);
 		this.table.opts = {

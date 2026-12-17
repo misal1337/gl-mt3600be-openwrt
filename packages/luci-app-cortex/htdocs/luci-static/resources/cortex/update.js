@@ -28,6 +28,7 @@ const askStatus = rpc.declare({ object: 'cortex.update', method: 'status' });
 let asking = null;
 const callStatus = () => asking ??= askStatus().finally(() => { asking = null; });
 const callCheck = rpc.declare({ object: 'cortex.update', method: 'check', params: [ 'force' ] });
+const callCancel = rpc.declare({ object: 'cortex.update', method: 'cancel' });
 const callDownload = rpc.declare({ object: 'cortex.update', method: 'download' });
 const callInstall = rpc.declare({ object: 'cortex.update', method: 'install', params: [ 'force_flavour' ] });
 const callDismiss = rpc.declare({ object: 'cortex.update', method: 'dismiss', params: [ 'tag' ] });
@@ -254,13 +255,17 @@ function devWarning(st) {
 function progressModal(st) {
 	const bar = E('div', { 'class': 'u-upd-bar' }, [ E('div', { 'class': 'u-upd-fill', 'style': 'width:0%' }) ]);
 	const line = E('p', { 'class': 'spinning' }, [ _('Starting…') ]);
+	/* while it downloads nothing is written: it can be stopped */
+	const stop = E('button', { 'type': 'button', 'class': 'btn', 'click': () => { stop.disabled = true; L.resolveDefault(callCancel(), null); } }, [ _('Cancel') ]);
+	const row = E('div', { 'class': 'button-row', 'style': 'visibility:hidden' }, [ stop ]);
 	const note = E('p', { 'class': 'u-muted' }, [
 		_('The router checks the image against the release\'s SHA-256 sums and with sysupgrade before anything is written. Your settings are kept.')
 	]);
 
-	ui.showModal(_('Updating to %s').format(st.latest.tag), [ line, bar, note ]);
+	ui.showModal(_('Updating to %s').format(st.latest.tag), [ line, bar, note, row ]);
 
 	return {
+		cancellable(on) { row.style.visibility = on ? '' : 'hidden'; },
 		set(text, pct) {
 			dom.content(line, [ text ]);
 			bar.hidden = pct == null;
@@ -339,18 +344,20 @@ async function run(st, force) {
 
 		/* download + verify run in the background; follow progress.json
 		   (the CLI wrote "downloading" before it answered) */
-		for (let i = 0; ; i++) {
+		while (true) {
 			const p = (await callStatus())?.progress;
 
 			if (p?.tag == st.latest.tag && p.phase == 'ready') break;
 			if (p?.phase == 'failed') throw new Error(p.error);
+			if (p?.phase == 'cancelled') return ui.hideModal();
+			pm.cancellable(p?.phase == 'downloading');
 			if (p?.phase == 'downloading') pm.set(_('Downloading %s… %d%%').format(mb(p.total), p.percent ?? 0), p.percent ?? 0);
 			else if (p?.phase == 'verifying') pm.set(_('Verifying the image…'), 100);
-			if (i > 1800) throw new Error(_('The download did not finish in time.'));
 
 			await sleep(1000);
 		}
 
+		pm.cancellable(false);
 		pm.set(_('Verified. Starting the installation…'), null);
 		pm.pass = await getPass();
 		r = await callInstall(!!force);

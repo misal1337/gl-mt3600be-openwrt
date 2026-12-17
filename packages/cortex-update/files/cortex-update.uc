@@ -31,7 +31,7 @@
 //   cortex-update status       print the summary rpcd's status returns
 //
 // Test options: --state DIR --release-file F --rom-key F --api URL
-// --sysupgrade CMD --settle SECONDS --fwtool CMD --cacert F --allow-http
+// --sysupgrade CMD --settle SECONDS --retry-wait SECONDS --fwtool CMD --cacert F --allow-http
 // --board NAME --meminfo F --self CMD (how to run this script again)
 // --file F (instead of /tmp/firmware.bin)
 // --settings JSON (instead of uci) --no-log
@@ -167,7 +167,7 @@ function spawn(args) {
 function passthrough() {
 	let a = '';
 
-	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'settle', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log' ])
+	for (let k in [ 'state', 'release-file', 'rom-key', 'api', 'sysupgrade', 'settle', 'retry-wait', 'fwtool', 'cacert', 'board', 'meminfo', 'self', 'settings', 'spawn-log' ])
 		if (O[k] != null) a += ` --${k} ${shq(O[k])}`;
 	for (let k in [ 'allow-http', 'no-log' ])
 		if (O[k]) a += ` --${k}`;
@@ -410,31 +410,75 @@ function cmd_download(o) {
 	if (!sha)
 		return fail(`SHA256SUMS has no entry for ${rel.asset.name}`);
 
-	const rcf = `${RUN}/curl.rc`;
+	/*
+	 * A slow or shaky line gets its time: what is there is kept and continued
+	 * (-C -). One try ends when almost nothing came for a minute; five tries
+	 * in a row without a byte, or six hours in all, end the download.
+	 */
+	const rcf = `${RUN}/curl.rc`, pidf = `${RUN}/curl.pid`, errf = `${RUN}/curl.err`, stop = `${RUN}/cancel`;
+	const size = () => fs.stat(part)?.size ?? 0;
+	let rc, err, dry = 0;
 
-	fs.unlink(rcf);
-	system(`( ${curl_base()} -fL --max-time 900 --connect-timeout 15 --max-filesize ${rel.asset.size + 4096} ` +
-		`-o ${shq(part)} ${shq(rel.asset.url)} >${shq(RUN + '/curl.err')} 2>&1; echo $? > ${shq(rcf)} ) &`);
+	fs.unlink(stop);
 
-	while (!fs.access(rcf)) {
-		sleep(500);
+	while (true) {
+		const from = size();
 
-		const n = fs.stat(part)?.size ?? 0;
+		fs.unlink(rcf);
+		system(`( ${curl_base()} -fL -C - --speed-limit 512 --speed-time 60 --connect-timeout 15 --max-filesize ${rel.asset.size + 4096} ` +
+			`-o ${shq(part)} ${shq(rel.asset.url)} >${shq(errf)} 2>&1 & echo $! > ${shq(pidf)}; wait $!; echo $? > ${shq(rcf)} ) &`);
 
-		if (n != P.bytes) {
-			P.bytes = n;
-			P.percent = min(100, int(n * 100 / rel.asset.size));
-			progress(P);
+		while (!fs.access(rcf)) {
+			sleep(500);
+
+			if (fs.access(stop)) {
+				system(`kill $(cat ${shq(pidf)}) 2>/dev/null`);
+				sleep(300);
+				for (let f in [ rcf, pidf, errf, stop, part ])
+					fs.unlink(f);
+				P.phase = 'cancelled';
+				progress(P);
+				unlock('download');
+				log(`download of ${rel.tag} cancelled`);
+
+				return { ok: false, error: 'cancelled' };
+			}
+
+			const n = size();
+
+			if (n != P.bytes) {
+				P.bytes = n;
+				P.percent = min(100, int(n * 100 / rel.asset.size));
+				progress(P);
+			}
+			else if (time() - P.updated >= 10)
+				progress(P);   // still at it, only slow
 		}
+
+		sleep(50);
+		rc = +trim(fs.readfile(rcf) ?? '1');
+		err = trim(fs.readfile(errf) ?? '');
+
+		for (let f in [ rcf, pidf, errf ])
+			fs.unlink(f);
+
+		if (rc == 0 || size() == rel.asset.size) {
+			rc = 0;
+			break;
+		}
+
+		if (rc == 33)          // this server cannot continue: from the start
+			fs.unlink(part);
+
+		dry = size() > from ? 0 : dry + 1;
+
+		/* 22: the server said no (HTTP error); 23, 63: no room, too large */
+		if (rc in [ 22, 23, 63 ] || dry >= 5 || time() - P.started > 21600)
+			break;
+
+		log(`download of ${rel.tag} interrupted at ${size()} bytes (curl ${rc}), continuing`);
+		sleep((O['retry-wait'] != null ? +O['retry-wait'] : 2 + 3 * dry) * 1000);
 	}
-
-	sleep(50);
-
-	const rc = +trim(fs.readfile(rcf) ?? '1');
-	const err = trim(fs.readfile(`${RUN}/curl.err`) ?? '');
-
-	fs.unlink(rcf);
-	fs.unlink(`${RUN}/curl.err`);
 
 	if (rc != 0)
 		return fail(`download failed (curl ${rc})${err ? ': ' + substr(err, 0, 160) : ''}`);
@@ -719,6 +763,12 @@ const cmd = O._[0];
 const cmds = {
 	check: () => cmd_check(O),
 	download: () => cmd_download(O),
+	cancel: () => {
+		if (!busy('download'))
+			return { ok: false, error: 'no download is running' };
+		fs.writefile(`${RUN}/cancel`, '1');
+		return { ok: true };
+	},
 	install: () => cmd_install(O),
 	file: () => cmd_file(O),
 	auto: () => cmd_auto(),

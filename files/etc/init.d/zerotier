@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+# ZeroTier runs as neophoenix-zerotier (Settings > VPN). OpenWrt's own
+# service, replaced by this one, deleted the folder both use when it was
+# stopped or restarted, and took the running ZeroTier down with it.
+start() { /etc/init.d/neophoenix-zerotier start; }
+stop() { /etc/init.d/neophoenix-zerotier stop; }
+restart() { /etc/init.d/neophoenix-zerotier restart; }
+reload() { /etc/init.d/neophoenix-zerotier reload; }
+enable() { return 0; }
+disable() { return 0; }
+enabled() { return 1; }

@@ -76,14 +76,24 @@ return baseclass.extend({
 		return r ? `${set.n2ip(r[0])}/${32 - Math.log2(r[1])}` : null;
 	},
 
-	/* error text when cidr overlaps a local network or another VPN */
+	/* what is up now (data.ifaces) and ZeroTier's address, set by the VPN page:
+	   an Internet connection's network is known only while it is up */
+	live: [],
+	zt: null,
+
+	/* error text when cidr overlaps a local network, an Internet connection or
+	   another VPN */
 	clash(cidr, skip) {
 		const r = range(cidr);
 		const lan = set.lans().filter((s) => s.proto == 'static' && overlap(r, range(set.subnet(s))))[0];
-		const vpn = this.all().filter((s) => s['.name'] != skip && L.toArray(s.addresses).some((a) => overlap(r, range(a))))[0];
+		const vpn = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg)$/.test(s.proto || '') && s['.name'] != skip &&
+			L.toArray(s.addresses).some((a) => overlap(r, range(a))))[0];
+		const up = L.toArray(this.live).filter((i) => i.interface != skip && i.interface != 'loopback' && L.toArray(i['ipv4-address']).some((a) => overlap(r, range(`${a.address}/${a.mask}`))))[0];
 
 		if (lan) return _('This subnet overlaps the network %s.').format(lan['.name'].toUpperCase());
 		if (vpn) return _('This subnet overlaps the VPN %s.').format(vpn['.name']);
+		if (up) return _('This subnet overlaps the network %s.').format(up.interface.toUpperCase());
+		if (this.zt && overlap(r, range(this.zt))) return _('This subnet overlaps the VPN %s.').format('ZeroTier');
 
 		return null;
 	},

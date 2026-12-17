@@ -281,6 +281,13 @@ const methods = {
 		}
 	},
 
+	/* stops a running download; nothing was written yet */
+	cancel: {
+		call: function() {
+			return cli('cancel');
+		}
+	},
+
 	install: {
 		args: { force_flavour: false },
 		call: function(req) {

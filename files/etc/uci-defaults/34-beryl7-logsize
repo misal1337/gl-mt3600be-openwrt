@@ -1,0 +1,8 @@
+#!/bin/sh
+# A log of 512 KB (OpenWrt: 128): Tailscale writes a line for every route
+# change, and pushed out what happened an hour ago. In memory only. Kept when
+# another size was chosen.
+case "$(uci -q get system.@system[0].log_size)" in
+''|64|128) uci set system.@system[0].log_size=512; uci commit system ;;
+esac
+exit 0

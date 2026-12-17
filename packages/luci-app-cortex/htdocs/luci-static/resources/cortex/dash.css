@@ -114,6 +114,8 @@ span.u-dpick-logo { display: none; }
 
 /* chart card */
 .u-dash .u-chart-card { padding: 12px; }
+/* its height from the start (CARD_H in dashboard.js), or the cards below move when the chart arrives */
+@media (min-width: 1001px) { .u-dash .u-chart-card { min-height: 447px; } }
 .u-dash .u-chart-card .u-chart-bar { gap: 8px; margin-bottom: 12px; }
 .u-dash .u-chart-card .u-chart-bar > select { flex: 1 1 120px; width: auto; min-width: 0; max-width: 240px; }
 .u-dash .u-chart-card .u-cx-chip { height: 32px; }

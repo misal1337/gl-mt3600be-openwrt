@@ -137,6 +137,15 @@ rm -f "$tmp/T-fail"
 cli download --wait $REL --board other,board > "$tmp/o" || true
 check '[ "$(j $tmp/o "\"not for this router\" in d[\"error\"]")" = True ]' 'download: other board refused (fwtool metadata)'
 
+# download: a line that drops is continued where it stopped
+mode cut
+cli download --wait $REL --retry-wait 0 > "$tmp/o" || true
+check '[ "$(j $tmp/o "d[\"ok\"]")" = True ]' 'download: continued after the line dropped'
+rm -f "$S/firmware.bin" "$S/progress.json"
+mode ok
+cli cancel > "$tmp/o" || true
+check '[ "$(j $tmp/o "d[\"error\"]")" = "no download is running" ]' 'cancel: nothing to cancel'
+
 # download in the background, then ready
 cli download $REL > "$tmp/o"
 check '[ "$(j $tmp/o "d[\"started\"]")" = True ]' 'download: started in the background'

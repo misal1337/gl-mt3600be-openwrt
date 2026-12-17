@@ -419,7 +419,8 @@ return view.extend({
 		const fit = () => { window.cancelAnimationFrame(fitRaf); fitRaf = window.requestAnimationFrame(() => this.fitChart(main)); };
 		window.addEventListener('resize', fit);
 		if (window.ResizeObserver)
-			new ResizeObserver(fit).observe(main);
+			/* at once, before the frame is painted: a frame later the cards below jump */
+			new ResizeObserver(() => this.fitChart(main)).observe(main);
 
 		this.slotBox = E('div', {});
 		const slotDraw = (s) => dom.content(this.slotBox, slot.banner(s, slotDraw));
@@ -1210,7 +1211,10 @@ return view.extend({
 		else {
 			const card = el.closest('.u-chart-card');
 
+			/* without the reserved height (dash.css), which hides what is missing */
+			if (card) card.style.minHeight = '0';
 			h = Math.max(120, Math.round(cur + CARD_H - (card ? card.getBoundingClientRect().height : CARD_H)));
+			if (card) card.style.minHeight = '';
 		}
 
 		this.chart.fitH = h;

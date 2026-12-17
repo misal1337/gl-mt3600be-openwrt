@@ -9,7 +9,8 @@ the port, then serves until killed:
                                ETag; counts requests in /stats
   /mode/<name>                 switch the API's answer: ok, ratelimit,
                                notfound, prerelease, badsums (SHA256SUMS
-                               with a wrong hash), newtag (tag v2026.12.9)
+                               with a wrong hash), newtag (tag v2026.12.9),
+                               cut (the image 100000 bytes at a time)
   /assets/<file>               the files from argv[1]
   /stats                       {"api": n, "assets": n}
 """
@@ -88,7 +89,20 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.send(200, body)
             f = os.path.join(root, os.path.basename(name))
             if os.path.isfile(f):
-                return self.send(200, open(f, 'rb').read())
+                body = open(f, 'rb').read()
+                if state['mode'] == 'cut':
+                    # 100000 bytes, then the line drops; continued by Range
+                    r = self.headers.get('Range', '')
+                    at = int(r[6:].split('-')[0]) if r.startswith('bytes=') else 0
+                    self.send_response(206 if r else 200)
+                    if r:
+                        self.send_header('Content-Range', 'bytes %d-%d/%d' % (at, len(body) - 1, len(body)))
+                    self.send_header('Content-Length', str(len(body) - at))
+                    self.end_headers()
+                    self.wfile.write(body[at:at + 100000])
+                    self.close_connection = True
+                    return
+                return self.send(200, body)
             return self.send(404, b'')
         self.send(404, b'')
 

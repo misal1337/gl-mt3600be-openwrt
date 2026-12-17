@@ -87,6 +87,8 @@ return view.extend({
 
 	render([ , , live, ifaces, routes, vpn, isp, , vl, ts, ips, where, zt ]) {
 		zerotier.s = zt ?? zerotier.s;
+		wg.live = ifaces;
+		wg.zt = zerotier.s?.live?.address ? `${String(zerotier.s.live.address).split('/')[0]}/${String(zerotier.s.live.address).split('/')[1] || 24}` : null;
 		tailscale.recall();
 		this.ips = ips ?? this.ips;
 		this.where = where ?? this.where;
