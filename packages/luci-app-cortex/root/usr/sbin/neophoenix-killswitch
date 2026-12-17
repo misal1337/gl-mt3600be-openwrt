@@ -23,6 +23,8 @@
 # (/etc/init.d/neophoenix-killswitch).
 #
 #   neophoenix-killswitch apply | off | status
+. /lib/functions/neophoenix.sh
+
 T=neophoenix_ks
 VPN_PROTOS=" wireguard amneziawg tailscale openvpn none "
 
@@ -40,7 +42,7 @@ ok_devs() {
 		for d in $(uci -q get firewall.$z.device); do echo "$d"; done
 		for n in $(uci -q get firewall.$z.network); do if_devs "$n"; done
 	done
-	for n in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+	for n in $(np_vpns); do
 		echo "$n"; if_devs "$n"
 	done
 }

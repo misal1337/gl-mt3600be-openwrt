@@ -32,6 +32,7 @@
 #   neophoenix-vpnguard busy <kind> <name>
 #                                prints the running VPN ("kind name") when it
 #                                is another one; nothing when <name> may start
+. /lib/functions/neophoenix.sh
 
 RUN=/var/run/neophoenix
 mkdir -p "$RUN"
@@ -66,7 +67,7 @@ later() {
 # the VPNs carrying all traffic now: "kind name" (kind: wireguard, amneziawg, tailscale)
 active() {
 	local s proto t
-	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+	for s in $(np_vpns); do
 		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
 		[ "$(uci -q get "network.$s.route_allowed_ips")" = 0 ] && continue
 		proto=$(uci -q get "network.$s.proto")
@@ -117,7 +118,7 @@ boot_off() {
 	local s proto keep ips p
 	rm -f "$BOOTOFF"
 	keep=$(uci -q get neophoenix.vpn.keep)
-	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+	for s in $(np_vpns); do
 		proto=$(uci -q get "network.$s.proto")
 		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
 		[ "$(uci -q get "network.$s.route_allowed_ips")" = 0 ] && continue
@@ -197,10 +198,22 @@ stop_vpn() {
 }
 
 # DDNS off while a WireGuard/AmneziaWG VPN carries everything ($1 = "kind name" or empty)
+# or a Tailscale exit node does and an entry asks a website for the address (it
+# would publish the exit node's; made in LuCI only, our page reads the WAN's own)
+ddns_web() {
+	local s
+	for s in $(uci -q show ddns | sed -n "s/^ddns\.\([^.]*\)\.ip_source='web'$/\1/p"); do
+		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] && return 0
+	done
+	return 1
+}
+
 ddns_gate() {
+	local w=$1
 	[ -x /etc/init.d/ddns ] || return 0
-	case "$1" in
-	wireguard\ *|amneziawg\ *|openvpn\ *)
+	case "$w" in tailscale\ *) ddns_web || w= ;; esac
+	case "$w" in
+	wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *)
 		[ -f "$DDNS_OFF" ] && ! pgrep -f dynamic_dns_updater >/dev/null && return 0
 		/etc/init.d/ddns stop >/dev/null 2>&1
 		# hotplug can start an updater again (WAN up): stop it each time
@@ -334,7 +347,7 @@ ts_wan() {
 		p=$(cat "$RUN/primary" 2>/dev/null)
 		[ -n "$p" ] || p=wan
 		dev=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-		gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
+		gw=$(np_gw4 "$p")
 		if [ -n "$dev" ]; then
 			ip route replace default ${gw:+via "$gw"} dev "$dev" table $TSW_TABLE 2>/dev/null
 			ip rule show pref 989 | grep -q . || {

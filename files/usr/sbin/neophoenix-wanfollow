@@ -21,6 +21,7 @@
 #
 # Called from hotplug.d/iface (up/down, mwan3 connected/disconnected) and
 # after every Multi-WAN change. Tunnels move only when the Primary changed.
+. /lib/functions/neophoenix.sh
 
 RUN=/var/run/neophoenix
 mkdir -p "$RUN"
@@ -45,12 +46,10 @@ primary() {
 	ubus -S call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[@.up=true]' 2>/dev/null |
 	while read -r s; do
 		i=$(echo "$s" | jsonfilter -e '@.interface')
-		[ -n "$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].target' | head -n1)" ] || continue
 		is_uplink "$i" || continue
 		offline "$i" && continue
-		m=$(echo "$s" | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].metric' | head -n1)
-		[ -n "$m" ] || m=$(echo "$s" | jsonfilter -e '@.metric')
-		echo "${m:-0} $i"
+		m=$(echo "$s" | np_metric4)
+		[ -z "$m" ] || echo "$m $i"
 	done | sort -n | head -n1 | cut -d' ' -f2
 }
 
@@ -73,7 +72,7 @@ has_v6() {
 # enabled WireGuard / AmneziaWG interfaces: "name tool"
 vpn_list() {
 	local s proto
-	for s in $(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+	for s in $(np_vpns); do
 		[ "$(uci -q get "network.$s.disabled")" = 1 ] && continue
 		proto=$(uci -q get "network.$s.proto")
 		case "$proto" in amneziawg) echo "$s awg" ;; openvpn) echo "$s neophoenix-ovpn" ;; *) echo "$s wg" ;; esac
@@ -126,9 +125,7 @@ vpn_follow() {
 	local p=$1 moved=$2 pdev gw gw6 pm i t ep cur port
 	pdev=$(dev_of "$p")
 	[ -n "$pdev" ] || return 0
-	gw=$(ubus -S call "network.interface.$p" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0" && @.mask=0].nexthop' 2>/dev/null | head -n1)
-	# a point-to-point link (PPPoE) has no gateway: 0.0.0.0 ("via 0.0.0.0" fails)
-	[ "$gw" = 0.0.0.0 ] && gw=
+	gw=$(np_gw4 "$p")
 	pm=$(ip route show default dev "$pdev" 2>/dev/null | sed -n 's/.* metric \([0-9]*\).*/\1/p' | head -n1)
 	unblock_old
 	vpn_list | while read -r i t; do

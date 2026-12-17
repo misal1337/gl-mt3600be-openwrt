@@ -718,6 +718,12 @@ cat "$W/pbr.txt"
 grep -q 'ether saddr 02:00:00:00:00:09 return' "$W/pbr.txt" || grep -q 'ether saddr { 02:00:00:00:00:09 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's MAC"
 grep -q 'ip saddr 192.168.1.9 return' "$W/pbr.txt" || grep -q 'ip saddr { 192.168.1.9 } return' "$W/pbr.txt" || bad "kill switch: no bypass for the routed device's address"
 
+log "the ip rule preferences in use are the ones listed in /lib/functions/neophoenix.sh"
+for p in $(grep -rhoE '(pref|PREF|PREF =) ?=? ?[0-9]{3,4}' "$TOP/files" "$TOP/packages/luci-app-cortex/root" | grep -oE '[0-9]+' | sort -un); do
+	case $p in 98[6-8]|99[3-8]|2001) continue ;; esac	# listed as ranges
+	grep -qE "^#.*\b$p\b" "$TOP/packages/luci-app-cortex/root/lib/functions/neophoenix.sh" || bad "ip rule preference $p is not in the list"
+done
+
 log "Blocking rules hold behind a VPN, DNS restarts, Dynamic DNS lookups, removed devices, ZeroTier's own service (2.4)"
 S 'sh -s' > "$W/f24.txt" 2>&1 <<'EOS'
 cp /etc/config/network /tmp/net.sav; cp /etc/config/firewall /tmp/fw.sav; cp /etc/config/dhcp /tmp/dhcp.sav; cp /etc/config/ddns /tmp/ddns.sav 2>/dev/null

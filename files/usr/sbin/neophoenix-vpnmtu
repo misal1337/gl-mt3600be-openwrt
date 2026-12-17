@@ -29,6 +29,7 @@
 # tunnel comes up (its result dropped) or they are older. Run in the
 # background by neophoenix-wanfollow (every event and every minute), one at
 # a time; TCP follows the tunnel's MTU through the firewall's MSS clamping.
+. /lib/functions/neophoenix.sh
 
 RUN=/var/run/neophoenix
 AGE=21600
@@ -160,7 +161,7 @@ if [ -n "$PING" ]; then
 fi
 [ -n "$pm" ] || pm=$lm
 
-for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\1/p"); do
+for i in $(np_vpns); do
 	[ "$(uci -q get "network.$i.disabled")" = 1 ] && continue
 	[ -n "$(uci -q get "network.$i.mtu")" ] && continue
 	[ "$(up_of "$i")" = true ] && [ -d "/sys/class/net/$i" ] || continue

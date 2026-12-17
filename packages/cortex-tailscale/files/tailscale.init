@@ -53,7 +53,7 @@ start_service() {
 	# Multi-WAN: tailscaled's conntrack-mark rules go into mwan3's mangle
 	# table and break it; neophoenix-tools moves them once they are in
 	[ -x /usr/sbin/neophoenix-tools ] && [ "$(uci -q get neophoenix.multiwan.enabled)" = 1 ] &&
-		( sleep 30; /usr/sbin/neophoenix-tools tsmark ) >/dev/null 2>&1 &
+		( for n in 1 2 3 4 5 6 7 8 9 10; do sleep 3; /usr/sbin/neophoenix-tools tsmark; done ) >/dev/null 2>&1 &
 
 	# a new login is saved for factory resets (keep on): soon after the
 	# start, then hourly by cron (a write only when the state changed)
