@@ -101,9 +101,19 @@ function hints() {
 	const name = (mac, n) => { const e = at(mac); if (e && n && n != '*' && !e.name) e.name = n; };
 
 	const sh = (cmd) => { const f = popen(`${cmd} 2>/dev/null`, 'r'); const o = f?.read('all') ?? ''; f?.close(); return o; };
+	/* neighbours of the LANs only: what is seen on an Internet connection (the
+	   gateway, the network a repeater joined, a server a route made look local)
+	   or in a VPN is not a device of this router */
+	const c = cursor();
+	const wan = {}, out = {};
+	c.load('firewall');
+	c.foreach('firewall', 'zone', (z) => { if (z.name == 'wan') for (let n in type(z.network) == 'array' ? z.network : split(z.network ?? '', ' ')) wan[n] = true; });
+	for (let i in (json(sh('ubus call network.interface dump') || '{}') ?? {}).interface ?? [])
+		if (wan[i.interface])
+			for (let d in [ i.l3_device, i.device ]) if (d) out[d] = true;
 	for (let l in split(sh('ip neigh show'), '\n')) {
-		const m = match(l, /^(\S+) dev \S+ lladdr (\S+)/);
-		if (m && !match(l, / FAILED$/)) add(m[2], m[1]);
+		const m = match(l, /^(\S+) dev (\S+) lladdr (\S+)/);
+		if (m && !out[m[2]] && !match(m[2], /^(ztnp|zt|tailscale|tun|tap|wg|awg|proton)/) && !match(l, / FAILED$/)) add(m[3], m[1]);
 	}
 	/* this router's own interfaces */
 	for (let l in split(sh('ip -o addr show'), '\n')) {
@@ -111,7 +121,6 @@ function hints() {
 		if (m && m[1] != 'lo') add(trim(readfile(`/sys/class/net/${split(m[1], '@')[0]}/address`) ?? ''), m[2]);
 	}
 	/* names: static hosts first, then the leases, then /etc/ethers */
-	const c = cursor();
 	c.load('dhcp');
 	c.foreach('dhcp', 'host', (x) => { for (let mac in type(x.mac) == 'array' ? x.mac : split(x.mac ?? '', ' ')) name(mac, x.name); });
 	for (let l in split(readfile('/tmp/dhcp.leases') ?? '', '\n')) {

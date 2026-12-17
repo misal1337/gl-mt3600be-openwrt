@@ -592,6 +592,13 @@ grep -q "acme.np_m_np_example_com.enabled='0'" "$W/ci.txt" || bad "the uploaded 
 grep -q '^-rw-------.*np.example.com.key' "$W/ci.txt" || bad "the uploaded key is not private (0600)"
 S 'uci -q delete acme.np_m_np_example_com; uci commit acme; uci -q delete ddns.np_t; uci commit ddns; rm -f /etc/ssl/acme/np.example.com.* /tmp/t.crt /tmp/t.key /tmp/ci.json'
 
+log "client list: neighbours of the LAN, none of an Internet connection"
+S 'W=$(ubus call network.interface.wan status | jsonfilter -e "@.l3_device"); [ -n "$W" ] || { echo NOWAN; exit 0; }
+ip neigh replace 203.0.113.9 lladdr 02:aa:00:00:00:01 dev $W nud reachable; ip neigh replace 192.0.2.99 lladdr 02:aa:00:00:00:02 dev br-lan nud reachable
+ubus call cortex.extra hints > /tmp/hn; grep -q 02:AA:00:00:00:02 /tmp/hn && echo LANSEEN; grep -q 02:AA:00:00:00:01 /tmp/hn || echo WANHID
+ip neigh del 203.0.113.9 dev $W; ip neigh del 192.0.2.99 dev br-lan' | tee "$W/hn.txt"
+grep -q NOWAN "$W/hn.txt" || { grep -q LANSEEN "$W/hn.txt" && grep -q WANHID "$W/hn.txt"; } || bad "client list: wrong neighbours"
+
 log "a device's uploaded picture is served"
 pic=$(S 'ubus call cortex.clientid set_image "{\"mac\":\"02:00:00:00:00:0a\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"}"' | sed -n 's/.*"image": "\(.*\)".*/\1/p')
 [ -n "$pic" ] && [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HTTPP$pic")" = 200 ] && echo "ok   $pic" || bad "an uploaded device picture is not served ($pic)"

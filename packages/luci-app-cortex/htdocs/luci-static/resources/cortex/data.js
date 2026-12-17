@@ -589,12 +589,18 @@ return baseclass.extend({
 		const wanNets = wans.flatMap((i) => (i['ipv4-address'] || []).map((x) => [ ip4n(x.address), +x.mask ]))
 			.filter(([ , bits ]) => bits >= 8 && bits < 32);
 
+		/* what our own radio is connected to as a client (Repeater, WDS): the
+		   other network's access point, not a device of this one */
+		const upstream = {};
+
+		d.wifaces.forEach((w) => { if (w.mode == 'sta') w.clients.forEach((s) => { upstream[upper(s.mac)] = true; }); });
+
 		const touch = (mac) => {
 			mac = upper(mac);
 
 			/* One device per MAC; entries without a usable MAC (incomplete
 			 * neighbours, blank leases) never create a device. */
-			if (!MAC_RE.test(mac) || own[mac] || mac == '00:00:00:00:00:00' || mac == 'FF:FF:FF:FF:FF:FF')
+			if (!MAC_RE.test(mac) || own[mac] || upstream[mac] || mac == '00:00:00:00:00:00' || mac == 'FF:FF:FF:FF:FF:FF')
 				return null;
 
 			return (clients[mac] ??= { mac: mac, ipaddrs: [], ip6addrs: [], wireless: null, lease: null });
@@ -784,7 +790,7 @@ return baseclass.extend({
 			if (gone[mac])
 				delete seen[mac];
 
-			if (clients[mac] || gone[mac])
+			if (clients[mac] || gone[mac] || upstream[mac])
 				return;
 
 			const o = seen[mac];

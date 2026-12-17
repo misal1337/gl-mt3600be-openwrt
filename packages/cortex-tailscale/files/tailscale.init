@@ -34,7 +34,12 @@ start_service() {
 	/usr/sbin/tailscaled --cleanup >/dev/null 2>&1
 
 	procd_open_instance
-	procd_set_param command "$BIN" \
+	# its output goes to the system log without the line it writes for every
+	# route change: with IPv6 Passthrough that is hundreds a minute, and nothing
+	# else was left in the log. exec: the service is tailscaled itself
+	procd_set_param command /bin/sh -c 'F=/var/run/tailscale/log; mkdir -p "${F%/*}"; rm -f "$F"; mkfifo "$F" || exec "$0" "$@"
+		awk "!/monitor: RTM_/ { print; fflush() }" < "$F" 2>/dev/null | logger -t tailscaled -p daemon.info &
+		exec "$0" "$@" > "$F" 2>&1' "$BIN" \
 		--state=/etc/tailscale/tailscaled.state \
 		--statedir=/etc/tailscale \
 		--socket=/var/run/tailscale/tailscaled.sock \
