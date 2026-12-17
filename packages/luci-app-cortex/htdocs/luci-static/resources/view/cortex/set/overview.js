@@ -4,6 +4,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.vlanui as vlanui';
+'require cortex.vpnlogos as vpnlogos';
 'require cortex.zerotier as zerotier';
 'require rpc';
 
@@ -86,7 +87,7 @@ return view.extend({
 			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi'),
 
 			set.box(_('Networks'), 'network', set.table([
-				[ _('Name'), state ],
+				[ _('Name'), (s) => E('span', { 'class': 'u-nw-name' }, [ vpnlogos.netIcon(s['.name'], zerotier.NET['.name']), state(s) ]) ],
 				[ _('VLAN ID'), (s) => vlans?.vidOfNet(s['.name']) ],
 				[ _('Router'), () => host ],
 				/* a Tailscale network: the tailnet's ranges (tailscaled sets the

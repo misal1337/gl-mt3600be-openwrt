@@ -27,15 +27,8 @@ const dopt = (n) => new RegExp(`^(${n}|option:${DOPT[n]}),`);
 /* the first value of DHCP option n in a dhcp section, its arguments joined with j */
 const optOf = (d, n, j) => L.toArray(d?.dhcp_option).filter((o) => dopt(n).test(o)).map((o) => o.split(',').slice(1).join(j || ','))[0] || '';
 
-const VPN_LOGO = { amneziawg: 'amnezia', wireguard: 'wireguard', openvpn: 'openvpn' };
 /* AmneziaWG tunnels without a name of their own: the country they exit in */
 let exits = {};
-
-/* the VPNs' own logos (in colour), a generic network icon for the rest */
-function netIcon(n) {
-	const logo = n == zerotier.NET['.name'] ? 'zerotier' : /^tailscale/.test(n) ? 'tailscale' : set.vpnProvider(uci.get('network', n)) || VPN_LOGO[uci.get('network', n, 'proto')];
-	return logo ? vpnlogos.logo(logo, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
-}
 
 const label = (n) => set.netLabel(n, exits);
 
@@ -196,7 +189,7 @@ return view.extend({
 
 		dom.content(this.root, [
 			set.box(null, null, set.table([
-				[ _('Name'), (s) => E('span', { 'class': 'u-nw-name' }, [ netIcon(s['.name']), this.state(s) ]), 'u-nwc-n' ],
+				[ _('Name'), (s) => E('span', { 'class': 'u-nw-name' }, [ vpnlogos.netIcon(s['.name'], zerotier.NET['.name']), this.state(s) ]), 'u-nwc-n' ],
 				/* UniFi shows the VLAN ID column once a second VLAN exists */
 				vids ? [ _('VLAN ID'), (s) => { const v = vm.vidOfNet(s['.name']); return v != null ? E('span', { 'class': 'u-vid' }, [ String(v) ]) : null; }, 'u-nwc-v' ] : null,
 				[ _('Router'), () => host, 'u-nwc-r' ],

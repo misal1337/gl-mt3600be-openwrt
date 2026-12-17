@@ -1,5 +1,8 @@
 'use strict';
 'require baseclass';
+'require uci';
+'require cortex.data as data';
+'require cortex.set as set';
 
 /*
  * The logos of the VPNs on Settings > VPN (tab buttons and tables), in
@@ -57,7 +60,16 @@ const LOGOS = {
 	}
 };
 
+const PROTO = { amneziawg: 'amnezia', wireguard: 'wireguard', openvpn: 'openvpn' };
+
 return baseclass.extend({
+	/* a network's icon (Networks, Overview): the VPN's logo, a generic one for the rest; zt: ZeroTier's name there */
+	netIcon(n, zt) {
+		const l = n == zt ? 'zerotier' : /^tailscale/.test(n) ? 'tailscale' : set.vpnProvider(uci.get('network', n)) || PROTO[uci.get('network', n, 'proto')];
+
+		return l ? this.logo(l, 'cx-icon u-vlogo u-nw-ic') : data.icon('network', 'cx-icon u-nw-ic');
+	},
+
 	/* an inline SVG (the theme sprite only has outline icons) */
 	logo(name, cls) {
 		const l = LOGOS[name];
