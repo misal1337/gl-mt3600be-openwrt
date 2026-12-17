@@ -7,7 +7,7 @@
 
 /*
  * Settings > VPN > ZeroTier. Talks to rpcd object cortex.zerotier; the work
- * is done by neophoenix-zerotier on the router (one network, IPv4, its
+ * is done by neophoenix-zerotier on the router (one network, its
  * address ranges checked against every other network here). Every action
  * runs at once (no UCI staging).
  * Licensed to the public under the Apache License 2.0.
@@ -22,8 +22,9 @@ const callLan = rpc.declare({ object: 'cortex.zerotier', method: 'set', params: 
 
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
-/* what the page shows: traffic counts on, the rest decides about a redraw */
-const key = (s) => JSON.stringify(Object.assign({}, s, { traffic: null }));
+/* what the page shows: traffic and the devices are filled in on their own,
+   the rest decides about a redraw */
+const key = (s) => JSON.stringify(Object.assign({}, s, { traffic: null, live: s?.live ? Object.assign({}, s.live, { devices: null }) : null }));
 
 return baseclass.extend({
 	status() {
@@ -58,6 +59,7 @@ return baseclass.extend({
 		if (old && s && key(old) == key(s)) {
 			const t = this.node.querySelector('.u-zttr');
 			if (t) dom.content(t, this.traffic());
+			this.drawDevices();
 			return;
 		}
 		/* not while a field is being filled in */
@@ -132,26 +134,55 @@ return baseclass.extend({
 
 	/* its row in the Summary tab's list: the cells, filled again by tick() */
 	row() {
-		this.cells = { name: E('span', { 'class': 'u-vname' }), ip4: E('span', {}), on: E('span', {}) };
+		this.cells = { name: E('span', { 'class': 'u-vname' }), ip4: E('span', {}), ip6: E('span', {}), on: E('span', {}) };
 		this.drawRow();
 		window.setTimeout(() => this.tick(), 0);
 		return this.cells;
 	},
 
 	drawRow() {
-		const c = this.cells, t = this.stateText(), ip = this.up() && this.s.live.address || '-', was = c.ip4.textContent;
+		const c = this.cells, t = this.stateText(), ip = this.up() && this.s.live.address || '-', ip6 = this.up() && this.s.live.address6 || '-';
 		dom.content(c.name, [ set.status(this.up(), 'ZeroTier', true), t ? E('span', { 'class': 'u-muted' }, [ t ]) : '' ]);
 		dom.content(c.on, [ this.enabledSwitch() ]);
-		if (was == ip) return;
-		dom.content(c.ip4, [ ip ]);
-		if (was && ip != '-') set.appear(c.ip4);
+		[ [ c.ip4, ip ], [ c.ip6, ip6 ] ].forEach(([ el, v ]) => {
+			const was = el.textContent;
+			if (was == v) return;
+			dom.content(el, [ v ]);
+			if (was && v != '-') set.appear(el);
+		});
 	},
 
 	draw() {
 		const s = this.s;
 		dom.content(this.node, !s ? [ set.info(_('The router did not answer. Reload the page.')) ] :
 			!s.installed ? [ set.info(_('ZeroTier is not part of this firmware.')) ] :
-			!s.network ? [ this.joinBox() ] : [ this.statusBox(), this.accessBox() ]);
+			!s.network ? [ this.joinBox() ] : [ this.statusBox(), this.up() ? this.devicesBox() : '', this.accessBox() ]);
+	},
+
+	/* the devices this router was in contact with: it knows no others */
+	devicesBox() {
+		this.devEl = E('div', {});
+		this.devKey = null;
+		this.drawDevices();
+		return set.box(_('Devices'), 'laptop', [ this.devEl,
+			E('p', { 'class': 'u-muted' }, [ _('The devices this router has been in contact with since ZeroTier started. Every device of the network, with its name, is on ZeroTier\'s website under Members, with the same ZeroTier ID.') ]) ]);
+	},
+
+	drawDevices() {
+		const list = this.s?.live?.devices || [], now = Date.now() / 1000;
+		const ago = (t) => { const m = Math.round((now - t) / 60); return m < 60 ? _('%d min ago').format(Math.max(m, 1)) : _('%d h ago').format(Math.round(m / 60)); };
+		const rows = list.map((d) => [ d.ip || '-', d.ip6 || '-', d.id, d.online, !d.online ? d.seen ? _('Last seen %s').format(ago(d.seen)) : _('Offline') : d.direct ? _('Direct') : _('Relayed'), d.online && d.ms != null ? `${d.ms} ms` : '-' ]);
+		const k = JSON.stringify(rows);
+
+		if (!this.devEl || k == this.devKey) return;
+		this.devKey = k;
+		dom.content(this.devEl, [ set.table([
+			[ _('IPv4'), (r) => set.status(r[3], r[0], true) ],
+			rows.some((r) => r[1] != '-') ? [ _('IPv6'), (r) => r[1] ] : null,
+			[ _('ZeroTier ID'), (r) => r[2] ],
+			[ _('Connection'), (r) => r[4] ],
+			[ _('Delay'), (r) => r[5] ]
+		], rows, null, _('No device has been in contact with this router yet. Open the router from one of them, and it shows up here.')) ]);
 	},
 
 	joinBox() {
@@ -183,7 +214,7 @@ return baseclass.extend({
 		return set.box(_('ZeroTier'), 'waypoints', [
 			set.table([
 				[ _('Network'), () => set.status(this.up(), `${l.name || s.network}${t ? ` (${t})` : ''}`, true) ],
-				[ _('Address'), () => this.up() ? l.address : '-' ],
+				[ _('Address'), () => this.up() ? [ l.address, l.address6 ].filter(Boolean).join(', ') : '-' ],
 				[ _('Range'), () => (l.ranges || []).join(', ') || '-' ],
 				[ _('Traffic'), () => E('span', { 'class': 'u-zttr' }, this.traffic()) ],
 				[ _('Enabled'), () => this.enabledSwitch() ]

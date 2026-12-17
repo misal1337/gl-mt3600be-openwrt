@@ -1,7 +1,7 @@
 #!/usr/bin/ucode
 // neophoenix-zerotier: ZeroTier next to everything else on this router
 // (Settings > VPN > ZeroTier; OpenWrt's zerotier package, its own service
-// stays off). One network, IPv4. Settings: neophoenix.zerotier
+// stays off). One network. Settings: neophoenix.zerotier
 //   enabled, network (16 hex digits), lan (its devices may open this router
 //   and the LAN), allowed (the ranges accepted from the network, set here)
 //
@@ -17,6 +17,8 @@
 // hands out is used only when nothing else here has it (cortex.clash): until
 // then ZeroTier is told to set no address (allowManaged=0), later only these
 // ranges, so a change on ZeroTier's side cannot take the LAN away either.
+// IPv6: only the two ranges ZeroTier derives from the Network ID (plan6),
+// private and nobody else's; used as soon as the network hands them out.
 //   985  to <range> -> main: its routes before Multi-WAN, Route All and an
 //        exit node, which would send the answers out to the Internet
 // Licensed to the public under the Apache License 2.0.
@@ -36,6 +38,26 @@ function conf() {
 	const n = lc(g('network') ?? '');
 	return { enabled: g('enabled') == '1', network: match(n, /^[0-9a-f]{16}$/) ? n : null, lan: g('lan') == '1',
 		allowed: filter(split(g('allowed') ?? '', ' '), (x) => range(x)) };
+}
+
+// its IPv6 ranges: RFC 4193 (fd..., one address per device) and 6PLANE (fc...,
+// a subnet per device)
+function plan6(nwid) {
+	const b = [];
+	for (let i = 0; i < 8; i++) push(b, hex(substr(nwid, i * 2, 2)));
+	const w = (x, y) => sprintf('%x', x * 256 + y);
+	return {
+		fd: `${w(0xfd, b[0])}:${w(b[1], b[2])}:${w(b[3], b[4])}:${w(b[5], b[6])}:${w(b[7], 0x99)}:9300::/88`,
+		fc: `${w(0xfc, b[4] ^ b[0])}:${w(b[5] ^ b[1], b[6] ^ b[2])}:${w(b[7] ^ b[3], 0)}::/40`
+	};
+}
+
+// the ZeroTier ID of a device, from its MAC in this network
+function node_of(mac, nwid) {
+	const m = split(mac, ':');
+	let id = '';
+	for (let i = 0; i < 5; i++) id += sprintf('%02x', hex(m[i + 1]) ^ hex(substr(nwid, (6 - i) * 2, 2)));
+	return id;
 }
 
 // saved from a directory of its own: changes waiting in the web page stay there
@@ -83,7 +105,7 @@ function prepare() {
 	writefile(`${HOME}/devicemap`, `${c.network}=${DEV}\n`);
 	writefile(`${HOME}/networks.d/${c.network}.conf`, '');
 	writefile(`${HOME}/networks.d/${c.network}.local.conf`,
-		`allowManaged=${length(c.allowed) ? join(',', c.allowed) : '0'}\nallowGlobal=0\nallowDefault=0\nallowDNS=0\n`);
+		`allowManaged=${length(c.allowed) ? join(',', [ ...c.allowed, ...values(plan6(c.network)) ]) : '0'}\nallowGlobal=0\nallowDefault=0\nallowDNS=0\n`);
 	local_conf();
 	writefile(STATE, sprintf('%J', { state: 'starting', network: c.network, time: time() }));
 }
@@ -96,6 +118,15 @@ function rules(want) {
 	}
 	for (let r in have) if (!(r in want)) system(`ip rule del pref ${PREF} to ${r}`);
 	for (let r in want) if (!(r in have)) system(`ip rule add pref ${PREF} to ${r} lookup main`);
+}
+
+let have6 = null;
+function rules6(want) {
+	const k = join(' ', want);
+	if (k == have6) return;
+	for (let i = 0; i < 32 && system(`ip -6 rule del pref ${PREF} 2>/dev/null`) == 0; i++);
+	for (let r in want) system(`ip -6 rule add pref ${PREF} to ${r} lookup main`);
+	have6 = k;
 }
 
 function cli(what) {
@@ -119,9 +150,10 @@ function firewall() {
 		let z = zone?.['.name'];
 		if (!z) {
 			z = u.add('firewall', 'zone');
-			const o = { name: 'zerotier', device: [ DEV ], output: 'ACCEPT', forward: 'REJECT', masq: '1', mtu_fix: '1' };
+			const o = { name: 'zerotier', device: [ DEV ], output: 'ACCEPT', forward: 'REJECT', masq: '1', masq6: '1', mtu_fix: '1' };
 			for (let k, v in o) u.set('firewall', z, k, v);
 		}
+		if (zone && zone.masq6 != '1') { u.set('firewall', z, 'masq6', '1'); changed = true; }
 		if (zone?.input != input) { u.set('firewall', z, 'input', input); changed = true; }
 		const pair = (src, dest, on) => {
 			const n = fwd[`${src} ${dest}`];
@@ -169,6 +201,32 @@ function clashes(offer) {
 	return out;
 }
 
+// the devices this router was in contact with since ZeroTier started: their
+// addresses from its neighbour tables, the rest from ZeroTier. (It knows no
+// names and no others: the full list is on ZeroTier's website.)
+const known = {};
+function devices(nwid) {
+	for (let l in split(run(`ip neigh show dev ${DEV}`), '\n')) {
+		const m = match(l, /^([0-9a-f.:]+) .*lladdr ([0-9a-f:]{17}) /);
+		if (!m || index(m[1], 'fe80') == 0 || match(m[2], /^(ff|33|01)/)) continue;
+		const id = node_of(m[2], nwid), d = known[id] ??= { id };
+		d[index(m[1], ':') < 0 ? 'ip' : 'ip6'] = m[1];
+	}
+	if (!length(known)) return [];
+	const now = time();
+	for (let p in (cli('peers') ?? [])) {
+		const d = known[p.address];
+		if (!d) continue;
+		const path = filter(p.paths ?? [], (x) => x.active && !x.expired);
+		let rx = 0;
+		for (let x in path) if (x.lastReceive > rx) rx = x.lastReceive;
+		d.direct = length(path) > 0;
+		d.ms = p.latency >= 0 ? p.latency : null;
+		if (rx) d.seen = int(rx / 1000);
+	}
+	return map(sort(keys(known)), (id) => ({ ...known[id], online: !!known[id].seen && now - known[id].seen < 150 }));
+}
+
 function same(a, b) { return join(' ', sort([ ...a ])) == join(' ', sort([ ...b ])); }
 
 function watch() {
@@ -184,9 +242,11 @@ function watch() {
 			(length(bad) && !length(accept) ? 'clash' : own ? 'up' : 'noaddress') :
 			({ ACCESS_DENIED: 'approve', NOT_FOUND: 'notfound', REQUESTING_CONFIGURATION: 'asking', AUTHENTICATION_REQUIRED: 'approve' }[n.status] ?? 'error');
 
+		const v6 = state == 'up' ? filter(n.assignedAddresses, (a) => match(a, /^f[cd]/)) : [], plan = plan6(c.network);
 		const text = sprintf('%J', { state, network: c.network, name: n?.name || null, node: info?.address ?? null, version: info?.version ?? null,
 			public: n?.type == 'PUBLIC', address: state == 'up' ? split(filter(n.assignedAddresses, (a) => range(a))[0], '/')[0] : null,
-			ranges: accept, clash: bad });
+			address6: length(v6) ? split(sort(v6, (a, b) => a > b ? -1 : 1)[0], '/')[0] : null,
+			ranges: accept, clash: bad, devices: state == 'up' ? devices(c.network) : [] });
 		put(STATE, text);
 		if (state != last && state in [ 'up', 'clash', 'approve', 'notfound' ]) log(`ZeroTier: ${state}${state == 'up' ? ` (${join(' ', accept)})` : ''}`);
 		const bads = sprintf('%J', bad);
@@ -196,6 +256,7 @@ function watch() {
 
 		if (n?.status == 'OK') {
 			rules(accept);
+			rules6(map(filter([ 'fd', 'fc' ], (k) => length(filter(v6, (a) => index(a, k) == 0))), (k) => plan[k]));
 			if (!same(accept, c.allowed)) {
 				save('neophoenix', (u) => {
 					if (length(accept)) u.set('neophoenix', 'zerotier', 'allowed', join(' ', accept));
@@ -217,5 +278,5 @@ const cmd = ARGV[0];
 if (cmd == 'prepare') prepare();
 else if (cmd == 'watch') watch();
 else if (cmd == 'firewall') firewall();
-else if (cmd == 'cleanup') { rules([]); unlink(STATE); }
+else if (cmd == 'cleanup') { rules([]); rules6([]); unlink(STATE); }
 else { warn('usage: neophoenix-zerotier prepare | watch | firewall | cleanup\n'); exit(1); }

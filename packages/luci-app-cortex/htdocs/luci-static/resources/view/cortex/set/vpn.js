@@ -439,7 +439,7 @@ return view.extend({
 
 		if (this.hasTs) rows.push({ ts: tailscale.renderRow(this) });
 		zerotier.host = this;
-		if (zerotier.joined()) rows.push({ zt: true, ts: Object.assign({ ip6: '-', all: '-' }, zerotier.row()) });
+		if (zerotier.joined()) rows.push({ zt: true, ts: Object.assign({ all: '-' }, zerotier.row()) });
 		rows.sort((a, b) => order(a) - order(b));
 
 		return set.table([
