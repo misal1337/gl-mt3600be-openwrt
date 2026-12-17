@@ -291,7 +291,9 @@ export function check_settings(s) {
 
 	if (!parse_time(out.time))
 		return { error: 'time', message: 'time must be HH:MM' };
-	if (!match(out.repo, /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/))
+	/* (a {1,100} in the pattern takes the router 26 ms, and every page asks) */
+	const rp = split('' + out.repo, '/');
+	if (length(rp) != 2 || length(filter(rp, (p) => length(p) > 100 || !match(p, /^[A-Za-z0-9_.-]+$/))))
 		return { error: 'repo', message: 'repo must be owner/name' };
 
 	return out;

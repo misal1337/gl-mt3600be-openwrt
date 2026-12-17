@@ -93,13 +93,10 @@ function progress() {
 	return p;
 }
 
-/* what runs here: the same until the next update, which restarts rpcd */
-let inst = null;
-
 function status() {
 	const c = cursor();
 	const s = settings(c);
-	const i = (inst ??= up.installed());
+	const i = up.installed();
 	const st = read_json(`${RUN}/state.json`) ?? {};
 	const r = st.release;
 	const cmp = up.classify(i.release, r?.tag);
