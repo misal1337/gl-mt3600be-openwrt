@@ -683,6 +683,7 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-ks { position: relative; }
 .u-ksi { position: absolute; left: calc(100% + 6px); top: calc(50% - 7px); width: 14px; height: 14px; pointer-events: none; }
 .u-ksi.ok { background: var(--u-green); -webkit-mask: var(--u-tick) center / 14px no-repeat; mask: var(--u-tick) center / 14px no-repeat; }
+.u-vtest .btn:disabled { pointer-events: none; }
 .u-vtest .btn.u-busy { position: relative; opacity: 1; }
 .u-vtest .btn.u-busy > span:last-child { visibility: hidden; }
 .u-vtest .btn.u-busy > .u-spin { position: absolute; left: calc(50% - 8px); top: calc(50% - 8px); width: 16px; height: 16px; }

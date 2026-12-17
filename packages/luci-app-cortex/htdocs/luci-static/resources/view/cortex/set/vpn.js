@@ -102,7 +102,6 @@ return view.extend({
 					dom.content(this.lineEl, [ this.vpnLine() ]);
 					dom.content(this.keepEl, [ this.keepRow(v) ]);
 				}
-				this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
 				set.refreshLive(this.root);
 				this.lights();
 			}));
@@ -259,6 +258,8 @@ return view.extend({
 
 			[ [ 'ok', st == 'all' ], [ 'info', st == 'up' ], [ 'bad', !!down ] ].forEach(([ c, on ]) => el.classList.toggle(c, on));
 		});
+		/* the Test buttons: which VPN carries all traffic decides */
+		this.root?.querySelectorAll('.u-vtest').forEach((el) => el.cxShow?.());
 	},
 
 	draw() {
@@ -350,16 +351,22 @@ return view.extend({
 
 	/*
 	 * Delay and speed of one VPN, through it whether or not it has Route All.
-	 * Tailscale (node: the address of the exit node picked): without Route All nothing
-	 * but the delay to that device can be measured, as only an exit node in use forwards.
+	 * Tailscale (node: the address of the exit node picked) only with Route All: an exit
+	 * node not in use forwards nothing. While it carries all traffic the others cannot be
+	 * tested: their own packets go through it too, and the result would be of both.
 	 * The result stays until the page is left (in this.tests over redraws).
 	 */
 	testCell(n, off, node) {
 		const t = (this.tests ??= {})[n] ??= {};
-		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': node ? _('Measure the delay to this exit node. With Route All on, also the speed through it: that takes about 20 seconds and uses data.') :
-			_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 20 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Test') ]);
+		/* why it cannot be tested now, or '' */
+		const why = () => {
+			const ts = this.vpn?.running?.kind == 'tailscale';
+
+			return node ? (ts ? '' : _('Turn on Route All for Tailscale to test its exit node.')) : ts ? _('Turn off Route All for Tailscale to test this VPN.') : '';
+		};
 		/* (the texts that set its width: the widest there can be) */
-		const out = E('span', { 'class': 'u-vres', 'data-w': [ '888 ms · ↓ 8888 ↑ 8888 Mbps', `888 ms · ${_('speed needs Route All')}`, `888 ms · ${_('speed not available')}`,
+		const out = E('span', { 'class': 'u-vres', 'data-w': [ '888 ms · ↓ 8888 ↑ 8888 Mbps', `888 ms · ${_('speed not available')}`,
 			_('Another test is running'), _('Not finished. Try again.') ].join('\n') });
 		/* the bar stays the same element over a test, so that it glides */
 		const bar = E('i', {}), prog = E('span', { 'class': 'u-vprog', 'aria-hidden': 'true' }, [ bar ]);
@@ -372,7 +379,11 @@ return view.extend({
 			/* (another exit node was picked: not its result) */
 			const r = node && t.res?.node != node() ? null : t.res;
 
-			btn.disabled = !!off?.() || any;
+			const no = why();
+			btn.disabled = !!off?.() || any || !!no;
+			/* (on the cell: a button that is off has no tooltip of its own) */
+			el.setAttribute('data-tip', no || (node ? _('Measure the delay and speed through this exit node. Takes about 20 seconds and uses data: more on a fast connection.') :
+				_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 20 seconds and uses data: more on a fast connection.')));
 			/* the ring takes the label's place: the button keeps its size */
 			if (btn.classList.contains('u-busy') != !!t.run) {
 				btn.classList.toggle('u-busy', !!t.run);
@@ -390,7 +401,7 @@ return view.extend({
 			const so = (v) => v == null ? '…' : mb(v);
 			dom.content(txt, t.run ? [ l?.ms == null && l?.down == null ? _('Testing…') : `${l.ms == null ? '-' : l.ms} ms · ↓ ${so(l.down)} ↑ ${so(l.up)} Mbps` ] : !r ? [] : r.error || r.down == null && r.ms == null ?
 				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : r.error == 'failed' ? _('Not finished. Try again.') : _('No answer') ]) ] :
-				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.delay ? _('speed needs Route All') : r.down == null && r.up == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
+				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.down == null && r.up == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
 		};
 		const all = () => this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
 
