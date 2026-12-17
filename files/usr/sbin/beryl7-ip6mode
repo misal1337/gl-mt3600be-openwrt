@@ -109,12 +109,14 @@ up6() {
 
 # the uplink to relay from: the up one whose IPv4 carries the traffic; else
 # the first up one; else the configured WAN (wan6), so a cold boot relays it
+# (one whose IPv6 alone is down, neophoenix-ip6check, only when there is no other)
 pick() {
 	local c m best="" bm=""
 	for c in $CANDS; do
 		[ "$(uci -q get "network.$c.proto")" = dhcpv6 ] || continue
 		m=$(v4metric "$(v4of "$c")")
 		[ -n "$m" ] || continue
+		[ -e "/var/run/neophoenix/v6bad-$c" ] && m=$((m + 1000000))
 		if [ -z "$bm" ] || [ "$m" -lt "$bm" ]; then best=$c; bm=$m; fi
 	done
 	[ -n "$best" ] && { echo "$best"; return; }

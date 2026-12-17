@@ -155,6 +155,8 @@ function timed(name, fn) {
 /* ------------------------------------------------------------ state */
 
 let clients = {};          // MAC -> record
+let removed = {};          // MAC -> time: removed by the user, unlisted until it is really there again
+const started = time();
 let ip2mac = {};           // IPv4 -> MAC
 let mdns_hosts = {};       // "name.local" -> IPv4
 let nb_by_ip = {};         // NetBIOS answers for addresses without a MAC yet
@@ -253,6 +255,16 @@ function touch(mac, ip, seen) {
 	}
 
 	const now = time();
+
+	if (removed[mac]) {
+		// an old neighbour entry does not bring a removed device back
+		if (!seen)
+			return null;
+
+		delete removed[mac];
+		persist_dirty = true;
+		mark_out(true);
+	}
 
 	if (!r) {
 		r = clients[mac] = { mac: mac, ip: null, first: now, last: now, oui: null, dhcp: null, mdns: null, rdns: null, nb: null, t: {} };
@@ -871,6 +883,7 @@ function tick() {
 	}
 
 	let budget = 16;
+	const wall = time();
 
 	for (let mac, r in clients) {
 		if (budget <= 0)
@@ -878,6 +891,14 @@ function tick() {
 
 		if (!r.ip)
 			continue;
+
+		// quiet for 4 minutes: asked, before the page calls it offline
+		// (a device that is there answers the ARP question, see on_arp)
+		if (us && wall - r.last >= 240 && wall - r.last < 7200 && now - (r.t.probe ?? -240) >= 120) {
+			r.t.probe = now;
+			send_nb(r.ip, r.mac);
+			budget--;
+		}
 
 		if (cfg.rdns && ds && (r.t.rdns == null || now - r.t.rdns >= (r.t.rdns_ok ? RDNS_REFRESH : RDNS_RETRY))) {
 			r.t.rdns = now;
@@ -1045,7 +1066,7 @@ function write_out() {
 	if (!out_dirty)
 		return;
 
-	const o = { updated: time(), clients: {} };
+	const o = { updated: time(), started: started, removed: keys(removed), clients: {} };
 
 	for (let mac in sort(keys(clients)))
 		o.clients[mac] = public_view(clients[mac]);
@@ -1059,7 +1080,7 @@ function persist(force) {
 	if (!persist_dirty || (!force && mono() - persist_last < cfg.persist_interval))
 		return;
 
-	const o = { version: 1, saved: time(), oui: oui_stamp, clients: {} };
+	const o = { version: 1, saved: time(), oui: oui_stamp, removed: removed, clients: {} };
 
 	for (let mac, r in clients) {
 		o.clients[mac] = {
@@ -1083,6 +1104,11 @@ function restore() {
 
 	try { o = json(fs.readfile(PERSIST) ?? 'null'); }
 	catch (e) { o = null; }
+
+	if (type(o?.removed) == 'object')
+		for (let mac, t in o.removed)
+			if (normmac(mac))
+				removed[normmac(mac)] = t;
 
 	if (type(o?.clients) != 'object')
 		return;
@@ -1272,6 +1298,30 @@ function sample_traffic() {
 	book_traffic(rows);
 }
 
+// Remove a device: everything kept about it, and unlisted until it is heard again
+function forget(mac) {
+	const r = clients[mac];
+
+	if (r?.ip && ip2mac[r.ip] == mac)
+		delete ip2mac[r.ip];
+
+	for (let o in [ clients, traffic.rings, traffic.totals, rate_state, sta ])
+		delete o[mac];
+
+	removed[mac] = time();
+
+	const macs = sort(keys(removed), (a, b) => removed[a] - removed[b]);
+
+	while (length(macs) > 256)
+		delete removed[shift(macs)];
+
+	out_dirty = persist_dirty = true;
+	write_out();
+	persist(true);
+
+	return true;
+}
+
 function publish() {
 	ubus = connect();
 
@@ -1284,6 +1334,14 @@ function publish() {
 		refresh: {
 			args: { mac: '' },
 			call: (req) => ({ ok: refresh(req.args?.mac) })
+		},
+		forget: {
+			args: { mac: '' },
+			call: (req) => {
+				const mac = normmac(req.args?.mac);
+
+				return { ok: mac ? forget(mac) : false };
+			}
 		},
 		history: {
 			args: { mac: '', range: '' },

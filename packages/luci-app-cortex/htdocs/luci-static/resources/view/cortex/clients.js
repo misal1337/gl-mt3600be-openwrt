@@ -760,15 +760,23 @@ return view.extend({
 			])
 		]);
 
-		/* Remove: forget what the router stores about this client (its
-		   reservation and alias); the neighbour entry itself is live data. */
+		/* Remove: an offline device goes from the list with everything stored
+		   about it, until it connects again; of a connected one, what is stored
+		   (its reservation and alias). */
 		const forget = () => {
 			const tasks = [];
 
 			if (host) uci.remove('dhcp', host['.name']);
 			if (this.snap.identify && c.ident?.name_source == 'alias') tasks.push(data.setAlias(c.mac, '', null, ''));
 
-			return Promise.all(tasks).then(() => host ? stage(_('Reservation removal staged.')) : this.panel.draw(), (e) => bad(e.message));
+			if (!c.online) tasks.push(data.removeClient(c.mac));
+
+			return Promise.all(tasks).then(() => !c.online ? data.load(true).then((s) => {
+				this.snap = s;
+				this.panel.close();
+				this.draw();
+				if (host) return stage(_('Reservation removal staged.'));
+			}) : host ? stage(_('Reservation removal staged.')) : this.panel.draw(), (e) => bad(e.message));
 		};
 
 		return [
@@ -789,7 +797,7 @@ return view.extend({
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
 			cui.danger([
 				rule ? null : [ _('Block'), block, !!protectedWhy, protectedWhy ],
-				[ _('Remove'), forget, !(host || c.ident?.name_source == 'alias'), _('Nothing stored for this client.') ]
+				[ _('Remove'), forget, !(host || !c.online || c.ident?.name_source == 'alias'), _('Nothing is stored for this client, and it is connected. It can be removed when it is offline.') ]
 			]),
 			status
 		];

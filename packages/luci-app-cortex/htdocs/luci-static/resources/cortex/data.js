@@ -83,6 +83,7 @@ const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'comman
 /* Client identification (package cortex-clientid), when installed. */
 const callIdent = rpc.declare({ object: 'cortex.clientid', method: 'list', expect: { '': {} } });
 const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
+const callIdentRemove = rpc.declare({ object: 'cortex.clientid', method: 'remove', params: [ 'mac' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callImageSet = rpc.declare({ object: 'cortex.clientid', method: 'set_image', params: [ 'mac', 'data' ] });
 const callImageDel = rpc.declare({ object: 'cortex.clientid', method: 'del_image', params: [ 'mac' ] });
@@ -666,7 +667,23 @@ return baseclass.extend({
 
 		Object.keys(d.ident?.clients || {}).forEach((m) => idents[upper(m)] = d.ident.clients[m]);
 
-		const list = Object.keys(clients).map((mac) => {
+		/* removed by the user, and not heard since */
+		const gone = {};
+
+		L.toArray(d.ident?.removed).forEach((m) => gone[upper(m)] = true);
+
+		/* The neighbour table keeps a device that was unplugged, and its lease
+		   runs on for hours: what counts is when the collector last heard it
+		   (it asks quiet devices itself). Only for devices it watches: on the
+		   LAN, with the address it knows. */
+		const silent = (c) => {
+			const id = idents[c.mac], now = d.ident?.now;
+
+			return !!(now && d.ident.running && now - (d.ident.started ?? now) > 600 && id?.last_seen && id.ipaddr &&
+				c.ipaddrs.indexOf(id.ipaddr) >= 0 && now - id.last_seen > 600);
+		};
+
+		const list = Object.keys(clients).filter((mac) => !gone[mac] || clients[mac].wireless).map((mac) => {
 			const c = clients[mac];
 			const port = d.fdb[mac];
 
@@ -701,7 +718,7 @@ return baseclass.extend({
 			c.dev = c.gateway ? null : this.devOf(id);
 			/* unnamed: the matched device's name, as UniFi shows it */
 			c.display = c.name || (devIcons && c.dev?.id ? c.dev.name : null) || c.ipaddrs[0] || mac;
-			c.online = !!(c.wireless || c.seen || (c.lease && (c.lease.expires == null || c.lease.expires > 0)));
+			c.online = !!(c.wireless || ((c.seen || (c.lease && (c.lease.expires == null || c.lease.expires > 0))) && !silent(c)));
 
 			if (c.wireless) {
 				const s = c.wireless.sta;
@@ -760,7 +777,10 @@ return baseclass.extend({
 		});
 
 		Object.keys(seen).forEach((mac) => {
-			if (clients[mac])
+			if (gone[mac])
+				delete seen[mac];
+
+			if (clients[mac] || gone[mac])
 				return;
 
 			const o = seen[mac];
@@ -837,6 +857,11 @@ return baseclass.extend({
 		/* undefined keys are left out of the request */
 		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note, vendor, model);
 	},
+
+	/* forget a device; it is listed again when it comes back */
+	removeClient: (mac) => callIdentRemove(mac).then((r) => {
+		if (!r?.ok) throw new Error(r?.error || _('The device could not be removed.'));
+	}),
 
 	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),
 	searchDevices: (q, category, limit) => callIdentSearch(q, category, limit),

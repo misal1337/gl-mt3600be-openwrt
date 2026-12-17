@@ -7,6 +7,9 @@
 //   refresh   { mac? }                 -> { ok }
 //   set_alias { mac, name?, icon?, class?, note?, vendor?, model? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
+//   remove    { mac }                  -> { ok } | { ok: false, error }
+//       forgets the device (alias, picture, icon, what the collector knows);
+//       listed in "removed" until it is heard again
 //   set_image { mac, data }            -> { ok, image } | { ok: false, error }
 //       an own picture for the client: data = base64 of a WebP or PNG of at
 //       most 20 KB (the page shrinks the upload to 128 x 128 first). Saved
@@ -183,6 +186,34 @@ function daemon_call(method, args) {
 	return r;
 }
 
+/* the alias and the own picture of a device; icon: the chosen icon too */
+function drop_alias(mac, icon) {
+	if (!access(CONFIG))
+		return 0;
+
+	const c = cursor();
+	let n = 0;
+
+	c.load('cortex');
+
+	for (let t in icon ? [ 'client', 'client_icon' ] : [ 'client' ])
+		c.foreach('cortex', t, (s) => {
+			if (normmac(s.mac) != mac)
+				return;
+
+			if (match(s.image ?? '', IMAGE_NAME))
+				unlink(`${IMAGES}/${s.image}`);
+
+			c.delete('cortex', s['.name']);
+			n++;
+		});
+
+	if (n)
+		c.commit('cortex');
+
+	return n;
+}
+
 const methods = {
 	list: {
 		call: function() {
@@ -213,7 +244,8 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, running: !!d, rates: rates() };
+			return { clients: clients, updated: d?.updated, running: !!d, rates: rates(),
+				now: time(), started: d?.started, removed: d?.removed ?? [] };
 		}
 	},
 
@@ -295,25 +327,21 @@ const methods = {
 			if (!mac)
 				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
 
-			if (!access(CONFIG))
-				return { ok: true };
+			return { ok: true, removed: drop_alias(mac) };
+		}
+	},
 
-			const c = cursor();
-			let n = 0;
+	remove: {
+		args: { mac: '' },
+		call: function(req) {
+			const mac = normmac(req.args?.mac);
 
-			c.load('cortex');
-			c.foreach('cortex', 'client', (s) => {
-				if (normmac(s.mac) == mac) {
-					if (match(s.image ?? '', IMAGE_NAME))
-						unlink(`${IMAGES}/${s.image}`);
-					c.delete('cortex', s['.name']);
-					n++;
-				}
-			});
+			if (!mac)
+				return req.error(UBUS_STATUS_INVALID_ARGUMENT);
 
-			c.commit('cortex');
+			drop_alias(mac, true);
 
-			return { ok: true, removed: n };
+			return daemon_call('forget', { mac: mac })?.ok ? { ok: true } : { ok: false, error: 'the device collector is not running' };
 		}
 	},
 
