@@ -813,6 +813,10 @@ uci delete neophoenix.t9; uci commit neophoenix; reload_config; sleep 5
 ip rule show pref 970 | grep -q . || { nft list table inet np_routes >/dev/null 2>&1 || echo RT_OFF; }; mv /tmp/np.sav /etc/config/neophoenix' | tee "$W/rt25.txt"
 for t in RT_MARK RT_RULE RT_STRICT RT_OFF; do grep -q "^$t$" "$W/rt25.txt" || bad "routes: no $t"; done
 
+log "the IPv6 check with two IPv6 connections"
+S 'apk add ip-full kmod-veth >/dev/null 2>&1; sh -s' < "$TOP/ci/ip6check-test.sh" > "$W/ip6check.txt" 2>&1; cat "$W/ip6check.txt"
+grep -q SKIP "$W/ip6check.txt" || for t in BOTH DEADB BACK; do grep -q "^$t$" "$W/ip6check.txt" || bad "IPv6 check: no $t"; done
+
 log "VLAN networks: DHCP through a VLAN-filtering bridge on the base's real netifd (1.5 lost the LAN here)"
 S 'sh -s' < "$TOP/ci/vlan-dhcp-test.sh" > "$W/vlandhcp.txt" 2>&1; cat "$W/vlandhcp.txt"
 grep -q '^L1 yes' "$W/vlandhcp.txt" || bad "VLAN DHCP test: no lease even on a plain bridge (test setup broken)"
