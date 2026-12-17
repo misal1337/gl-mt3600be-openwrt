@@ -9,7 +9,12 @@
 #     ::/0): nothing forwarded from the LAN side leaves by a WAN device, IPv4
 #     and IPv6, so a dropped tunnel blocks instead of leaking;
 #   - a Site-to-Site tunnel: its remote subnets never leave by a WAN device.
-# The router's own traffic (the tunnel handshake, DNS, updates) is not
+# Names: while a tunnel with the Kill Switch that takes all traffic is down, the
+# router does not answer the devices' DNS either: it would ask the provider's
+# servers, which then saw every name. Open once the VPN is there and its DNS
+# with it (neophoenix-vpnguard runs this when it is done).
+# The router's own traffic (the tunnel handshake, its own lookups, without
+# which it could not find the VPN server again, updates) is not
 # blocked, and neither is Tailscale (tailscale0) or ZeroTier (ztnp0) traffic.
 #
 # The rules sit in their own table, inet neophoenix_ks, so a firewall reload
@@ -119,6 +124,18 @@ check_if() {
 	done
 }
 
+# the devices' DNS may be answered: a VPN carries all traffic and the routes
+# and DNS follow it (vpnguard's last check), and its device is there
+dns_ok() {
+	local R=/var/run/neophoenix run
+	run=$(cat "$R/vpn.running" 2>/dev/null)
+	[ -n "$run" ] && [ "$(cat "$R/vpn.done" 2>/dev/null)" = "$run" ] || return 1
+	case "$run" in
+	tailscale\ *) [ -d /sys/class/net/tailscale0 ] && ip rule show pref 992 | grep -q . ;;
+	*) [ -d "/sys/class/net/${run#* }" ] && ip rule show pref 990 | grep -q . ;;
+	esac
+}
+
 off() { nft delete table inet $T 2>/dev/null; }
 
 apply() {
@@ -132,7 +149,8 @@ apply() {
 	devs=$(ok_devs | grep -v '[^A-Za-z0-9_.@-]' | sort -u | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
 	# devices sent out another way on purpose (neophoenix-routes), by that way only
 	pass=$(cat /var/run/neophoenix/routes.pass 2>/dev/null)
-	sig="$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC|$pass"
+	dns=yes; [ "$FULL" != 1 ] || dns_ok || dns=no
+	sig="$dns|$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC|$pass"
 	[ "$sig" = "$(cat /var/run/neophoenix-ks.sig 2>/dev/null)" ] && nft list table inet $T >/dev/null 2>&1 && return 0
 	# keep the braces of the set out of a ${var:+...} expansion: the inner }
 	# would end the expansion and nft would reject the ruleset
@@ -159,12 +177,19 @@ apply() {
 			[ -n "$NETS6" ] && echo "		ip6 daddr { $NETS6 } counter reject with icmpx admin-prohibited"
 		fi
 		echo "	}"
+		if [ "$dns" = no ]; then
+			echo "	chain input {"
+			echo "		type filter hook input priority filter - 5; policy accept;"
+			echo "		iifname { \"lo\", \"tailscale*\" } return"
+			echo "		meta l4proto { tcp, udp } th dport 53 counter reject with icmpx admin-prohibited comment \"kill switch: no names while the VPN is down\""
+			echo "	}"
+		fi
 		echo "}"
 	} > /var/run/neophoenix-ks.nft
 	# replace the whole table in one transaction: no moment without rules
 	if { nft list table inet $T >/dev/null 2>&1 && echo "delete table inet $T"; cat /var/run/neophoenix-ks.nft; } | nft -f -; then
 		echo "$sig" > /var/run/neophoenix-ks.sig
-		log "on for$NAMES ($( [ "$FULL" = 1 ] && echo "all traffic" || echo "subnets $NETS4 $NETS6" )), allowed out: ${devs:-none yet}"
+		log "on for$NAMES ($( [ "$FULL" = 1 ] && echo "all traffic" || echo "subnets $NETS4 $NETS6" )$( [ $dns = no ] && echo ", DNS blocked" )), allowed out: ${devs:-none yet}"
 	else
 		log "could not load the rules"
 		return 1
@@ -172,7 +197,8 @@ apply() {
 }
 
 case "$1" in
-	apply) apply ;;
+	# one at a time: an older one finishing late put its rules back
+	apply) exec 9>/var/lock/neophoenix-killswitch.lock; flock 9; apply ;;
 	off) off; rm -f /var/run/neophoenix-ks.sig ;;
 	status) nft list table inet $T 2>/dev/null || echo "off" ;;
 	*) echo "usage: $0 apply|off|status" >&2; exit 1 ;;

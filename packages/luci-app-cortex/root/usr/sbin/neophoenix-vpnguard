@@ -808,6 +808,8 @@ check() {
 	# two networks with the same addresses: noted, and the LAN kept reachable
 	[ ! -x /usr/sbin/neophoenix-clash ] || /usr/sbin/neophoenix-clash
 	echo "$run" > "$DONE"
+	# the Kill Switch answers the devices' DNS only with the VPN's in place
+	[ ! -x /usr/sbin/neophoenix-killswitch ] || /usr/sbin/neophoenix-killswitch apply >/dev/null 2>&1
 	report "$run" > "$STATUS.n" && mv "$STATUS.n" "$STATUS"
 }
 

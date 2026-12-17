@@ -1134,7 +1134,7 @@ return baseclass.extend({
 	},
 
 	killSwitch(sid) {
-		return this.vpnSwitch(_('Kill Switch'), _('Block the Internet for the networks behind this router when this VPN is down, instead of using the plain connection'),
+		return this.vpnSwitch(_('Kill Switch'), _('Block the Internet for the networks behind this router when this VPN is down, instead of using the plain connection. Names are not looked up either: open this router by its IP address meanwhile.'),
 			() => uci.get('network', sid, 'cortex_killswitch') == '1', (v) => this.put('network', sid, 'cortex_killswitch', v ? '1' : null), null,
 			(v) => [ 'ok', (v ? _('The Kill Switch is on for %s.') : _('The Kill Switch is off for %s.')).format(this.netLabel(sid, this.vpnNames)) ]);
 	},
