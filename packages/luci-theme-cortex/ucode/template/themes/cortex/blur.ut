@@ -1,0 +1,131 @@
+{#
+ Cortex theme for LuCI - "Blur Public IPs" (the switch in the user menu, kept
+ in the cookie cx_blur of this browser). Marks every public address the page
+ shows, before it is painted; the stylesheet blurs the marks while the switch
+ is on (html[data-cx-blur]). Nothing on the router changes. Private ranges
+ (LAN, Tailscale, ZeroTier) and the documentation ranges stay readable.
+ Licensed to the public under the Apache License 2.0.
+-#}
+<script>
+(function() {
+	var root = document.documentElement, obs = null;
+	/* 1.2.3.4, 1-2-3-4 (in an Internet provider's host names), 2001:... */
+	var IP = /\d{1,3}([.-])\d{1,3}\1\d{1,3}\1\d{1,3}|[23][0-9a-f]{3}:[0-9a-f]{0,4}:[0-9a-f:]*/gi;
+	var INPUT = 'input, textarea, select';
+
+	function pub4(t) {
+		var p = t.split(/[.-]/).map(Number), a = p[0], b = p[1], c = p[2];
+		if (p.some(function(n) { return n > 255; })) return false;
+		return !(a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b < 128) || (a == 169 && b == 254) ||
+			(a == 172 && b >= 16 && b < 32) || (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2)))) ||
+			(a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) || (a == 203 && b == 0 && c == 113));
+	}
+
+	/* [ [ start, end ], ... ] of the public addresses in a text */
+	function find(s) {
+		var out = [], m;
+		if (!s || s.length < 7) return out;
+		IP.lastIndex = 0;
+		while ((m = IP.exec(s))) {
+			var at = m.index, t = m[0], pre = s.slice(Math.max(0, at - 2), at), post = s.slice(at + t.length, at + t.length + 2), ok;
+			if (m[1]) ok = !/[0-9a-z]$|\d[.-]$/i.test(pre) && !/^\d|^[.-]\d/.test(post) && pub4(t);
+			else ok = !/[0-9a-z:]$/i.test(pre) && !/^2001:0?db8:/i.test(t) && !(/^2000::$/.test(t) && /^\/3/.test(post));
+			if (ok) out.push([ at, at + t.length ]);
+			else IP.lastIndex = at + 1;
+		}
+		return out;
+	}
+
+	function text(n) {
+		var p = n.parentNode, s = n.data, r;
+		if (!p || p.nodeType != 1 || /^(script|style|np-ip|option|textarea)$/i.test(p.nodeName)) return;
+		r = find(s);
+		/* a drawing's text, or an element with nothing but the address: marked itself */
+		if (p.namespaceURI != 'http://www.w3.org/1999/xhtml' || (/^(span|code|b|strong|em|small|np-t)$/i.test(p.nodeName) && p.childNodes.length == 1)) {
+			var whole = r.length && (p.namespaceURI != 'http://www.w3.org/1999/xhtml' || (r.length == 1 && !s.slice(0, r[0][0]).trim() && /^(\/\d+)?\s*$/.test(s.slice(r[0][1]))));
+			if (whole) { if (!p.hasAttribute('data-np-ip')) p.setAttribute('data-np-ip', ''); return; }
+			if (p.hasAttribute('data-np-ip')) p.removeAttribute('data-np-ip');
+		}
+		if (!r.length) return;
+		/* one element around it all, so that a flex row keeps its number of items */
+		var w = document.createElement('np-t'), at = 0;
+		r.forEach(function(x) {
+			if (x[0] > at) w.appendChild(document.createTextNode(s.slice(at, x[0])));
+			var e = document.createElement('np-ip');
+			e.textContent = s.slice(x[0], x[1]);
+			w.appendChild(e);
+			at = x[1];
+		});
+		if (at < s.length) w.appendChild(document.createTextNode(s.slice(at)));
+		p.replaceChild(w, n);
+	}
+
+	function tips(e) {
+		var t = e.getAttribute('data-tip'), hit = !!(t && find(t).length);
+		if (hit != e.hasAttribute('data-np-tip')) hit ? e.setAttribute('data-np-tip', '') : e.removeAttribute('data-np-tip');
+		/* the browser draws title itself: the addresses are left out of it */
+		t = e.getAttribute('title');
+		var r = t ? find(t) : [];
+		if (r.length) {
+			e.setAttribute('data-np-title', t);
+			for (var i = r.length - 1; i >= 0; i--) t = t.slice(0, r[i][0]) + '\u2022\u2022\u2022' + t.slice(r[i][1]);
+			e.setAttribute('title', t);
+		}
+	}
+
+	function field(e) {
+		var s = e.nodeName == 'SELECT' ? (e.selectedOptions[0] || {}).text : e.value || e.placeholder, hit = find(s || '').length > 0;
+		if (hit != e.hasAttribute('data-np-ip')) hit ? e.setAttribute('data-np-ip', '') : e.removeAttribute('data-np-ip');
+	}
+
+	function scan(n) {
+		if (n.nodeType == 3) return text(n);
+		if (n.nodeType != 1 && n.nodeType != 9) return;
+		var w = document.createTreeWalker(n, 4), l = [], t;
+		while ((t = w.nextNode())) l.push(t);
+		l.forEach(text);
+		if (n.nodeType == 1) tips(n);
+		n.querySelectorAll('[title], [data-tip]').forEach(tips);
+	}
+
+	/* (runs before the browser paints the change) */
+	function seen(list) {
+		list.forEach(function(m) {
+			if (m.type == 'childList') m.addedNodes.forEach(scan);
+			else if (m.type == 'characterData') text(m.target);
+			else tips(m.target);
+		});
+		document.querySelectorAll(INPUT).forEach(field);
+	}
+
+	function set(on) {
+		if (on == !!obs) return;
+		if (on) {
+			root.setAttribute('data-cx-blur', '');
+			scan(document);
+			document.querySelectorAll(INPUT).forEach(field);
+			obs = new MutationObserver(seen);
+			obs.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [ 'title', 'data-tip' ] });
+		}
+		else {
+			obs.disconnect();
+			obs = null;
+			root.removeAttribute('data-cx-blur');
+			document.querySelectorAll('[data-np-title]').forEach(function(e) {
+				e.setAttribute('title', e.getAttribute('data-np-title'));
+				e.removeAttribute('data-np-title');
+			});
+		}
+	}
+
+	[ 'input', 'change', 'focusout' ].forEach(function(t) {
+		document.addEventListener(t, function(ev) { if (obs && ev.target.matches && ev.target.matches(INPUT)) field(ev.target); }, true);
+	});
+
+	window.cortexSetBlur = function(on) {
+		try { document.cookie = 'cx_blur=' + (on ? '1; max-age=31536000' : '; max-age=0') + '; path=/; SameSite=Lax'; } catch (e) {}
+		set(on);
+	};
+	set(root.hasAttribute('data-cx-blur'));
+})();
+</script>

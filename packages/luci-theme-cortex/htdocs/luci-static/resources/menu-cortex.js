@@ -359,6 +359,9 @@ return baseclass.extend({
 			}
 		});
 
+		/* Blur Public IPs (blur.ut) */
+		byId('u-blur')?.addEventListener('change', (ev) => window.cortexSetBlur?.(ev.target.checked));
+
 		document.addEventListener('click', closeMenu);
 		scrim?.addEventListener('click', () => body.classList.remove('u-side-open'));
 		document.addEventListener('keydown', (ev) => {

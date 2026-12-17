@@ -54,7 +54,7 @@ OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tail
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
-	# web UI: LuCI (with the stock look for the LuCI button) and Cortex
+	# web UI: LuCI (with its stock look, to choose under System) and Cortex
 	luci luci-ssl luci-theme-bootstrap luci-theme-cortex luci-app-cortex
 	luci-mod-network luci-mod-status luci-mod-system luci-proto-ipv6 luci-proto-ppp
 	rpcd-mod-ucode rpcd-mod-iwinfo rpcd-mod-file rpcd-mod-rrdns uhttpd-mod-ucode

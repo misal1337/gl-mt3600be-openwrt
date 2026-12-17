@@ -529,6 +529,18 @@ span.u-logo, span.u-login-logo {
 
 .u-um-item:hover { background: var(--u-tint); color: var(--u-t1); }
 .u-um-item .cx-icon { width: 20px; height: 20px; stroke-width: 1.25; color: var(--u-t3); }
+.u-um-sw { cursor: pointer; }
+.u-um-sw > .u-toggle { margin-left: auto; }
+
+/* Blur Public IPs (blur.ut marks the addresses). A field: its text only, and
+   readable while it is being edited. Safari does not filter parts of a
+   drawing: left out there. */
+np-ip, [data-np-ip]:not(input):not(select):not(textarea) { transition: filter .2s var(--u-ease); }
+[data-cx-blur] np-ip, [data-cx-blur] [data-np-ip]:not(input):not(select):not(textarea) { filter: blur(.42em); }
+[data-cx-blur] :is(input, select, textarea)[data-np-ip]:not(:focus) { color: transparent !important; text-shadow: 0 0 .7em var(--u-t1); }
+[data-cx-blur] :is(input, textarea)[data-np-ip]:not(:focus)::placeholder { color: transparent; text-shadow: 0 0 .7em var(--u-t3); }
+[data-cx-blur] [data-np-tip]:not(input):not(select):not(textarea):hover::after { color: transparent; text-shadow: 0 0 .7em var(--u-tip-fg); }
+@supports (font: -apple-system-body) { [data-cx-blur] svg [data-np-ip] { opacity: 0; } }
 .u-um-ver { padding: 8px 8px 2px; border-top: 1px solid var(--u-div); margin-top: 4px; }
 
 /* rail */

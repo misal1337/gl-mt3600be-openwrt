@@ -16,6 +16,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - **Internet health bars**: an hourly bar per connection for the last 31 days, green, yellow or red, grey while the router was off
 - **Speed test** on each connection, **Wake on LAN** for wired devices, monthly data usage
 - Router picture, NeoPhoenix, OpenWrt and Linux kernel versions, and a retro dot-matrix clock in the top bar
+- **Blur Public IPs** in the user menu: one switch that blurs every public IPv4 and IPv6 address in the web interface, for screenshots and for showing it to others
 - **Topology** map, **Clients** with device pictures, **Ports** and **Insights**
 
 ### Internet

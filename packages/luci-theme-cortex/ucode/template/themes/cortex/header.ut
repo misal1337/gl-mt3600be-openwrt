@@ -5,31 +5,6 @@
 -#}
 {#- imports must stay at the top level of the template, outside any if -#}
 {% import { getuid, getspnam, get_translations } from 'luci.core'; -%}
-{#- "LuCI" button (header): with the cortex_classic cookie the stock LuCI
-    look (luci-theme-bootstrap) is shown for every page, with a link back. -#}
-{#- NeoPhoenix's own pages are never drawn in the stock look: they need this
-    theme, however they were opened (address bar, back button, after login) -#}
-{% const cx_classic = http.getcookie('cortex_classic') == '1' && !blank_page &&
-	!match(join('/', ctx?.path ?? []), /^admin\/(dashboard|topology|devices|clients|ports|insights|settings)(\/|$)/); -%}
-{% if (cx_classic): %}
-{% include('themes/bootstrap/header', { media: replace(media, /[^/]+$/, 'bootstrap'), theme: 'bootstrap' }) %}
-{#- NeoPhoenix's own pages are drawn for this theme and look broken in the
-    stock look: leave them out of its top menu (matched by link, so every
-    language works; Settings by its sub-pages) -#}
-<script>(function() {
-	var ours = /\/admin\/(dashboard|topology|devices|clients|ports|insights|settings)(\/|$)/;
-	var clean = function() {
-		document.querySelectorAll('#topmenu > li').forEach(function(li) {
-			var a = li.querySelector(':scope > a'), h = a ? (a.getAttribute('href') || '') : '';
-			if (ours.test(h) || li.querySelector('a[href*="/admin/settings/"]')) li.remove();
-		});
-	};
-	new MutationObserver(clean).observe(document.documentElement, { childList: true, subtree: true });
-})();</script>
-<div style="position:fixed;right:16px;bottom:16px;z-index:2000">
-	<a class="btn cbi-button-action important" href="{{ dispatcher.build_url('admin') }}" onclick="document.cookie='cortex_classic=; path=/; max-age=0; SameSite=Strict'">{{ _('Back to NeoPhoenix') }}</a>
-</div>
-{% else %}
 
 {%
 
@@ -208,7 +183,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}" data-cx-font="{{ cxfont }}">
+<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}" data-cx-font="{{ cxfont }}"{{ http.getcookie('cx_blur') == '1' ? ' data-cx-blur=""' : '' }}>
 	<head>
 		<meta charset="utf-8">
 		{#- The browser's own backdrop until the page is painted: without this it
@@ -251,6 +226,7 @@
 				apply();
 			})();
 		</script>
+		{% include('themes/cortex/blur') %}
 		{#- luci.js takes base URL and module version (the ?v= used by every
 		    L.require) from the first luci.js script tag in the document; this
 		    inert copy adds the Cortex stamp so views and modules are refetched
@@ -433,10 +409,6 @@
 				title="{{ _('Set one password for the 2.4 GHz and 5 GHz WiFi networks.') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set WiFi password') }}</a>
 			{% endif %}
-			{#- like GL.iNet's "Advanced Settings": the full LuCI interface -#}
-			<a class="u-iconbtn u-luci" href="{{ url('admin/status/overview') }}" title="{{ _('Open LuCI (advanced settings)') }}"
-				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none"
-				onclick="document.cookie='cortex_classic=1; path=/; SameSite=Strict'">LuCI</a>
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
 			</button>
@@ -451,6 +423,10 @@
 					<button type="button" data-mode="dark">{{ _('Dark') }}</button>
 					<button type="button" data-mode="auto">{{ _('System') }}</button>
 				</div>
+				<label class="u-um-item u-um-sw">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-eye-off"/></svg><span>{{ _('Blur Public IPs') }}</span>
+					<input type="checkbox" class="u-toggle" role="switch" id="u-blur"{{ http.getcookie('cx_blur') == '1' ? ' checked' : '' }}>
+				</label>
 				{% if (dispatcher.lookup('admin/system/reboot')): %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/system/reboot') }}">
 					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-power"/></svg>{{ _('Reboot') }}
@@ -691,4 +667,3 @@
 				</script>
 				{% endif %}
 		{% endif %}
-{% endif %}

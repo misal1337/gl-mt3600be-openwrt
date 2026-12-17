@@ -7,7 +7,7 @@
 #     must answer (catches plugins that fail to load: "not installed" pages);
 #   - logread must not show ucode/rpcd errors;
 #   - LuCI pages must render without "Unable to compile" / "Error loading
-#     theme", in the Cortex look and in the classic (LuCI button) look.
+#     theme", with and without Blur Public IPs.
 # (cortex-chanai and cortex-speedtest need a Beryl kernel module: not tested here)
 # Usage: ci/smoke.sh <dir with our .apk files>
 set -uo pipefail
@@ -738,8 +738,8 @@ for page in admin admin/settings/updates admin/system/neophoenix-updates admin/s
 	admin/settings/management admin/settings/terminal admin/services/tailscale admin/network/amneziawg admin/status/overview \
 	admin/settings/multiwan admin/settings/mode admin/settings/vpnroutes admin/settings/parental admin/settings/sharing \
 	admin/status/logs/events admin/status/logs/connections; do
-	for look in cortex classic; do
-		ck=; [ $look = classic ] && ck="-b cortex_classic=1"
+	for look in cortex blur; do
+		ck=; [ $look = blur ] && ck="-b cx_blur=1"
 		code=$(curl -s -b "$W/jar" $ck -o "$W/page.html" -w '%{http_code}' "$U/$page")
 		if grep -q -E "Unable to compile|Error loading theme|Syntax error|Runtime error" "$W/page.html"; then
 			bad "$page ($look): $(grep -o -E '(Unable to compile|Syntax error|Runtime error)[^<]{0,160}' "$W/page.html" | head -n 2)"
