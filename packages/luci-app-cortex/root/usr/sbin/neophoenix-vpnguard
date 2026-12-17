@@ -681,7 +681,7 @@ server=/$h/$a"; done; done
 		rm -f "$f"
 		log "VPN: DNS by the connections' own servers again"
 	fi
-	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	/usr/libexec/neophoenix-dnsrestart 9>&-
 }
 
 # The VPN carrying all traffic must be in a firewall zone that the LAN

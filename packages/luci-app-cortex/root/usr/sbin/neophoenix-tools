@@ -676,6 +676,8 @@ tick() {
 	# a certificate per Dynamic DNS name: a name removed or unticked on the
 	# Internet page (restarts the web page and terminal only on a change)
 	[ -x /usr/libexec/neophoenix-sni ] && /usr/libexec/neophoenix-sni
+	# a Dynamic DNS entry for the web page's name asks a DNS server outside
+	[ -x /usr/libexec/neophoenix-ddnsdns ] && /usr/libexec/neophoenix-ddnsdns quick
 }
 
 # apply/boot one at a time: share_user applies in the background, and an

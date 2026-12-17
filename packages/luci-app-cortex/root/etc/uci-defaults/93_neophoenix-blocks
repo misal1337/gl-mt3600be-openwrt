@@ -1,0 +1,18 @@
+#!/bin/sh
+# 2.4: rules that block a device hold behind a VPN too and cut what is open
+# (/usr/sbin/neophoenix-blocks, run by fw4 after each load)
+uci -q get firewall.neophoenix_blocks >/dev/null || {
+	uci set firewall.neophoenix_blocks=include
+	uci set firewall.neophoenix_blocks.type=script
+	uci set firewall.neophoenix_blocks.path=/usr/share/neophoenix/blocks-fw.sh
+	uci set firewall.neophoenix_blocks.fw4_compatible=1
+}
+# the Clients page's Block covered TCP and UDP only (no proto): ping went on
+for r in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=rule$/\1/p'); do
+	case "$(uci -q get "firewall.$r.name")" in "Block "*) ;; *) continue ;; esac
+	[ -z "$(uci -q get "firewall.$r.proto")" ] && [ -n "$(uci -q get "firewall.$r.src_mac")" ] &&
+		[ "$(uci -q get "firewall.$r.src")$(uci -q get "firewall.$r.dest")$(uci -q get "firewall.$r.target")" = '**REJECT' ] &&
+		uci set "firewall.$r.proto=all"
+done
+uci commit firewall
+exit 0

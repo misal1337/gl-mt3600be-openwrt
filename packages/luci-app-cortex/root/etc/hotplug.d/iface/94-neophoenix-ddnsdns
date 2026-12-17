@@ -1,0 +1,5 @@
+#!/bin/sh
+# before the Dynamic DNS updaters start (95-ddns): the DNS server they ask
+[ "$ACTION" = ifup ] || exit 0
+[ -x /usr/libexec/neophoenix-ddnsdns ] && /usr/libexec/neophoenix-ddnsdns
+exit 0

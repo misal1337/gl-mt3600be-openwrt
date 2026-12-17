@@ -1,0 +1,23 @@
+#!/bin/sh
+# neophoenix-dnsrestart: dnsmasq restarted without its 3 seconds of silence.
+# OpenWrt's start script looks for another DHCP server on each LAN first and
+# forgets the answer on every stop, so no name was answered for 3.5 to 6
+# seconds whenever a VPN was switched. Where none was found the answer is
+# carried over; the search still runs at boot, when a network comes up and
+# with every other restart. One at a time; the time is noted for the DNS
+# guard, which takes no short silence for a failure.
+exec 9>/var/lock/neophoenix-dnsrestart.lock
+flock 9
+mkdir -p /var/run/neophoenix
+touch /var/run/neophoenix/dnsrestart
+T=/var/run/neophoenix/dhcpstamps
+rm -rf "$T"; mkdir -p "$T"
+for f in /var/run/dnsmasq.*.dhcp; do
+	[ "$(cat "$f" 2>/dev/null)" = 0 ] && cp "$f" "$T/"
+done
+/etc/init.d/dnsmasq stop >/dev/null 2>&1 9>&-
+cp "$T"/*.dhcp /var/run/ 2>/dev/null
+rm -rf "$T"
+/etc/init.d/dnsmasq start >/dev/null 2>&1 9>&-
+touch /var/run/neophoenix/dnsrestart
+exit 0

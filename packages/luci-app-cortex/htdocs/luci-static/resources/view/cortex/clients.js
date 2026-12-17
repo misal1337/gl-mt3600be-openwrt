@@ -736,6 +736,7 @@ return view.extend({
 					uci.set('firewall', sid, 'src', '*');
 					uci.set('firewall', sid, 'src_mac', c.mac);
 					uci.set('firewall', sid, 'dest', '*');
+					uci.set('firewall', sid, 'proto', 'all');
 					uci.set('firewall', sid, 'target', 'REJECT');
 					ui.hideModal();
 

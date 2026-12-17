@@ -24,6 +24,7 @@ new=$( { printf '%s' "$txt" | sed 's/\n/\n/g' | { [ -n "$old" ] && grep -v "^int
 uci set dhcp.@dnsmasq[0].extraconftext="$new"
 uci set dhcp.@dnsmasq[0].cortex_webname="$dom"
 uci commit dhcp
-[ "$2" = --no-reload ] || /etc/init.d/dnsmasq restart >/dev/null 2>&1
+[ "$2" = --no-reload ] || /usr/libexec/neophoenix-dnsrestart
+[ -x /usr/libexec/neophoenix-ddnsdns ] && /usr/libexec/neophoenix-ddnsdns
 logger -t neophoenix "LAN DNS: $dom answers with this router's LAN address"
 exit 0

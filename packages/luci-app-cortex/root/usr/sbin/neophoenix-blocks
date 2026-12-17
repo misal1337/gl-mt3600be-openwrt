@@ -1,0 +1,62 @@
+#!/bin/sh
+# neophoenix-blocks fw: what the firewall leaves open in a rule that blocks a
+# device. Run by fw4 after each load (firewall.neophoenix_blocks).
+#
+#  1. A rule "block to the Internet" names the zone wan only. While a VPN
+#     carries all traffic the device got out through the tunnel, which has a
+#     zone of its own. The chains such rules end in (drop_to_wan,
+#     reject_to_wan) therefore stop what leaves by a VPN too, private
+#     addresses aside (the other side of a Site-to-Site VPN, a tailnet).
+#  2. The firewall lets established connections pass before any rule, so a
+#     video or call went on. The open connections of a device that is newly
+#     blocked are cut.
+RUN=/var/run/neophoenix
+[ "$1" = fw ] || { echo "usage: $0 fw" >&2; exit 1; }
+mkdir -p "$RUN"
+
+devs=$(uci -q show network | sed -n "s/^network\.\([A-Za-z0-9_]*\)\.proto='\(wireguard\|amneziawg\|openvpn\)'$/\"\1\", /p" | tr -d '\n')
+devs="${devs}\"tailscale0\", \"ztnp0\""
+for x in "drop_to_wan drop" "reject_to_wan jump handle_reject"; do
+	c=${x%% *}; v=${x#* }
+	nft list chain inet fw4 "$c" >/dev/null 2>&1 || continue
+	nft list chain inet fw4 "$c" | grep -q 'NeoPhoenix: by a VPN too' && continue
+	nft -f - <<-EOF || logger -t neophoenix "firewall: $c could not be extended to the VPNs"
+	add rule inet fw4 $c oifname { $devs } ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } counter $v comment "NeoPhoenix: by a VPN too"
+	add rule inet fw4 $c oifname { $devs } ip6 daddr != { fc00::/7, fe80::/10, ff00::/8 } counter $v comment "NeoPhoenix: by a VPN too"
+	EOF
+done
+
+# the devices blocked now, by MAC or address
+. /lib/functions.sh
+LIST=
+one() {
+	local en tgt src mac ip x
+	config_get en "$1" enabled 1
+	config_get tgt "$1" target
+	config_get src "$1" src
+	[ "$en" != 0 ] && [ -n "$src" ] && [ "$src" != wan ] || return 0
+	case "$tgt" in REJECT|DROP) ;; *) return 0 ;; esac
+	config_get mac "$1" src_mac
+	config_get ip "$1" src_ip
+	for x in ${mac:-$ip}; do LIST="$LIST $x"; done
+}
+config_load firewall
+config_foreach one rule
+new=$(for x in $LIST; do echo "$x"; done | tr 'A-F' 'a-f' | grep -E '^[0-9a-f:.]+$' | sort -u)
+old=$(cat "$RUN/blocks.list" 2>/dev/null); seen=$?
+[ "$new" = "$old" ] && [ $seen = 0 ] && exit 0
+echo "$new" > "$RUN/blocks.list"
+[ $seen = 0 ] || exit 0
+for x in $new; do
+	case " $(echo $old) " in *" $x "*) continue ;; esac
+	case "$x" in
+	??:??:??:??:??:??) ips=$(ip neigh show | awk -v m="$x" 'tolower($0) ~ m { print $1 }') ;;
+	*) ips=$x ;;
+	esac
+	for a in $ips; do
+		conntrack -D -s "$a" >/dev/null 2>&1
+		conntrack -D -d "$a" >/dev/null 2>&1
+	done
+	logger -t neophoenix "firewall: $x blocked, its open connections cut"
+done
+exit 0

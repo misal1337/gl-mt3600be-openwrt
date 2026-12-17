@@ -117,14 +117,14 @@ function fallbackOn(dir, servers) {
 		join('', map(servers, (a) => `server=${a}\n`));
 	if (fs.readfile(FILE(dir)) == body) return false;
 	fs.writefile(FILE(dir), body);
-	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	system('/usr/libexec/neophoenix-dnsrestart >/dev/null 2>&1');
 	return true;
 }
 
 function fallbackOff(dir) {
 	if (!fs.access(FILE(dir))) return false;
 	fs.unlink(FILE(dir));
-	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	system('/usr/libexec/neophoenix-dnsrestart >/dev/null 2>&1');
 	return true;
 }
 
@@ -184,6 +184,9 @@ function adblock() {
 	system('/etc/init.d/adblock-fast dl >/dev/null 2>&1 &');
 }
 
+/* dnsmasq was just restarted (a VPN switched): a short silence is no failure */
+const settling = () => time() - (fs.stat('/var/run/neophoenix/dnsrestart')?.mtime ?? 0) < 20;
+
 let bad = 0, good = 0;
 while (true) {
 	const d = dnsmasq();
@@ -195,6 +198,8 @@ while (true) {
 				fs.writefile(STATE, 'ok');
 				adblock();
 			}
+			else if (settling())
+				bad = 0;
 			else if (++bad >= 2) {
 				const srv = fallbackServers(d);
 				if (fallbackOn(d.dir, srv))

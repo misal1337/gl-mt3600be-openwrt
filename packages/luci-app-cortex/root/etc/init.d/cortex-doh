@@ -66,7 +66,7 @@ apply() {
 	config_foreach _clean dnsmasq
 	if [ -n "$changed" ]; then
 		uci commit dhcp
-		/etc/init.d/dnsmasq restart
+		/usr/libexec/neophoenix-dnsrestart
 	fi
 	logger -t cortex-doh "Encrypted DNS off: dnsmasq uses the WAN's DNS servers"
 }
