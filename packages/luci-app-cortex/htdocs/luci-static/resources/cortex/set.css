@@ -46,6 +46,31 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-slinks a, .u-slinks .u-link { color: var(--u-blue); }
 .u-slinks a:hover, .u-slinks .u-link:hover { color: var(--u-blue-2); }
 .u-set > .u-slinks { margin: 0 0 16px; }
+/* a mobile modem's band and signal (cortex/modem.js), right of the links: the
+   row keeps its height, so the page stays in place when it comes; every value
+   has room for its longest text, and a new one fades over the old */
+.u-slinks:has(> .u-modems) { min-height: 36px; margin-top: 4px; }
+.u-slinks > .u-modems { display: grid; gap: 8px; margin: 0 0 0 auto; padding: 0; border: 0; }
+.u-modem { display: flex; gap: 20px; animation: cx-ipin .45s ease-out; }
+.u-modem-c { display: grid; line-height: 18px; white-space: nowrap; }
+.u-modem-c > span:first-child { color: var(--u-t3); font-size: 11px; }
+.u-modem-c > span:last-child { position: relative; color: var(--u-t1); font-variant-numeric: tabular-nums; }
+.u-modem-c.net { min-width: 130px; }
+.u-modem-c.band { min-width: 100px; }
+.u-modem-c.sig { min-width: 128px; }
+.u-modem-c.snr { min-width: 52px; }
+.u-modem-c .in { animation: cx-ipin .4s ease-out; }
+.u-modem-c .out { position: absolute; left: 0; top: 0; animation: u-modem-out .4s ease-in forwards; }
+.u-modem-c > span:last-child > span { transition: color .4s; }
+.u-modem-c[data-tone="good"] > span:last-child { color: var(--u-green); }
+.u-modem-c[data-tone="fair"] > span:last-child { color: var(--u-orange); }
+.u-modem-c[data-tone="weak"] > span:last-child { color: var(--u-red); }
+@keyframes u-modem-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .u-modem, .u-modem-c .in { animation: none; } .u-modem-c .out { display: none; } }
+@media (max-width: 760px) {
+	.u-slinks > .u-modems { flex: 0 0 100%; margin: 8px 0 0; }
+	.u-modem { flex-wrap: wrap; gap: 8px 20px; }
+}
 .u-sempty { padding: 12px 8px; color: var(--u-t3); font-size: 13px; }
 .u-chip { display: inline-block; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--u-blue-tint); color: var(--u-blue); font-size: 11px; line-height: 20px; }
 .u-chip.off { background: var(--u-n02); color: var(--u-t3); }

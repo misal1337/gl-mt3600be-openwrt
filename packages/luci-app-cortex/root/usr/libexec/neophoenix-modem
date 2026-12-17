@@ -1,0 +1,196 @@
+#!/usr/bin/ucode -S
+// neophoenix-modem: band and signal of the mobile modem in front of a wired
+// connection, for Settings > Internet (cortex/modem.js). Writes
+// /var/run/neophoenix/modem.json; started in the background by cortex.extra
+// modem, never waits for a password and changes nothing on the modem.
+//
+// A modem in front, by its own web page, without signing in:
+//   QManager       /cgi-bin/quecmanager/public/overview.sh (its status card)
+//   AT commands    /cgi-bin/get_atcommand?atcmd=... (Simple Admin): the one
+//                  question AT+QENG="servingcell" (Quectel)
+// Only a wired connection's own gateway with a private address is asked; one
+// that is no such modem is left alone for 10 minutes.
+//
+// A modem plugged in by USB:
+//   its AT port    the same question, on a Quectel's port nobody has open
+//   ModemManager   the serving cells of any modem it drives (it keeps the AT
+//                  ports for itself); the band follows from the channel
+
+import * as fs from 'fs';
+
+const SYS = getenv('NP_SYS') ?? '/sys', DEV = getenv('NP_DEV') ?? '/dev'; // (tests)
+const RUN = '/var/run/neophoenix', OUT = `${RUN}/modem.json`, RETRY = 600;
+
+fs.mkdir(RUN);
+const lock = fs.open(`${RUN}/modem.lock`, 'w');
+if (!lock?.lock('xn')) exit(0);
+
+function sh(cmd) {
+	const p = fs.popen(cmd, 'r');
+	const o = p?.read('all') ?? '';
+	p?.close();
+	return o;
+}
+function parse(t) { try { return json(t); } catch (e) { return null; } }
+/* a number, or text that is one, to one decimal */
+function num(v) {
+	if (!match(`${v ?? ''}`, /^-?[0-9]+(\.[0-9]+)?$/)) return null;
+	const t = sprintf('%.1f', +v);
+	return substr(t, -2) == '.0' ? int(+t) : +t;
+}
+
+function get(dev, host, path) {
+	for (let p in [ 'https', 'http' ]) {
+		const t = sh(`curl -sk -m 4 --max-filesize 65536 --interface '${dev}' '${p}://${host}${path}' 2>/dev/null`);
+		if (length(t)) return t;
+	}
+	return '';
+}
+
+/* a band that is configured but not heard reads -140 dBm or less */
+const band = (b) => ({ band: match(`${b.band ?? ''}`, /^[NB]?[0-9]{1,3}$/)?.[0], mhz: num(b.mhz), rsrp: num(b.rsrp), rsrq: num(b.rsrq), sinr: num(b.sinr) });
+const heard = (b) => b.band && b.rsrp != null && b.rsrp > -140 && b.rsrp < -20;
+
+function qmanager(dev, gw) {
+	const j = parse(get(dev, gw, '/cgi-bin/quecmanager/public/overview.sh'));
+	if (type(j?.network) != 'object') return null;
+	const n = j.network, s = j.signal ?? {};
+	/* (service_status: connected, optimal, ... or the lack of one) */
+	const bands = filter(map(type(n.bands) == 'array' ? n.bands : [], (b) => band({ ...b, mhz: b.bandwidth_mhz })), heard);
+	return { source: 'qmanager', connected: length(bands) > 0 && !match(`${n.service_status ?? ''}`, /^(no|not|search|disconn|unknown|offline)/), type: substr(`${n.type ?? ''}`, 0, 16),
+		carrier: substr(`${n.carrier ?? ''}`, 0, 40),
+		bands,
+		rsrp: num(s.rsrp), rsrq: num(s.rsrq), sinr: num(s.sinr) };
+}
+
+const NR = [ 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 200, 400 ], LTE = [ 1.4, 3, 5, 10, 15, 20 ];
+/* the answer to AT+QENG="servingcell" */
+function qeng(t, source) {
+	if (index(t, '+QENG:') < 0) return null;
+	let kind = null, bands = [];
+	for (let l in split(t, /\r?\n/)) {
+		const m = match(l, /\+QENG: *(.*)$/);
+		if (!m) continue;
+		let f = map(split(m[1], ','), (x) => trim(replace(x, /"/g, '')));
+		if (f[0] == 'servingcell') f = slice(f, 2);
+		if (f[0] == 'NR5G-SA') {
+			kind = '5G-SA';
+			push(bands, band({ band: `N${f[8]}`, mhz: NR[num(f[9]) ?? 99], rsrp: f[10], rsrq: f[11], sinr: f[12] }));
+		}
+		else if (f[0] == 'LTE') {
+			kind ??= 'LTE';
+			push(bands, band({ band: `B${f[7]}`, mhz: LTE[num(f[9]) ?? 99], rsrp: f[11], rsrq: f[12], sinr: f[14] }));
+		}
+		else if (f[0] == 'NR5G-NSA') {
+			kind = '5G-NSA';
+			push(bands, band({ band: `N${f[8]}`, mhz: NR[num(f[9]) ?? 99], rsrp: f[4], sinr: f[5], rsrq: f[6] }));
+		}
+	}
+	bands = filter(bands, heard);
+	const b = bands[0] ?? {};
+	return { source, connected: length(bands) > 0, type: kind ?? '', carrier: substr(match(t, /\+COPS: *[0-9]+,[0-9]+,"([^"]*)"/)?.[1] ?? '', 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
+}
+
+const at = (dev, gw) => qeng(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BQENG%3D%22servingcell%22'), 'at');
+
+/* the USB device (its directory in /sys) a network device belongs to */
+function usbdev(dev) {
+	let d = fs.realpath(`${SYS}/class/net/${dev}/device`);
+	for (let n = 0; d && n < 3; n++, d = fs.dirname(d))
+		if (fs.access(`${d}/idVendor`)) return d;
+	return null;
+}
+
+/* its serial ports, the AT one (interface 2) first, without those another
+   program has open: two readers would take each other's answers */
+function atports(usb) {
+	if (trim(fs.readfile(`${usb}/idVendor`) ?? '') != '2c7c') return [];
+	let held = {}, out = [];
+	for (let l in fs.glob('/proc/[0-9]*/fd/*')) {
+		if (split(l, '/')[2] in split(getenv('NP_SKIP') ?? '', ' ')) continue;
+		const t = fs.readlink(l);
+		if (t) held[t] = true;
+	}
+	for (let i in [ '02', '03', '04' ])
+		for (let t in fs.glob(`${usb}/*:*.${+i}/ttyUSB*`)) {
+			const p = `${DEV}/${fs.basename(t)}`;
+			if (!held[fs.realpath(p) ?? p]) push(out, p);
+		}
+	return out;
+}
+
+function serial(usb) {
+	for (let p in atports(usb)) {
+		const t = sh(`printf 'ATE0\\rAT+COPS?\\rAT+QENG="servingcell"\\r' | socat -t 1.5 -T 1.5 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
+		const m = qeng(t, 'serial');
+		if (m) return m;
+	}
+	return null;
+}
+
+/* channel -> band: the usual one where ranges overlap (n78 for n77) */
+const NRB = [ [ 'N28', 151600, 160600 ], [ 'N5', 173800, 178800 ], [ 'N8', 185000, 192000 ], [ 'N20', 158200, 164200 ], [ 'N71', 123400, 130400 ],
+	[ 'N12', 145800, 149200 ], [ 'N3', 361000, 376000 ], [ 'N25', 386000, 399000 ], [ 'N1', 422000, 434000 ], [ 'N66', 434001, 440000 ],
+	[ 'N40', 460000, 480000 ], [ 'N41', 499200, 537999 ], [ 'N78', 620000, 653333 ], [ 'N77', 653334, 680000 ], [ 'N79', 693334, 733333 ] ];
+const LTEB = [ [ 1, 0, 599 ], [ 2, 600, 1199 ], [ 3, 1200, 1949 ], [ 4, 1950, 2399 ], [ 5, 2400, 2649 ], [ 7, 2750, 3449 ], [ 8, 3450, 3799 ],
+	[ 12, 5010, 5179 ], [ 13, 5180, 5279 ], [ 14, 5280, 5379 ], [ 17, 5730, 5849 ], [ 18, 5850, 5999 ], [ 19, 6000, 6149 ], [ 20, 6150, 6449 ],
+	[ 25, 8040, 8689 ], [ 26, 8690, 9039 ], [ 28, 9210, 9659 ], [ 30, 9770, 9869 ], [ 38, 37750, 38249 ], [ 39, 38250, 38649 ],
+	[ 40, 38650, 39649 ], [ 41, 39650, 41589 ], [ 42, 41590, 43589 ], [ 43, 43590, 45589 ], [ 48, 55240, 56739 ], [ 66, 66436, 67335 ], [ 71, 68586, 68935 ] ];
+const inband = (tab, n) => n == null ? null : filter(tab, (b) => n >= b[1] && n <= b[2])[0]?.[0];
+
+function mm(usb) {
+	if (!fs.access('/usr/bin/mmcli') || !match(usb, /^[A-Za-z0-9_.:\/-]+$/)) return null;
+	const st = parse(sh(`mmcli -J -m '${usb}' 2>/dev/null`))?.modem;
+	if (!st) return null;
+	let nr = false, lte = false, bands = [];
+	for (let l in split(sh(`mmcli -m '${usb}' --get-cell-info 2>/dev/null`), '\n')) {
+		const k = match(l, /cell type: ([a-z0-9]+), serving: yes/)?.[1];
+		const f = (n) => num(match(l, regexp(`[ ,]${n}: (-?[0-9.]+)`))?.[1]);
+		if (k == '5gnr') { nr = true; push(bands, band({ band: inband(NRB, f('nrarfcn')), rsrp: f('rsrp'), rsrq: f('rsrq'), sinr: f('sinr') })); }
+		else if (k == 'lte') { lte = true; const b = inband(LTEB, f('earfcn')); push(bands, band({ band: b ? `B${b}` : null, rsrp: f('rsrp'), rsrq: f('rsrq') })); }
+	}
+	bands = filter(bands, heard);
+	const b = bands[0] ?? {};
+	return { source: 'mm', connected: length(bands) > 0, type: nr ? (lte ? '5G-NSA' : '5G-SA') : lte ? 'LTE' : '',
+		carrier: substr(replace(`${st['3gpp']?.['operator-name'] ?? ''}`, /^--$/, ''), 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
+}
+
+const PRIV = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+$/;
+const old = parse(fs.readfile(OUT) ?? '') ?? {};
+const now = clock(true)[0];
+let wans = {}, none = {};
+
+for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interface ?? []) {
+	const dev = i.l3_device ?? i.device;
+
+	/* by USB: also while it has no connection yet ("No service"); a ModemManager
+	   connection names the modem itself. IPv6 (<name>6, <name>_6) is the same modem */
+	if (match(i.proto, /^(dhcpv6|none)$/) || match(i.interface, /_[46]$/)) continue;
+	const usb = i.proto == 'modemmanager' ? trim(sh(`uci -q get network.'${i.interface}'.device`))
+		: dev && match(dev, /^[A-Za-z0-9_.@-]{1,32}$/) ? usbdev(dev) : null;
+	if (usb) {
+		const id = `usb ${usb}`, t = old.none?.[id];
+		if (t == null || now < t || now - t >= 60) {
+			const m = serial(usb) ?? mm(usb);
+			if (m) { wans[i.interface] = { ...m, t: now }; continue; }
+			if (!old.wans?.[i.interface]) none[id] = now;
+		}
+		else none[id] = t;
+	}
+
+	if (!i.up || !dev || !match(dev, /^[A-Za-z0-9_.@-]{1,32}$/)) continue;
+	/* a Wi-Fi uplink is somebody else's router */
+	if (fs.access(`/sys/class/net/${dev}/phy80211`)) continue;
+	const gw = filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0)[0]?.nexthop;
+	if (!gw || !match(gw, PRIV)) continue;
+	const id = `${dev} ${gw}`, t = old.none?.[id];
+	if (t != null && now >= t && now - t < RETRY) { none[id] = t; continue; }
+	const was = old.wans?.[i.interface]?.source;
+	const m = was == 'at' ? (at(dev, gw) ?? qmanager(dev, gw)) : (qmanager(dev, gw) ?? at(dev, gw));
+	if (m) wans[i.interface] = { ...m, t: now };
+	/* a modem that misses one answer is asked again next time */
+	else if (!was) none[id] = now;
+}
+
+fs.writefile(`${OUT}.new`, sprintf('%J\n', { t: now, wans, none }));
+fs.rename(`${OUT}.new`, OUT);

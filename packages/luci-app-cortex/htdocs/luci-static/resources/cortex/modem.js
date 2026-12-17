@@ -1,0 +1,81 @@
+'use strict';
+'require baseclass';
+'require dom';
+'require poll';
+'require rpc';
+'require cortex.data as data';
+
+/*
+ * A mobile modem in front of a connection: its network, band and signal, on
+ * the right under the connections of Settings › Internet. cortex.extra modem
+ * answers with what neophoenix-modem read last and asks the modem again in
+ * the background. A value that changes fades over in its place: each has the
+ * room of its longest text, so nothing beside it moves. Licensed to the
+ * public under the Apache License 2.0.
+ */
+
+const callModem = rpc.declare({ object: 'cortex.extra', method: 'modem', expect: { wans: {} } });
+
+const GEN = { '5G-SA': '5G SA', '5G-NSA': '5G NSA' };
+const bandName = (b) => String(b.band || '').replace(/^N/, 'n');
+/* by the signal's strength (RSRP), as phones show it */
+const word = (v) => v >= -80 ? _('Excellent') : v >= -90 ? _('Good') : v >= -100 ? _('Fair') : _('Weak');
+const tone = (v) => v >= -90 ? 'good' : v >= -100 ? 'fair' : 'weak';
+
+return baseclass.extend({
+	__init__() {
+		this.rows = {};
+	},
+
+	/* name(iface): what the connection is called in the table */
+	node(name) {
+		this.name = name;
+		if (!this.el) {
+			this.el = E('div', { 'class': 'u-modems' });
+			this.read();
+			/* (the first call may only start the question) */
+			window.setTimeout(() => this.read(), 1200);
+			poll.add(() => this.read(), 5);
+		}
+		return this.el;
+	},
+
+	read() {
+		return L.resolveDefault(callModem(), null).then((m) => { if (m) this.draw(m); });
+	},
+
+	/* one value: the old text fades out over the new one */
+	put(cell, text, cls) {
+		const v = cell.lastElementChild, cur = v.lastElementChild;
+
+		if (cell.dataset.tone != (cls || '')) cell.dataset.tone = cls || '';
+		if (cur?.textContent === text) return;
+		v.querySelectorAll('.out').forEach((x) => x.remove());
+		if (cur) {
+			cur.className = 'out';
+			window.setTimeout(() => cur.remove(), 400);
+		}
+		v.appendChild(E('span', { 'class': 'in' }, [ text ]));
+	},
+
+	draw(wans) {
+		const ifs = Object.keys(wans).sort();
+
+		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
+		ifs.forEach((n) => {
+			const m = wans[n], on = m.connected && m.bands?.length, b0 = on ? m.bands[0] : {};
+			const rsrp = on ? m.rsrp ?? b0.rsrp : null, snr = on ? m.sinr ?? b0.sinr : null;
+			const cell = (k, label) => E('div', { 'class': `u-modem-c ${k}` }, [ E('span', {}, [ label ]), E('span', {}) ]);
+			const row = this.rows[n] ??= this.el.appendChild(E('div', { 'class': 'u-modem' }, [
+				cell('net', ''), cell('band', _('Band')), cell('sig', _('Signal')), cell('snr', _('SNR')) ]));
+			const [ net, band, sig, sn ] = row.children;
+			const label = this.name?.(n) || data.connName(n);
+
+			if (net.firstElementChild.textContent != label) net.firstElementChild.textContent = label;
+			this.put(net, [ m.carrier, GEN[m.type] || m.type ].filter(Boolean).join(' · ') || '-');
+			this.put(band, on ? m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + ') : _('No service'));
+			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm` : '-', rsrp != null ? tone(rsrp) : '');
+			this.put(sn, snr != null ? `${snr} dB` : '-');
+		});
+	}
+});

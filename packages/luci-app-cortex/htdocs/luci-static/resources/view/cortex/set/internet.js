@@ -13,6 +13,7 @@
 'require cortex.page.mode as mode';
 'require cortex.onu as onu';
 'require cortex.chart as chart';
+'require cortex.modem as modem';
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
@@ -641,16 +642,20 @@ return view.extend({
 			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
 		} }, [ _('Advanced'), data.icon('chevron-down') ]);
 
-		dom.content(this.root, [
-			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
-			set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? this.editRepeater(s) : this.edit(s)),
+		const conns = set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? this.editRepeater(s) : this.edit(s)),
 				[ [ _('Create New'), () => this.edit(null) ],
 					/* only when something is left out (or shown because of it) */
 					hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
 						this.showAll = !this.showAll;
 						cui.store('cortex.internet.showAll', this.showAll);
 						this.list();
-					} ] : null ]),
+					} ] : null ]);
+		/* a mobile modem in front: its band and signal, at the right end of the links */
+		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n)));
+
+		dom.content(this.root, [
+			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
+			conns,
 			(() => {
 				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
 				return rows.length ? set.box(null, null, rows) : '';

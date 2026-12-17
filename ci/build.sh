@@ -82,7 +82,7 @@ IMAGE_PACKAGES=(
 	kmod-usb-net-ipheth usbmuxd
 	kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-net-huawei-cdc-ncm kmod-usb-wdm
 	kmod-usb-serial-option kmod-usb-serial-qualcomm kmod-usb-net-sierrawireless kmod-usb-acm
-	usb-modeswitch modemmanager luci-proto-modemmanager
+	usb-modeswitch modemmanager luci-proto-modemmanager socat
 	# USB Ethernet adapters, added to the LAN (files/etc/hotplug.d/net/
 	# 25-beryl7-usblan): Realtek 1G to 10G with Realtek's own driver (ours,
 	# packages/kmod-r8152-vendor: RTL8153/8156/8157/8159), ASIX AX88179/

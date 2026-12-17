@@ -165,6 +165,19 @@ const methods = {
 		}
 	},
 
+	/* band and signal of a mobile modem in front (neophoenix-modem, which
+	   asks in the background: this answers at once with what is known) */
+	modem: {
+		call: function() {
+			const j = json(readfile('/var/run/neophoenix/modem.json') || '{}') ?? {}, now = clock(true)[0];
+			if (j.t == null || now - j.t >= 4 || now < j.t)
+				system('/usr/libexec/neophoenix-modem </dev/null >/dev/null 2>&1 &');
+			const wans = {};
+			for (let k, m in j.wans ?? {}) if (now - m.t < 90) wans[k] = m;
+			return { wans };
+		}
+	},
+
 	/* bring an ONU/ONT access interface (onu_<wan>) up again */
 	onu_up: {
 		args: { iface: '' },
