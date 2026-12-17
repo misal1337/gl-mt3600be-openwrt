@@ -97,9 +97,10 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-chips button { min-width: 40px; height: 32px; padding: 0 10px; border: 1px solid var(--u-n04); border-radius: 4px; background: none; color: var(--u-t2); font-size: 13px; cursor: pointer; }
 .u-chips button[aria-checked="true"] { border-color: var(--u-blue); background: var(--u-blue-tint); color: var(--u-blue); }
 .u-fhead { margin: 20px 0 4px; color: var(--u-t1); font-size: 13px; font-weight: 600; }
-.u-fold { display: inline-flex; align-items: center; gap: 4px; height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--u-blue); font-size: 13px; cursor: pointer; }
-.u-fold .cx-icon { width: 14px; height: 14px; transition: transform .15s; }
-.u-fold[aria-expanded="true"] .cx-icon { transform: rotate(180deg); }
+/* (the button: body.u-fold is a page with its side panel folded away) */
+button.u-fold { display: inline-flex; align-items: center; gap: 4px; height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--u-blue); font-size: 13px; cursor: pointer; }
+button.u-fold .cx-icon { width: 14px; height: 14px; transition: transform .15s; }
+button.u-fold[aria-expanded="true"] .cx-icon { transform: rotate(180deg); }
 .u-pw { position: relative; }
 .u-pw > input { padding-inline-end: 36px; }
 .u-pw .u-pw-reveal {

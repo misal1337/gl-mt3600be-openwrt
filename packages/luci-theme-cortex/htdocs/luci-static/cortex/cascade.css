@@ -2740,8 +2740,9 @@ body.cx-blank {
 	body.u-k-set.u-side-open #u-scrim { opacity: 1; visibility: visible; }
 
 	/* 48 x 48 menu button over the content's top-left corner */
+	/* scrolls away with the page: fixed, it covered the text passing under it */
 	.u-setbar {
-		position: fixed;
+		position: absolute;
 		top: calc(var(--u-head-h) + var(--u-strip-h) + 16px);
 		left: 0;
 		z-index: 440;
