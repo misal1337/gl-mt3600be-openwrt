@@ -163,6 +163,8 @@ function to_router() {
 		if (length(s)) writefile(`/etc/config/${f}`, s);
 	}
 	system(`rm -rf ${KEEP}`);
+	/* kept before an update: what that update changed in the firewall */
+	system('[ ! -f /rom/etc/uci-defaults/93_neophoenix-blocks ] || sh /rom/etc/uci-defaults/93_neophoenix-blocks >/dev/null 2>&1');
 	return null;
 }
 

@@ -156,7 +156,8 @@ function timed(name, fn) {
 
 let clients = {};          // MAC -> record
 let removed = {};          // MAC -> time: removed by the user, unlisted until it is really there again
-const started = time();
+let started = time();
+let clock_gap = time() - mono(); // time() - mono(): moves when the clock is set
 let ip2mac = {};           // IPv4 -> MAC
 let mdns_hosts = {};       // "name.local" -> IPv4
 let nb_by_ip = {};         // NetBIOS answers for addresses without a MAC yet
@@ -884,6 +885,18 @@ function tick() {
 
 	let budget = 16;
 	const wall = time();
+
+	// the clock was set (first NTP answer after a power cut): what was seen
+	// since the start moves with it, or every quiet device looks long gone
+	const gap = wall - now, jump = gap - clock_gap;
+	clock_gap = gap;
+	if (jump > 60 || jump < -60) {
+		for (let mac, r in clients)
+			if (r.last >= started)
+				r.last = min(r.last + jump, wall);
+		started += jump;
+		out_dirty = true;
+	}
 
 	for (let mac, r in clients) {
 		if (budget <= 0)
