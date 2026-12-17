@@ -56,6 +56,8 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-modem-c > span:first-child { color: var(--u-t3); font-size: 11px; }
 .u-modem-c > span:last-child { position: relative; color: var(--u-t1); font-variant-numeric: tabular-nums; }
 .u-modem-c.net { min-width: 130px; }
+.u-modem-c[hidden] { display: none; }
+.u-modem-c.mod { min-width: 76px; }
 .u-modem-c.band { min-width: 100px; }
 .u-modem-c.sig { min-width: 128px; }
 .u-modem-c.snr { min-width: 52px; }

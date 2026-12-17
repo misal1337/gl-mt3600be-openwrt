@@ -5,7 +5,8 @@
 // modem, never waits for a password and changes nothing on the modem.
 //
 // A modem in front, by its own web page, without signing in:
-//   QManager       /cgi-bin/quecmanager/public/overview.sh (its status card)
+//   QManager       /cgi-bin/quecmanager/public/overview.sh (its status card;
+//                  its model only after signing in: typed in on the page)
 //   AT commands    /cgi-bin/get_atcommand?atcmd=... (Simple Admin): the one
 //                  question AT+QENG="servingcell" (Quectel)
 // Only a wired connection's own gateway with a private address is asked; one
@@ -91,7 +92,14 @@ function qeng(t, source) {
 	return { source, connected: length(bands) > 0, type: kind ?? '', carrier: substr(match(t, /\+COPS: *[0-9]+,[0-9]+,"([^"]*)"/)?.[1] ?? '', 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
 }
 
-const at = (dev, gw) => qeng(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BQENG%3D%22servingcell%22'), 'at');
+/* the modem's model in an answer to AT+CGMM, e.g. RM520N-GL */
+const model = (t) => match(t ?? '', /(^|[^A-Z0-9])((RM|RG|EM|EP|EC|EG|BG|SIM|FM|LN|LM|FN|SDX|MV|T)[0-9][A-Z0-9-]{2,20})/)?.[2];
+
+/* (asked once: kept with the last answer) */
+function at(dev, gw, was) {
+	const m = qeng(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BQENG%3D%22servingcell%22'), 'at');
+	return m ? { ...m, model: was?.model ?? model(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BCGMM')) } : null;
+}
 
 /* the USB device (its directory in /sys) a network device belongs to */
 function usbdev(dev) {
@@ -121,9 +129,9 @@ function atports(usb) {
 
 function serial(usb) {
 	for (let p in atports(usb)) {
-		const t = sh(`printf 'ATE0\\rAT+COPS?\\rAT+QENG="servingcell"\\r' | socat -t 1.5 -T 1.5 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
+		const t = sh(`printf 'ATE0\\rAT+CGMM\\rAT+COPS?\\rAT+QENG="servingcell"\\r' | socat -t 1.5 -T 1.5 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
 		const m = qeng(t, 'serial');
-		if (m) return m;
+		if (m) return { ...m, model: model(t) };
 	}
 	return null;
 }
@@ -151,7 +159,7 @@ function mm(usb) {
 	}
 	bands = filter(bands, heard);
 	const b = bands[0] ?? {};
-	return { source: 'mm', connected: length(bands) > 0, type: nr ? (lte ? '5G-NSA' : '5G-SA') : lte ? 'LTE' : '',
+	return { source: 'mm', model: replace(substr(`${st.generic?.model ?? ''}`, 0, 24), /^--$/, ''), connected: length(bands) > 0, type: nr ? (lte ? '5G-NSA' : '5G-SA') : lte ? 'LTE' : '',
 		carrier: substr(replace(`${st['3gpp']?.['operator-name'] ?? ''}`, /^--$/, ''), 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
 }
 
@@ -185,8 +193,8 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	if (!gw || !match(gw, PRIV)) continue;
 	const id = `${dev} ${gw}`, t = old.none?.[id];
 	if (t != null && now >= t && now - t < RETRY) { none[id] = t; continue; }
-	const was = old.wans?.[i.interface]?.source;
-	const m = was == 'at' ? (at(dev, gw) ?? qmanager(dev, gw)) : (qmanager(dev, gw) ?? at(dev, gw));
+	const last = old.wans?.[i.interface], was = last?.source;
+	const m = was == 'at' ? (at(dev, gw, last) ?? qmanager(dev, gw)) : (qmanager(dev, gw) ?? at(dev, gw));
 	if (m) wans[i.interface] = { ...m, t: now };
 	/* a modem that misses one answer is asked again next time */
 	else if (!was) none[id] = now;

@@ -651,7 +651,7 @@ return view.extend({
 						this.list();
 					} ] : null ]);
 		/* a mobile modem in front: its band and signal, at the right end of the links */
-		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n)));
+		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (n) => uci.get('neophoenix-labels', 'modem', n)));
 
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
@@ -1149,11 +1149,12 @@ return view.extend({
 			let gone = false;	/* only a removal changes the list behind the drawer */
 
 			this.enabledField(f, n, s, this.nameField(f, n));
+			this.modemField(f, n);
 			cui.drawer(this.inetName(n), (close) => set.editor({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
-				save: (v) => { this.setName(n, v.inetname); return Promise.resolve(this.save(n, v, before)).then(() => this.setEnabled(n, s, v.enabled)); },
+				save: (v) => { this.setName(n, v.inetname); this.setModem(n, v.modem); return Promise.resolve(this.save(n, v, before)).then(() => this.setEnabled(n, s, v.enabled)); },
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
 				removeText: _('Remove the Internet connection %s?').format(this.inetName(n))
@@ -1203,6 +1204,26 @@ return view.extend({
 
 		f.node.insertBefore(fld.row, f.node.firstChild);
 		return fld;
+	},
+
+	/* the model of the mobile modem in front, for the line under the table,
+	   where one answers: some tell it only after signing in */
+	modemField(f, n) {
+		if (!modem.has(n)) return;
+		const said = modem.knows(n);
+		const fld = f.input('modem', _('Modem Model'), uci.get('neophoenix-labels', 'modem', n) || '', { placeholder: said || 'RM520N-GL',
+			help: said ? _('Empty: the model the modem gives.') : _('Shown beside its band and signal. This modem does not give its model without signing in.'),
+			validate: (v) => !v || /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,23}$/.test(v) ? null : _('Use up to 24 letters, digits, spaces, dots and hyphens.') });
+		f.node.insertBefore(fld.row, f.node.children[2] || null);
+	},
+
+	setModem(n, v) {
+		const C = 'neophoenix-labels', old = uci.get(C, 'modem', n);
+
+		if (v == null || (v = String(v).trim()) == (old || '')) return;
+		if (!v) return uci.unset(C, 'modem', n);
+		if (!uci.get(C, 'modem')) uci.add(C, 'labels', 'modem');
+		uci.set(C, 'modem', n, v);
 	},
 
 	/*

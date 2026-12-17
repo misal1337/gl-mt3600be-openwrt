@@ -27,9 +27,12 @@ return baseclass.extend({
 		this.rows = {};
 	},
 
-	/* name(iface): what the connection is called in the table */
-	node(name) {
+	/* name(iface): what the connection is called in the table; model(iface):
+	   the modem's model typed in by hand (QManager gives it only after a
+	   sign-in) */
+	node(name, model) {
 		this.name = name;
+		this.model = model;
 		if (!this.el) {
 			this.el = E('div', { 'class': 'u-modems' });
 			this.read();
@@ -39,6 +42,11 @@ return baseclass.extend({
 		}
 		return this.el;
 	},
+
+	/* this connection has a modem in front that answers */
+	has(n) { return !!this.rows[n]; },
+	/* it says its model itself */
+	knows(n) { return this.said?.[n]; },
 
 	read() {
 		return L.resolveDefault(callModem(), null).then((m) => { if (m) this.draw(m); });
@@ -61,18 +69,23 @@ return baseclass.extend({
 	draw(wans) {
 		const ifs = Object.keys(wans).sort();
 
+		this.said = Object.fromEntries(ifs.map((n) => [ n, wans[n].model || '' ]));
+
 		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
 		ifs.forEach((n) => {
 			const m = wans[n], on = m.connected && m.bands?.length, b0 = on ? m.bands[0] : {};
 			const rsrp = on ? m.rsrp ?? b0.rsrp : null, snr = on ? m.sinr ?? b0.sinr : null;
 			const cell = (k, label) => E('div', { 'class': `u-modem-c ${k}` }, [ E('span', {}, [ label ]), E('span', {}) ]);
 			const row = this.rows[n] ??= this.el.appendChild(E('div', { 'class': 'u-modem' }, [
-				cell('net', ''), cell('band', _('Band')), cell('sig', _('Signal')), cell('snr', _('SNR')) ]));
-			const [ net, band, sig, sn ] = row.children;
+				cell('net', ''), cell('mod', _('Modem')), cell('band', _('Band')), cell('sig', _('Signal')), cell('snr', _('SNR')) ]));
+			const [ net, mod, band, sig, sn ] = row.children;
 			const label = this.name?.(n) || data.connName(n);
 
 			if (net.firstElementChild.textContent != label) net.firstElementChild.textContent = label;
 			this.put(net, [ m.carrier, GEN[m.type] || m.type ].filter(Boolean).join(' · ') || '-');
+			const model = this.model?.(n) || m.model || '';
+			mod.hidden = !model;
+			if (model) this.put(mod, model);
 			this.put(band, on ? m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + ') : _('No service'));
 			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm` : '-', rsrp != null ? tone(rsrp) : '');
 			this.put(sn, snr != null ? `${snr} dB` : '-');
