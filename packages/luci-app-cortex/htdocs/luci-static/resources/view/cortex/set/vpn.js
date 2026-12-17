@@ -374,8 +374,12 @@ return view.extend({
 
 			btn.disabled = !!off?.() || any;
 			/* the ring takes the label's place: the button keeps its size */
-			btn.classList.toggle('u-busy', !!t.run);
-			dom.content(btn, t.run ? [ E('span', { 'class': 'u-spin', 'aria-hidden': 'true' }), E('span', {}, [ _('Test') ]) ] : [ _('Test') ]);
+			if (btn.classList.contains('u-busy') != !!t.run) {
+				btn.classList.toggle('u-busy', !!t.run);
+				/* one ring for the whole test, turned as far as the clock says: it
+				   goes on without a jump when the table is drawn again, too */
+				dom.content(btn, t.run ? [ E('span', { 'class': 'u-spin', 'aria-hidden': 'true', 'style': `animation-delay:-${Math.round(performance.now())}ms` }), E('span', {}, [ _('Test') ]) ] : [ _('Test') ]);
+			}
 			/* so far: the delay, then each speed as it is measured */
 			const l = t.run ? t.live : null;
 			if (t.run) {
