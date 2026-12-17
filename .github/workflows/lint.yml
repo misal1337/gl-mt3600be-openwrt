@@ -10,5 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake libjson-c-dev >/dev/null
+      - run: |
+          sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; printf 'Acquire::Retries "4";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/99ci >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq cmake libjson-c-dev >/dev/null
       - run: bash ci/lint.sh
