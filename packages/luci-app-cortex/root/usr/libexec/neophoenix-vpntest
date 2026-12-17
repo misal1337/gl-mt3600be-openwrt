@@ -3,7 +3,7 @@
 # for the Test button of the VPN page's Info tab (rpcd cortex.extra vpn_test).
 # Everything is bound to the tunnel's device, so it works with Route All off
 # and changes no route. The speed is what the tunnel's counters move while
-# four connections load it, after a second to get going: about 12 seconds in all.
+# four connections load it, once they are up to speed: 15 to 20 seconds in all.
 # Writes /tmp/cortex-vpn-test/<interface>.json:
 # (with a third word, "ping": see below)
 #   { time, ms, down, up } (Mbit/s; null: not measured) or { time, error }
@@ -33,15 +33,25 @@ put() { printf '{"time":%s,%s}\n' "$(date +%s)" "$1" > "$DIR/$N.n" && mv "$DIR/$
 # hundredths of a second since the start of the router
 now() { read -r u _ < /proc/uptime; echo "${u%.*}${u#*.}"; }
 
-# Mbit/s of a counter (rx_bytes, tx_bytes) over 4 s, 1 s after the load began.
+# what the router itself had to send again, in TCP segments
+again() { awk '/^Tcp:/ { n = $13 } END { print n + 0 }' /proc/net/snmp; }
+
+# Mbit/s of a counter (rx_bytes, tx_bytes) over 4 s, once the load is up to speed:
+# the farther the server, the longer that takes (at 260 ms about 4 s).
+# An upload counts without what was sent twice: the counter has that too.
 # null when it was cut short: no connection is left at the end, or the tunnel
 # started anew (its counters too)
 measure() {
-	local f="/sys/class/net/$D/statistics/$1" a b s t p left=""
-	sleep 1
+	local f="/sys/class/net/$D/statistics/$1" a b s t p left="" w=$((2 + ${ms:-100} / 100)) ra=0 rb=0 mtu
+	[ $w -le 4 ] || w=4
+	sleep $w
+	[ "$1" = rx_bytes ] || ra=$(again)
 	s=$(now); read -r a < "$f"
 	sleep 4
 	t=$(now); read -r b < "$f"
+	[ "$1" = rx_bytes ] || rb=$(again)
+	read -r mtu < "/sys/class/net/$D/mtu"
+	b=$((${b:-0} - (rb - ra) * ${mtu:-1400}))
 	for p in $PIDS; do grep -q . "/proc/$p/cmdline" 2>/dev/null && left=1; done
 	kill $PIDS 2>/dev/null
 	wait $PIDS 2>/dev/null
@@ -94,8 +104,12 @@ probe() {
 	# (Cloudflare refuses the addresses of some VPN servers)
 	*) URL="" ;;
 	esac
-	ask "https://proof.ovh.net/files/1Gb.dat"
-	[ "$CODE" != 200 ] || GET="https://proof.ovh.net/files/1Gb.dat?n=[1-40]"
+	# then a network with servers near every VPN server, as Cloudflare has; the one
+	# in France last: far from most, a download from it says little about the VPN
+	for h in https://cachefly.cachefly.net/100mb.test https://proof.ovh.net/files/1Gb.dat; do
+		ask "$h"
+		[ "$CODE" != 200 ] || { GET="$h?n=[1-40]"; break; }
+	done
 	[ -n "$ms$GET" ]
 }
 
@@ -104,7 +118,7 @@ test_all() {
 	# (nothing at all within seconds: the tunnel was just starting anew, asked once more)
 	s=$(now)
 	probe || { [ $(($(now) - s)) -lt 1000 ] && sleep 3 && probe; } || {
-		logger -t neophoenix "VPN test: no answer through $N (no ping, Cloudflare and OVH:$WHY)"
+		logger -t neophoenix "VPN test: no answer through $N (no ping, Cloudflare, CacheFly and OVH:$WHY)"
 		OUT='"error":"no answer"'
 		return
 	}

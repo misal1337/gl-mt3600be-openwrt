@@ -333,8 +333,8 @@ return view.extend({
 	 */
 	testCell(n, off, node) {
 		const t = (this.tests ??= {})[n] ??= {};
-		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': node ? _('Measure the delay to this exit node. With Route All on, also the speed through it: that takes about 15 seconds and uses data.') :
-			_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 15 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
+		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': node ? _('Measure the delay to this exit node. With Route All on, also the speed through it: that takes about 20 seconds and uses data.') :
+			_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 20 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
 		const out = E('span', {});
 		const el = E('span', { 'class': 'u-vtest', 'data-vpn': n }, [ btn, out ]);
 		const show = () => {

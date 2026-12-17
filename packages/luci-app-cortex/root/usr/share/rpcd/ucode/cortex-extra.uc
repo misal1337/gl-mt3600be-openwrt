@@ -710,7 +710,7 @@ const methods = {
 
 	/* the Test button of the VPN page's Info tab: { state: "running" | "busy" |
 	   "done" | "none", ms, down, up, error }. start: a new test in the background
-	   (neophoenix-vpntest, about 12 seconds, one at a time); else its result */
+	   (neophoenix-vpntest, about 20 seconds, one at a time); else its result */
 	vpn_test: {
 		args: { name: 'name', start: false, node: 'node' },
 		call: function(req) {

@@ -585,13 +585,20 @@
 					   found by its text and its row's (the place can have moved), and only
 					   when there is exactly one */
 					var HIT = 'button,[role=button],[role=tab],tr,summary,label,select,input';
-					function text(e) { return (e && e.textContent || '').replace(/\s+/g, ' ').trim(); }
+					function text(e) {
+						if (!e) return '';
+						/* (a list to pick from is often filled later) */
+						if (e.querySelector('select')) { e = e.cloneNode(true); e.querySelectorAll('select').forEach(function(x) { x.remove(); }); }
+						return (e.textContent || '').replace(/\s+/g, ' ').trim();
+					}
 					function name(e) {
-						var row = e.tagName == 'TR' ? null : e.closest('tr,li,section,.u-box');
+						var row = e.tagName == 'TR' ? null : e.closest('tr,li,section,.u-box'), cell = e.closest('td');
 						/* a row goes by its first cells: its numbers change all the time */
 						var id = row && row.tagName == 'TR' ? text(row.cells[0]) + '/' + text(row.cells[1]) : row ? text(row).slice(0, 40) : '';
 						var own = e.tagName == 'TR' ? text(e.cells[0]) + '/' + text(e.cells[1]) + '/' + text(e.cells[2]) : text(e).slice(0, 120);
-						return [ e.tagName, e.type, e.getAttribute('aria-label'), own, id ].join('|');
+						/* a switch: its label, its column, and only while it stands as it was shown */
+						if (/^(checkbox|radio)$/.test(e.type)) own = text(e.closest('label')) + (snap && snap.contains(e) ? e.defaultChecked : e.checked);
+						return [ e.tagName, e.type, e.getAttribute('aria-label'), own, id, cell ? cell.cellIndex : '' ].join('|');
 					}
 					function swap() {
 						if (!snap) return;
@@ -599,13 +606,22 @@
 						root.classList.remove('cx-kept');
 						snap.remove();
 						snap = want = null;
-						if (!w || !view()) return;
-						var all = Array.prototype.filter.call(view().querySelectorAll(HIT), function(e) { return name(e) == w; });
-						if (all.length != 1) return;
+						if (w) press(w, now() + 4000);
+					}
+					/* (a part of the page can come after the rest: looked for until then,
+					   unless something else is clicked or typed meanwhile) */
+					function press(w, until) {
+						if (touched) return;
+						var all = view() ? Array.prototype.filter.call(view().querySelectorAll(HIT), function(e) { return !e.disabled && name(e) == w; }) : [];
+						if (all.length != 1) {
+							if (now() < until) window.setTimeout(function() { press(w, until); }, 60);
+							return;
+						}
 						var hit = all[0], r = hit.getBoundingClientRect();
-						/* never a switch: rows of them look alike */
-						if (/^(INPUT|SELECT)$/.test(hit.tagName)) { if (!/^(checkbox|radio)$/.test(hit.type)) hit.focus(); }
-						else if (!hit.querySelector('input')) hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: r.left + 8, clientY: r.top + 8 }));
+						touched = true;
+						if (/^(checkbox|radio)$/.test(hit.type)) hit.click();
+						else if (/^(INPUT|SELECT)$/.test(hit.tagName)) hit.focus();
+						else hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: r.left + 8, clientY: r.top + 8 }));
 					}
 					function watch() {
 						var v = view(), t = now();
@@ -636,7 +652,13 @@
 									if (ev.target.closest('a[href],a[data-cx-href]')) return;
 									ev.preventDefault();
 									ev.stopPropagation();
-									var h = ev.target.closest(HIT);
+									/* a click on a button that was off when kept arrives at what is around it */
+									var off = Array.prototype.filter.call(ev.target.querySelectorAll(':disabled'), function(x) {
+										var b = x.getBoundingClientRect();
+										return ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom;
+									})[0];
+									var h = (off || ev.target).closest(HIT), l = h && h.tagName == 'LABEL' && h.querySelector('input,select');
+									if (l) h = l;
 									want = h ? name(h) : null;
 								}, true);
 							}

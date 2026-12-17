@@ -73,7 +73,8 @@ return baseclass.extend({
 		dom.content(r.ip6, [ up && ips.filter((a) => a.indexOf(':') >= 0)[0] || '-' ]);
 		dom.content(r.on, [ s.installed ? this.enabledSwitch() : '-' ]);
 		dom.content(r.all, [ all || '-' ]);
-		document.querySelector('.u-vtest[data-vpn="tailscale"]')?.cxShow?.();
+		/* (in its own row: the table may not be in the page yet) */
+		this.root.closest('tr')?.querySelector('.u-vtest')?.cxShow?.();
 	},
 
 	/* the picked exit node's address, while it can be reached (the Test button) */
