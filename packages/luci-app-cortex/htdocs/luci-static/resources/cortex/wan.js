@@ -113,7 +113,8 @@ return baseclass.extend({
 	},
 
 	/* p is the LAN's only wired port (Beryl 7, Beryl AX and other routers
-	   with one LAN port): it never becomes a WAN port */
+	   with one LAN port): moving a WAN there is refused; a WAN 2 of its own
+	   is asked about first (Gateway Ports) */
 	lastLan(p) {
 		/* USB Ethernet adapters (Gateway Ports) do not count: unplugged, the
 		   LAN would be left without a wired port */
@@ -475,7 +476,9 @@ return baseclass.extend({
 			const vm = vlan.model(vui.io);	/* before the port list changes */
 			const rest = L.toArray(b.ports).filter((p) => p != v.port);
 
-			set.put('network', b['.name'], 'ports', rest);
+			set.put('network', b['.name'], 'ports', rest.length ? rest : null);
+			/* no port left: the LAN stays up for Wi-Fi and USB adapters */
+			if (!rest.length) set.put('network', b['.name'], 'bridge_empty', '1');
 
 			/* and every bridge VLAN (cortex/vlan.js) */
 			if (vm?.filtering)

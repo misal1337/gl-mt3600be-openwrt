@@ -133,7 +133,7 @@ return view.extend({
 					E('div', { 'class': 'u-twin-h' }, [ E('strong', {}, [ s.board?.label || s.board?.hostname || '?' ]), E('span', {}, [ s.board?.model || '' ]) ]),
 					E('div', { 'class': 'u-twin-ports' }, s.ports.map((p) => E('a', { 'class': `u-port ${p.up ? 'ge' : 'down'}`,
 						'href': L.url('admin/ports') + `#port=${p.device}`, 'data-tip': `${p.label}: ${p.up ? _('Connected') : _('Not Connected')}` },
-						[ String(p.label).replace(/\D+/g, '') || '?' ]))),
+						[ String(p.label).replace(/\D+/g, '') || (p.role == 'wan' ? 'W' : '1') ]))),
 					E('span', { 'class': 'u-muted' }, [ _('Online') ])
 				]) : '',
 				cui.links([

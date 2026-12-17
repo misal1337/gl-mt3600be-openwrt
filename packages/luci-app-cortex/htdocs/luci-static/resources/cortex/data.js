@@ -64,6 +64,8 @@ const callUsbPorts = rpc.declare({ object: 'cortex.extra', method: 'usbports', e
 /* the board's WAN port on a router whose LAN ports are numbered (lan1, lan2 ...):
    eth1 on the Flint 2, "WAN" on its case */
 const wanPorts = new Set();
+/* port -> { role, label } as set up now (namePorts) */
+let portNames = {};
 const noteWan = (l) => {
 	if ((Array.isArray(l) ? l : []).some((p) => /^lan\d+$/.test(p?.device)))
 		l.filter((p) => p.role == 'wan').forEach((p) => wanPorts.add(p.device));
@@ -643,6 +645,8 @@ return baseclass.extend({
 			});
 		});
 
+		this.namePorts(d);
+
 		/* a client is the upstream gateway only when the route goes through it */
 		const gw = uplink?.kind == 'lan' ? uplink.gateway : null;
 		const hidden = [];
@@ -805,7 +809,8 @@ return baseclass.extend({
 
 			return {
 				device: p.device,
-				role: p.role,
+				/* by how it is set up now; the board's own role without a configuration */
+				role: portNames[p.device]?.role || p.role,
 				label: this.portLabel(p.device, p.role),
 				/* a USB Ethernet adapter: LAN only; usb_speed (Mb/s) caps its throughput */
 				usb: !!p.usb,
@@ -1005,7 +1010,39 @@ return baseclass.extend({
 		return m ? m[1] : wanPorts.has(dev) ? 'W' : String(i);
 	},
 
+	/*
+	 * What each port is set up as: the Internet connection on it (WAN,
+	 * WAN 2 ...), or LAN; with USB Ethernet adapters LAN 2, LAN 3 after the
+	 * built-in ones. The port itself is shown by its device name (eth0 ...).
+	 */
+	namePorts(d) {
+		const secs = Object.values(d.netcfg || {});
+		const list = (d.ports || []).filter((p) => p?.device);
+		const base = (dev) => {
+			const v = secs.filter((x) => x['.type'] == 'device' && x.name == dev && /^8021(q|ad)$/.test(x.type || ''))[0];
+
+			return v ? String(v.ifname || '') : String(dev || '').split('.')[0];
+		};
+		const bridged = new Set(secs.filter((x) => x['.type'] == 'device' && x.type == 'bridge').flatMap((x) => L.toArray(x.ports)));
+		const wans = secs.filter((x) => x['.type'] == 'interface' && /^(dhcp|pppoe|static)$/.test(x.proto || '') && !/^trm_|6$/.test(x['.name']) && !x.cortex_onu)
+			.sort((a, b) => a['.name'].localeCompare(b['.name'], undefined, { numeric: true }));
+		const builtin = list.filter((p) => !p.usb && p.role != 'wan').length;
+		let usb = 0;
+
+		portNames = {};
+		if (!secs.length) return;
+		list.forEach((p) => {
+			const w = bridged.has(p.device) ? null : wans.filter((x) => base(x.device) == p.device)[0];
+			const n = p.usb ? Math.max(builtin, 1) + ++usb : +(p.device.match(/^lan(\d+)$/) || [])[1] || 0;
+
+			if (w) portNames[p.device] = { role: 'wan', label: this.baseName(w['.name']) };
+			else if (bridged.has(p.device) || p.role != 'wan') portNames[p.device] = { role: 'lan', label: n ? `${_('LAN')} ${n}` : _('LAN') };
+		});
+	},
+
 	portLabel(dev, role) {
+		if (portNames[dev]) return portNames[dev].label;
+
 		const m = String(dev || '').match(/^(lan|wan|eth|port)(\d+)$/i);
 
 		/* as printed on the case: LAN 1, LAN 2 ... and WAN */

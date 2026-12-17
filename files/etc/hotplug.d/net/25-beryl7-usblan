@@ -1,6 +1,6 @@
 #!/bin/sh
 # USB Ethernet adapters join the LAN (the br-lan bridge) as an extra port.
-# They are never made a WAN: the Multi-WAN setup stays with the Ethernet
+# Up to two at a time (a USB hub): LAN 2 and LAN 3. Never made a WAN: the Multi-WAN setup stays with the Ethernet
 # WAN, USB tethering / modems and the repeater (30-beryl7-usbwan).
 #  - a NIC driver: Realtek r8152 (RTL8152/8153/8156/8157/8159, Realtek's
 #    own driver), ASIX, Aquantia AQC111, Microchip LAN78xx / SMSC, Davicom,
@@ -61,6 +61,19 @@ lvid=$(uci -q get network.lan.device | sed -n 's/^br-lan\.\([0-9][0-9]*\)$/\1/p'
 [ -n "$lvid" ] && for s in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=bridge-vlan$/\1/p"); do
 	[ "$(uci -q get network.$s.device)" = br-lan ] && [ "$(uci -q get network.$s.vlan)" = "$lvid" ] && { vsec=$s; break; }
 done
+# two adapters are in use already: this one stays out
+num=0
+for p in $(uci -q get "network.$br.ports"); do
+	[ "$p" != "$I" ] && case "$(readlink -f "/sys/class/net/$p/device" 2>/dev/null)" in */usb*) num=$((num + 1)) ;; esac
+done
+if [ "$num" -ge 2 ]; then
+	uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" && uci del_list "network.$br.ports=$I" && {
+		[ -n "$vsec" ] && uci -q del_list "network.$vsec.ports=$I:u*"
+		uci commit network; /etc/init.d/network reload >/dev/null 2>&1 &
+	}
+	logger -p user.warn -t usblan "$I is not used: two USB Ethernet adapters are LAN ports already"
+	exit 0
+fi
 vok=1
 [ -n "$vsec" ] && ! uci -q get "network.$vsec.ports" | tr ' ' '\n' | grep -q "^$I\(:\|$\)" && vok=
 uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$I" && [ -n "$vok" ] && [ -z "$fixed" ] && exit 0

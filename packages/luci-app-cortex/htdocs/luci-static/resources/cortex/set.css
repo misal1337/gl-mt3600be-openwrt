@@ -584,6 +584,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 @media (max-width: 768px) { .u-frow.u-gp-frow { grid-template-columns: minmax(0, 1fr); } }
 .u-vpnrun { margin-bottom: 16px; }
 .u-vpnrun > * + * { margin-top: 8px; }
+/* nothing to say (no VPN carries all traffic): no Status box */
+.u-sbox:has(.u-vpnrun:empty) { display: none; }
 .u-vkeep > label { flex: none; margin: 2px 0 0 auto; }
 
 /* Networks: an icon before each network's name */

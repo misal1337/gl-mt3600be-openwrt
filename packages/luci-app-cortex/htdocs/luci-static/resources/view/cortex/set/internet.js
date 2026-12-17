@@ -202,7 +202,7 @@ return view.extend({
 			const n = wanOn(p.device);
 
 			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
-				'data-tip': small ? null : [ `${/^lan\d+$/.test(p.device) || data.portLabel(p.device, p.role) == _('WAN') ? data.portLabel(p.device, p.role) : `${_('Port')} ${i + 1}`} (${p.device})`, p.usb ? _('USB Ethernet adapter') : null, n ? this.connLabel(n) : _('LAN'), speed(p) ].filter(Boolean).join(' · ') }, [
+				'data-tip': small ? null : [ p.device, p.usb ? _('USB Ethernet adapter') : null, n ? this.connLabel(n) : data.portLabel(p.device), speed(p) ].filter(Boolean).join(' · ') }, [
 				n ? data.icon('globe', 'cx-icon u-gp-i') : '',
 				p.usb && !small ? E('span', { 'class': 'u-gp-usb' }, [ 'USB' ]) : '',
 				small ? '' : E('span', { 'class': 'u-gp-n' }, [ data.portTile(p.device, i + 1) ]),
@@ -212,7 +212,7 @@ return view.extend({
 		const NEW = '+', LAN = '-';
 		const assign = (p) => {
 			if (p.usb)
-				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ _('LAN') ]);
+				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ data.portLabel(p.device) ]);
 			const cur = wanOn(p.device) || '';
 			const sel = E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
 				'change': (ev) => {
@@ -222,19 +222,25 @@ return view.extend({
 							/* one more Internet connection (wan2 ...) by DHCP on this port; its
 							   editor changes the rest. It joins WAN Priority by itself. */
 							wan.save(null, Object.assign(wan.read(null), { port: p.device, name: wan.freeName() }), this.ports);
-						else if (to == LAN)
-							this.remove(cur);
 						else
-							wan.movePort(to, p.device, this.ports);
+							this.remove(cur);
 						uci.save().then(() => ui.changes.init()).then(() => this.list());
 					};
-					const warn = !cur ? vui.wanGuard(this.snap, p.device) : null;
+					/* the LAN's only built-in port: the LAN is Wi-Fi (and USB adapters) after that */
+					const last = !cur && wan.lastLan(p.device);
+					const warn = !cur ? vui.wanGuard(this.snap, p.device) ||
+						(last ? _('This is the only built-in LAN port. After this, devices reach the router over Wi-Fi or a USB Ethernet adapter.') : null) : null;
 
 					if (!to || to == cur) return;
 					if (to == LAN && !confirm(_('Remove the Internet connection %s and use this port for the LAN?').format(this.connLabel(cur)))) { ev.target.value = cur; return; }
+					if (last && !this.lanWifi()) {
+						ev.target.value = cur;
+						ui.addNotification(null, E('p', {}, [ _('Turn on a Wi-Fi network of the LAN first: without it nothing could reach the router once its only LAN port is a WAN.') ]), 'warning');
+						return;
+					}
 					if (!warn) return go();
 					ev.target.value = cur;
-					ui.showModal(_('Use this port for %s?').format(this.connLabel(to == NEW ? wan.freeName() : to)), [
+					ui.showModal(_('Use this port for %s?').format(this.connLabel(wan.freeName())), [
 						E('p', {}, [ warn ]),
 						E('div', { 'class': 'right' }, [
 							E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
@@ -242,19 +248,15 @@ return view.extend({
 						])
 					]);
 				} }, [
-				/* a WAN's port is freed by removing or moving that WAN */
-				/* a port no WAN uses is in the LAN */
-				/* (a second one, wan2 ..., is removed here too: its port is the LAN's again) */
-				E('option', { 'value': cur ? LAN : '', 'disabled': cur && !/^wan\d+$/.test(cur) ? '' : null }, [ _('LAN') ]),
-				...eth.map((w) => E('option', { 'value': w['.name'], 'selected': w['.name'] == cur ? '' : null }, [ this.connLabel(w['.name']) ])),
-				cur ? '' : E('option', { 'value': NEW }, [ this.connLabel(wan.freeName()) ])
+				/* two choices: LAN, or a connection of its own (WAN 2 while there
+				   is a WAN). Taking over another port's WAN is done in that
+				   connection's settings (Port) */
+				E('option', { 'value': cur ? LAN : '' }, [ cur ? _('LAN') : data.portLabel(p.device) ]),
+				E('option', { 'value': cur || NEW, 'selected': cur ? '' : null }, [ this.connLabel(cur || wan.freeName()) ])
 			]);
 
-			/* the LAN's only wired port stays LAN */
-			if (!cur && wan.lastLan(p.device))
-				return E('span', { 'data-tip': _('The only LAN port: it cannot be used as a WAN.') }, [ _('LAN') ]);
-			/* a WAN's port with no other WAN to pick: its name, no drop-down */
-			if (cur && eth.length == 1)
+			/* the first WAN's port: its name, no drop-down */
+			if (cur && (eth.length == 1 || !/^wan\d+$/.test(cur)))
 				return E('span', {}, [ this.connLabel(cur) ]);
 			return sel;
 		};
@@ -279,7 +281,7 @@ return view.extend({
 				eth.some((w) => live(w['.name'])) ? E('span', {}, [ data.icon('chevron-up', 'cx-icon u-gp-lu'), _('Uplink') ]) : ''
 			]),
 			set.table([
-				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), /^lan\d+$/.test(p.device) ? data.portLabel(p.device) : data.portTile(p.device, 0) == 'W' ? _('WAN') : String(ports.indexOf(p) + 1) ]), 'u-gp-c1' ],
+				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), p.device ]), 'u-gp-c1' ],
 				[ _('WAN & LAN'), assign, 'u-gp-c2' ],
 				[ _('Speed'), (p) => this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
 				[ _('Connection'), conn, 'u-gp-c4' ],
@@ -363,6 +365,12 @@ return view.extend({
 		/* no logo for this AS: a globe */
 		const img = data.asnImg(isp.asn, { 'class': 'u-isp-logo', 'width': 20, 'height': 20 }, () => data.icon('globe'));
 		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ img, isp.name ]);
+	},
+
+	/* an enabled Wi-Fi network of the LAN */
+	lanWifi() {
+		return uci.sections('wireless', 'wifi-iface').some((w) => w.mode == 'ap' && w.disabled != '1' && L.toArray(w.network).indexOf('lan') >= 0 &&
+			uci.get('wireless', w.device, 'disabled') != '1');
 	},
 
 	connLabel(n) {

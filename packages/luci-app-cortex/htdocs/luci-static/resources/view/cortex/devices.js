@@ -26,7 +26,8 @@ function speedCls(p) {
 /* Port map: one square per port plus a greyed WAN/PON placeholder. */
 function portMap(snap) {
 	const ports = snap.ports.filter((p) => p.role != 'wan');
-	const wan = snap.ports.filter((p) => p.role == 'wan')[0];
+	const wans = snap.ports.filter((p) => p.role == 'wan');
+	const wan = wans[0];
 	const fibre = snap.uplink?.kind == 'fibre';
 
 	return E('div', {}, [
@@ -35,7 +36,8 @@ function portMap(snap) {
 			'href': L.url('admin/ports') + `#port=${p.device}`,
 			'aria-label': `${p.label}: ${p.up ? `${p.speed} Mbps` : _('Disconnected')}`,
 			'data-tip': `${p.label}: ${p.up ? `${p.speed} Mbps ${p.duplex || ''}` : _('Disconnected')}`
-		}, [ String(p.label).replace(/\D+/g, '') || p.label ])).concat([
+		}, [ String(p.label).replace(/\D+/g, '') || '1' ])).concat(wans.slice(1).map((p) => E('span', { 'class': `u-port ${speedCls(p)}`, 'role': 'img',
+			'aria-label': p.label, 'data-tip': `${p.label}: ${p.up ? `${p.speed} Mbps` : _('Disconnected')}` }, [ 'W' ])), [
 			E('span', { 'class': `u-port ${wan ? speedCls(wan) : fibre ? 'ge' : 'na'}`, 'role': 'img',
 				'aria-label': wan ? _('WAN port') : fibre ? _('Fibre uplink (GPON)') : _('Fibre uplink unavailable'),
 				'data-tip': wan ? `WAN: ${wan.up ? `${wan.speed} Mbps` : _('Disconnected')}` :

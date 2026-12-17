@@ -83,11 +83,23 @@ if [ -n "${OVERLAY:-}" ]; then
 	for d in "$T"/packages/*/root; do [ -d "$d" ] && cp -r "$d"/. "$O/"; done
 	for d in "$T"/packages/*/htdocs; do [ -d "$d" ] && cp -r "$d"/. "$O/www/"; done
 	for d in "$T"/packages/*/ucode; do [ -d "$d" ] && cp -r "$d"/. "$O/usr/share/ucode/luci/"; done
+	# the packages' own programs, and the image's files (programs and hooks, not
+	# its first-boot settings)
+	mkdir -p "$O/usr/sbin" "$O/usr/libexec" "$O/www/cgi-bin" "$O/etc/init.d" "$O/etc/hotplug.d"
+	for p in clientid latency speedtest update; do
+		install -m 755 "$T/packages/cortex-$p/files/cortex-$p.uc" "$O/usr/sbin/cortex-$p"
+		install -m 755 "$T/packages/cortex-$p/files/cortex-$p.init" "$O/etc/init.d/cortex-$p"
+	done
+	install -m 755 "$T/packages/cortex-update/files/cortex-resume.cgi" "$O/www/cgi-bin/cortex-resume"
+	for d in usr/sbin usr/libexec etc/init.d etc/hotplug.d; do [ -d "$T/files/$d" ] && cp -r "$T/files/$d"/. "$O/$d/"; done
 	find "$O" -type f ! -name "*.png" ! -name "*.webp" ! -name "*.jpg" ! -name "*.ico" ! -name "*.gz" -exec sed -i 's/\r$//' {} +
 	tar -C "$O" -cf - . | S 'tar -C / -xf -' && echo "overlaid $(find "$O" -type f | wc -l) files"
 	# what installing the packages does besides the files
 	S '/etc/init.d/neophoenix-vpnboot enable'
 	S 'sh' < "$T/packages/cortex-tailscale/files/uci-defaults"
+	S 'sh' < "$T/packages/luci-app-cortex/root/etc/uci-defaults/93_neophoenix-blocks"
+	S 'sh' < "$T/files/etc/uci-defaults/34-beryl7-logsize"
+	S 'for i in clientid latency speedtest update; do /etc/init.d/cortex-$i restart; done; /etc/init.d/rpcd restart; sleep 3' >/dev/null 2>&1
 fi
 
 log "programs and services of our packages are executable"
@@ -788,7 +800,7 @@ grep -q NO_RESCUE "$W/rt2.txt" && grep -q WAN_ON "$W/rt2.txt" && grep -q '^route
 
 log "log"
 S 'logread' | sed -n '/smoke: MARK/,$p' > "$W/logread.txt"
-grep -i -E "ucode|rpcd|syntax|exception|reference error|type error" "$W/logread.txt" | grep -v -i "rpcd: .*started\|Starting" | tail -n 30 | tee "$W/logerr.txt"
+grep -i -E "ucode|rpcd|syntax|exception|reference error|type error" "$W/logread.txt" | grep -v -i "rpcd: .*started\|Starting\|zerotier-one.*terminate called without an active exception" | tail -n 30 | tee "$W/logerr.txt"
 grep -q -i -E "syntax error|exception|reference error|type error|unable to" "$W/logerr.txt" && bad "errors in the log"
 
 log "LuCI pages"

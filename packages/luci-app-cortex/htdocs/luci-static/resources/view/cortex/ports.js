@@ -78,13 +78,12 @@ return view.extend({
 			}) },
 			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
 				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ data.portTile(p.device, p.idx) ]), E('span', { 'class': 'u-name-t' }, [
-					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
+					E('span', {}, [ p.device ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
 			/* A04/PT02: the 10.6 default set (Port, Name, Anomaly, STP,
 			   Connection, Operation, PoE Mode, Speed, VLANs); Status and
 			   Interface stay available in Customize Columns */
-			{ key: 'name', title: _('Name'), value: (p) => p.label },
+			{ key: 'name', title: _('Name'), phone: true, value: (p) => p.label },
 			{ key: 'state', title: _('Status'), hidden: true, value: (p) => p.up ? 1 : 0, render: (p) => p.up ? E('span', { 'class': 'u-ok' }, [ _('Up') ]) : E('span', { 'class': 'u-muted' }, [ _('Down') ]) },
-			{ key: 'device', title: _('Interface'), hidden: true },
 			{ key: 'anomaly', title: _('Anomaly'), render: () => '—' },
 			{ key: 'stp', title: _('STP'), render: () => '—' },
 			{ key: 'conn', title: _('Connection') },
@@ -199,7 +198,7 @@ return view.extend({
 			const names = p.clients.map((c) => c.display);
 
 			return Object.assign({}, p, {
-				idx: +(String(p.label).match(/\d+/) || [ i + 1 ])[0],
+				idx: i + 1,
 				conn: names.length ? names[0] + (names.length > 1 ? ` +${names.length - 1}` : '') : null,
 				vlan: vui.summary(this.vm, p.device)
 			});
@@ -300,7 +299,7 @@ return view.extend({
 		return [
 			cui.section(null, [
 				field(_('Name'), E('input', { 'type': 'text', 'value': p.label, 'disabled': '', 'aria-label': _('Name'),
-					'data-tip': _('Port names come from the hardware and cannot be changed here.') })),
+					'data-tip': _('The name follows what the port is set up as (WAN, WAN 2, LAN): Settings › Internet, Gateway Ports.') })),
 				field(_('Port State'), E('div', { 'class': 'u-fradios' }, [ off(_('Active'), true, noState), off(_('Disabled'), false, noState) ]))
 			], { cls: 'u-psec-form' }),
 			this.portManager(p),

@@ -527,7 +527,7 @@ return baseclass.extend({
 		   trm_wwan) is set up on Settings › Repeater, which picks the network */
 		const rep = !n && !!ctx.repeater;
 
-		f.select('port', _('Port'), r.port, [ [ '', _('Select a port') ], ...eth.map((p) => [ p, ctx.up(p) ? _('%s (link active)').format(data.portLabel(p)) : data.portLabel(p) ]),
+		f.select('port', _('Port'), r.port, [ [ '', _('Select a port') ], ...eth.map((p) => [ p, ctx.up(p) ? _('%s (link active)').format(`${data.portLabel(p)} · ${p}`) : `${data.portLabel(p)} · ${p}` ]),
 			...(rep ? [ [ REPEATER, _('WiFi Repeater (hotel, café or other Wi-Fi)') ] ] : []),
 			...(pon ? [ [ PON, tx ? _('Fibre (PON)') : _('Fibre (PON), upstream not available yet') ] ] : []) ], {
 			validate: (v, all) => !v ? _('Select the port connected to your modem or ONT.') :

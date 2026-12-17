@@ -298,10 +298,11 @@ return view.extend({
 
 	/*
 	 * Remote Access (Settings > Internet) is on: the router opens from the
-	 * Internet, also while a VPN runs. The Dynamic DNS names that lead to it,
-	 * by the address families it is open for.
+	 * Internet, also while a VPN carries all traffic (the only time this is
+	 * shown). The Dynamic DNS names that lead to it, by the address families
+	 * it is open for.
 	 */
-	remoteLine(running) {
+	remoteLine() {
 		const fam = [ 4, 6 ].filter((n) => { const r = uci.get('firewall', `np_wan_web${n}`); return r && r.enabled != '0'; });
 		if (!fam.length) return '';
 		const names = [ ...new Set(uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && fam.indexOf(d.use_ipv6 == '1' ? 6 : 4) >= 0).map(ddnsName).filter(Boolean)) ];
@@ -310,7 +311,7 @@ return view.extend({
 		return E('div', { 'class': 'u-sinfo warn' }, [ cui.icon('triangle-alert'), E('span', {}, [
 			names.length ? _('Remote Access is on (%s): this router opens from the Internet at %s.').format(f, names.join(', ')) :
 				_('Remote Access is on (%s): this router opens from the Internet at its own address.').format(f), ' ',
-			running ? _('That shows your real Internet address, not the one of the VPN.') : _('It stays open while a VPN runs.'), ' ',
+			_('That shows your real Internet address, not the one of the VPN.'), ' ',
 			_('To close it, turn off Remote Access in Settings › Internet.') ]) ]);
 	},
 
@@ -542,9 +543,8 @@ return view.extend({
 		const recent = (v.blocked || []).filter((b) => Date.now() / 1000 - b.time < 86400).reverse();
 
 		return E('div', { 'class': 'u-vpnrun' }, [
-			this.remoteLine(!!r),
-			set.info(r ? _('%s carries all traffic. VPNs with Route All off stay connected next to it.').format(vpnName(r.kind, r.name)) :
-				_('No VPN carries all traffic: the devices use the plain Internet connection.')),
+			r ? this.remoteLine() : '',
+			r ? set.info(_('%s carries all traffic. VPNs with Route All off stay connected next to it.').format(vpnName(r.kind, r.name))) : '',
 			!r && v.boot_off?.length ? set.info(_('The router restarted, and Route All of %s was turned off for safety. The devices use the plain Internet connection: turn Route All on again if you want it.').format(v.boot_off.map((b) => vpnName(b.kind, b.name)).join(', '))) : '',
 			v.fallback ? set.info(_('%s does not answer (its server is down, or the subscription or key is no longer valid). Without the Kill Switch, the traffic uses the plain Internet connection until it answers again.').format(vpnName(r?.kind, r?.name))) : '',
 			v.v6_blocked ? set.info(_('While %s carries all traffic, the devices behind this router get no IPv6 to the Internet (they use IPv4, through the VPN): their IPv6 addresses are your provider\'s and would leave without the VPN.').format(vpnName(r?.kind, r?.name))) : '',
