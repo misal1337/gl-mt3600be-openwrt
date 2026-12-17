@@ -53,7 +53,7 @@ return view.extend({
 		   router answers the calls of each in turn */
 		return Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'network', 'firewall', 'system', 'dhcp' ]), set.quiet(uci.load('wireless'), null), set.quiet(uci.load('neophoenix'), null), wanform.load() ]),
 			set.ifaces(), set.ports(), data.load(), hw.gpon(), hw.gponStatus(),
-			speedtest.schedule(), speedtest.history(20), hw.offload(), latency.status(), Promise.all([ set.quiet(uci.load('g2425g-gpon'), null), set.quiet(uci.load('sqm'), null) ]).then(([ g ]) => g),
+			speedtest.schedule(), speedtest.history(100), hw.offload(), latency.status(), Promise.all([ set.quiet(uci.load('g2425g-gpon'), null), set.quiet(uci.load('sqm'), null) ]).then(([ g ]) => g),
 			L.resolveDefault(callIsp(), null), mode.load(),
 			/* Multi-WAN (WAN Priority) by its own config: in Router mode the
 			   tools status is no longer asked for, which hid the list */
@@ -500,8 +500,9 @@ return view.extend({
 	 * UniFi's Peak Util.: the highest 5-minute throughput of the last day
 	 * (collectd's MAX archive of the WAN's device) against the line's
 	 * capacity, download / upload. Capacity: the Smart Queues rates when a
-	 * queue is on for this WAN, else the newest speed test; without either
-	 * the cell stays "-" and says why. Filled in once the RRD is read.
+	 * queue is on for this WAN, else its best speed test of the last 30 days
+	 * (a test of another line or a VPN says nothing about it, one bad moment
+	 * little); without either the cell stays "-" and says why. Filled in once the RRD is read.
 	 */
 	peakUtil(s) {
 		const i = this.live[s['.name']];
@@ -512,10 +513,12 @@ return view.extend({
 			return null;
 
 		const q = uci.sections('sqm', 'queue').filter((x) => x.enabled == '1' && [ dev, i.device, s['.name'] ].indexOf(x.interface) >= 0)[0];
-		const t = (this.hist || []).filter((r) => r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0];
+		const ts = (this.hist || []).filter((r) => r.down > 0 && r.up > 0 && r.iface == dev && r.time > Date.now() / 1000 - 30 * 86400);
+		const best = (k) => ts.reduce((a, r) => +r[k] > +a[k] ? r : a, ts[0]);
+		const t = ts.length ? best('down') : null;
 		/* Mbit/s */
 		const cap = q && +q.download && +q.upload ? { down: +q.download / 1000, up: +q.upload / 1000, src: _('Smart Queues rates') }
-			: t ? { down: +t.down, up: +t.up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
+			: t ? { down: +t.down, up: +best('up').up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
 		const cell = E('span', { 'data-tip': cap ? null : _('Run a speed test (or set Smart Queues rates) so the line capacity is known.') }, [ '-' ]);
 
 		if (!cap)

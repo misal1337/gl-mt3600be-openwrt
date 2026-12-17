@@ -25,6 +25,8 @@ const AUTH = '/etc/neophoenix/pia.auth';
 
 const IP4 = /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/;
 const KEY = /^[A-Za-z0-9+\/]{43}=$/;
+/* compiled once and without {1,100}: in the loop over the servers that took 6 s */
+const CN = /^[A-Za-z0-9.-]+$/, CCODE = /^[A-Z][A-Z]$/, RID = /^[A-Za-z0-9_-]+$/;
 
 function run(cmd) {
 	const p = popen(cmd, 'r');
@@ -104,9 +106,9 @@ function servers(dev) {
 
 	const list = [];
 	for (let g in j) {
-		const wg = filter(g.servers?.wg ?? [], (s) => match(s.ip ?? '', IP4) && match(s.cn ?? '', /^[A-Za-z0-9.-]{1,100}$/));
-		if (g.offline || !length(wg) || !match(g.id ?? '', /^[A-Za-z0-9_-]{1,64}$/)) continue;
-		push(list, { id: g.id, name: `${g.name}`, code: match(g.country ?? '', /^[A-Z]{2}$/) ? g.country : '', geo: !!g.geo,
+		const wg = filter(g.servers?.wg ?? [], (s) => match(s.ip ?? '', IP4) && length(s.cn) <= 100 && match(s.cn ?? '', CN));
+		if (g.offline || !length(wg) || length(g.id) > 64 || !match(g.id ?? '', RID)) continue;
+		push(list, { id: g.id, name: `${g.name}`, code: match(g.country ?? '', CCODE) ? g.country : '', geo: !!g.geo,
 			wg: map(wg, (s) => ({ ip: s.ip, cn: s.cn })) });
 	}
 	mkdir(RUN, 0755);
