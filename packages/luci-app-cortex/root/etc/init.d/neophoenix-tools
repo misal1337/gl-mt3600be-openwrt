@@ -9,8 +9,11 @@ start_service() {
 	/usr/sbin/neophoenix-tools boot
 }
 
+# in the background: the services of one change reload one after another, and
+# the firewall waited seconds for this one (a device just blocked stayed online).
+# One at a time by its own lock; fd 1000 is rc.common's, held by no child
 reload_service() {
-	/usr/sbin/neophoenix-tools apply
+	/usr/sbin/neophoenix-tools apply </dev/null >/dev/null 2>&1 1000>&- &
 }
 
 service_triggers() {
