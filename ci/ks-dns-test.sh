@@ -5,7 +5,8 @@ which wg >/dev/null 2>&1 || { echo SKIP; exit 0; }
 cp /etc/config/network /tmp/kn; cp /etc/config/firewall /tmp/kf
 uci set network.tks=interface; uci set network.tks.proto=wireguard; uci set network.tks.private_key=$(wg genkey); uci add_list network.tks.addresses=10.77.0.2/32; uci set network.tks.cortex_killswitch=1
 p=$(uci add network wireguard_tks); uci set network.$p.public_key=$(wg genkey | wg pubkey); uci set network.$p.endpoint_host=10.0.3.2; uci set network.$p.endpoint_port=51999; uci add_list network.$p.allowed_ips=0.0.0.0/0; uci set network.$p.route_allowed_ips=1; uci commit network; /sbin/reload_config; sleep 10
-B=$(uci get network.lan.device); R=$(uci get network.lan.ipaddr | cut -d/ -f1)
+B=$(uci get network.lan.device); R=$(ip -4 -o addr show dev $B | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n1)
+[ -n "$R" ] || { echo "no LAN address on $B"; ip -4 -o addr; }
 ip netns add kc || { echo SKIP; exit 0; }; ip link add kc0 type veth peer name kc1; ip link set kc1 netns kc; ip link set kc0 master ${B%.1} up; bridge vlan add dev kc0 vid 1 pvid untagged 2>/dev/null; ip netns exec kc sh -c "ip link set lo up; ip link set kc1 up; ip addr add ${R%.*}.222/24 dev kc1"; sleep 3
 dev() { ip netns exec kc nslookup -type=a router.kstest $R 2>&1 | grep -q '10.9.9.9'; }
 own() { nslookup -type=a router.kstest 127.0.0.1 2>&1 | grep -q '10.9.9.9'; }
