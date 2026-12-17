@@ -13,7 +13,8 @@ own() { nslookup -type=a router.kstest 127.0.0.1 2>&1 | grep -q '10.9.9.9'; }
 # wait for an answer (or none) to the device, up to 20 seconds
 w() { for i in 1 2 3 4 5 6 7 8 9 10; do if [ "$1" = y ]; then dev && return 0; else dev || return 0; fi; sleep 2; done; return 1; }
 d=$(uci add dhcp domain); uci set dhcp.$d.name=router.kstest; uci set dhcp.$d.ip=10.9.9.9; /etc/init.d/dnsmasq restart; sleep 3
-w y && echo KS_UP
+diag() { echo "-- state:"; for f in /var/run/neophoenix/vpn.*; do echo "$f: $(head -c 600 $f)"; done; ip rule; ip -4 route; wg show 2>&1 | grep -v private; ifstatus tks | head -n 12; ip -br link; nft list table inet neophoenix_ks; logread | grep -iE "VPN|tks" | tail -n 15; ip netns exec kc nslookup -type=a router.kstest $R; }
+w y && echo KS_UP || diag
 ifdown tks; w n && own && echo KS_DOWN
 ifup tks; w y && echo KS_AGAIN
 uci delete network.tks.cortex_killswitch; uci commit network; /sbin/reload_config; sleep 2; ifdown tks; sleep 4; dev && echo KS_OFF

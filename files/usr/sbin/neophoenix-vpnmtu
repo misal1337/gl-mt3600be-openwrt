@@ -22,7 +22,7 @@
 #      1380 for clients anywhere
 #
 # An MTU set by hand (uci network.<if>.mtu) is never touched; one from an
-# imported configuration (cortex_mtu_max: Proton VPN, NordVPN, AmneziaWG)
+# imported configuration (cortex_mtu_max: Proton VPN, NordVPN, PIA, AmneziaWG)
 # is the most it gets. Results are
 # kept per tunnel and Primary for 6 hours (a tunnel restarted gets its
 # value back at once); measured again when the Primary changes (force), a

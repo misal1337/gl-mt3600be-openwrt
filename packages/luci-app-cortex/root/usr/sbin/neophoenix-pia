@@ -1,0 +1,98 @@
+#!/usr/bin/ucode
+// neophoenix-pia check: a Private Internet Access tunnel that does not
+// connect (PIA drops keys not used for a while, and servers come and go) gets
+// a new key at a server of the same region. From neophoenix-tools every
+// minute; asked over the Internet connections themselves, so also while a
+// Kill Switch holds the devices. Only with a token or a kept account.
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { readfile, writefile, popen, mkdir, open } from 'fs';
+import { cursor } from 'uci';
+import * as pia from 'cortex.pia';
+
+const ST = '/var/run/neophoenix/pia-state.json';
+const log = (s) => system([ 'logger', '-t', 'neophoenix', s ]);
+
+if (ARGV[0] != 'check') {
+	warn('usage: neophoenix-pia check\n');
+	exit(1);
+}
+
+function sh(cmd) {
+	const p = popen(`${cmd} 2>/dev/null`, 'r');
+	const out = p?.read('all') ?? '';
+	p?.close();
+	return out;
+}
+
+function parse(s) {
+	try { return json(s); } catch (e) { return null; }
+}
+
+const c = cursor(), mine = [];
+c.foreach('network', 'interface', (s) => {
+	if (s.cortex_provider == 'pia' && s.cortex_pia_region && s.proto == 'wireguard' && s.disabled != '1' && s.auto != '0' &&
+	    match(s['.name'], /^[A-Za-z0-9_]{1,15}$/))
+		push(mine, { name: s['.name'], region: s.cortex_pia_region });
+});
+if (!length(mine) || !(pia.token() || pia.saved())) exit(0);
+
+mkdir('/var/run/neophoenix', 0755);
+const lock = open('/var/run/neophoenix/pia.lock', 'w');
+if (!lock || !lock.lock('xn')) exit(0);
+
+const st = parse(readfile(ST) ?? '') ?? {};
+let devs = null;
+
+for (let t in mine) {
+	const i = parse(sh(`ubus call network.interface.${t.name} status`)) ?? {};
+	const hs = +(match(sh(`wg show ${t.name} latest-handshakes`), /\t([0-9]+)/)?.[1] ?? 0);
+	const now = time();
+
+	/* up long enough to have connected, and no handshake for 4 minutes
+	   (with its keepalive a tunnel that works has one every 2) */
+	if (!i.up || (i.uptime ?? 0) < 60) continue;
+	if (hs && now - hs < 240) { delete st[t.name]; continue; }
+
+	/* again after 2, 4, 8 ... 60 minutes */
+	const s = st[t.name] ?? { n: 0, at: 0 };
+	if (s.n && now >= s.at && now - s.at < min(3600, 60 * (1 << min(s.n, 6)))) continue;
+
+	const pe = c.get_first('network', `wireguard_${t.name}`);
+	if (!pe) continue;
+	devs ??= pia.wans();
+	if (!length(devs)) break;
+
+	let r = null;
+	for (let d in devs) {
+		r = pia.connect(t.region, d, c.get('network', pe, 'endpoint_host'));
+		if (r.ok || r.refused || r.signin) break;
+	}
+	st[t.name] = { n: s.n + 1, at: time() };
+	writefile(ST, sprintf('%J', st));
+
+	if (!r?.ok) {
+		log(sprintf('Private Internet Access: %s does not connect, and no new key: %s', t.name, r?.error ?? 'no answer'));
+		if (r?.refused || r?.signin) break;
+		continue;
+	}
+
+	/* only where the tunnel is still the one asked for (the page may have changed it) */
+	const w = cursor();
+	if (w.get('network', t.name, 'cortex_pia_region') != t.region || !w.get('network', pe)) continue;
+	w.set('network', t.name, 'private_key', r.key);
+	w.set('network', t.name, 'addresses', [ `${r.address}/32` ]);
+	if (length(r.dns)) w.set('network', t.name, 'cortex_dns', r.dns);
+	w.set('network', t.name, 'cortex_server', r.host);
+	w.set('network', pe, 'public_key', r.server_key);
+	w.set('network', pe, 'endpoint_host', r.ip);
+	w.set('network', pe, 'endpoint_port', `${r.port}`);
+	w.commit('network');
+	log(sprintf('Private Internet Access: %s did not connect, new key at %s', t.name, r.host));
+	system('ubus call network reload >/dev/null 2>&1');
+	system([ 'ifup', t.name ]);
+}
+writefile(ST, sprintf('%J', st));
+lock.lock('u');
+lock.close();

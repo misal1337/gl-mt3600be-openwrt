@@ -113,7 +113,7 @@ function hints() {
 			for (let d in [ i.l3_device, i.device ]) if (d) out[d] = true;
 	for (let l in split(sh('ip neigh show'), '\n')) {
 		const m = match(l, /^(\S+) dev (\S+) lladdr (\S+)/);
-		if (m && !out[m[2]] && !match(m[2], /^(ztnp|zt|tailscale|tun|tap|wg|awg|proton)/) && !match(l, / FAILED$/)) add(m[3], m[1]);
+		if (m && !out[m[2]] && !match(m[2], /^(ztnp|zt|tailscale|tun|tap|wg|awg|proton|nord|pia)/) && !match(l, / FAILED$/)) add(m[3], m[1]);
 	}
 	/* this router's own interfaces */
 	for (let l in split(sh('ip -o addr show'), '\n')) {
@@ -519,7 +519,7 @@ const methods = {
 					r.names[s['.name']] = known[s['.name']].country;
 			});
 			/* for the dashboard's VPN button: the name given on the VPN page
-			   and the provider (Proton VPN, NordVPN), which the page reads itself */
+			   and the provider (Proton VPN, NordVPN, PIA), which the page reads itself */
 			if (r.running && r.running.kind != 'tailscale') {
 				const c = cursor();
 				r.running.label = c.get('network', r.running.name, 'cortex_label') ?? r.names[r.running.name] ?? null;

@@ -8,7 +8,7 @@
  * colour: white dots on its black badge, as its app icon. Proton VPN: its
  * mark in green and violet on a dark badge; NordVPN: the white mountain on blue;
  * OpenVPN: its orange ring and blue keyhole on white (drawn for this page).
- * Paths: Tailscale, WireGuard, Proton VPN and NordVPN from Simple Icons (CC0 1.0); AmneziaWG
+ * Paths: Tailscale, WireGuard, Proton VPN, NordVPN and Private Internet Access from Simple Icons (CC0 1.0); AmneziaWG
  * from the AmneziaVPN client (client/images/amneziaLogo.svg, GPL-3.0).
  * The names and logos belong to their owners and only name the VPN here.
  */
@@ -34,6 +34,11 @@ const LOGOS = {
 		"vb": "0 0 24 24",
 		/* NordVPN's white mountain on its blue badge */
 		"svg": "<rect width=\"24\" height=\"24\" rx=\"5.5\" fill=\"#4687FF\"/><svg x=\"3.5\" y=\"3\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\"><path fill=\"#fff\" d=\"M2.2838 21.5414A11.9866 11.9866 0 010 14.4832C0 7.8418 5.3727 2.4586 12 2.4586c6.6279 0 12 5.3832 12 12.0246a11.9853 11.9853 0 01-2.2838 7.0582l-5.7636-9.3783-.5565.9419.5645 2.6186L12 8.9338l-2.45 4.1447.5707 2.6451-2.0764-3.5555-5.7605 9.3733z\"/></svg>"
+	},
+	"pia": {
+		"vb": "0 0 24 24",
+		/* Private Internet Access's robot in white on its green badge */
+		"svg": "<rect width=\"24\" height=\"24\" rx=\"5.5\" fill=\"#1E811F\"/><svg x=\"3\" y=\"3\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\"><path fill=\"#fff\" d=\"M10.8078 5.7639a.812.812 0 1 0-.812.812.8115.8115 0 0 0 .812-.812m3.196-.8115a.812.812 0 1 0 .8114.8115.812.812 0 0 0-.8115-.8115m-.8757 2.1535a1.686 1.686 0 0 1-2.2571 0 .2106.2106 0 0 0-.2855.3092 2.0645 2.0645 0 0 0 2.8298 0 .2108.2108 0 1 0-.2866-.3092M11.9473 0C7.9939 0 4.789 3.2048 4.789 7.1582V8.543c0 .0084.0016.0202.002.0293-.7826.1443-1.3781.8232-1.3888 1.6464a2.3927 2.3927 0 0 0-.33 1.2208v9.1777a2.4154 2.4154 0 0 0 1.7851 2.3281A1.7667 1.7667 0 0 0 6.4727 24h2.0058a1.7627 1.7627 0 0 0 1.5762-.9668h3.6816c.3009.5943.9101.9678 1.5762.9668h2.0078a1.7718 1.7718 0 0 0 1.5899-1c1.1652-.1914 2.02-1.2 2.0175-2.3809v-9.1777a2.4275 2.4275 0 0 0-.3144-1.1973v-.0098c-.001-.7739-.5211-1.423-1.2305-1.625V7.1582C19.3828 3.2048 16.1761 0 12.2227 0Zm.0312 2.5586h.2149c2.4754 0 4.4824 2.005 4.4824 4.4805V8.543H15.668a1.6666 1.6666 0 0 0-1.1739.4804H9.5273a1.675 1.675 0 0 0-1.1836-.4804h-.8476V7.039c0-2.4754 2.007-4.4804 4.4824-4.4804zm.0254 9.4922v.0039a1.9739 1.9739 0 0 1 1.1055 3.6035.3126.3126 0 0 0-.1328.2988l.4863 3.2969a.307.307 0 0 1-.0703.2461.3137.3137 0 0 1-.2344.1074h-2.3164a.3097.3097 0 0 1-.3047-.3535l.4844-3.2969a.2934.2934 0 0 0-.129-.2949 1.975 1.975 0 0 1 .8848-3.5976 2.176 2.176 0 0 1 .2266-.0137z\"/></svg>"
 	},
 	"openvpn": {
 		"vb": "0 0 24 24",

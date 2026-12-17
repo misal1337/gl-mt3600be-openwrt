@@ -820,6 +820,10 @@ log "the Kill Switch and the devices' DNS"
 S 'apk add ip-full ip-bridge kmod-veth wireguard-tools kmod-wireguard >/dev/null 2>&1; modprobe veth 2>/dev/null; sh -s' < "$TOP/ci/ks-dns-test.sh" > "$W/ksdns.txt" 2>&1; cat "$W/ksdns.txt"
 grep -q SKIP "$W/ksdns.txt" || for t in KS_UP KS_DOWN KS_AGAIN KS_OFF; do grep -q "^$t$" "$W/ksdns.txt" || bad "Kill Switch and DNS: no $t"; done
 
+log "Private Internet Access with a stand-in for its servers"
+S 'apk add ip-full kmod-veth wireguard-tools kmod-wireguard openssl-util curl >/dev/null 2>&1; modprobe veth 2>/dev/null; sh -s' < "$TOP/ci/pia-test.sh" > "$W/pia.txt" 2>&1; cat "$W/pia.txt"
+grep -q SKIP "$W/pia.txt" || for t in PIA_REGIONS PIA_ASKS PIA_REFUSED PIA_SIGNIN PIA_PRIVATE PIA_KEY PIA_UP PIA_GUARD PIA_KS PIA_LEFT PIA_HEALED PIA_CLEAN PIA_OUT; do grep -q "^$t$" "$W/pia.txt" || bad "PIA: no $t"; done
+
 log "the IPv6 check with two IPv6 connections"
 S 'apk add ip-full kmod-veth >/dev/null 2>&1; sh -s' < "$TOP/ci/ip6check-test.sh" > "$W/ip6check.txt" 2>&1; cat "$W/ip6check.txt"
 grep -q SKIP "$W/ip6check.txt" || for t in BOTH DEADB BACK; do grep -q "^$t$" "$W/ip6check.txt" || bad "IPv6 check: no $t"; done

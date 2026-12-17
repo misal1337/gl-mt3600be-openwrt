@@ -675,6 +675,8 @@ tick() {
 	[ -x /usr/sbin/neophoenix-ip6check ] && ( /usr/sbin/neophoenix-ip6check </dev/null >/dev/null 2>&1 & )
 	# one VPN at a time (a Tailscale exit node set elsewhere is caught here)
 	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard
+	# a Private Internet Access tunnel whose key was dropped there: a new one
+	[ -x /usr/sbin/neophoenix-pia ] && ( /usr/sbin/neophoenix-pia check </dev/null >/dev/null 2>&1 & )
 	# Taildrop only onto a USB drive: the drive came or went unnoticed
 	[ -x /usr/sbin/neophoenix-taildrop ] && /usr/sbin/neophoenix-taildrop check
 	# a certificate per Dynamic DNS name: a name removed or unticked on the

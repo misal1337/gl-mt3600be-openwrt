@@ -1,13 +1,13 @@
 {
 	"luci-app-cortex-vpn": {
-		"description": "Grant access to the NeoPhoenix VPN and CyberSecure settings: WireGuard servers, clients and keys, the Proton VPN and NordVPN tunnels (NordVPN key and servers), OpenVPN tunnels (imported .ovpn files), the adblock-fast switch and status, Encrypted DNS (DNS over HTTPS servers and switch) and DNS redirection",
+		"description": "Grant access to the NeoPhoenix VPN and CyberSecure settings: WireGuard servers, clients and keys, the Proton VPN, NordVPN and Private Internet Access tunnels (keys and servers), OpenVPN tunnels (imported .ovpn files), the adblock-fast switch and status, Encrypted DNS (DNS over HTTPS servers and switch) and DNS redirection",
 		"read": {
 			"ubus": {
 				"network.interface": [ "dump" ],
 				"luci.wireguard": [ "getWgInstances" ],
 				"luci.adblock-fast": [ "getInitStatus" ],
 				"service": [ "list" ],
-				"cortex.vpnpro": [ "nord_countries", "nord_server" ],
+				"cortex.vpnpro": [ "nord_countries", "nord_server", "pia_status", "pia_regions" ],
 				"cortex.ovpn": [ "status", "parse" ]
 			},
 			"uci": [ "network", "firewall", "adblock-fast", "https-dns-proxy", "cortex" ]
@@ -15,7 +15,7 @@
 		"write": {
 			"ubus": {
 				"luci.wireguard": [ "generateKeyPair", "getPublicAndPrivateKeyFromPrivate", "generatePsk" ],
-				"cortex.vpnpro": [ "nord_key" ],
+				"cortex.vpnpro": [ "nord_key", "pia_signin", "pia_connect", "pia_signout" ],
 				"cortex.ovpn": [ "save" ]
 			},
 			"uci": [ "network", "firewall", "adblock-fast", "https-dns-proxy", "cortex" ]

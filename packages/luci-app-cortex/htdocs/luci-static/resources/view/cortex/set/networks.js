@@ -97,7 +97,7 @@ return view.extend({
 	},
 
 	/* the list: the local networks, then every VPN tunnel (WireGuard, Proton
-	   VPN, NordVPN and OpenVPN are not local networks to the editor's checks) */
+	   VPN, NordVPN, PIA and OpenVPN are not local networks to the editor's checks) */
 	listed() {
 		const l = this.nets();
 

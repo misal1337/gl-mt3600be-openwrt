@@ -342,7 +342,7 @@ function lookup(iface, dev, multi) {
 	if (r.asn) r.nat4 = nat4(iface, dev, multi);
 	/* a VPN service's own name is on the page already: the network its server
 	   is in instead, whose AS number (and logo) this is ("ProtonVPN" -> WorldStream) */
-	if (r.source == 'ui' && length(r.org) && match(r.name, /^(proton|nord) *vpn/i))
+	if (r.source == 'ui' && length(r.org) && match(r.name, /^((proton|nord) *vpn|private *internet *access)/i))
 		r.name = short_name(r.org);
 	/* a VPN carrying all traffic, a Tailscale exit node: the address the
 	   Internet sees, for the dashboard (in /tmp only, never a WAN's own) */

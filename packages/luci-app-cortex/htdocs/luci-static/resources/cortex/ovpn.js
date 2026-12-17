@@ -145,7 +145,7 @@ return baseclass.extend({
 			validate: (v) => !s && !v ? _('Paste or load a configuration.') : null }, _('Configuration'));
 
 		f.input('username', _('Username'), s?.username || '', { autocomplete: 'off',
-			help: _('If the server asks for one: the OpenVPN username from your provider\'s account page (Proton VPN and NordVPN have separate OpenVPN credentials, not your account login).') });
+			help: _('If the server asks for one: the OpenVPN username from your provider\'s account page (Proton VPN and NordVPN have separate OpenVPN credentials, not your account login; Private Internet Access uses the account login).') });
 		f.input('password', _('Password'), '', { password: true,
 			placeholder: s?.password ? _('Unchanged') : '', help: _('Kept on this router, readable only by its administrators.') });
 

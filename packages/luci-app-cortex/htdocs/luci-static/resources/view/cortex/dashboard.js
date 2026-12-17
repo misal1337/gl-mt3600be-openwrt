@@ -1366,7 +1366,7 @@ return view.extend({
 	/* the VPN's name as the VPN page shows it (it cannot be renamed here) */
 	vpnTitle(vr) {
 		if (vr.kind == 'tailscale') return _('Tailscale Exit Node');
-		const p = { proton: 'Proton VPN', nord: 'NordVPN' }[vr.provider];
+		const p = { proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN' }[vr.provider];
 		const k = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[vr.kind] || vr.kind;
 		const n = vr.label || vr.name;
 
@@ -1404,7 +1404,7 @@ return view.extend({
 
 		if (this.vswEl?.dataset.key == key) return this.vswEl;
 
-		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : vr.provider == 'proton' ? 'proton' : vr.provider == 'nord' ? 'nord' :
+		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : [ 'proton', 'nord', 'pia' ].indexOf(vr.provider) >= 0 ? vr.provider :
 			({ amneziawg: 'amnezia', openvpn: 'openvpn' })[vr.kind] || 'wireguard';
 		const img = data.asnImg(viaIsp?.asn, { 'class': 'u-dvpn-logo', 'width': 18, 'height': 18 }, () => cui.icon('globe'));
 		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),

@@ -9,9 +9,9 @@
 'require cortex.data as data';
 
 /*
- * Settings > VPN > Proton VPN and NordVPN: client tunnels to a VPN
+ * Settings > VPN > Proton VPN, NordVPN and PIA VPN: client tunnels to a VPN
  * provider, one row per server (country), each a plain WireGuard interface
- * (proto wireguard, cortex_provider proton|nord) with one peer carrying all
+ * (proto wireguard, cortex_provider proton|nord|pia) with one peer carrying all
  * traffic, its own firewall zone (masquerade, nothing in) and the LAN
  * forwarding, staged as UCI so Apply Changes and its rollback cover them.
  * Enabled, Route All and Kill Switch are the switches every VPN tab has;
@@ -23,19 +23,29 @@
  *    once (rpcd cortex.vpnpro asks NordVPN's API; the token is not kept);
  *    a country is then a click: the recommended server there is looked up
  *    again whenever the row is refreshed.
+ *  - Private Internet Access: the account signs in once, then a region is a
+ *    click: the router makes a key and registers it at a server there. PIA
+ *    drops keys that are not used: neophoenix-pia makes a new one then.
+ *    Configuration files can be imported as well.
  * Licensed to the public under the Apache License 2.0.
  */
 
 const callNordKey = rpc.declare({ object: 'cortex.vpnpro', method: 'nord_key', params: [ 'token' ] });
 const callNordCountries = rpc.declare({ object: 'cortex.vpnpro', method: 'nord_countries' });
 const callNordServer = rpc.declare({ object: 'cortex.vpnpro', method: 'nord_server', params: [ 'country' ] });
+const callPiaStatus = rpc.declare({ object: 'cortex.vpnpro', method: 'pia_status' });
+const callPiaRegions = rpc.declare({ object: 'cortex.vpnpro', method: 'pia_regions' });
+const callPiaSignin = rpc.declare({ object: 'cortex.vpnpro', method: 'pia_signin', params: [ 'username', 'password', 'keep' ] });
+const callPiaConnect = rpc.declare({ object: 'cortex.vpnpro', method: 'pia_connect', params: [ 'region' ] });
+const callPiaSignout = rpc.declare({ object: 'cortex.vpnpro', method: 'pia_signout' });
 
 const KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const NORD_DNS = [ '103.86.96.100', '103.86.99.100' ];
 
 const PRO = {
 	proton: { name: 'Proton VPN', prefix: 'proton' },
-	nord: { name: 'NordVPN', prefix: 'nord' }
+	nord: { name: 'NordVPN', prefix: 'nord' },
+	pia: { name: 'PIA VPN', prefix: 'pia' }
 };
 
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
@@ -109,7 +119,7 @@ function protonLabel(server, file) {
 }
 
 return baseclass.extend({
-	/* host: the VPN page (live WireGuard state, vpnBusy); kind: proton | nord */
+	/* host: the VPN page (live WireGuard state, vpnBusy); kind: proton | nord | pia */
 	render(host, kind) {
 		this.host = host;
 		this.kind = kind;
@@ -119,7 +129,7 @@ return baseclass.extend({
 	},
 
 	/* the country a server's name gives, before the router has looked it up */
-	cc: (s) => serverCc(s.cortex_provider, s.cortex_server),
+	cc: (s) => s.cortex_provider == 'pia' ? s.cortex_pia_cc || '' : serverCc(s.cortex_provider, s.cortex_server),
 
 	tunnels() {
 		return uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard' && s.cortex_provider == this.kind);
@@ -130,17 +140,27 @@ return baseclass.extend({
 		const live = this.host.live || {};
 		/* (asked again by the page's poll: set.live) */
 		const lp = (s) => (this.host.live?.[s['.name']]?.peers || [])[0];
+		const kind = this.kind, full = rows.length >= MAX;
+		const about = {
+			proton: _('Proton VPN through WireGuard. Import the WireGuard configuration files from your Proton account, one for each server or country you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.'),
+			nord: _('NordVPN through NordLynx (WireGuard). Sign in once with an access token from your Nord Account, then add the countries you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.'),
+			pia: _('Private Internet Access through WireGuard. Sign in with your PIA account, then add the regions you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.')
+		};
+		const none = { proton: _('No Proton VPN servers yet. Import a configuration file to add one.'), nord: _('No NordVPN countries yet.'), pia: _('No Private Internet Access regions yet.') };
+		const adds = {
+			proton: [ [ _('Import'), () => this.importConf() ] ],
+			nord: [ [ _('Add Country'), () => this.addNord() ] ],
+			pia: [ [ _('Add Region'), () => this.addPia() ], [ _('Import'), () => this.importConf() ] ]
+		};
 
 		dom.content(this.root, [ set.box(p.name, 'shield', [
-			E('p', { 'class': 'u-muted' }, [ this.kind == 'proton' ?
-				_('Proton VPN through WireGuard. Import the WireGuard configuration files from your Proton account, one for each server or country you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.').format(MAX) :
-				_('NordVPN through NordLynx (WireGuard). Sign in once with an access token from your Nord Account, then add the countries you want: up to %d. All of them can be connected at the same time, and one of them can have Route All.').format(MAX) ]),
+			E('p', { 'class': 'u-muted' }, [ about[kind].format(MAX) ]),
 			set.table([
-				[ _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
+				[ kind == 'pia' ? _('Region') : _('Country'), (s) => E('span', { 'data-tip': _('Interface: %s').format(s['.name']) }, [
 					set.status(s.disabled != '1' && !!live[s['.name']], s.cortex_label || s['.name'], s.route_allowed_ips == '0', s['.name']) ]) ],
 				[ _('Server'), (s) => { const pe = peerOf(s['.name']) || {};
 					const ep = lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : pe.endpoint_host ? `${pe.endpoint_host}:${pe.endpoint_port || 51820}` : '-';
-					return set.vpnServer(ep, () => this.host?.where?.[s['.name']] || serverCc(this.kind, s.cortex_server), () => s.cortex_server); } ],
+					return set.vpnServer(ep, () => this.host?.where?.[s['.name']] || this.cc(s), () => s.cortex_server); } ],
 				[ _('Last Handshake'), (s) => set.live(() => { const t = +(lp(s)?.latest_handshake || 0);
 					return t ? _('%t ago').format(Math.max(0, Date.now() / 1000 - t)) : _('Never'); }) ],
 				[ _('Traffic'), (s) => set.live(() => lp(s) ? `↓ ${bytes(+lp(s).transfer_rx || 0)} ↑ ${bytes(+lp(s).transfer_tx || 0)}` : '-') ],
@@ -148,13 +168,15 @@ return baseclass.extend({
 				[ _('Route All'), (s) => this.routeAll(s) ],
 				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
 				[ '', (s) => E('span', { 'style': 'display:inline-flex;gap:2px;white-space:nowrap' }, [
-					this.kind == 'nord' ? E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('New server for %s').format(s.cortex_label || s['.name']),
-						'data-tip': _('Pick the least busy server in this country again'), 'click': (ev) => { ev.stopPropagation(); this.renew(s); } }, [ data.icon('refresh-cw') ]) : '',
+					kind == 'nord' || s.cortex_pia_region ? E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('New server for %s').format(s.cortex_label || s['.name']),
+						'data-tip': kind == 'pia' ? _('Get a new key at another server of this region') : _('Pick the least busy server in this country again'),
+						'click': (ev) => { ev.stopPropagation(); kind == 'pia' ? this.renewPia(s) : this.renew(s); } }, [ data.icon('refresh-cw') ]) : '',
 					E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(s.cortex_label || s['.name']),
 						'data-tip': _('Remove'), 'click': (ev) => { ev.stopPropagation(); this.remove(s); } }, [ data.icon('trash-2') ]) ]) ]
-			], rows, null, this.kind == 'proton' ? _('No Proton VPN servers yet. Import a configuration file to add one.') : _('No NordVPN countries yet.')),
-			rows.length >= MAX ? set.info(_('%d of %d tunnels are in use: remove one to import another.').format(rows.length, MAX)) : '',
-		], rows.length >= MAX ? null : [ [ this.kind == 'proton' ? _('Import') : _('Add Country'), () => this.kind == 'proton' ? this.importProton() : this.addNord() ] ]) ]);
+			], rows, null, none[kind]),
+			kind == 'pia' ? this.piaAccount() : '',
+			full ? set.info(_('%d of %d tunnels are in use: remove one to import another.').format(rows.length, MAX)) : '',
+		], full ? null : adds[kind]) ]);
 	},
 
 	/* Route All on a WireGuard tunnel: the interface flag (vpnguard, kill switch) and the peer's routes */
@@ -267,9 +289,9 @@ return baseclass.extend({
 		this.draw();
 	},
 
-	/* Proton VPN: one or more .conf files, or a pasted configuration */
-	importProton() {
-		const f = new set.Form();
+	/* Proton VPN, PIA: one or more .conf files, or a pasted configuration */
+	importConf() {
+		const f = new set.Form(), pia = this.kind == 'pia', pname = PRO[this.kind].name;
 		let files = [];
 		const names = E('div', { 'class': 'u-muted' });
 		const file = E('input', { 'type': 'file', 'accept': '.conf,.txt', 'multiple': '', 'style': 'display:none', 'change': async (ev) => {
@@ -278,20 +300,22 @@ return baseclass.extend({
 			f.changed();
 		} });
 
-		f.text(_('How to get them'), E('ol', { 'style': 'margin:0;padding-left:18px;display:grid;gap:4px' }, [
+		if (pia) f.text(_('When to use this'), E('div', {}, [ _('For a WireGuard configuration you already have for your PIA account. Add Region is easier and lasts longer: PIA drops a key that is not used for a while, and the router can make a new one only for regions added there. For the .ovpn files of PIA use the OpenVPN tab.') ]));
+		else f.text(_('How to get them'), E('ol', { 'style': 'margin:0;padding-left:18px;display:grid;gap:4px' }, [
 			E('li', {}, [ _('Sign in at '), E('a', { 'href': 'https://account.protonvpn.com/downloads', 'target': '_blank', 'rel': 'noopener' }, [ 'account.protonvpn.com' ]),
 				_(' and open Downloads, WireGuard configuration.') ]),
 			E('li', {}, [ _('Choose Router as the platform, pick a country or server and select Create. The default options are fine; NetShield blocks ads and malware.') ]),
 			E('li', {}, [ _('Download the .conf file. Repeat for each country you want, then select all the files below.') ])
 		]));
 		f.add({ key: 'files', ctl: E('div', {}, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => file.click() }, [ _('Choose Files…') ]), file, names ]),
-			get: () => files.length, help: _('Each file is one Proton VPN server. Proton shows its private key only once: keep the files if you need them again.') }, _('Configuration Files'));
+			get: () => files.length, help: pia ? _('Each file is one server.') : _('Each file is one Proton VPN server. Proton shows its private key only once: keep the files if you need them again.') }, _('Configuration Files'));
 		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 8, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
 			'placeholder': '[Interface]\nPrivateKey = …\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n\n[Peer]\n# NL#14\nPublicKey = …\nAllowedIPs = 0.0.0.0/0\nEndpoint = …:51820', 'input': () => f.changed() });
 		f.add({ key: 'conf', ctl: ta, get: () => ta.value.trim(), help: _('Or paste the text of one configuration.') }, _('Configuration'));
-		f.input('label', _('Name'), '', { placeholder: _('The server\'s country'), help: _('For a pasted configuration or a single file. Empty: the country Proton names in the file.') });
+		f.input('label', _('Name'), '', { placeholder: pia ? _('The file\'s name') : _('The server\'s country'),
+			help: pia ? _('For a pasted configuration or a single file.') : _('For a pasted configuration or a single file. Empty: the country Proton names in the file.') });
 
-		const title = _('Import Proton VPN');
+		const title = _('Import %s').format(pname);
 		cui.drawer(title, (close) => set.editor({
 			title, creating: true, applyLabel: _('Import'), form: f,
 			back: () => { close(); this.draw(); },
@@ -316,7 +340,7 @@ return baseclass.extend({
 				}
 				let busy = null;
 				for (const { x, c } of parsed) {
-					const label = (list.length == 1 && (v.label || '').trim()) || protonLabel(c.server, x.name) || x.name.replace(/\.conf$/i, '') || 'Proton VPN';
+					const label = (list.length == 1 && (v.label || '').trim()) || (pia ? '' : protonLabel(c.server, x.name)) || x.name.replace(/\.conf$/i, '') || pname;
 					/* the first one carries all traffic (unless another VPN does), the rest connect next to it */
 					const first = c === parsed[0].c;
 					const r = await this.create(c, label, c.server, null, !first);
@@ -389,5 +413,78 @@ return baseclass.extend({
 		set.put('network', pe['.name'], 'endpoint_host', srv.ip);
 		set.put('network', s['.name'], 'cortex_server', srv.host);
 		await this.saved(_('New server %s (load %d%%): Save & Apply to connect to it.').format(srv.host, srv.load ?? 0));
+	},
+
+	/* Private Internet Access: who is signed in, and the way out */
+	piaAccount() {
+		const el = E('div', { 'class': 'u-muted', 'style': 'margin-top:10px' });
+
+		L.resolveDefault(callPiaStatus(), {}).then((r) => {
+			if (!r?.signed_in) return;
+			dom.content(el, [
+				r.kept ? _('Signed in as %s.').format(r.user) : _('Signed in as %s for a day at most, or until the router restarts.').format(r.user), ' ',
+				E('button', { 'type': 'button', 'class': 'btn', 'data-tip': _('Deletes the account from the router. Tunnels keep working until PIA drops their keys.'),
+					'click': async () => {
+						await L.resolveDefault(callPiaSignout(), {});
+						this.draw();
+					} }, [ _('Sign Out') ]) ]);
+		});
+		return el;
+	},
+
+	/* Private Internet Access: the account (first time only), then a region */
+	async addPia() {
+		const [ rl, st ] = await Promise.all([ L.resolveDefault(callPiaRegions(), {}), L.resolveDefault(callPiaStatus(), {}) ]);
+		if (!rl?.ok) { ui.addNotification(null, E('p', {}, [ rl?.error || _('Private Internet Access could not be reached.') ]), 'danger'); return; }
+		const f = new set.Form();
+		const used = this.tunnels().map((s) => s.cortex_pia_region);
+		const regions = rl.regions.filter((r) => used.indexOf(r.id) < 0).sort((a, b) => a.name.localeCompare(b.name));
+		let signed = !!st?.signed_in;
+
+		if (!signed) {
+			f.input('username', _('Username'), '', { placeholder: 'p1234567', help: _('Your Private Internet Access account, as in its app.'),
+				validate: (v) => /^[A-Za-z0-9_.@+-]{2,128}$/.test(String(v).trim()) ? null : _('Enter your PIA username.') });
+			f.input('password', _('Password'), '', { password: true, trim: false, validate: (v) => v ? null : _('Enter your PIA password.') });
+			f.check('keep', _('Stay Signed In'), true, _('Keep the account on this router'), { toggle: true, help: _('Keeps the username and password on this router, readable by its administrator only and part of its backups. PIA drops keys that are not used for a while: the router can then make a new one by itself. Without this, sign in again when a region stops connecting.') });
+		}
+		f.select('region', _('Region'), '', [ [ '', _('Choose a region') ] ].concat(regions.map((r) => [ r.id, r.geo ? _('%s (virtual location)').format(r.name) : r.name ])),
+			{ help: _('Virtual locations have an address of that country, but the server is elsewhere. Add more regions (up to %d) to switch between them.').format(MAX) });
+
+		const title = _('Add PIA VPN Region');
+		cui.drawer(title, (close) => set.editor({
+			title, creating: true, applyLabel: _('Add'), form: f,
+			back: () => { close(); this.draw(); },
+			saved: () => { close(); this.draw(); },
+			save: async (v) => {
+				if (!v.region) throw new Error(_('Choose a region.'));
+				if (!signed) {
+					const a = await callPiaSignin(v.username.trim(), v.password, !!v.keep);
+					if (!a?.ok) throw new Error(a?.error || _('Private Internet Access could not be reached.'));
+					signed = true;
+				}
+				const r = await callPiaConnect(v.region);
+				if (!r?.ok) throw new Error(r?.error || _('Private Internet Access could not be reached.'));
+				const { busy } = await this.create({ key: r.key, addresses: [ `${r.address}/32` ], dns: r.dns || [],
+					peer: { key: r.server_key, host: r.ip, port: String(r.port), ips: [ '0.0.0.0/0' ] } }, r.name, r.host,
+					{ cortex_pia_region: r.region, cortex_pia_cc: r.code });
+				if (busy) ui.addNotification(null, E('p', {}, [ _('Added with Route All off: %s').format(busy) ]), 'info');
+			}
+		}));
+	},
+
+	/* Private Internet Access: a new key at a server of the row's region */
+	async renewPia(s) {
+		const sid = s['.name'], r = await L.resolveDefault(callPiaConnect(s.cortex_pia_region), {});
+		if (!r?.ok) { ui.addNotification(null, E('p', {}, [ r?.error || _('Private Internet Access could not be reached.') ]), 'danger'); return; }
+		const pe = peerOf(sid);
+		if (!pe) return;
+		set.put('network', sid, 'private_key', r.key);
+		set.put('network', sid, 'addresses', [ `${r.address}/32` ]);
+		if (r.dns?.length) set.put('network', sid, 'cortex_dns', r.dns);
+		set.put('network', sid, 'cortex_server', r.host);
+		set.put('network', pe['.name'], 'public_key', r.server_key);
+		set.put('network', pe['.name'], 'endpoint_host', r.ip);
+		set.put('network', pe['.name'], 'endpoint_port', String(r.port));
+		await this.saved(_('New key at %s: Save & Apply to connect to it.').format(r.host));
 	}
 });
