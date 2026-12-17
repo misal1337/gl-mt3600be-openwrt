@@ -623,9 +623,10 @@ S 'ubus call cortex.update file_install "{\"sha256\":\"x\"}"' > "$W/fi.txt" 2>&1
 grep -q '"ok": false' "$W/fi.txt" || bad "file_install without a checked image"
 
 log "v0.3 features: packages (mwan3, pbr, conntrack, ksmbd, minidlna, lighttpd WebDAV)"
-S 'for n in 1 2 3 4; do
-		timeout 120 apk add curl mwan3 pbr conntrack ksmbd-server minidlna lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file >/tmp/apk.log 2>&1 && break
-		echo "apk add, try $n:"; tail -n 5 /tmp/apk.log; ip route show default; nslookup downloads.openwrt.org 2>&1 | tail -n 3; sleep 10; timeout 60 apk update 2>&1 | tail -n 2
+S 'lim() { t=$1; shift; "$@" & p=$!; ( sleep $t; kill $p ) >/dev/null 2>&1 & k=$!; wait $p; rc=$?; kill $k 2>/dev/null; return $rc; }
+	for n in 1 2 3 4; do
+		lim 120 apk add curl mwan3 pbr conntrack ksmbd-server minidlna lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file >/tmp/apk.log 2>&1 && break
+		echo "apk add, try $n:"; tail -n 5 /tmp/apk.log; ip route show default; nslookup downloads.openwrt.org 2>&1 | tail -n 3; sleep 10; lim 60 apk update 2>&1 | tail -n 2
 	done
 	/etc/init.d/lighttpd stop 2>/dev/null; /etc/init.d/lighttpd disable 2>/dev/null
 	rm -f /etc/config/neophoenix; sh /rom/etc/uci-defaults/85_luci-cortex-tools 2>/dev/null || sh /etc/uci-defaults/85_luci-cortex-tools 2>/dev/null
