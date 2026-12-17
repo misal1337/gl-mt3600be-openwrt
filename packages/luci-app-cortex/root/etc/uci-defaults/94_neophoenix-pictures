@@ -1,0 +1,5 @@
+#!/bin/sh
+# 2.4: pictures uploaded before were saved for root only, so the web server
+# answered 403 and the page showed nothing
+[ -d /www/cortex-icons ] && { chmod 755 /www/cortex-icons; chmod 644 /www/cortex-icons/* 2>/dev/null; }
+exit 0

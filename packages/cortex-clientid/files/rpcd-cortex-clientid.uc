@@ -46,7 +46,7 @@
 // images from static.ui.com (see cortex.clientid.fingerprint).
 'use strict';
 
-import { readfile, writefile, access, stat, unlink, mkdir } from 'fs';
+import { chmod, readfile, writefile, access, stat, unlink, mkdir } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'cortex.clientid.classify';
@@ -367,10 +367,13 @@ const methods = {
 				return { ok: false, error: 'Only WebP and PNG pictures are stored.' };
 
 			mkdir(IMAGES, 0o755);
+			/* rpcd's umask is 077: the web server only serves what all may read */
+			chmod(IMAGES, 0o755);
 			const file = `${replace(lc(mac), /:/g, '')}-${sprintf('%x', time())}.${ext}`;
 
 			if (!writefile(`${IMAGES}/${file}`, bin))
 				return { ok: false, error: 'The picture could not be saved.' };
+			chmod(`${IMAGES}/${file}`, 0o644);
 
 			ensure_config();
 

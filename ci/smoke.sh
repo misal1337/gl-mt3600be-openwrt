@@ -592,6 +592,11 @@ grep -q "acme.np_m_np_example_com.enabled='0'" "$W/ci.txt" || bad "the uploaded 
 grep -q '^-rw-------.*np.example.com.key' "$W/ci.txt" || bad "the uploaded key is not private (0600)"
 S 'uci -q delete acme.np_m_np_example_com; uci commit acme; uci -q delete ddns.np_t; uci commit ddns; rm -f /etc/ssl/acme/np.example.com.* /tmp/t.crt /tmp/t.key /tmp/ci.json'
 
+log "a device's uploaded picture is served"
+pic=$(S 'ubus call cortex.clientid set_image "{\"mac\":\"02:00:00:00:00:0a\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"}"' | sed -n 's/.*"image": "\(.*\)".*/\1/p')
+[ -n "$pic" ] && [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HTTPP$pic")" = 200 ] && echo "ok   $pic" || bad "an uploaded device picture is not served ($pic)"
+S 'ubus call cortex.clientid del_image "{\"mac\":\"02:00:00:00:00:0a\"}"' >/dev/null
+
 log "certificate export refuses unknown names; firmware from file refuses a missing or wrong image"
 S 'ubus call cortex.extra cert_export "{\"domain\":\"../../etc/shadow\"}"' > "$W/cx.txt" 2>&1; cat "$W/cx.txt"
 grep -q '"ok": false' "$W/cx.txt" || bad "cert_export answered for a name that is not configured"
