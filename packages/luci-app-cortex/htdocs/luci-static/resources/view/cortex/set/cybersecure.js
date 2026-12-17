@@ -25,6 +25,9 @@ const callDoh = rpc.declare({ object: 'service', method: 'list', params: [ 'name
 /* DoH providers: resolver URL and the IPv4 + IPv6 addresses the proxy
    uses to look up the resolver's own name (bootstrap), so DNS over HTTPS
    works on either IP version */
+/* the type of a DoH server that is switched off */
+const DOH_OFF = 'neophoenix_off';
+
 const PROVIDERS = [
 	[ 'cloudflare', 'Cloudflare', 'https://cloudflare-dns.com/dns-query', '1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001' ],
 	[ 'cloudflare-security', _('Cloudflare (malware blocking)'), 'https://security.cloudflare-dns.com/dns-query', '1.1.1.2,1.0.0.2,2606:4700:4700::1112,2606:4700:4700::1002' ],
@@ -67,9 +70,27 @@ return view.extend({
 		return E('div', {}, [ set.chip(text, 'off'), E('div', { 'class': 'u-fhelp' }, [ why ]) ]);
 	},
 
-	/* resolver sections of https-dns-proxy */
+	/* resolver sections of https-dns-proxy, the ones switched off too. The
+	   proxy has no switch per server and starts every section of its own type:
+	   one that is off keeps its settings under another type (DOH_OFF). In the
+	   order of their ports, so a row stays where it is */
 	dohServers() {
-		return uci.sections('https-dns-proxy', 'https-dns-proxy');
+		return uci.sections('https-dns-proxy', 'https-dns-proxy').concat(uci.sections('https-dns-proxy', DOH_OFF))
+			.sort((a, b) => (+a.listen_port || 0) - (+b.listen_port || 0));
+	},
+
+	dohIsOn(s) {
+		return s['.type'] != DOH_OFF;
+	},
+
+	/* a server on or off: its section under the other type */
+	dohSwitch(url, on) {
+		const s = this.dohServers().filter((x) => x.resolver_url == url)[0];
+
+		if (!s || this.dohIsOn(s) == on) return;
+		const sid = uci.add('https-dns-proxy', on ? 'https-dns-proxy' : DOH_OFF);
+		Object.keys(s).filter((k) => k[0] != '.').forEach((k) => uci.set('https-dns-proxy', sid, k, s[k]));
+		uci.remove('https-dns-proxy', s['.name']);
 	},
 
 	/* Encrypted DNS (https-dns-proxy): the switch, its state and the
@@ -128,7 +149,7 @@ return view.extend({
 			help: _('The router answers every device\'s DNS queries and forwards them encrypted (DNS over HTTPS), over IPv4 and IPv6, so the ISP cannot read or change them. Off: lookups go in plain text to the DNS servers the ISP hands out.') });
 		f.text(_('Status'), set.status(on && up > 0, !on ? _('Off') : up == 0 ? _('Stopped') :
 			up < all.length ? _('Active (%d of %d servers)').format(up, all.length) : _('Active')));
-		if (on && !servers.length)
+		if (on && !servers.some((s) => this.dohIsOn(s)))
 			f.text('', set.info(_('No DoH server is configured: add one, or DNS stops working.')));
 		redirect(f);
 
@@ -151,8 +172,18 @@ return view.extend({
 					[ _('Bootstrap DNS'), (s) => E('span', { 'class': 'u-addrs' }, (s.bootstrap_dns || '').split(/[\s,]+/).filter(Boolean).map((a) => E('span', {}, [ a ]))) ],
 					[ _('Status'), (s) => {
 						const i = all.filter((x) => (x.command || []).indexOf(s.resolver_url) >= 0)[0];
-						return set.status(!!i?.running, !on ? _('Off') : i?.running ? _('Running') : _('Stopped'));
-					} ]
+						return set.status(!!i?.running, !on || !this.dohIsOn(s) ? _('Off') : i?.running ? _('Running') : _('Stopped'));
+					} ],
+					[ _('Use'), (s) => set.vpnSwitch(_('Use %s').format(nameOf(s.resolver_url)), _('Send DNS lookups to this server. Off: it stays in the list with its settings.'),
+						() => this.dohServers().some((x) => x.resolver_url == s.resolver_url && this.dohIsOn(x)),
+						(v) => this.dohSwitch(s.resolver_url, v),
+						(v) => !v && on && this.dohServers().filter((x) => this.dohIsOn(x)).length < 2 ?
+							_('This is the only server in use. Turn on another one first, or turn Encrypted DNS off.') : null,
+						(v) => {
+							/* the proxy restarts with the servers in use */
+							window.setTimeout(() => this.reload(), 4000);
+							return [ 'ok', (v ? _('%s is used for DNS lookups.') : _('%s is no longer used.')).format(nameOf(s.resolver_url)) ];
+						}) ]
 				], servers, (s) => this.editServer(s), _('No DoH servers.')),
 				E('button', { 'type': 'button', 'class': 'btn u-doh-add', 'click': () => this.editServer(null) }, [ _('Add DoH Server') ])
 			])

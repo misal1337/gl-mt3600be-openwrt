@@ -22,11 +22,13 @@ doh_on() {
 	[ "$(uci -q get cortex.doh.enabled)" != 0 ]
 }
 
-# dnsmasq servers that point at a https-dns-proxy listener
+# dnsmasq servers that point at a https-dns-proxy listener; a server switched
+# off on the page (type neophoenix_off) has none: only with "all"
 hdp_listeners() {
-	local p
-	for p in $(uci -q show https-dns-proxy | sed -n "s/.*\.listen_port='\([0-9]*\)'/\1/p"); do
-		echo "127.0.0.1#$p"
+	local p s
+	for s in $(uci -q show https-dns-proxy | sed -n "s/^https-dns-proxy\.\(.*\)=https-dns-proxy$/\1/p${1:+;s/^https-dns-proxy\.\(.*\)=neophoenix_off$/\1/p}"); do
+		p=$(uci -q get "https-dns-proxy.$s.listen_port")
+		[ -n "$p" ] && echo "127.0.0.1#$p"
 	done
 }
 
@@ -34,7 +36,7 @@ dnsmasq_clean() {
 	local cfg="$1" s l changed=
 	# the proxy's canary domains (iCloud Private Relay, Firefox DoH
 	# canary) are answered NXDOMAIN only while it runs
-	for l in /mask.icloud.com/ /mask-h2.icloud.com/ /use-application-dns.net/ $(hdp_listeners); do
+	for l in /mask.icloud.com/ /mask-h2.icloud.com/ /use-application-dns.net/ $(hdp_listeners all); do
 		for s in $(uci -q get "dhcp.$cfg.server"); do
 			[ "$s" = "$l" ] && { uci -q del_list "dhcp.$cfg.server=$s"; changed=1; }
 		done
