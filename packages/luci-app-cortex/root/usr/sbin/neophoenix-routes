@@ -1,0 +1,197 @@
+#!/bin/sh
+# neophoenix-routes apply|status: chosen devices, networks or destinations by
+# a chosen Internet connection or VPN (Policy Table > Route).
+#
+#   config route
+#     option name, enabled
+#     option iface   an Internet connection or a WireGuard, AmneziaWG or
+#                    OpenVPN tunnel (its Route All can stay off)
+#     option strict  1: while that way is down the traffic stops; 0: it takes
+#                    the normal way
+#     list src       mac:AA:BB:..  net:<network>  ip:<address or subnet>; none: all
+#     list dest      IPv4 addresses or subnets; none: the Internet
+#
+# The first packet of a connection that matches gets a mark (bits 0x0f000000,
+# used by nobody else), an ip rule at 970 sends each mark to a table with one
+# default route. That is ahead of Route All (990) and Multi-WAN (2001). Only
+# what devices open themselves: answers of a port forward leave by the way
+# the question came. Private addresses are never touched, so the LANs, a
+# Site-to-Site VPN and Tailscale stay reachable.
+#
+# IPv6: a device's addresses belong to one connection, so it cannot simply
+# leave by another. For devices sent elsewhere IPv6 to the Internet is
+# refused, and programs use IPv4 at once; else it would pass by the route.
+#
+# /var/run/neophoenix/routes.pass ("<mark> <device>") tells the Kill Switch
+# what may leave. Run on every change of the settings, when a connection
+# comes or goes, and every minute. No pbr: its rules come after ours and
+# Multi-WAN's, which had sent the traffic on already.
+. /lib/functions.sh
+. /lib/functions/neophoenix.sh
+RUN=/var/run/neophoenix
+T=np_routes
+PREF=970
+TABLE=150	# + the number of the mark
+mkdir -p "$RUN"
+log() { logger -t neophoenix "routes: $*"; }
+
+dev_of() { ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null; }
+is_up() { [ "$(ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ]; }
+
+N=0 WAYS= RULES= V6= PASS= ZONES=
+add() { eval "$1=\"\${$1:+\$$1, }\$2\""; }
+
+one() {
+	local en ifc strict src dest name x m v dev gw mac= ips= ifs= d= dst= way M
+	config_get en "$1" enabled 1
+	config_get ifc "$1" iface
+	config_get strict "$1" strict 0
+	config_get src "$1" src
+	config_get dest "$1" dest
+	[ "$en" != 0 ] && [ -n "$ifc" ] && [ -n "$(uci -q get "network.$ifc.proto")" ] || return 0
+	for x in $src; do
+		v=${x#*:}
+		case "$x" in
+		mac:*) echo "$v" | grep -qE '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' && add mac "$v" ;;
+		ip:*) echo "$v" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$' && add ips "$v" ;;
+		net:*) dev=$(dev_of "$v"); [ -n "$dev" ] && add ifs "\"$dev\"" ;;
+		esac
+	done
+	# sources given, none usable (a network that is down): not "everyone"
+	[ -z "$src" ] || [ -n "$mac$ips$ifs" ] || return 0
+	for x in $dest; do
+		echo "$x" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$' && add d "$x"
+	done
+	[ -z "$dest" ] || [ -n "$d" ] || return 0
+
+	dev=; gw=
+	if is_up "$ifc" && [ "$(cat "/var/run/mwan3track/$ifc/STATUS" 2>/dev/null)" != offline ]; then
+		dev=$(dev_of "$ifc"); gw=$(np_gw4 "$ifc")
+	fi
+	[ -n "$dev" ] || [ "$strict" = 1 ] || return 0
+
+	# one mark per way out
+	way="$ifc/$strict"
+	M=$(echo "$WAYS" | sed -n "s|^\([0-9]*\) $way .*|\1|p")
+	if [ -z "$M" ]; then
+		[ $N -lt 15 ] || { log "more than 15 ways, $ifc left out"; return 0; }
+		N=$((N + 1)); M=$N
+		WAYS="$WAYS$M $way ${dev:--} ${gw:--}
+"
+		[ -z "$dev" ] || PASS="$PASS$(printf '0x%08x' $((M << 24))) $dev
+"
+		np_vpn_proto "$(uci -q get "network.$ifc.proto")" && ZONES="$ZONES $ifc"
+	fi
+	m=$(printf 'meta mark set meta mark and 0xf0ffffff or 0x%08x return' $((M << 24)))
+	config_get name "$1" name
+	name=$(echo "${name:-$1}" | sed 's/[^A-Za-z0-9 ._-]//g' | cut -c1-40)
+	[ -z "$d" ] || dst="ip daddr { $d } "
+	for x in ${mac:+mac} ${ips:+ips} ${ifs:+ifs} ${src:-all}; do
+		case "$x" in
+		mac) v="ether saddr { $mac } " ;;
+		ips) v="ip saddr { $ips } " ;;
+		ifs) v="iifname { $ifs } " ;;
+		all) v= ;;
+		*) continue ;;
+		esac
+		RULES="$RULES		${v}${dst}counter $m comment \"$name\"
+"
+		# IPv6 only where everything of the device goes the other way
+		case "$x" in mac|ifs|all) [ -n "$d" ] || V6="$V6		${v}counter reject with icmpv6 type admin-prohibited comment \"$name\"
+" ;; esac
+	done
+}
+
+rules_off() { while ip rule del pref $PREF 2>/dev/null; do :; done; }
+
+apply() {
+	local key old t m way dev gw x a
+	config_load neophoenix
+	config_foreach one route
+	key="$WAYS$RULES$V6"
+	old=$(cat "$RUN/routes.key" 2>/dev/null)
+	if [ "$key" = "$old" ]; then
+		[ -n "$key" ] || ip rule show pref $PREF | grep -q . || nft list table inet $T >/dev/null 2>&1 || return 0
+		# unchanged: only look whether it is all still there (a link that went
+		# down for a moment takes its route with it)
+		[ -n "$key" ] && nft list table inet $T >/dev/null 2>&1 && [ "$(ip rule show pref $PREF | wc -l)" = "$N" ] &&
+			! echo "$WAYS" | while read -r m way dev gw; do
+				[ -z "$m" ] || [ "$dev" = - ] || ip route show table $((TABLE + m)) | grep -q '^default' || echo lost
+			done | grep -q . && return 0
+	fi
+	if [ -z "$RULES" ]; then
+		nft delete table inet $T 2>/dev/null
+		rules_off
+		for t in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ip route flush table $((TABLE + t)) 2>/dev/null; done
+		rm -f "$RUN/routes.key" "$RUN/routes.pass"
+		[ -x /usr/sbin/neophoenix-killswitch ] && /usr/sbin/neophoenix-killswitch apply
+		log "off"
+		return 0
+	fi
+	# the tables and the Kill Switch's list first, the marks last: nothing is
+	# marked before its way is there
+	for x in $ZONES; do /usr/sbin/neophoenix-vpnguard zone "$x"; done
+	rules_off
+	echo "$WAYS" | while read -r m way dev gw; do
+		[ -n "$m" ] || continue
+		t=$((TABLE + m))
+		ip route flush table $t 2>/dev/null
+		[ "$gw" = - ] && gw=
+		case "$way" in */1) ip route add unreachable default metric 65000 table $t ;; esac
+		[ "$dev" = - ] || ip route add default ${gw:+via "$gw"} dev "$dev" ${gw:+onlink} table $t
+		ip rule add pref $PREF fwmark "$(printf '0x%08x' $((m << 24)))/0x0f000000" lookup $t
+	done
+	printf '%s' "$PASS" > "$RUN/routes.pass"
+	[ -x /usr/sbin/neophoenix-killswitch ] && /usr/sbin/neophoenix-killswitch apply
+	nft -f - <<-NFT || { log "the rules could not be loaded"; rm -f "$RUN/routes.key"; return 1; }
+	table inet $T
+	delete table inet $T
+	table inet $T {
+		chain pre {
+			type filter hook prerouting priority mangle - 10; policy accept;
+			iifname != "br-*" return
+			meta nfproto != ipv4 return
+			ct direction reply return
+			fib daddr type { local, broadcast, multicast } return
+			ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } return
+	$RULES	}
+		chain v6 {
+			type filter hook forward priority filter - 6; policy accept;
+			iifname != "br-*" return
+			ip6 daddr != 2000::/3 return
+			ct direction reply return
+			oifname "br-*" return
+	$V6	}
+	}
+	NFT
+	printf '%s' "$key" > "$RUN/routes.key"
+	# open connections keep their old way otherwise
+	config_foreach cut_open route
+	log "$(echo "$RULES" | grep -c 'meta mark') in use: $(echo "$WAYS" | awk 'NF { print $2 "=" $3 }' | tr '\n' ' ')"
+}
+
+# the open connections of the devices concerned
+cut_open() {
+	local src x a
+	config_get src "$1" src
+	for x in $src; do
+		case "$x" in
+		mac:*) for a in $(ip neigh show | awk -v m="$(echo "${x#mac:}" | tr 'A-F' 'a-f')" 'tolower($0) ~ m && $1 !~ /:/ { print $1 }'); do conntrack -D -s "$a" >/dev/null 2>&1; done ;;
+		ip:*) conntrack -D -s "${x#ip:}" >/dev/null 2>&1 ;;
+		esac
+	done
+}
+
+case "$1" in
+apply)
+	exec 9>/var/lock/neophoenix-routes.lock
+	flock 9
+	apply
+	;;
+status)
+	cat "$RUN/routes.key" 2>/dev/null
+	ip rule show pref $PREF
+	nft list table inet $T 2>/dev/null
+	;;
+*) echo "usage: $0 apply|status" >&2; exit 1 ;;
+esac

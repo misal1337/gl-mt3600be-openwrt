@@ -821,6 +821,10 @@ status)
 	report "$run"
 	;;
 later) later ;;
+zone)
+	# a tunnel that devices are routed into (neophoenix-routes)
+	vpn_zone "$2"
+	;;
 off)
 	rm -f "$STATUS"
 	(

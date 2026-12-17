@@ -130,7 +130,9 @@ apply() {
 	fi
 	[ -f /etc/config/pbr ] && [ "$(uci -q get pbr.config.enabled)" = 1 ] && { config_load pbr; config_foreach pbr_bypass policy; }
 	devs=$(ok_devs | grep -v '[^A-Za-z0-9_.@-]' | sort -u | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')
-	sig="$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC"
+	# devices sent out another way on purpose (neophoenix-routes), by that way only
+	pass=$(cat /var/run/neophoenix/routes.pass 2>/dev/null)
+	sig="$NAMES|$FULL|$NETS4|$NETS6|$devs|$BY4|$BY6|$BYMAC|$pass"
 	[ "$sig" = "$(cat /var/run/neophoenix-ks.sig 2>/dev/null)" ] && nft list table inet $T >/dev/null 2>&1 && return 0
 	# keep the braces of the set out of a ${var:+...} expansion: the inner }
 	# would end the expansion and nft would reject the ruleset
@@ -144,6 +146,9 @@ apply() {
 		echo "		oifname @ok return"
 		echo "		oifname { \"lo\", \"tailscale*\", \"ztnp*\" } return"
 		echo "		iifname \"tailscale*\" return"
+		echo "$pass" | while read -r m d; do
+			[ -z "$d" ] || echo "		meta mark and 0x0f000000 == $m oifname \"$d\" return comment \"route: $d\""
+		done
 		[ -n "$BYMAC" ] && echo "		ether saddr { $BYMAC } return comment \"VPN route: plain connection\""
 		[ -n "$BY4" ] && echo "		ip saddr { $BY4 } return comment \"VPN route: plain connection\""
 		[ -n "$BY6" ] && echo "		ip6 saddr { $BY6 } return comment \"VPN route: plain connection\""

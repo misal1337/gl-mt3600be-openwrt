@@ -4,6 +4,7 @@
 # Preferences of our ip rules, lowest first. A new one goes into this list:
 #   898, 899   neophoenix-v6src: IPv6 answers of the router, addresses next door
 #   900        neophoenix-v6src: each connection's IPv6 by its own way
+#   970        neophoenix-routes: a device by a chosen connection or VPN
 #   984        cortex-extra: the VPN Test of one tunnel
 #   985        neophoenix-zerotier: the ZeroTier network
 #   986-988    neophoenix-vpnguard: wan4_back, the router's IPv4 answers

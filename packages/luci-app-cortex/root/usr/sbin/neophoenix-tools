@@ -669,6 +669,8 @@ tick() {
 	tsmark
 	ts_heal
 	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow vpnfw
+	# devices by a chosen connection or VPN (changes nothing while all is there)
+	[ -x /usr/sbin/neophoenix-routes ] && /usr/sbin/neophoenix-routes apply
 	# an outage of IPv6 alone on the connection in use
 	[ -x /usr/sbin/neophoenix-ip6check ] && ( /usr/sbin/neophoenix-ip6check </dev/null >/dev/null 2>&1 & )
 	# one VPN at a time (a Tailscale exit node set elsewhere is caught here)

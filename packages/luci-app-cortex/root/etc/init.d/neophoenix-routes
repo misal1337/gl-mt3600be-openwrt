@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# Devices by a chosen connection or VPN (/usr/sbin/neophoenix-routes): at boot
+# and whenever the settings are applied.
+START=96
+USE_PROCD=1
+
+start_service() { /usr/sbin/neophoenix-routes apply; }
+reload_service() { /usr/sbin/neophoenix-routes apply; }
+service_triggers() { procd_add_reload_trigger "neophoenix" "network" "firewall"; }

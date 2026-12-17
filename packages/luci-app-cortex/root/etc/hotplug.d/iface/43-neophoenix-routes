@@ -1,0 +1,4 @@
+# a connection or tunnel came or went, or Multi-WAN found it without Internet
+case "$ACTION" in ifup|ifdown|connected|disconnected) ;; *) exit 0 ;; esac
+uci -q show neophoenix | grep -q '=route$' || [ -f /var/run/neophoenix/routes.key ] || exit 0
+( sleep 1; /usr/sbin/neophoenix-routes apply ) >/dev/null 2>&1 &

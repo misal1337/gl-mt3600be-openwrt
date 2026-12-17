@@ -38,6 +38,7 @@ uci -q get neophoenix.tailscale >/dev/null || {
 }
 uci commit neophoenix
 /etc/init.d/neophoenix-tools enable
+/etc/init.d/neophoenix-routes enable
 # Taildrop only onto a USB drive (neophoenix-taildrop)
 [ -x /etc/init.d/neophoenix-taildrop ] && /etc/init.d/neophoenix-taildrop enable
 exit 0
