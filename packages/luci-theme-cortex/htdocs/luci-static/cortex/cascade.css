@@ -2178,6 +2178,14 @@ body.modal-overlay-active #modal_overlay {
 
 /* the page as it last looked, until the new one is ready (header.ut): both in
    one grid cell, the new one laid out but not seen */
+/* addresses on some settings pages (.u-ip, set.css) fade in as the page opens:
+   one number for all of them, so a redraw meanwhile does not start it again */
+@property --cx-ip { syntax: '<number>'; inherits: true; initial-value: 1; }
+@keyframes cx-ip { from { --cx-ip: 0; } to { --cx-ip: 1; } }
+.cx-ipwait #maincontent { --cx-ip: 0; }
+.cx-ipgo #maincontent { animation: cx-ip .45s ease-out; }
+/* (also with reduced motion, which stops all others below: nothing moves) */
+@media (prefers-reduced-motion: reduce) { .cx-ipgo #maincontent, .u-ipin { animation-duration: .45s !important; } }
 .cx-kept #maincontent { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
 .cx-kept :is(#view, #cx-kept) { grid-area: 99 / 1; min-width: 0; }
 .cx-kept #view, .cx-kept #view * { visibility: hidden !important; pointer-events: none; }

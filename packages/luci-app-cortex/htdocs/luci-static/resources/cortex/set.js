@@ -538,6 +538,9 @@ async function liveApply() {
 const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
 const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN' };
 
+/* an IP address or subnet and nothing else */
+const IPTXT = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f]{0,4}:[0-9a-f:]*:[0-9a-f:]*)(\/\d+)?$/i;
+
 return baseclass.extend({
 	Form: Form,
 	IP4: IP4,
@@ -640,6 +643,25 @@ return baseclass.extend({
 			E('a', { 'href': fn }, [ t ]) : E('button', { 'type': 'button', 'class': 'u-link', 'click': fn }, [ t ]))) : '';
 	},
 
+	/* an IP address or subnet alone in a cell: it fades in as the page opens (.u-ip) */
+	ip(x) {
+		const t = (x instanceof Node ? x.textContent : String(x)).trim();
+
+		if (!IPTXT.test(t)) return x;
+		if (!(x instanceof Element)) return E('span', { 'class': 'u-ip' }, [ x ]);
+		x.classList.add('u-ip');
+		return x;
+	},
+
+	/* el came after the page was shown: it fades in (not behind the kept page) */
+	appear(el) {
+		if (el && !document.documentElement.classList.contains('cx-kept')) {
+			el.classList.add('u-ipin');
+			el.addEventListener('animationend', () => el.classList.remove('u-ipin'), { once: true });
+		}
+		return el;
+	},
+
 	/* cols: [[title, fn(row) -> node|string, cls]], onclick(row) */
 	table(cols, rows, onclick, empty) {
 		cols = cols.filter(Boolean);	/* a column left out: null */
@@ -651,7 +673,7 @@ return baseclass.extend({
 			E('tbody', {}, rows.map((r) => E('tr', { 'class': onclick ? 'u-click' : null, 'tabindex': onclick ? 0 : null,
 				'click': onclick ? () => onclick(r) : null,
 				'keydown': onclick ? (ev) => { if (ev.key == 'Enter') onclick(r); } : null
-			}, cols.map(([ , fn, c ]) => E('td', { 'class': c || null }, [ fn(r) ?? '-' ])))))
+			}, cols.map(([ , fn, c ]) => E('td', { 'class': c || null }, [ this.ip(fn(r) ?? '-') ])))))
 		]));
 	},
 
@@ -884,14 +906,20 @@ return baseclass.extend({
 		const el = E('span', { 'class': 'u-live' }, [ fn() ]);
 
 		el.cxLive = fn;
-		return el;
+		return this.ip(el);
 	},
 
 	refreshLive(root) {
 		root?.querySelectorAll('.u-live').forEach((el) => {
 			const t = el.cxLive?.();
 
-			if (t != null && t !== el.textContent) el.textContent = t;
+			if (t != null && t !== el.textContent) {
+				/* an address that came or changed fades in; other text only from
+				   blank (it was still being asked for), not traffic counting up */
+				const blank = el.textContent == '';
+				el.textContent = t;
+				if (blank && t != '-' || IPTXT.test(t)) this.appear(this.ip(el));
+			}
 		});
 		root?.querySelectorAll('.u-vsrv-isp').forEach((el) => el.cxFlag?.());
 	},
@@ -926,7 +954,9 @@ return baseclass.extend({
 			const c = String(cc?.() || '').toLowerCase();
 			if (!/^[a-z]{2}$/.test(c) || c == shown) return;
 			shown = c;
+			const late = slot.isConnected;
 			dom.content(slot, [ this.flag(c) ]);
+			if (late) this.appear(slot);
 		};
 		if (text == '-' || (!ip && !cc && !tip)) return text;
 		const cell = E('span', { 'class': 'u-vsrv' }, [ slot, text ]);

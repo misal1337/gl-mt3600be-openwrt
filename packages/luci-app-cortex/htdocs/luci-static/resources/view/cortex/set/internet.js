@@ -608,9 +608,9 @@ return view.extend({
 				const dev = uci.sections('network', 'device').filter((x) => x.name == s.device && x.ifname)[0]?.ifname || String(s.device || '').split('.')[0];
 				return dev ? wanform.portLabel(dev) : null; } ],
 			[ _('Uptime'), (s) => this.isOff(s) ? E('span', { 'class': 'u-muted' }, [ _('Off') ]) :
-				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
-			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
-			[ _('Latency'), lat ]
+				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null, 'u-itt' ],
+			[ _('Peak Util.'), (s) => this.peakUtil(s), 'u-itu' ],
+			[ _('Latency'), lat, 'u-itl' ]
 		];
 		const advanced = this.advanced ??= !!location.hash;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [

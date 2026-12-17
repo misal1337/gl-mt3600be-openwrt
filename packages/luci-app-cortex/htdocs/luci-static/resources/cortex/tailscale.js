@@ -50,14 +50,26 @@ return baseclass.extend({
 		return [ this.root ];
 	},
 
+	/* the last status of this session (with the kept pages: gone at sign-out
+	   and after changes), shown until the router answered */
+	recall() {
+		try { this.s ??= JSON.parse(sessionStorage.getItem('cxs:tailscale') || 'null') || undefined; } catch (e) {}
+	},
+
 	/* its row in the Info tab's list: the cells, filled by drawRow() */
 	renderRow(host) {
-		const cell = (cls) => E('span', { 'class': cls || null }, [ '-' ]);
+		/* (blank until the router answered) */
+		const cell = (cls) => E('span', { 'class': cls || null }, []);
 
 		this.host = host;
 		this.row = { ip4: cell(), ip6: cell(), on: cell(), all: cell() };
 		this.root = cell('u-vname');
-		dom.content(this.root, [ 'Tailscale' ]);
+		dom.content(this.root, [ set.status(false, 'Tailscale') ]);
+		this.rowShown = false;
+		if (this.s?.backend) {
+			this.drawRow();
+			this.drawn = true;
+		}
 		this.refresh();
 		return Object.assign({ name: this.root }, this.row);
 	},
@@ -73,6 +85,10 @@ return baseclass.extend({
 		dom.content(r.ip6, [ up && ips.filter((a) => a.indexOf(':') >= 0)[0] || '-' ]);
 		dom.content(r.on, [ s.installed ? this.enabledSwitch() : '-' ]);
 		dom.content(r.all, [ all || '-' ]);
+		if (!this.rowShown) {
+			this.rowShown = true;
+			if (this.root.isConnected) [ ...[ ...this.root.children ].slice(1), r.ip4, r.ip6, r.on, r.all ].forEach((x) => set.appear(x));
+		}
 		/* (in its own row: the table may not be in the page yet) */
 		this.root.closest('tr')?.querySelector('.u-vtest')?.cxShow?.();
 	},
@@ -92,6 +108,7 @@ return baseclass.extend({
 		return L.resolveDefault(callStatus(), {}).then((s) => {
 			const prev = this.s?.backend?.state;
 			this.s = s || {};
+			if (this.row && s?.backend) try { sessionStorage.setItem('cxs:tailscale', JSON.stringify(s)); } catch (e) {}
 			/* a redraw replaces every field: skip it while one is being edited
 			 * (focused, or typed into; not a switch just used, which is disabled
 			 * while it applies), unless the state itself moved on */

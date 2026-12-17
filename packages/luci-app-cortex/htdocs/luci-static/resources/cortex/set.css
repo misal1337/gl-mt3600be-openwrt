@@ -572,11 +572,11 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-s.u-gp-xg { color: #b388f5; }
 .u-gp-s.u-gp-off, .u-gp-s.u-gp-auto { color: var(--u-t3); }
 /* a dropdown that reads like text; an assigned WAN sits on a chip */
-.u-stbl .u-gp-sel { width: auto; min-width: 0; max-width: 180px; height: 24px; padding: 0 22px 0 4px; border: 0; background-color: transparent; color: var(--u-t1); }
+.u-stbl .u-gp-sel { width: auto; min-width: 0; max-width: 180px; height: 24px; min-height: 0; padding: 0 22px 0 4px; border: 0; background-color: transparent; color: var(--u-t1); }
 .u-stbl .u-gp-sel.on { background-color: var(--u-hover); border-radius: 3px; }
 /* a USB Ethernet adapter (LAN only): "USB" on its tile, its speed choice beside the speed */
 .u-gp-t .u-gp-usb { position: absolute; right: 3px; top: 2px; font-size: 8px; font-weight: 700; line-height: 10px; letter-spacing: .2px; opacity: .8; }
-.u-gp-us { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.u-gp-us { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; vertical-align: top; white-space: nowrap; }
 /* the speed text in a fixed width and the drop-downs one size: their arrows line up */
 .u-gp-us > .u-gp-s { display: inline-block; min-width: 84px; }
 .u-stbl .u-gp-us .u-gp-sel { width: 92px; max-width: 92px; padding-right: 18px; background-position: right 4px center; }
@@ -656,11 +656,21 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 }
 /* the VPN list on the VPN page's Info tab */
 .u-vcell, .u-vname { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-.u-vname > select { width: auto; min-width: 150px; margin: 0; }
+.u-vname > select { width: 130px; min-width: 0; margin: 0; text-overflow: ellipsis; }
+/* the flag's place, also before it is known */
+.u-vname .u-vsrv-isp, .u-vname .u-vsrv-isp:empty { display: inline-flex; min-width: 16px; }
 .u-vtest { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 /* (room for the addresses, which come a moment after the page) */
-.u-stbl .u-vip4 { min-width: 130px; }
-.u-stbl .u-vip6 { min-width: 200px; }
+.u-stbl .u-vn { min-width: 270px; }
+.u-stbl .u-vip4 { min-width: 118px; }
+.u-stbl .u-vip6 { min-width: 186px; }
+.u-stbl .u-itu { min-width: 100px; }
+.u-stbl .u-itl, .u-stbl .u-itt { min-width: 72px; }
+/* addresses fade in with the page (--cx-ip, header.ut: once, not at every
+   redraw), and what comes later when it comes */
+.u-ip { opacity: var(--cx-ip, 1); }
+.u-ipin { animation: cx-ipin .45s ease-out; }
+@keyframes cx-ipin { from { opacity: 0; } }
 /* the result: always as wide as its widest text (data-w, one a line), so that
    the columns stay where they are; while it runs, how far it is below */
 .u-vres { position: relative; display: inline-block; font-variant-numeric: tabular-nums; }

@@ -626,9 +626,15 @@
 						else if (/^(INPUT|SELECT)$/.test(hit.tagName)) hit.focus();
 						else hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: r.left + 8, clientY: r.top + 8 }));
 					}
+					/* addresses fade in once, with the kept page or else the new one */
+					function ips() {
+						if (root.classList.contains('cx-ipwait')) root.classList.replace('cx-ipwait', 'cx-ipgo');
+					}
+					if (/\/settings\/(overview|networks|internet|vpn)$/.test(location.pathname)) root.classList.add('cx-ipwait');
+					window.setTimeout(ips, 5000);
 					function watch() {
 						var v = view(), t = now();
-						if (v && !shown) shown = t;
+						if (v && !shown) { shown = t; ips(); }
 						if (snap && ((shown && (want || (!busy && t - idle > 90 && t - shown > 90) || t - shown > 2000)) || t - t0 > 15000)) swap();
 						if (shown && !snap && ((!busy && t - idle > 250) || t - shown > 2500)) {
 							(window.requestIdleCallback || window.setTimeout)(keep);
@@ -651,6 +657,7 @@
 								main.appendChild(snap);
 								if (side && r.s) side.appendChild(nodes(r.s));
 								root.classList.add('cx-kept');
+								ips();
 								snap.addEventListener('click', function(ev) {
 									if (ev.target.closest('a[href],a[data-cx-href]')) return;
 									ev.preventDefault();

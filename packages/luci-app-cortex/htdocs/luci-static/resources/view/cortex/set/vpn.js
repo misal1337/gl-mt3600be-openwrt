@@ -78,10 +78,16 @@ return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall' ]), wg.instances(), set.ifaces(), vpnroutes.load(),
 			L.resolveDefault(callVpn(), null), L.resolveDefault(callIsp(), null), L.resolveDefault(uci.load('ddns'), null),
-			L.resolveDefault(callLights(), null), L.resolveDefault(callTs(), null) ]);
+			L.resolveDefault(callLights(), null), L.resolveDefault(callTs(), null),
+			/* what the list shows, there with the page (10 to 20 ms each); Tailscale's
+			   answer takes 100: asked once drawn, its row starts with the last one known */
+			L.resolveDefault(callIps(), null), L.resolveDefault(callWhere(), null), awg.tick() ]);
 	},
 
-	render([ , , live, ifaces, routes, vpn, isp, , vl, ts ]) {
+	render([ , , live, ifaces, routes, vpn, isp, , vl, ts, ips, where ]) {
+		tailscale.recall();
+		this.ips = ips ?? this.ips;
+		this.where = where ?? this.where;
 		this.hasTs = !!ts?.installed;
 		set.vpnNames = vpn?.names;
 		/* a switch was saved without a reload: what the page says follows */
@@ -125,7 +131,6 @@ return view.extend({
 		/* Last Handshake and Traffic follow the router every 5 seconds */
 		if (!this.polling) {
 			this.polling = true;
-			L.resolveDefault(callWhere(), null).then((w) => { this.where = w; set.refreshLive(this.root); });
 			poll.add(() => Promise.all([ wg.instances(), set.ifaces(),
 				this.tab == 'amnezia' || this.tab == 'info' ? awg.tick() : this.tab == 'openvpn' ? ovpn.tick() : null,
 				L.resolveDefault(callVpn(), this.vpn), L.resolveDefault(callLights(), this.vl),
@@ -336,7 +341,7 @@ return view.extend({
 		const btn = E('button', { 'type': 'button', 'class': 'btn', 'data-tip': node ? _('Measure the delay to this exit node. With Route All on, also the speed through it: that takes about 20 seconds and uses data.') :
 			_('Measure the delay and speed through this VPN, without turning Route All on. Takes about 20 seconds and uses data: more on a fast connection.') }, [ _('Test') ]);
 		/* (the texts that set its width: the widest there can be) */
-		const out = E('span', { 'class': 'u-vres', 'data-w': [ '8888 ms · ↓ 8888 ↑ 8888 Mbps', `888 ms · ${_('speed needs Route All')}`, `888 ms · ${_('speed not available')}`,
+		const out = E('span', { 'class': 'u-vres', 'data-w': [ '888 ms · ↓ 8888 ↑ 8888 Mbps', `888 ms · ${_('speed needs Route All')}`, `888 ms · ${_('speed not available')}`,
 			_('Another test is running'), _('Not finished. Try again.') ].join('\n') });
 		/* the bar stays the same element over a test, so that it glides */
 		const bar = E('i', {}), prog = E('span', { 'class': 'u-vprog', 'aria-hidden': 'true' }, [ bar ]);
@@ -407,11 +412,12 @@ return view.extend({
 		const cc = (s) => s.proto == 'amneziawg' ? awg.where(s['.name'])?.cc : this.where?.[s['.name']] || (s.cortex_provider ? vpnpro.cc(s) : null);
 		const name = (s) => E('span', { 'class': 'u-vname' }, [
 			set.status(s.disabled != '1' && (this.ifs || []).some((i) => i.interface == s['.name'] && i.up), null, s.route_allowed_ips == '0' || s2s(s), s['.name']) ]);
-		const addr = (s, k) => set.live(() => this.ips?.[s['.name']]?.[k] || '-');
+		/* blank until the router answered */
+		const addr = (s, k) => set.live(() => this.ips ? this.ips[s['.name']]?.[k] || '-' : '');
 
 		awg.host = ovpn.host = vpnpro.host = this;
-		awg.tick().then(() => set.refreshLive(this.root));
-		L.resolveDefault(callIps(), this.ips).then((r) => { this.ips = r; set.refreshLive(this.root); });
+		/* (drawn again later: the poll brings news) */
+		if (!this.ips) L.resolveDefault(callIps(), null).then((r) => { this.ips = r || {}; set.refreshLive(this.root); });
 
 		if (this.hasTs) rows.push({ ts: tailscale.renderRow(this) });
 
@@ -420,7 +426,7 @@ return view.extend({
 				const el = s.ts ? s.ts.name : name(s);
 				if (!s.ts) el.firstChild.lastChild.replaceWith(set.vpnServer(set.netLabel(s['.name'], this.vpn?.names), () => cc(s)));
 				return E('span', { 'class': 'u-vcell' }, [ vpnlogos.logo(s.ts ? 'tailscale' : logo(s)), el ]);
-			} ],
+			}, 'u-vn' ],
 			[ _('IPv4'), (s) => s.ts ? s.ts.ip4 : addr(s, 'v4'), 'u-vip4' ],
 			[ _('IPv6'), (s) => s.ts ? s.ts.ip6 : addr(s, 'v6'), 'u-vip6' ],
 			[ _('Enabled'), (s) => s.ts ? s.ts.on : set.vpnEnabled(s['.name'], s2s(s) ? null : () => this.vpnBusy(s.proto, s['.name'])) ],
