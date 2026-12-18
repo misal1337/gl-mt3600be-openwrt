@@ -563,6 +563,43 @@ if (ARGV[0] == 'server') {
 const list = filter(map(slice(ARGV, 1), (a) => split(a, '=')), (x) => length(x) >= 2 && match(x[0], SAFE) && match(x[1], SAFE) && (x[2] == null || match(x[2], SAFE)));
 const multi = +(ARGV[0] ?? 1) > 1;
 const good = (e) => e != null && +(e.asn ?? 0) > 0 && length(e.name ?? '') > 0;
+
+/* the Primary WAN: WAN Priority's first (lowest metric) connection in the
+   mwan3 policy; null without one (one connection: it is the Primary) */
+function primary_wan() {
+	const s = ask_text('uci -q show mwan3');
+	const used = match(s, /\nmwan3\.np_policy\.use_member='([^\n]*)/)?.[1];
+	if (!used) return null;
+	let best = null, bm = 1e9;
+	for (let m in split(replace(used, /'/g, ''), ' ')) {
+		const ifc = match(s, regexp(`\\nmwan3\\.${m}\\.interface='([^']+)'`))?.[1];
+		const met = +(match(s, regexp(`\\nmwan3\\.${m}\\.metric='([0-9]+)'`))?.[1] ?? 1000);
+		if (ifc && met < bm) { best = ifc; bm = met; }
+	}
+	return best;
+}
+
+/* a notification in the bell when the Primary WAN's ISP changes
+   (/etc/cortex/notes.json, newest last, at most
+   20; deleted from the bell by cortex.extra notes_del) */
+function note_isp(iface, from, to) {
+	/* only the Primary WAN's */
+	const pw = primary_wan();
+	if (pw && pw != iface) return;
+	const F = '/etc/cortex/notes.json';
+	const label = match(iface, /^trm_/) ? 'Repeater' : match(iface, /^(usb|mobile)/) ? 'USB' : iface == 'wan' ? 'WAN' : iface;
+	let n = null;
+	try { n = json(readfile(F) ?? 'null'); } catch (e) { n = null; }
+	n = type(n) == 'object' ? n : {};
+	const notes = type(n.notes) == 'array' ? n.notes : [];
+	const t = time();
+	push(notes, { id: sprintf('isp-%d-%s', t, iface), t, kind: 'isp', iface, label, from, to });
+	n.notes = slice(notes, -20);
+	mkdir('/etc/cortex');
+	writefile(`${F}.tmp`, sprintf('%J\n', n));
+	rename(`${F}.tmp`, F);
+	system(`logger -t cortex-isp 'ISP of ${iface} changed: notification'`);
+}
 let old = null;
 try { old = json(readfile(OUT) ?? 'null'); } catch (e) { old = null; }
 const wans = old?.wans ?? {};
@@ -576,6 +613,11 @@ for (let x in list) {
 	const r = lookup(x[0], x[1], multi);
 
 	if (good(r)) {
+		/* the ISP of a connection changed (the router in front failed over,
+		   or another network): a notification for the bell */
+		const was = wans[x[0]];
+		if (good(was) && +was.asn != +r.asn && was.name != r.name && x[0] != 'tailscale')
+			note_isp(x[0], was.name, r.name);
 		wans[x[0]] = { ...r, id, time: time() };
 		const k = kn[x[0]];
 		if (!k || k.asn != r.asn || k.name != r.name || k.id != id || k.timezone != r.timezone) {

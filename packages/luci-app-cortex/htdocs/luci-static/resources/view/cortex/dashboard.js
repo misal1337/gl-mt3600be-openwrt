@@ -1784,7 +1784,7 @@ return view.extend({
 							!fadeIn) ]),
 						/* the connection carrying the traffic: how long it is up (the share of
 						   latency probes answered is no longer shown here) */
-						isAct ? (ui?.uptime ? E('span', { 'data-tip': _('Connected for') }, [ data.fmtDuration(ui.uptime) ]) : '') : onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : ui?.up ? E('span', { 'class': 'u-dok' }, [ ui.uptime ? `${_('Online')} · ${data.fmtDuration(ui.uptime)}` : _('Online') ]) :
+						!isAct && onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : isAct || ui?.up ? (ui?.uptime ? E('span', { 'data-tip': _('Connected for') }, [ data.fmtDuration(ui.uptime) ]) : '') :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, false, ui?.interface) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],

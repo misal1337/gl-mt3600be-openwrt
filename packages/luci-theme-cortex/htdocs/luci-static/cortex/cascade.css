@@ -526,7 +526,17 @@ span.u-logo, span.u-login-logo {
 	box-shadow: var(--u-sh-high);
 }
 #u-bellmenu[hidden] { display: none; }
-.u-note { display: flex; gap: 10px; padding: 8px; border-radius: 4px; color: var(--u-t1); }
+#u-bellmenu { max-height: calc(100vh - 64px); overflow-y: auto; }
+.u-bell-head { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
+.u-bell-clear { border: 0; background: none; color: var(--u-blue, #4797ff); font-size: 12px; cursor: pointer; padding: 4px; }
+.u-bell-clear[hidden], .u-bell-empty[hidden] { display: none; }
+.u-bell-empty { margin: 0; padding: 12px 8px; color: var(--u-t3); font-size: 12px; }
+.u-note { position: relative; display: flex; gap: 10px; padding: 8px 28px 8px 8px; border-radius: 4px; color: var(--u-t1); }
+.u-note + .u-note { border-top: 1px solid var(--u-line, rgba(127,127,127,.18)); }
+.u-note-t { color: var(--u-t3) !important; font-size: 11px !important; }
+.u-note-x { position: absolute; top: 6px; right: 2px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t3); cursor: pointer; }
+.u-note-x:hover { background: var(--u-tint); color: var(--u-t1); }
+.u-note-x .cx-icon { width: 14px !important; height: 14px !important; margin: 0 !important; color: inherit !important; }
 .u-note .cx-icon { flex: none; width: 20px; height: 20px; margin-top: 1px; color: #f5a524; stroke-width: 1.5; }
 .u-note strong { display: block; margin-bottom: 4px; }
 .u-note p { margin: 0 0 6px; color: var(--u-t2); font-size: 12px; line-height: 17px; }

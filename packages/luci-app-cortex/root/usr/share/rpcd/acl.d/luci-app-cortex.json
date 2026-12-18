@@ -55,7 +55,7 @@
 				"cortex.clientid": [ "refresh", "set_alias", "del_alias", "set_image", "del_image", "set_settings" ],
 				"cortex.isp": [ "set_settings", "refresh" ],
 				"cortex.brand": [ "logo_set", "logo_remove" ],
-				"cortex.extra": [ "onu_up", "mtu_probe", "acme_eab", "acme_renew", "cert_export", "cert_import", "upstream6", "leds_set", "region_set", "wanlog_clear", "vpn_off", "vpn_keep", "vpn_test", "vpn_check" ],
+				"cortex.extra": [ "onu_up", "mtu_probe", "acme_eab", "acme_renew", "cert_export", "cert_import", "upstream6", "leds_set", "region_set", "wanlog_clear", "notes_del", "vpn_off", "vpn_keep", "vpn_test", "vpn_check" ],
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ],
 				"rc": [ "init" ],

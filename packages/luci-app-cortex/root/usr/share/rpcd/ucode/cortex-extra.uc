@@ -906,6 +906,28 @@ const methods = {
 		}
 	},
 
+	/* the bell's notifications (/etc/cortex/notes.json, written by cortex-isp
+	   and kept here): delete the given ones; a USB modem's or Ethernet adapter's note is generated
+	   by the theme and only remembered as dismissed (for that device) */
+	notes_del: {
+		args: { ids: [] },
+		call: function(req) {
+			const F = '/etc/cortex/notes.json';
+			const ids = filter(type(req.args?.ids) == 'array' ? req.args.ids : [], (i) => type(i) == 'string' && length(i) < 128);
+			let n = null;
+			try { n = json(readfile(F) ?? 'null'); } catch (e) { n = null; }
+			n = type(n) == 'object' ? n : {};
+			const notes = filter(type(n.notes) == 'array' ? n.notes : [], (x) => index(ids, x?.id) < 0);
+			let dis = type(n.dismissed) == 'array' ? n.dismissed : [];
+			for (let i in ids)
+				if (match(i, /^usb(modem|eth):/) && index(dis, i) < 0) push(dis, i);
+			dis = slice(dis, -10);
+			system('mkdir -p /etc/cortex');
+			writefile(F, sprintf('%J\n', { notes, dismissed: dis }));
+			return { ok: true, left: length(notes) };
+		}
+	},
+
 	usbtether: {
 		call: function() {
 			const out = [];

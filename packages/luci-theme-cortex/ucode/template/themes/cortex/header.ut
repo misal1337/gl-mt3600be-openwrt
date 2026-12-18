@@ -418,41 +418,80 @@
 				title="{{ _('Set one password for the 2.4 GHz and 5 GHz WiFi networks.') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set WiFi password') }}</a>
 			{% endif %}
-			{#- a 4G/5G modem plugged in by USB (Quectel): the bell, with one note on
-			    USB power; unread (the number) until opened in this browser, again
-			    for another modem. The Dashboard shows "USB modem connected" from it. -#}
-			{% let cxUsbModem = null;
-			if (ctx.authsession && p1 != 'setup')
+			{#- the bell: notifications, each with its own x and Clear All
+			    (cortex.extra notes_del). A 4G/5G modem plugged in by USB (Quectel)
+			    gives a note on USB power until dismissed for that modem; a
+			    Primary WAN whose ISP changed gives one, and a USB Ethernet adapter until dismissed (cortex-isp, kept in
+			    /etc/cortex/notes.json). Unread (the number) until the bell is
+			    opened in this browser. The Dashboard shows "USB modem connected". -#}
+			{% let cxUsbModem = null, cxNotes = [];
+			if (ctx.authsession && p1 != 'setup') {
+				let nj = null;
+				try { nj = json(fs.readfile('/etc/cortex/notes.json') ?? 'null'); } catch (e) { nj = null; }
+				const dis = type(nj?.dismissed) == 'array' ? nj.dismissed : [];
 				for (let d in (fs.lsdir('/sys/bus/usb/devices') ?? [])) {
 					const b = '/sys/bus/usb/devices/' + d;
 					if (index(d, ':') >= 0 || trim(fs.readfile(b + '/idVendor') ?? '') != '2c7c')
 						continue;
-					const pr = trim(fs.readfile(b + '/idProduct') ?? '');
 					cxUsbModem = {
 						name: trim(fs.readfile(b + '/product') ?? '') || 'Quectel',
-						key: '2c7c:' + pr + ':' + (trim(fs.readfile(b + '/serial') ?? '') || d)
+						key: 'usbmodem:2c7c:' + trim(fs.readfile(b + '/idProduct') ?? '') + ':' + (trim(fs.readfile(b + '/serial') ?? '') || d)
 					};
 					break;
 				}
+				if (cxUsbModem && index(dis, cxUsbModem.key) < 0)
+					push(cxNotes, { id: cxUsbModem.key, icon: 'zap', title: _('USB modem: power'), text: [
+						sprintf(_('%s is connected by USB. 4G/5G modems can draw more power than a USB port gives, most of all when they send at full speed or the signal is weak. The modem then restarts by itself and the Internet through it drops for about a minute.'), cxUsbModem.name),
+						_('If it keeps dropping, give it its own power: a powered USB hub, or a Y-cable with a second USB power supply. A short, good cable helps too.') ] });
+				/* USB Ethernet adapters (not a modem, a phone's tethering or Wi-Fi) */
+				for (let ifn in sort(fs.lsdir('/sys/class/net') ?? [])) {
+					const dp = fs.realpath('/sys/class/net/' + ifn + '/device');
+					if (!dp || index(dp, '/usb') < 0 || fs.access('/sys/class/net/' + ifn + '/phy80211'))
+						continue;
+					const drv = match(fs.realpath(dp + '/driver') ?? '', /[^\/]+$/)?.[0] ?? '';
+					if (match(drv, /^(rndis_host|ipheth|cdc_ncm|cdc_mbim|qmi_wwan|option|huawei_cdc_ncm)$/))
+						continue;
+					const ud = fs.realpath(dp + '/..');
+					const vid = trim(fs.readfile(ud + '/idVendor') ?? '');
+					if (!vid || vid == '2c7c')
+						continue;
+					const key = 'usbeth:' + vid + ':' + trim(fs.readfile(ud + '/idProduct') ?? '') + ':' + (trim(fs.readfile(ud + '/serial') ?? '') || ifn);
+					if (index(dis, key) >= 0)
+						continue;
+					push(cxNotes, { id: key, icon: 'ethernet-port', title: _('USB Ethernet adapter connected'), text: [
+						sprintf(_('%s is connected by USB, as %s.'), trim(fs.readfile(ud + '/product') ?? '') || _('A USB Ethernet adapter'), ifn) ] });
+				}
+				for (let x in reverse(type(nj?.notes) == 'array' ? nj.notes : []))
+					if (x?.kind == 'isp' && type(x.id) == 'string')
+						push(cxNotes, { id: x.id, t: x.t, icon: 'globe', title: _('Primary WAN: ISP changed'), text: [
+							sprintf(_('Your Internet (%s) now comes through %s; it was %s. The router in front most likely switched over.'), x.label ?? x.iface ?? '?', x.to ?? '?', x.from ?? '?') ] });
+			}
 			%}
-			{% if (cxUsbModem): %}
+			{% if (ctx.authsession && p1 != 'setup'): %}
 			<button type="button" id="u-bell" class="u-iconbtn" aria-label="{{ _('Notifications') }}" aria-haspopup="dialog" aria-expanded="false"
-				data-key="usbmodem:{{ striptags(cxUsbModem.key) }}" data-name="{{ striptags(cxUsbModem.name) }}">
+				{% if (cxUsbModem): %}data-name="{{ striptags(cxUsbModem.name) }}"{% endif %}>
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-bell"/></svg>
-				<span class="u-bell-n" hidden>1</span>
+				<span class="u-bell-n" hidden></span>
 			</button>
-			<script>(function(){try{var b=document.getElementById('u-bell'),r=JSON.parse(localStorage.getItem('cortex.read')||'[]');if(r.indexOf(b.getAttribute('data-key'))<0)b.querySelector('.u-bell-n').hidden=false}catch(x){}})();</script>
 			<div id="u-bellmenu" role="dialog" aria-label="{{ _('Notifications') }}" hidden>
-				<div class="u-um-label">{{ _('Notifications') }}</div>
-				<div class="u-note">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-zap"/></svg>
-					<div>
-						<strong>{{ _('USB modem: power') }}</strong>
-						<p>{{ sprintf(_('%s is connected by USB. 4G/5G modems can draw more power than a USB port gives, most of all when they send at full speed or the signal is weak. The modem then restarts by itself and the Internet through it drops for about a minute.'), striptags(cxUsbModem.name)) }}</p>
-						<p>{{ _('If it keeps dropping, give it its own power: a powered USB hub, or a Y-cable with a second USB power supply. A short, good cable helps too.') }}</p>
-					</div>
+				<div class="u-bell-head">
+					<span class="u-um-label">{{ _('Notifications') }}</span>
+					<button type="button" class="u-bell-clear"{{ length(cxNotes) ? '' : ' hidden' }}>{{ _('Clear All') }}</button>
 				</div>
+				{% for (let n in cxNotes): %}
+				<div class="u-note" data-id="{{ striptags(n.id) }}"{% if (n.t): %} data-t="{{ n.t }}"{% endif %}>
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-{{ n.icon }}"/></svg>
+					<div>
+						<strong>{{ n.title }}</strong>
+						{% for (let p in n.text): %}<p>{{ striptags(p) }}</p>{% endfor %}
+						{% if (n.t): %}<p class="u-note-t"></p>{% endif %}
+					</div>
+					<button type="button" class="u-note-x" aria-label="{{ _('Delete') }}"><svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-x"/></svg></button>
+				</div>
+				{% endfor %}
+				<p class="u-bell-empty"{{ length(cxNotes) ? ' hidden' : '' }}>{{ _('No notifications') }}</p>
 			</div>
+			<script>(function(){try{var b=document.getElementById('u-bell'),r=JSON.parse(localStorage.getItem('cortex.read')||'[]'),n=0;document.querySelectorAll('#u-bellmenu .u-note').forEach(function(e){if(r.indexOf(e.getAttribute('data-id'))<0)n++});var c=b.querySelector('.u-bell-n');c.textContent=n;c.hidden=!n}catch(x){}})();</script>
 			{% endif %}
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>

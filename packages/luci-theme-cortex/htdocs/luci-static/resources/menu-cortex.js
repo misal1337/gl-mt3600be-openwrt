@@ -383,7 +383,8 @@ return baseclass.extend({
 		const user = byId('u-user');
 		const menu = byId('u-usermenu');
 
-		/* the bell: open its notes; opening marks them read in this browser */
+		/* the bell: open its notes (opening marks them read in this browser);
+		   x deletes one, Clear All all of them (cortex.extra notes_del) */
 		const bell = byId('u-bell');
 		const bellMenu = byId('u-bellmenu');
 		const closeBell = () => {
@@ -392,22 +393,45 @@ return baseclass.extend({
 			bellMenu.hidden = true;
 			bell.setAttribute('aria-expanded', 'false');
 		};
+		const noteIds = () => Array.from(bellMenu?.querySelectorAll('.u-note') || []).map((e) => e.getAttribute('data-id'));
+		const bellCount = () => {
+			const n = bell?.querySelector('.u-bell-n');
+			let r = [];
+			try { r = JSON.parse(localStorage.getItem('cortex.read') || '[]'); } catch (e) {}
+			const k = noteIds().filter((id) => r.indexOf(id) < 0).length;
+			if (n) { n.textContent = k; n.hidden = !k; }
+			const none = !noteIds().length;
+			bellMenu.querySelector('.u-bell-empty').hidden = !none;
+			bellMenu.querySelector('.u-bell-clear').hidden = none;
+		};
+		const callNotesDel = rpc.declare({ object: 'cortex.extra', method: 'notes_del', params: [ 'ids' ] });
+		const delNotes = (ids) => {
+			ids.forEach((id) => bellMenu.querySelector(`.u-note[data-id="${CSS.escape(id)}"]`)?.remove());
+			bellCount();
+			return callNotesDel(ids).catch(() => {});
+		};
+		bellMenu?.querySelectorAll('.u-note-t').forEach((p) => {
+			const t = +p.closest('.u-note').getAttribute('data-t');
+			if (t) p.textContent = new Date(t * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+		});
 		bell?.addEventListener('click', (ev) => {
 			ev.stopPropagation();
 			bellMenu.hidden = !bellMenu.hidden;
 			bell.setAttribute('aria-expanded', String(!bellMenu.hidden));
 			if (!bellMenu.hidden) {
-				const n = bell.querySelector('.u-bell-n');
-				if (n) n.hidden = true;
 				try {
-					const k = bell.getAttribute('data-key');
-					const r = JSON.parse(localStorage.getItem('cortex.read') || '[]').filter((x) => !x.startsWith('usbmodem:') || x == k);
-					if (r.indexOf(k) < 0) r.push(k);
-					localStorage.setItem('cortex.read', JSON.stringify(r.slice(-20)));
+					const r = noteIds();
+					localStorage.setItem('cortex.read', JSON.stringify(r.slice(-40)));
 				} catch (e) {}
+				bellCount();
 			}
 		});
-		bellMenu?.addEventListener('click', (ev) => ev.stopPropagation());
+		bellMenu?.addEventListener('click', (ev) => {
+			ev.stopPropagation();
+			const x = ev.target.closest('.u-note-x');
+			if (x) delNotes([ x.closest('.u-note').getAttribute('data-id') ]);
+			else if (ev.target.closest('.u-bell-clear')) delNotes(noteIds());
+		});
 		document.addEventListener('click', closeBell);
 		document.addEventListener('keydown', (ev) => { if (ev.key == 'Escape') closeBell(); });
 		const scrim = byId('u-scrim');
