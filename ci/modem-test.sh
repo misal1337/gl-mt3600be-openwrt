@@ -106,4 +106,31 @@ printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mo
 run
 ok "USB router modem: its status page" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.connected')" "qmanager N28 N78 -88 true"
 [ -x /usr/bin/mmcli ] && ok "USB router modem: ModemManager's model kept" "$(J '@.wans.wwan.model')" "VOS 5G"
+
+# 8. ModemManager leaves a USB modem that is a router itself alone
+#    (neophoenix-mm-skip): an ECM modem yes, a QMI modem and a vendor-only one no
+SK=${SK:-/usr/libexec/neophoenix-mm-skip}
+usbdev() { # name, then "class sub proto[ driver]" per interface
+	local u=$1 d=$T/sk/$1 n=0 i x c sc pr drv; shift; rm -rf $d; mkdir -p $d; echo 2c7c > $d/idVendor; echo 0801 > $d/idProduct
+	for i in "$@"; do
+		x=$d/$u:1.$n; mkdir -p $x
+		read -r c sc pr drv <<E
+$i
+E
+		echo $c > $x/bInterfaceClass; echo $sc > $x/bInterfaceSubClass; echo $pr > $x/bInterfaceProtocol
+		[ -z "$drv" ] || { mkdir -p $T/sk/drv/$drv; ln -s $T/sk/drv/$drv $x/driver; }
+		n=$((n + 1))
+	done
+	printf '%2d\n' $n > $d/bNumInterfaces
+	mkdir -p $d/$u:1.0/ttyUSB0
+}
+rm -rf $T/sk; mkdir -p $T/sk
+usbdev 2-1 "ff ff 30 option" "ff 00 00 option" "ff 00 00 option" "02 06 00 cdc_ether" "0a 00 00"
+$SK $T/sk/2-1/2-1:1.0/ttyUSB0 </dev/null >/dev/null 2>&1; ok "ModemManager skips an ECM modem (router itself)" "$?" 0
+usbdev 2-2 "ff ff 30 option" "ff ff ff qmi_wwan"; mkdir -p $T/sk/2-2/2-2:1.1/usbmisc/cdc-wdm0
+$SK $T/sk/2-2/2-2:1.0/ttyUSB0 </dev/null >/dev/null 2>&1; ok "ModemManager keeps a QMI modem" "$?" 1
+usbdev 2-3 "ff ff 30 option" "ff 00 00 option"
+$SK $T/sk/2-3/2-3:1.0/ttyUSB0 </dev/null >/dev/null 2>&1; ok "ModemManager keeps a modem with serial ports only" "$?" 1
+usbdev 2-4 "e0 01 03 rndis_host" "0a 00 00" "ff 00 00 option"
+$SK $T/sk/2-4/2-4:1.2 </dev/null >/dev/null 2>&1; ok "ModemManager skips an RNDIS stick" "$?" 0
 rm -rf $T

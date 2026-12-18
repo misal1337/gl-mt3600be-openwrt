@@ -1,0 +1,53 @@
+#!/bin/sh
+# neophoenix-mm-skip <sysfs path>: exits 0 when ModemManager should leave this
+# USB device alone, called from its hotplug helper (mm_report_event, patched
+# by uci-defaults 96_neophoenix-mmskip) for each tty and net device it hears of.
+#
+# A 4G/5G modem whose data link is a plain USB network (ECM, NCM, EEM, RNDIS)
+# and that has no QMI/MBIM control port is a router itself: it connects on
+# its own and the router gets its address by DHCP (hotplug 30-beryl7-usbwan,
+# interface "usb"). ModemManager would only hold its AT ports, keep it
+# disabled and have no readings; left alone, those ports are free for the
+# Internet page's modem line (neophoenix-modem).
+# Kept for ModemManager: QMI / MBIM modems (a cdc-wdm port), Huawei NCM, any
+# vendor-only modem, and a device a "modemmanager" connection names.
+p=$1
+[ -n "$p" ] && [ -e "$p" ] || exit 1
+p=$(readlink -f "$p")
+
+# the USB device itself
+while [ -n "$p" ] && [ "$p" != / ] && [ ! -f "$p/idVendor" ]; do p=${p%/*}; done
+[ -f "$p/idVendor" ] || exit 1
+u=${p##*/}
+
+# a connection set up by hand for ModemManager keeps it
+for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='modemmanager'$/\1/p"); do
+	[ "$(readlink -f "$(uci -q get "network.$s.device")" 2>/dev/null)" = "$p" ] && exit 1
+done
+
+# serial ports are announced before the network interface: wait (3 s at
+# most) until every interface of the configuration is there
+n=$(cat "$p/bNumInterfaces" 2>/dev/null | tr -d ' ')
+case "$n" in ''|*[!0-9]*) n=0 ;; esac
+for t in 1 2 3; do
+	[ "$(ls -d "$p/$u":* 2>/dev/null | wc -l)" -ge "$n" ] && break
+	sleep 1
+done
+
+net=
+for i in "$p/$u":*; do
+	[ -d "$i" ] || continue
+	# a QMI / MBIM control port: ModemManager's
+	[ -d "$i/usbmisc" ] && exit 1
+	case "$(basename "$(readlink "$i/driver" 2>/dev/null)")" in
+	qmi_wwan|cdc_mbim|huawei_cdc_ncm) exit 1 ;;
+	cdc_ether|cdc_ncm|cdc_eem|rndis_host) net=1; continue ;;
+	esac
+	c=$(cat "$i/bInterfaceClass" 2>/dev/null)$(cat "$i/bInterfaceSubClass" 2>/dev/null)$(cat "$i/bInterfaceProtocol" 2>/dev/null)
+	case "$c" in
+	020e*) exit 1 ;;			# MBIM
+	0206*|020d*|020c*) net=1 ;;		# ECM, NCM, EEM
+	e00103|ef0401) net=1 ;;			# RNDIS
+	esac
+done
+[ -n "$net" ]

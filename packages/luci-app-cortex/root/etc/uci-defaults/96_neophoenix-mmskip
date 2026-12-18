@@ -1,0 +1,12 @@
+#!/bin/sh
+# ModemManager leaves a USB modem that is a router itself alone
+# (/usr/libexec/neophoenix-mm-skip): one line at the top of its hotplug
+# helper's mm_report_event. Done on every new image (and kept if the helper
+# already has it); nothing to do without ModemManager.
+F=/usr/share/ModemManager/modemmanager.common
+[ -f "$F" ] || exit 0
+grep -q neophoenix-mm-skip "$F" && exit 0
+grep -q '^mm_report_event() {$' "$F" || { logger -t neophoenix "ModemManager helper changed: USB router modems stay with ModemManager"; exit 0; }
+sed -i '/^mm_report_event() {$/a\
+	[ "$1" = add ] \&\& [ -x /usr/libexec/neophoenix-mm-skip ] \&\& /usr/libexec/neophoenix-mm-skip "$4" \&\& { mm_log "info" "$2: a modem that is a router itself, left to NeoPhoenix"; return 1; }' "$F"
+exit 0
