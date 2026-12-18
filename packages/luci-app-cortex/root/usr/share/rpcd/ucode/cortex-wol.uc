@@ -1,8 +1,14 @@
 // rpcd ucode plugin: object "cortex.wol", Wake on LAN for wired LAN devices
 // (the dashboard's WoL pane).
 //
-//   list           -> { devices: [ { mac, port, ip, hostname, link, speed, awake, seen } ] }
+//   list           -> { devices: [ { mac, port, ip, hostname, link, speed, awake, seen, pinned, name } ] }
 //   wake { mac }   -> { ok } | { error }
+//   pin { mac, name } / unpin { mac } -> { ok } | { error }
+//
+// Pinned devices (Client Devices > a device > Pin to Wake on LAN) come first
+// in the list and are never dropped from it. Only a device the router has
+// seen behind a wired LAN port can be pinned, and not while it is on Wi-Fi
+// (Wake on LAN over Wi-Fi does not work); kept in /etc/cortex/wol-pins.json.
 //
 // A sleeping PC drops out of the bridge table within minutes, so every MAC
 // seen behind a wired LAN port (not Wi-Fi) is remembered in
@@ -17,6 +23,7 @@ import { readfile, writefile, rename, mkdir, stat, lsdir } from 'fs';
 import * as socket from 'socket';
 
 const STORE = '/etc/cortex/wol.json';
+const PINS = '/etc/cortex/wol-pins.json';
 const MAX = 64;
 
 const hex2 = (n) => sprintf('%02x', n);
@@ -121,9 +128,45 @@ function load() {
 	return type(d) == 'object' ? d : {};
 }
 
-function save(d) {
+function save(d, f) {
+	f ??= STORE;
 	mkdir('/etc/cortex');
-	writefile(`${STORE}.tmp`, sprintf('%J', d)) && rename(`${STORE}.tmp`, STORE);
+	writefile(`${f}.tmp`, sprintf('%J', d)) && rename(`${f}.tmp`, f);
+}
+
+function pins() {
+	let d;
+
+	try { d = json(readfile(PINS) || '{}'); } catch (e) { d = {}; }
+
+	return type(d) == 'object' ? d : {};
+}
+
+/* a MAC behind a Wi-Fi port of a LAN bridge now */
+function onWifi(mac) {
+	for (let br in bridges()) {
+		const byNo = {};
+
+		for (let p in (lsdir(`/sys/class/net/${br}/brif`) || []))
+			byNo[hex(trim(readfile(`/sys/class/net/${br}/brif/${p}/port_no`) || ''))] = p;
+
+		const bin = readfile(`/sys/class/net/${br}/brforward`) || '';
+
+		for (let o = 0; o + 16 <= length(bin); o += 16) {
+			let m = [];
+
+			for (let i = 0; i < 6; i++) push(m, hex2(ord(bin, o + i)));
+			if (uc(join(':', m)) != mac)
+				continue;
+
+			const p = byNo[ord(bin, o + 6) | (ord(bin, o + 12) << 8)];
+
+			if (p && !wired(p))
+				return true;
+		}
+	}
+
+	return false;
 }
 
 const MAC_RE = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
@@ -131,7 +174,7 @@ const MAC_RE = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const methods = {
 	list: {
 		call: function() {
-			const known = load(), now = fdb(), ls = leases();
+			const known = load(), now = fdb(), ls = leases(), pin = pins();
 			let changed = false;
 
 			for (let mac, p in now) {
@@ -144,17 +187,20 @@ const methods = {
 				}
 			}
 
-			/* the newest MAX by first/last port change */
-			const macs = sort(keys(known), (a, b) => (known[b].seen || 0) - (known[a].seen || 0));
+			/* pinned first (in the order pinned), then the newest by first/last
+			   port change; only unpinned ones beyond MAX are dropped */
+			const macs = sort(keys(known), (a, b) => ((pin[b] ? 1 : 0) - (pin[a] ? 1 : 0)) ||
+				(pin[a] && pin[b] ? (pin[a].at || 0) - (pin[b].at || 0) : 0) || (known[b].seen || 0) - (known[a].seen || 0));
 
 			if (length(macs) > MAX) {
-				for (let m in slice(macs, MAX)) delete known[m];
+				for (let m in slice(macs, MAX))
+					if (!pin[m]) delete known[m];
 				changed = true;
 			}
 			if (changed) save(known);
 
 			return {
-				devices: map(slice(macs, 0, MAX), (mac) => {
+				devices: map(filter(macs, (m) => !!known[m]), (mac) => {
 					const port = now[mac] || known[mac].port;
 					const l = link(port);
 
@@ -163,10 +209,48 @@ const methods = {
 						ip: ls[mac]?.ip, hostname: ls[mac]?.hostname,
 						link: l.link, speed: l.speed,
 						awake: l.link && l.speed != null && l.speed > 10,
-						seen: known[mac].seen
+						seen: known[mac].seen,
+						pinned: !!pin[mac], name: pin[mac]?.name || null
 					};
 				})
 			};
+		}
+	},
+
+	pin: {
+		args: { mac: '', name: '' },
+		call: function(req) {
+			const mac = uc(req.args?.mac || ''), name = trim(`${req.args?.name ?? ''}`);
+
+			if (!match(mac, MAC_RE))
+				return { error: 'mac must look like AA:BB:CC:DD:EE:FF' };
+			if (length(name) > 64 || match(name, /[[:cntrl:]<>]/))
+				return { error: 'Use up to 64 characters, without < or >.' };
+			if (!load()[mac] && !fdb()[mac])
+				return { error: 'This device has not been seen on a LAN cable. Wake on LAN works only for wired devices.' };
+			if (onWifi(mac))
+				return { error: 'This device is on Wi-Fi now. Wake on LAN works only over a LAN cable.' };
+
+			const p = pins();
+
+			p[mac] = { name: length(name) ? name : null, at: p[mac]?.at || time() };
+			save(p, PINS);
+
+			return { ok: true };
+		}
+	},
+
+	unpin: {
+		args: { mac: '' },
+		call: function(req) {
+			const mac = uc(req.args?.mac || ''), p = pins();
+
+			if (p[mac]) {
+				delete p[mac];
+				save(p, PINS);
+			}
+
+			return { ok: true };
 		}
 	},
 

@@ -6,3 +6,4 @@
 # the wired devices the dashboard can wake (Wake on LAN)
 /etc/cortex/wol.json
 /etc/cortex/ovpn-countries.json
+/etc/cortex/wol-pins.json

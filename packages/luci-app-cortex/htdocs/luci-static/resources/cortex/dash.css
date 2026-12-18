@@ -315,6 +315,7 @@ span.u-dpick-logo { display: none; }
 .u-wol-n { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .u-wol-n strong, .u-wol-n span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-wol-n strong { font-weight: 500; color: var(--u-t1); }
+.u-wol-pin { width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; color: var(--u-blue); }
 .u-wol-n span { font-size: 12px; }
 .u-wol-b { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--u-div); border-radius: 8px; background: transparent; color: var(--u-t2); cursor: pointer; transition: background .15s, color .15s; }
 .u-wol-b:hover { background: var(--u-hover); color: var(--u-green); }

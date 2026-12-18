@@ -61,7 +61,7 @@
 				"rc": [ "init" ],
 				"cortex.tools": [ "mode_set", "share_user", "zapret_set", "zapret_find", "root_password" ],
 				"cortex.zerotier": [ "join", "leave", "set" ],
-				"cortex.wol": [ "wake" ]
+				"cortex.wol": [ "wake", "pin", "unpin" ]
 			},
 			"uci": [ "dhcp", "firewall", "network", "wireless", "system", "luci", "sqm", "upnpd", "ddns", "dropbear", "acme", "uhttpd", "ttyd", "neophoenix", "pbr", "fstab", "neophoenix-labels" ]
 		}

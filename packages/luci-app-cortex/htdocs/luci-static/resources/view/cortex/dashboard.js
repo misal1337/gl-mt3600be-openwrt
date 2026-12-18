@@ -1551,7 +1551,7 @@ return view.extend({
 		const nameOf = (d) => {
 			const c = (this.snap?.clients || []).filter((x) => String(x.mac).toUpperCase() == d.mac)[0];
 
-			return c?.display && c.display != c.mac ? c.display : d.hostname || d.ip || d.mac;
+			return c?.display && c.display != c.mac ? c.display : d.name || d.hostname || d.ip || d.mac;
 		};
 		const paint = () => {
 			if (!this.wolOpen()) return;
@@ -1564,7 +1564,8 @@ return view.extend({
 
 				return E('div', { 'class': 'u-wol-r', 'role': 'listitem' }, [
 					E('i', { 'class': 'u-wol-dot' + (d.awake ? ' on' : ''), 'data-tip': tip, 'aria-label': tip, 'role': 'img' }),
-					E('span', { 'class': 'u-wol-n' }, [ E('strong', {}, [ nameOf(d) ]), E('span', { 'class': 'u-muted' }, [ sub ]) ]),
+					/* pinned on Client Devices: first, with a pin */
+					E('span', { 'class': 'u-wol-n' }, [ E('strong', {}, [ d.pinned ? data.icon('pin', 'cx-icon u-wol-pin') : '', nameOf(d) ]), E('span', { 'class': 'u-muted' }, [ sub ]) ]),
 					E('button', { 'type': 'button', 'class': 'u-wol-b', 'aria-label': _('Wake %s').format(nameOf(d)), 'data-tip': _('Wake'),
 						'click': (ev) => wake(d, ev.currentTarget) }, [ data.icon('power') ])
 				]);

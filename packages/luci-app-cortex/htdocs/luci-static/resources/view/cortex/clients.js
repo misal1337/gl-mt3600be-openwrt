@@ -94,6 +94,10 @@ function canLoadDeviceImages(devices) {
 }
 
 const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
+/* Wake on LAN pins (cortex.wol): the devices the router has seen on a LAN cable */
+const callWolList = rpc.declare({ object: 'cortex.wol', method: 'list', expect: { devices: [] } });
+const callWolPin = rpc.declare({ object: 'cortex.wol', method: 'pin', params: [ 'mac', 'name' ], expect: { '': {} } });
+const callWolUnpin = rpc.declare({ object: 'cortex.wol', method: 'unpin', params: [ 'mac' ], expect: { '': {} } });
 
 return view.extend({
 	load() {
@@ -750,6 +754,37 @@ return view.extend({
 			])
 		]);
 
+		/* Pin to Wake on LAN: the device stays in the Dashboard's Wake on LAN
+		   list, first, even long after it was last seen. Only a device the
+		   router has seen on a LAN cable, and not while it is on Wi-Fi (Wake
+		   on LAN over Wi-Fi does not work). */
+		const mac = String(c.mac || '').toUpperCase();
+		const wol = cui.quick('pin', _('Pin to Wake on LAN'), null, true, _('Checking…'));
+		const wolSet = (pinned, why) => {
+			wol.querySelector('span').textContent = pinned ? _('Unpin from Wake on LAN') : _('Pin to Wake on LAN');
+			wol.disabled = !!why;
+			wol.dataset.pinned = pinned ? '1' : '';
+			wol.dataset.tip = why || (pinned ? _('Remove it from the Wake on LAN list on the Dashboard') : _('Keep it in the Wake on LAN list on the Dashboard'));
+		};
+		L.resolveDefault(callWolList(), []).then((list) => {
+			const d = (list || []).filter((x) => x.mac == mac)[0];
+
+			if (c.wireless)
+				return wolSet(!!d?.pinned, d?.pinned ? null : _('Wake on LAN works only over a LAN cable: this device is on Wi-Fi.'));
+			wolSet(!!d?.pinned, d ? null : _('Wake on LAN works only for devices the router has seen on a LAN cable.'));
+		});
+		wol.addEventListener('click', () => {
+			const was = wol.dataset.pinned == '1';
+
+			wol.disabled = true;
+			(was ? callWolUnpin(mac) : callWolPin(mac, c.display && c.display != c.mac ? c.display : '')).then((r) => {
+				if (r?.error) throw new Error(r.error);
+				wolSet(!was, null);
+				dom.content(status, was ? _('Removed from Wake on LAN.') : _('Pinned to Wake on LAN on the Dashboard.'));
+				status.className = 'u-acts-msg u-ok';
+			}).catch((e) => { wolSet(was, null); bad(e.message); });
+		});
+
 		const kick = () => ui.showModal(_('Disconnect %s?').format(c.display), [
 			E('p', {}, [ _('The device is disconnected from %s now. It may reconnect straight away.').format(c.wireless.iface.ssid || c.wireless.iface.ifname) ]),
 			E('div', { 'class': 'right' }, [
@@ -796,7 +831,8 @@ return view.extend({
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [
 				cui.quick('activity', _('Ping Test'), null, true, _('Not available on this router.')),
 				cui.quick('ban', _('Block App'), null, true, _('Application blocking needs a DPI engine this router does not have.')),
-				cui.quick('unplug', _('Disconnect'), kick, !(c.wireless && !protectedWhy), c.wireless ? protectedWhy : _('Only Wi-Fi clients can be disconnected.'))
+				cui.quick('unplug', _('Disconnect'), kick, !(c.wireless && !protectedWhy), c.wireless ? protectedWhy : _('Only Wi-Fi clients can be disconnected.')),
+				wol
 			]) ], { id: 'client.quick' }),
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
