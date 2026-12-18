@@ -287,6 +287,9 @@ S "/usr/sbin/openvpn --version | head -n 1
    ubus call cortex.ovpn save '{\"name\":\"a;b\",\"text\":\"x\"}' | jsonfilter -e '@.error'
    ubus call cortex.ovpn save '$JN' | jsonfilter -e '@.ok'
    grep -c '^dev ovpn9\$' /etc/openvpn/ovpn9.ovpn; grep -c '^up \|^script-security' /etc/openvpn/ovpn9.ovpn
+   # a CBC-only list gets AES-GCM and ChaCha20 in front; one that has them stays
+   ubus call cortex.ovpn save '{\"name\":\"ovpn8\",\"text\":\"client\\nremote a 1\\ndata-ciphers AES-256-CBC:AES-128-CBC\\n\"}' >/dev/null; grep '^data-ciphers ' /etc/openvpn/ovpn8.ovpn | sed 's/^/CIPH1 /'
+   ubus call cortex.ovpn save '{\"name\":\"ovpn8\",\"text\":\"client\\nremote a 1\\ndata-ciphers AES-128-GCM:AES-256-CBC\\n\"}' >/dev/null; grep '^data-ciphers ' /etc/openvpn/ovpn8.ovpn | sed 's/^/CIPH2 /'; rm -f /etc/openvpn/ovpn8.ovpn
    # an import not applied yet keeps its file (2.0 deleted it, the tunnel never connected); an old one nothing uses goes
    ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] && echo FRESH_KEPT
    touch -d '2026-01-01 00:00:00' /etc/openvpn/ovpn9.ovpn; mkdir -p /var/run/rpcd/uci-npsmoke; echo network.ovpn9=interface > /var/run/rpcd/uci-npsmoke/network
@@ -302,6 +305,8 @@ grep -q "^invalid name$" "$W/ovpn.txt" || bad "cortex.ovpn save took a bad name"
 grep -q FRESH_KEPT "$W/ovpn.txt" || bad "cortex.ovpn deleted a file just imported"
 grep -q STAGED_KEPT "$W/ovpn.txt" || bad "cortex.ovpn deleted the file of a tunnel with a staged change"
 grep -q SWEPT "$W/ovpn.txt" || bad "cortex.ovpn kept the file of an unconfigured tunnel"
+grep -q "^CIPH1 data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC$" "$W/ovpn.txt" || bad "cortex.ovpn: a CBC-only cipher list did not get AES-GCM first"
+grep -q "^CIPH2 data-ciphers AES-128-GCM:AES-256-CBC$" "$W/ovpn.txt" || bad "cortex.ovpn changed a cipher list that has AES-GCM"
 
 log "cortex.extra: LEDs, certificates, MTU detection (answers, never hangs)"
 S 'apk add iputils-ping >/dev/null 2>&1; ubus call cortex.extra leds; ubus call cortex.extra certs; ubus -t 40 call cortex.extra mtu_probe "{\"iface\":\"wan\"}"' 2>&1 | tee "$W/extra.txt" | head -c 1500; echo

@@ -139,7 +139,18 @@ function store(name, text) {
 	for (let d in lines(text)) {
 		if (!d.block && DROP[d.word]) continue;
 		if (!d.block && d.word == 'cipher') cipher = d.args[0];
-		if (!d.block && match(d.word, /^(data|ncp)-ciphers/)) data = true;
+		if (!d.block && match(d.word, /^(data|ncp)-ciphers$/)) {
+			data = true;
+			/* a list without AES-GCM or ChaCha20 (older files: CBC only): those
+			   first, the file's own after them. The server picks from its list
+			   what both have, and AES-GCM is faster here (and what the Kernel
+			   Acceleration needs); a server without them takes the file's */
+			const l = d.args[0] ?? '';
+			if (length(l) && !match(l, /gcm|chacha20/i)) {
+				push(out, `${d.word} AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:${l}`);
+				continue;
+			}
+		}
 		push(out, d.line);
 	}
 	/* an older file names one cipher: since OpenVPN 2.6 that alone is not used
