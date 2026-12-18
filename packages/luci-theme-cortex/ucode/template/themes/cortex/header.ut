@@ -232,6 +232,15 @@
 		    inert copy adds the Cortex stamp so views and modules are refetched
 		    after an update. The real luci.js tag follows from luci-base. -#}
 		<script type="text/plain" src="{{ resource }}/luci.js?v={{ cxv }}"></script>
+		{#- luci.js loads form.js on every page, the sign-in page too, and
+		    form.js reads the luci config at once with an empty .catch(): the
+		    refusal without a session showed as an uncaught error in the
+		    console. Dropped here, only that one and only while signed out. -#}
+		<script>window.addEventListener('unhandledrejection', function(e) {
+			var r = e.reason;
+			if (r && r.name == 'RPCError' && /uci\/get failed with error -32002/.test(r.message || '') && !(window.L && L.env && L.env.sessionid))
+				e.preventDefault();
+		});</script>
 		{#- The address this page was requested from: the Port Manager finds the
 		    browser's port with it (neighbour table + bridge FDB) to warn before a
 		    change cuts this session off. -#}
