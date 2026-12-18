@@ -65,6 +65,39 @@ function findSrc(path) {
 		.then((r) => r.ok ? r.text() : '').catch(() => '');
 }
 
+/* short names people search for -> the words the pages use */
+const FIND_ALIAS = {
+	ddns: 'dynamic dns', dyndns: 'dynamic dns', ssid: 'network name', ap: 'access point', 'ap mode': 'access point',
+	'port forward': 'port forwarding', pf: 'port forwarding', nat: 'port forwarding', fw: 'firewall', wg: 'wireguard',
+	ovpn: 'openvpn', awg: 'amneziawg', amnezia: 'amneziawg', zt: 'zerotier', ts: 'tailscale', pia: 'pia vpn',
+	proton: 'proton vpn', nord: 'nordvpn', ks: 'kill switch', dco: 'kernel acceleration', doh: 'encrypted dns',
+	dot: 'encrypted dns', 'wi-fi': 'wifi', wlan: 'wifi', 'wireless': 'wifi', wps: 'wps', '5g': 'modem', '4g': 'modem',
+	lte: 'modem', sim: 'modem', usb: 'usb', ipv6: 'ipv6', v6: 'ipv6', ssl: 'certificate', cert: 'certificate',
+	https: 'certificate', ssh: 'ssh', password: 'password', pw: 'password', reboot: 'restart', reset: 'reset',
+	upgrade: 'update', firmware: 'update', 'speed test': 'speed', speedtest: 'speed', ping: 'latency', qos: 'smart queue',
+	sqm: 'smart queue', bufferbloat: 'smart queue', mac: 'mac address', vlan: 'vlan', pppoe: 'pppoe', dmz: 'dmz',
+	upnp: 'upnp', dhcp: 'dhcp', dns: 'dns', time: 'time zone', ntp: 'time', led: 'led', failover: 'wan priority',
+	'multi wan': 'wan priority', 'load balance': 'wan priority', repeater: 'repeater', tether: 'usb tethering',
+	zapret: 'zapret', dpi: 'zapret', 'parental': 'block', adblock: 'block', ads: 'block'
+};
+
+/* the words a search may mean: as typed, and with a short name written out */
+function findTerms(q) {
+	const out = [ q ];
+
+	for (const k in FIND_ALIAS) {
+		if (q == k || (k.length > 2 && k.startsWith(q) && q.length >= 3)) out.push(FIND_ALIAS[k]);
+		else if (new RegExp(`(^|\\s)${k.replace(/[^\w\s-]/g, '')}(\\s|$)`).test(q)) out.push(q.replace(k, FIND_ALIAS[k]));
+	}
+	/* each word written out on its own too ("ipv6 ddns" -> "ipv6 dynamic dns") */
+	const words = q.split(/\s+/);
+
+	if (words.length > 1)
+		out.push(words.map((w) => FIND_ALIAS[w] || w).join(' '));
+
+	return Array.from(new Set(out));
+}
+
 /* _('…') strings that read as labels: 3-48 characters, not a sentence or a
    message with a value in it, nor a state ("Connected, Route All on") */
 function findLabels(s) {
@@ -713,15 +746,20 @@ return baseclass.extend({
 	findHits(list, q) {
 		const d = this.findData;
 
-		if (!d || q.length < 2)
+		if (q.length < 2)
 			return;
 
-		const lq = q.toLowerCase();
-		const hits = d.items.map(([ t, i, tab ]) => ({ t: _(t), i, tab })).filter((h) => h.t.toLowerCase().indexOf(lq) >= 0)
+		const note = (t) => list.appendChild(E('li', { 'class': 'u-snav-none' }, [ t ]));
+
+		if (!d)
+			return note(_('Searching…'));
+
+		const terms = findTerms(q.toLowerCase()), lq = terms[terms.length - 1];
+		const hits = d.items.map(([ t, i, tab ]) => ({ t: _(t), i, tab })).filter((h) => { const l = h.t.toLowerCase(); return terms.some((w) => w.split(/\s+/).every((x) => l.indexOf(x) >= 0)); })
 			.sort((a, b) => (b.t.toLowerCase().startsWith(lq) - a.t.toLowerCase().startsWith(lq)) || a.t.length - b.t.length).slice(0, 25);
 
 		if (!hits.length)
-			return;
+			return list.querySelector('a') ? null : note(_('No settings match "%s".').format(q));
 
 		list.appendChild(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
 		hits.forEach((h) => {

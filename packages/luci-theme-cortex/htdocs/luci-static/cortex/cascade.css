@@ -695,6 +695,7 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 .u-snav-hit { flex-direction: column; align-items: flex-start !important; gap: 0 !important; height: auto !important; padding-top: 5px !important; padding-bottom: 5px !important; }
 .u-snav-hit-t { color: var(--u-t1); }
 .u-snav-hit-p { font-size: 12px; color: var(--u-t3); }
+.u-snav-none { padding: 8px; font-size: 13px; color: var(--u-t3); }
 /* the setting a search result opened: a light blue rounded rectangle */
 .u-find-hl { position: fixed; z-index: 900; pointer-events: none; border-radius: 6px; background: rgba(147, 197, 253, .22); border: 1.5px solid rgba(147, 197, 253, .9); transition: opacity .9s; }
 .u-find-hl.u-find-out { opacity: 0; }
