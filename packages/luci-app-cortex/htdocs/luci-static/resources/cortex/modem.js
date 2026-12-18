@@ -47,6 +47,9 @@ return baseclass.extend({
 	has(n) { return !!this.rows[n]; },
 	/* it says its model itself */
 	knows(n) { return this.said?.[n]; },
+	/* its own page needs a sign-in (a QCMAP stick such as the VOS 5G): the
+	   password asked for, or 'password' when the one tried was refused */
+	signin(n) { return this.kind?.[n]?.source == 'qcmap' ? (this.kind[n].login || 'ok') : null; },
 
 	read() {
 		return L.resolveDefault(callModem(), null).then((m) => { if (m) this.draw(m); });
@@ -70,6 +73,7 @@ return baseclass.extend({
 		const ifs = Object.keys(wans).sort();
 
 		this.said = Object.fromEntries(ifs.map((n) => [ n, wans[n].model || '' ]));
+		this.kind = Object.fromEntries(ifs.map((n) => [ n, { source: wans[n].source, login: wans[n].login } ]));
 
 		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
 		ifs.forEach((n) => {
@@ -87,7 +91,7 @@ return baseclass.extend({
 			const model = this.model?.(n) || m.model || '';
 			mod.hidden = !model;
 			if (model) this.put(mod, model);
-			this.put(band, !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));
+			this.put(band, m.login == 'password' ? _('Password needed') : !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));
 			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm` : '-', rsrp != null ? tone(rsrp) : '');
 			this.put(sn, snr != null ? `${snr} dB` : '-');
 		});

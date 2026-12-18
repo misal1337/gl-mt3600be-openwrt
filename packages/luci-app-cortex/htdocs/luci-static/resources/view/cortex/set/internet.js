@@ -1157,7 +1157,7 @@ return view.extend({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
-				save: (v) => { this.setName(n, v.inetname); this.setModem(n, v.modem); return Promise.resolve(this.save(n, v, before)).then(() => this.setEnabled(n, s, v.enabled)); },
+				save: (v) => { this.setName(n, v.inetname); this.setModem(n, v.modem); this.setModemPass(v.mpass); return Promise.resolve(this.save(n, v, before)).then(() => this.setEnabled(n, s, v.enabled)); },
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
 				removeText: _('Remove the Internet connection %s?').format(this.inetName(n))
@@ -1218,6 +1218,20 @@ return view.extend({
 			help: said ? _('Empty: the model the modem gives.') : _('Shown beside its band and signal. This modem does not give its model without signing in.'),
 			validate: (v) => !v || /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,23}$/.test(v) ? null : _('Use up to 24 letters, digits, spaces, dots and hyphens.') });
 		f.node.insertBefore(fld.row, f.node.children[2] || null);
+		/* a stick whose page needs a sign-in for its signal (QCMAP: VOS 5G) */
+		const si = modem.signin(n);
+		if (si) {
+			const pw = f.input('mpass', _('Modem Password'), uci.get('neophoenix', 'modem', 'qcmap_pass') || '', { password: true, trim: false, placeholder: 'admin',
+				help: si == 'password' ? _('The modem refused the password tried. Enter the password of its own web page to show its band and signal.') :
+					_('The password of the modem\'s own web page, to read its band and signal. Empty: admin, its default.') });
+			f.node.insertBefore(pw.row, fld.row.nextSibling);
+		}
+	},
+
+	setModemPass(v) {
+		if (v == null || v === (uci.get('neophoenix', 'modem', 'qcmap_pass') || '')) return;
+		if (!uci.get('neophoenix', 'modem')) uci.add('neophoenix', 'modem', 'modem');
+		if (v) uci.set('neophoenix', 'modem', 'qcmap_pass', v); else uci.unset('neophoenix', 'modem', 'qcmap_pass');
 	},
 
 	setModem(n, v) {
