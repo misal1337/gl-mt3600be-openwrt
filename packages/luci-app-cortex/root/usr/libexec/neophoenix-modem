@@ -197,6 +197,93 @@ function api(dev, gw) {
 		carrier: substr(match(plmn, /<FullName>([^<]{1,60})<\/FullName>/)?.[1] ?? '', 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
 }
 
+/* QCMAP: the status page of Qualcomm's own mobile router software (USB
+   sticks such as the VOS 5G, in Router and in Passthrough mode). It answers
+   only after a sign-in: the password XXTEA-encrypted with the page's own key,
+   then a token with every question. One sign-in is used for as long as the
+   stick takes it (it has one session at a time: a browser signed in to it
+   takes it over, and is then left alone for 10 minutes); a refused password
+   is not tried again until it changes (the stick locks its sign-in after a
+   few wrong ones). User and password: cortex.modem.qcmap_user/_pass, else
+   the stick's own default admin/admin. */
+const U32 = 0xffffffff;
+function xxtea64(data, key) {
+	const words = (s, len) => {
+		let v = [];
+		for (let i = 0; i < (length(s) + 3) / 4; i++) v[i] = 0;
+		for (let i = 0; i < length(s); i++) v[i >> 2] = v[i >> 2] | (ord(s, i) << ((i & 3) << 3));
+		if (len) push(v, length(s));
+		return v;
+	};
+	let v = words(data, true), k = words(key, false);
+	while (length(k) < 4) push(k, 0);
+	const n = length(v) - 1;
+	let z = v[n], y, sum = 0;
+	const mx = (p, e) => ((((z >> 5) ^ ((y << 2) & U32)) + ((y >> 3) ^ ((z << 4) & U32))) & U32) ^ (((sum ^ y) + (k[(p & 3) ^ e] ^ z)) & U32);
+	for (let q = int(6 + 52 / length(v)); q > 0; q--) {
+		sum = (sum + 0x9E3779B9) & U32;
+		const e = (sum >> 2) & 3;
+		let p;
+		for (p = 0; p < n; p++) { y = v[p + 1]; z = v[p] = (v[p] + mx(p, e)) & U32; }
+		y = v[0]; z = v[n] = (v[n] + mx(n, e)) & U32;
+	}
+	let s = '';
+	for (let w in v) s += chr(w & 255, (w >> 8) & 255, (w >> 16) & 255, (w >> 24) & 255);
+	return b64enc(s);
+}
+
+/* a form POST; values: text the stick gave or plain words, URL-encoded here */
+function post(dev, host, path, form) {
+	const enc = (x) => replace(`${x}`, /[^A-Za-z0-9_.-]/g, (c) => sprintf('%%%02X', ord(c)));
+	const body = join('&', map(keys(form), (k) => `${k}=${enc(form[k])}`));
+	return sh(`curl -s -m 4 --max-filesize 65536 --interface '${dev}' -d '${body}' 'http://${host}${path}' 2>/dev/null`);
+}
+
+function qcmapweb(dev, host) {
+	const st = `${RUN}/modem-qcmap-${dev}.json`, s = parse(fs.readfile(st) ?? '') ?? {}, now = clock(true)[0];
+	const user = trim(sh("uci -q get cortex.modem.qcmap_user")) || 'admin', pass = getenv('NP_QPASS') ?? (trim(sh("uci -q get cortex.modem.qcmap_pass")) || 'admin'); // (NP_QPASS: tests)
+	const pw = xxtea64(pass, 'O2xiAxil09'), save = (x) => fs.writefile(st, sprintf('%J', { q: true, ...x }));
+	/* only a QCMAP page is ever sent a sign-in: other routers are left alone */
+	if (!s.q) {
+		if (index(get(dev, host, '/login.html'), 'qcmap_auth') < 0) return null;
+		s.q = true; save({});
+	}
+	/* taken over by a browser, or a password the stick refused */
+	if (s.away && now - s.away < 600 && now >= s.away) return null;
+	if (s.refused == pw) return null;
+	const ask = (page, f) => parse(post(dev, host, '/cgi-bin/qcmap_web_cgi', { Page: page, mask: '0', ...f, token: s.token ?? '' }));
+	let h = s.token ? ask('GetHomePageInfo', { network_signal_strength_lte: '0', network_signal_strength_nr5g: '0', network_signal_strength_result: 'SUCCESS' }) : null;
+	if (h?.result == 'Token_mismatch' || h?.result == 'AUTH_FAIL') { save({ away: now }); return null; }
+	if (!h || h.result == 'NOT_LOGIN') {
+		const r = parse(post(dev, host, '/cgi-bin/qcmap_auth', { type: 'login', pwd: pw, timeout: '300', user }));
+		if (type(r) != 'object') return null;
+		if (r.result == 1) { save({ away: now }); return null; }
+		if (!(r.result in [ 0, 2, '0', '2' ]) || !match(`${r.token ?? ''}`, /^[A-Za-z0-9+\/=_.-]{1,128}$/)) { save({ refused: pw }); return null; }
+		s.token = r.token;
+		save({ token: s.token });
+		h = ask('GetHomePageInfo', { network_signal_strength_lte: '0', network_signal_strength_nr5g: '0', network_signal_strength_result: 'SUCCESS' });
+	}
+	if (type(h) != 'object' || h.network_signal_strength_result != 'SUCCESS') return null;
+	const b = ask('GetBandInfo', {}) ?? {}, sv = ask('GetServingInfo', { operator_name: '', mnc: '', mcc: '', serving_system_result: '' }) ?? {};
+	const ca = ask('GetLteCAInfo', {}) ?? {};
+	/* "-255" or 0: no such signal */
+	const dbm = (v) => { const x = num(v); return x != null && x < 0 && x > -200 ? x : null; };
+	const bn = (v) => match(`${v ?? ''}`, /([0-9]{1,3})[^0-9]*$/)?.[1];
+	const lte = dbm(h.network_signal_strength_lte), nr = dbm(h.network_signal_strength_nr5g);
+	let bands = [];
+	if (b.connection_result == 'SUCCESS' && b.radio_if != '' && bn(b.band)) push(bands, band({ band: `B${bn(b.band)}`, rsrp: lte }));
+	if (ca.lte_ca_result == 'SUCCESS')
+		for (let k in [ 'scell_1', 'scell_2', 'scell_3', 'scell_4' ])
+			if (ca[k] && ca[k] != 'NA' && bn(ca[k])) push(bands, { band: `B${bn(ca[k])}` });
+	if (b.connection_result == 'SUCCESS' && b.nr5g_radio_if != '' && bn(b.nr5g_band)) push(bands, band({ band: `N${bn(b.nr5g_band)}`, rsrp: nr }));
+	/* (a secondary carrier has no signal of its own here: kept with its band) */
+	bands = filter(bands, (x) => x.band && (x.rsrp == null ? substr(x.band, 0, 1) == 'B' && length(bands) > 1 : heard(x)));
+	const has4 = length(filter(bands, (x) => substr(x.band, 0, 1) == 'B')), has5 = length(filter(bands, (x) => substr(x.band, 0, 1) == 'N'));
+	const rsrp = lte ?? nr;
+	return { source: 'qcmap', connected: length(bands) > 0 || rsrp != null, type: has5 ? (has4 ? '5G-NSA' : '5G-SA') : has4 || lte != null ? 'LTE' : '',
+		carrier: sv.serving_system_result == 'SUCCESS' ? substr(`${sv.operator_name ?? ''}`, 0, 40) : '', bands, rsrp, rsrq: null, sinr: null };
+}
+
 /* (asked once: kept with the last answer) */
 function at(dev, gw, was) {
 	const m = qeng(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BQENG%3D%22servingcell%22'), 'at');
@@ -324,7 +411,12 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	if (usb) {
 		const id = `usb ${usb}`, t = old.none?.[id];
 		if (t == null || now < t || now - t >= 60) {
-			const m = serial(usb, old.wans?.[i.interface]?.port) ?? mm(usb);
+			/* a stick in Passthrough mode: the Internet's gateway is the carrier's,
+			   its own page stays at its LAN address (QCMAP's 192.168.225.1; in
+			   Router mode that is the gateway, asked below) */
+			const gw0 = filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0)[0]?.nexthop;
+			const m = serial(usb, old.wans?.[i.interface]?.port) ?? mm(usb) ??
+				(i.up && dev && !match(gw0 ?? '', /^192\.168\.225\./) ? qcmapweb(dev, '192.168.225.1') : null);
 			if (m) { wans[i.interface] = { ...m, t: now }; continue; }
 			if (!old.wans?.[i.interface]) none[id] = now;
 		}
@@ -340,7 +432,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	if (t != null && now >= t && now - t < RETRY) { none[id] = t; continue; }
 	const last = old.wans?.[i.interface], was = last?.source;
 	/* the kind that answered last time first */
-	const ask = { qmanager: () => qmanager(dev, gw), at: () => at(dev, gw, last), goform: () => goform(dev, gw), api: () => api(dev, gw) };
+	const ask = { qmanager: () => qmanager(dev, gw), at: () => at(dev, gw, last), goform: () => goform(dev, gw), api: () => api(dev, gw), qcmap: () => qcmapweb(dev, gw) };
 	let m = null;
 	for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ])
 		if ((m = ask[k]())) break;

@@ -14,8 +14,26 @@ for a; do case "$a" in *ttyUSB*) f=$(echo "$a" | sed 's/.*\(ttyUSB[0-9]*\).*/\1/
 S
 cat > $T/bin/curl <<'S'
 #!/bin/sh
-for a; do case "$a" in http*://*) u="$a";; esac; done
+d=; p=; for a; do case "$p" in -d) d="$a";; esac; p="$a"; case "$a" in http*://*) u="$a";; esac; done
 case "$u" in http://*) ;; *) exit 7;; esac
+# a QCMAP stick (VOS 5G): login.html, sign-in with the XXTEA of admin, then a token
+if [ -f $T/qcmap ]; then
+	case "$u" in
+	*/login.html) echo '<script>$.ajax({url: "../cgi-bin/qcmap_auth"})</script>' ;;
+	*/cgi-bin/qcmap_auth) echo "LOGIN $u" >> $T/qlog
+		case "$d" in *"pwd=PSGavHQ%2FLnB2KHjZ"*) [ -f $T/qbusy ] && echo '{"result":1,"ip":"192.168.225.30"}' || echo '{"result":0,"token":"tok789","timeout":300}' ;; *) echo '{"result":3}' ;; esac ;;
+	*/cgi-bin/qcmap_web_cgi) echo "ASK $d" >> $T/qlog
+		case "$d" in *token=tok789*) ;; *) echo '{"result":"NOT_LOGIN"}'; exit 0 ;; esac
+		[ -f $T/qtaken ] && { echo '{"result":"Token_mismatch"}'; exit 0; }
+		case "$d" in
+		*Page=GetHomePageInfo*) echo '{"network_signal_strength_lte":"-96","network_signal_strength_nr5g":"-89","network_signal_strength_result":"SUCCESS"}' ;;
+		*Page=GetBandInfo*) echo '{"connection_result":"SUCCESS","radio_if":"LTE","band":"LTE Band 66","nr5g_radio_if":"NR5G","nr5g_band":"NR5G Band 41"}' ;;
+		*Page=GetServingInfo*) echo '{"serving_system_result":"SUCCESS","operator_name":"Test Mobile"}' ;;
+		*Page=GetLteCAInfo*) echo '{"lte_ca_result":"SUCCESS","scell_1":"LTE Band 2","scell_2":"NA","scell_3":"NA","scell_4":"NA"}' ;;
+		esac ;;
+	esac
+	exit 0
+fi
 case "$u" in
 	*goform_get_cmd_process*) [ -f $T/goform ] && cat $T/goform ;;
 	*SesTokInfo) [ -f $T/api.sig ] && printf '<response><SesInfo>SessionID=abc123</SesInfo><TokInfo>tok456</TokInfo></response>' ;;
@@ -26,6 +44,7 @@ exit 0
 S
 cat > $T/bin/mmcli <<'S'
 #!/bin/sh
+[ -f $T/mmon ] || exit 1
 case "$*" in
 	*--signal-setup*) touch $T/mm.setup ;;
 	*--signal-get*) [ -f $T/mm.setup ] && echo '{"modem":{"signal":{"refresh":{"rate":"10"},"5g":{"rsrp":"-88.00","rsrq":"-11.00","snr":"14.50"},"lte":{"rsrp":"--"}}}}' \
@@ -43,7 +62,7 @@ export T PATH="$T/bin:$PATH"
 
 # a USB stick at usb0 (vendor 1234:5678) with interfaces 0..3, the network one is 4
 stick() {
-	rm -rf $T/sys $T/dev $T/run $T/at.* $T/goform $T/api.sig $T/mm.setup; mkdir -p $T/dev $T/run $T/sys/class/net $T/sys/bus/usb-serial/drivers/option1
+	rm -rf $T/sys $T/dev $T/run $T/at.* $T/goform $T/api.sig $T/mm.setup $T/mmon; mkdir -p $T/dev $T/run $T/sys/class/net $T/sys/bus/usb-serial/drivers/option1
 	U=$T/sys/devices/usb1/1-1; mkdir -p $U/1-1:1.4; echo 1234 > $U/idVendor; echo 5678 > $U/idProduct; : > $T/sys/bus/usb-serial/drivers/option1/new_id
 	for i in 0 1 2 3; do mkdir -p $U/1-1:1.$i; echo ff > $U/1-1:1.$i/bInterfaceClass; done
 	mkdir -p $T/sys/class/net/usb0; ln -s $U/1-1:1.4 $T/sys/class/net/usb0/device
@@ -70,7 +89,7 @@ ok "standard: signal" "$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.rsrq') $(J '@.wa
 ok "standard: kind, model, no band" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.model')|$(J '@.wans.wwan.bands[0]')" "5G-SA|VOS5G|"
 
 # 3. no serial port: its loose interfaces go to the option driver once; then ModemManager's signal readings
-stick; echo usb-net > $U/1-1:1.4/bInterfaceClass; mkdir -p $U/1-1:1.0/driver
+stick; echo usb-net > $U/1-1:1.4/bInterfaceClass; mkdir -p $U/1-1:1.0/driver; touch $T/mmon
 run
 ok "no ports: given to the option driver" "$(cat $T/sys/bus/usb-serial/drivers/option1/new_id)" "1234 5678 ff"
 ok "ModemManager: signal after setup" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.sinr')" "mm -88 14.5"
@@ -91,6 +110,37 @@ printf '<?xml version="1.0"?><response><rsrp>-102dBm</rsrp><rsrq>-13.0dB</rsrq><
 run
 ok "/api: band and signal" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[0].band') $(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.sinr')" "api B40 -102 6"
 ok "/api: kind, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')" "LTE|Test Mobile"
+
+# 7. a QCMAP stick in Router mode (its page is the gateway): signs in once, reuses the token
+stick eth9; rm -f $T/qlog $T/qtaken $T/qbusy; touch $T/qcmap
+run
+ok "QCMAP: bands, signal" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.bands[2].rsrp')" "qcmap B66 B2 N41 -96 -89"
+ok "QCMAP: kind, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')" "5G-NSA|Test Mobile"
+run
+ok "QCMAP: one sign-in for both reads" "$(grep -c ^LOGIN $T/qlog)" "1"
+# a browser signs in and takes the session: left alone, no new sign-in
+touch $T/qtaken; rm -f $T/qlog; run
+ok "QCMAP: taken over, no sign-in" "$(grep -c ^LOGIN $T/qlog)|$(J '@.wans.wwan')" "0|"
+rm -f $T/qtaken $T/qlog; run
+ok "QCMAP: still left alone within 10 minutes" "$(grep -c ^LOGIN $T/qlog 2>/dev/null || echo 0)" "0"
+
+# 8. a wrong password: tried once, never again until it changes
+stick eth9; rm -f $T/qlog $T/qtaken; rm -f $T/run/modem-qcmap-*.json
+export NP_QPASS=wrong
+run; run2=$(grep -c ^LOGIN $T/qlog); rm -f $T/run/modem.json; run
+unset NP_QPASS
+ok "QCMAP: a refused password is tried once" "$run2 $(grep -c ^LOGIN $T/qlog)" "1 1"
+
+# 9. Passthrough: the gateway is the carrier's (public), the page stays at 192.168.225.1, on a USB stick
+stick usb0; rm -f $T/qlog $T/run/modem-qcmap-*.json
+sed -i 's/"nexthop":"192.168.0.1"/"nexthop":"203.0.113.1"/' $T/dump
+run
+ok "QCMAP Passthrough: asked at 192.168.225.1" "$(J '@.wans.wwan.source') $(grep -m1 ^LOGIN $T/qlog | grep -o '192.168.225.1')" "qcmap 192.168.225.1"
+
+# 10. a router that is not a QCMAP stick is never sent a sign-in
+stick eth9; rm -f $T/qcmap $T/qlog $T/run/modem-qcmap-*.json
+run
+ok "not a stick: no sign-in sent" "$(grep -c ^LOGIN $T/qlog 2>/dev/null || echo 0)" "0"
 
 # 6. nothing answers: left alone, no made-up modem
 stick eth9
