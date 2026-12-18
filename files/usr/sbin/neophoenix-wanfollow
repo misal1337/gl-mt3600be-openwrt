@@ -188,14 +188,37 @@ is_repeater() {
 	return 1
 }
 
+# the uplinks DDNS can use, best first: up, not called offline by mwan3, not
+# a Wi-Fi repeater (somebody else's network), by IPv4 metric
+ddns_uplinks() {
+	ubus -S call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[@.up=true]' 2>/dev/null |
+	while read -r s; do
+		i=$(echo "$s" | jsonfilter -e '@.interface')
+		is_uplink "$i" || continue
+		is_repeater "$i" && continue
+		offline "$i" && continue
+		m=$(echo "$s" | np_metric4)
+		[ -z "$m" ] || echo "$m $i"
+	done | sort -n | cut -d' ' -f2
+}
+
+# DDNS follows the Primary; while the Primary is a Wi-Fi repeater, or has no
+# IPv6 for an IPv6 record, the best other uplink that can serve it (it stayed
+# on a connection that was gone: an RM520N moved from the WAN port to USB).
+# A service the owner pinned to its connection (cortex_fixed) stays.
 ddns_follow() {
-	local p=$1 p6 s v6 net want src changed=0
+	local p=$1 ups p4 p6 c s v6 net want src changed=0
 	[ -f /etc/config/ddns ] || return 0
-	# the repeater carries the traffic: DDNS stays on the last wired uplink
-	is_repeater "$p" && return 0
-	p6=$(v6of "$p")
+	ups=$(ddns_uplinks)
+	if is_repeater "$p"; then p4=$(echo "$ups" | head -n1); else p4=$p; fi
+	p6=
+	for c in $(is_repeater "$p" || echo "$p") $ups; do
+		c=$(v6of "$c")
+		[ -n "$c" ] && has_v6 "$c" && { p6=$c; break; }
+	done
 	for s in $(uci show ddns 2>/dev/null | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
 		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] || continue
+		[ "$(uci -q get "ddns.$s.cortex_fixed")" = 1 ] && continue
 		# ip_source network, or our IPv6 finder (script neophoenix-ddns-ip6 <uplink>)
 		src=$(uci -q get "ddns.$s.ip_source")
 		case "$src" in
@@ -207,12 +230,8 @@ ddns_follow() {
 		v6=$(uci -q get "ddns.$s.use_ipv6")
 		# only services on an uplink (not ones the user put on the LAN or a tunnel)
 		case "$net" in *6) is_uplink "${net%6}" || is_uplink "${net%_6}" || continue ;; *) is_uplink "$net" || continue ;; esac
-		if [ "$v6" = 1 ]; then
-			[ -n "$p6" ] && has_v6 "$p6" || continue
-			want=$p6
-		else
-			want=$p
-		fi
+		if [ "$v6" = 1 ]; then want=$p6; else want=$p4; fi
+		[ -n "$want" ] || continue
 		[ "$net" = "$want" ] && continue
 		uci set "ddns.$s.ip_network=$want"
 		uci set "ddns.$s.interface=$want"

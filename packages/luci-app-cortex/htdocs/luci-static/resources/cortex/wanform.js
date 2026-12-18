@@ -234,11 +234,12 @@ return baseclass.extend({
 	 * used for the router's web page once issued (hotplug.d/acme).
 	 */
 	ddns(f, n, show) {
-		const keys = [ 'service', 'host', 'zone', 'token', 'user', 'pass', 'enabled', 'ipv', 'ssl', 'ca', 'email', 'web', 'kid', 'hmac' ];
+		const keys = [ 'service', 'host', 'zone', 'token', 'user', 'pass', 'enabled', 'ipv', 'ssl', 'ca', 'email', 'web', 'kid', 'hmac', 'follow', 'iface' ];
 		const pub = this.publicOf(n);
 		const certOf = (h) => h ? uci.sections('acme', 'cert').filter((c) => L.toArray(c.domains)[0] == h)[0] : null;
 		const email0 = uci.sections('acme', 'acme')[0]?.account_email || '';
-		const items = (n ? uci.sections('ddns', 'service').filter((d) => [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i)) : []).map((d) => {
+		const mine = (d) => !!n && [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i);
+		const toItem = (d) => {
 			const cf = d.service_name == CF;
 			const dom = String(d.domain || '');
 			const at = dom.indexOf('@');
@@ -250,9 +251,13 @@ return baseclass.extend({
 				enabled: d.enabled == '1', url: d.update_url, ipv: d.use_ipv6 == '1' ? '6' : '4',
 				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, renew: c?.cortex_renew_before ?? '5', kid: '', hmac: '' };
 
+			it.follow = d.cortex_fixed != '1';
 			it.was = Object.assign({}, it);
 			return it;
-		});
+		};
+		const items = uci.sections('ddns', 'service').filter(mine).map(toItem);
+		/* entries of other connections, to use here (with their certificate) */
+		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem);
 		/* why an address family is not offered: a private IPv4 (another
 		   router or CGNAT in front), or no public IPv6 */
 		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 is not available: this connection has %s, a private address (behind another router or the provider\'s CGNAT), so Dynamic DNS and SSL certificates cannot use IPv4.').format(pub.addr) :
@@ -276,7 +281,7 @@ return baseclass.extend({
 				/* a failed certificate request, until clicked away */
 				...shown.map((i) => this.sslFail(i, draw)).filter(Boolean),
 				pub.v4 && pub.v6 || !(pub.v4 || pub.v6) ? '' : E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ why4 || why6 ]),
-				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ] ]) :
+				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ], ...(n && others().length ? [ [ _('Use Existing'), () => use() ] ] : []) ]) :
 					E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '' }, [ _('Create New') ]) ])
 			]);
 			/* while a request runs, ask again every 5 s */
@@ -320,6 +325,8 @@ return baseclass.extend({
 			m.input('pass', _('Password'), it?.pass || '', { show: (v) => !cf(v), password: true, trim: false });
 			m.radios('ipv', _('Address'), it?.ipv || (ok4 ? '4' : '6'), ipvs, { help: ipHelp });
 			m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
+			m.check('follow', '', it ? it.follow : true, _('Follow the active Internet connection'),
+				{ help: _('When the connection in use changes (another port, USB, failover), the record moves to it. Off: it stays on this connection.') });
 
 			m.head(_('SSL Certificate'), { show: dnsOk });
 			m.check('ssl', '', it ? it.ssl : false, _('Get an SSL certificate for this hostname'), { show: dnsOk,
@@ -435,6 +442,30 @@ return baseclass.extend({
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': ok }, [ it ? _('Done') : _('Create') ])
 			]) ]);
+		};
+
+		/* an entry of another connection moves here, as IPv4 or IPv6, with its
+		   certificate; saved with the connection */
+		const use = () => {
+			const list = others();
+			const m = new set.Form();
+			m.select('sid', _('Dynamic DNS'), list[0].sid, list.map((i) => [ i.sid, `${i.host || '-'} · ${i.ipv == '6' ? 'IPv6' : 'IPv4'} · ${i.iface}${i.ssl || i.manual ? ` · ${_('SSL')}` : ''}` ]));
+			m.radios('ipv', _('Address'), pub.v6 || !pub.v4 ? '6' : '4', [ [ '4', 'IPv4', !pub.v4 ], [ '6', 'IPv6', !pub.v6 ] ],
+				{ help: [ _('Which record it keeps up to date here: A (IPv4) or AAAA (IPv6).'), pub.v4 ? null : why4, pub.v6 ? null : why6 ].filter(Boolean).join(' ') });
+			m.check('follow', '', true, _('Follow the active Internet connection'));
+			m.refresh();
+			ui.showModal(_('Use Existing Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node,
+				E('div', { 'class': 'u-muted' }, [ _('The hostname, its provider settings and its SSL certificate stay as they are. Only the connection and the address change.') ]) ]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => {
+						const v = m.values(), it = list.filter((i) => i.sid == v.sid)[0];
+						if (!it || (v.ipv == '6' ? !pub.v6 : !pub.v4)) return;
+						Object.assign(it, { ipv: v.ipv, follow: v.follow, iface: n });
+						items.push(it);
+						done();
+					} }, [ _('Use Here') ])
+				]) ]);
 		};
 
 		draw();
@@ -789,6 +820,8 @@ return baseclass.extend({
 				if (d.pass !== was.pass || was.service == CF) set.put('ddns', sid, 'password', d.pass);
 			}
 			if (d.enabled !== was.enabled) set.put('ddns', sid, 'enabled', d.enabled ? '1' : '0');
+			/* off: neophoenix-wanfollow leaves it on this connection */
+			set.put('ddns', sid, 'cortex_fixed', d.follow === false ? '1' : null);
 
 			/* the SSL certificate of the hostname (acme), DNS-validated */
 			const dns = SSL_DNS[d.service];
