@@ -689,6 +689,7 @@ return baseclass.extend({
 	 * Editor page: back link, title, form and the action bar.
 	 * o: { back, title, form, creating, setup, applyLabel, save() -> promise (stages UCI), remove() }
 	 * o.untilDirty: a new form shows no action until something is entered
+ * o.precheck(values): false stops Save/Apply quietly (it showed its own prompt)
 	 */
 	editor(o) {
 		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
@@ -756,6 +757,8 @@ return baseclass.extend({
 			}
 
 			const values = o.form.values();
+			if (o.precheck && !o.precheck(values))
+				return;
 			return stage(async () => {
 				await o.save(values);
 				await uci.save();

@@ -27,7 +27,9 @@ const callSave = rpc.declare({ object: 'cortex.ovpn', method: 'save', params: [ 
 
 const tunnels = () => uci.sections('network', 'interface').filter((s) => s.proto == 'openvpn');
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
-const label = (s) => s.cortex_label || s['.name'];
+/* its own name, else the country it exits in (cortex.extra vpn's names, as
+   on every other page), else the interface */
+const label = (s) => s.cortex_label || set.vpnNames?.[s['.name']] || s['.name'];
 const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round((n || 0) / 1e3)} kB`;
 const transport = (p) => /^tcp/.test(p || '') ? 'TCP' : p ? 'UDP' : '-';
 
@@ -127,22 +129,22 @@ return baseclass.extend({
 			const fl = ev.target.files[0];
 			if (fl) fl.text().then((t) => {
 				f.rows.filter((r) => r.key == 'conf')[0].set(t.trim());
-				const nm = f.rows.filter((r) => r.key == 'label')[0];
-				if (nm && !nm.get()) nm.set(fl.name.replace(/\.(ovpn|conf|txt)$/i, ''));
+				dom.content(picked, [ fl.name ]);
 				f.changed();
 			});
 		} });
 
-		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('e.g. Proton Netherlands'),
-			help: _('A name to tell your tunnels apart. Empty: the file\'s name.') });
+		f.input('label', _('Name'), s?.cortex_label || '', { placeholder: _('The server\'s country'),
+			help: _('Empty: the country the tunnel exits in, once it has connected.') });
 
-		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 10, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
+		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 6, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
 			'placeholder': s ? _('Unchanged. Paste a new configuration to replace it.') : 'client\ndev tun\nproto udp\nremote … 1194\n<ca>\n…\n</ca>',
 			'input': () => f.changed() });
-		f.add({ key: 'conf', ctl: E('div', {}, [ ta, E('div', {}, [ E('button', { 'type': 'button', 'class': 'u-link', 'click': () => file.click() }, [ _('Load from File…') ]), file ]) ]),
+		const picked = E('span', { 'class': 'u-muted', 'style': 'margin-left:10px' });
+		f.add({ key: 'conf', ctl: E('div', {}, [ E('div', { 'style': 'margin-bottom:8px' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => file.click() }, [ _('Import from File') ]), picked, file ]), ta ]),
 			get: () => ta.value.trim(), set: (v) => { ta.value = v ?? ''; },
-			help: _('The .ovpn file from your provider, or its text. Certificates and keys must be inside the file (<ca>…</ca>), as providers ship them.'),
-			validate: (v) => !s && !v ? _('Paste or load a configuration.') : null }, _('Configuration'));
+			help: _('The .ovpn file from your provider, or paste its text. Certificates and keys must be inside the file (<ca>…</ca>), as providers ship them.') }, _('Configuration'));
 
 		f.input('username', _('Username'), s?.username || '', { autocomplete: 'off',
 			help: _('If the server asks for one: the OpenVPN username from your provider\'s account page (Proton VPN and NordVPN have separate OpenVPN credentials, not your account login; Private Internet Access uses the account login).') });
@@ -155,8 +157,20 @@ return baseclass.extend({
 		cui.drawer(title, (close) => set.editor({
 			title,
 			creating: !s,
-			applyLabel: s ? null : _('Import'),
+			applyLabel: s ? null : _('Apply'),
 			form: f,
+			/* nothing to import: a plain prompt, not a form error */
+			precheck: s ? null : (v) => {
+				if (v.conf) return true;
+				ui.showModal(_('No configuration file'), [
+					E('p', {}, [ _('Select a configuration file first.') ]),
+					E('div', { 'class': 'right' }, [
+						E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+						E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => { ui.hideModal(); file.click(); } }, [ _('Import from File') ])
+					])
+				]);
+				return false;
+			},
 			back: done(close),
 			saved: done(close),
 			save: async (v) => {

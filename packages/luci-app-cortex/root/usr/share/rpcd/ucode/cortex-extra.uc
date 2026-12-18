@@ -60,6 +60,17 @@ function sh(cmd) {
 
 const q = (s) => `'${replace(s, "'", "'\\''")}'`;
 
+/* the countries OpenVPN tunnels exit in, kept over reboots so a tunnel that
+   is off still shows one: { name: { cc, country, at } }, at = the mtime of
+   its /etc/openvpn/<name>.ovpn (a new file under the same name starts over) */
+const OVPN_CC = '/etc/cortex/ovpn-countries.json';
+const ovpnAt = (n) => stat(`/etc/openvpn/${n}.ovpn`)?.mtime ?? 0;
+function ovpnCountries() {
+	let k = null;
+	try { k = json(readfile(OVPN_CC) ?? '{}'); } catch (e) { k = null; }
+	return type(k) == 'object' ? k : {};
+}
+
 /* certificate file -> { id, expires, issuer } (certs) */
 const cert_seen = {};
 
@@ -518,6 +529,13 @@ const methods = {
 				if (s.proto == 'amneziawg' && !s.cortex_label && known[s['.name']]?.country)
 					r.names[s['.name']] = known[s['.name']].country;
 			});
+			/* the same for OpenVPN tunnels (vpn_where keeps them) */
+			const oc = ovpnCountries();
+			cursor().foreach('network', 'interface', (s) => {
+				const k = oc[s['.name']];
+				if (s.proto == 'openvpn' && !s.cortex_label && k?.country && k.at == ovpnAt(s['.name']))
+					r.names[s['.name']] = k.country;
+			});
 			/* for the dashboard's VPN button: the name given on the VPN page
 			   and the provider (Proton VPN, NordVPN, PIA), which the page reads itself */
 			if (r.running && r.running.kind != 'tailscale') {
@@ -644,6 +662,8 @@ const methods = {
 				return o;
 			};
 			const c = cursor();
+			const oc = ovpnCountries();
+			let ocDirty = false;
 			c.load('network');
 			c.foreach('network', null, (s) => {
 				if (!match(s['.type'], /^wireguard_/) || !s.endpoint_host) return;
@@ -658,11 +678,30 @@ const methods = {
 				let g = null;
 				try { g = json(readfile(f) ?? 'null'); } catch (e) { g = null; }
 				if (g && g.to != to) g = null;
+				/* asked before this OpenVPN file was imported: about another server */
+				if (g && s.proto == 'openvpn' && (g.time ?? 0) < ovpnAt(n)) g = null;
 				if (match(g?.geo?.country_code ?? '', /^[A-Za-z]{2}$/)) out[n] = uc(g.geo.country_code);
+				if (out[n] && s.proto == 'openvpn') {
+					const at = ovpnAt(n), cn = match(g.geo.country_name ?? '', /^[A-Za-z .,'()-]{2,60}$/) ? g.geo.country_name : null;
+					if (oc[n]?.cc != out[n] || oc[n]?.at != at || (cn && oc[n]?.country != cn)) {
+						oc[n] = { cc: out[n], country: cn ?? oc[n]?.country ?? out[n], at };
+						ocDirty = true;
+					}
+				}
+				/* a country kept from earlier, until the tunnel is asked again */
+				if (!out[n] && s.proto == 'openvpn' && oc[n]?.cc && oc[n].at == ovpnAt(n)) out[n] = oc[n].cc;
 				if (s.disabled == '1' || !access(`/sys/class/net/${n}`)) return;
 				if (g && time() - (g.time ?? 0) < (out[n] ? 3600 : 300)) return;
 				ask(f, n, to, out[n]);
 			});
+			/* tunnels that are gone */
+			for (let n in keys(oc))
+				if (c.get('network', n, 'proto') != 'openvpn') { delete oc[n]; ocDirty = true; }
+			if (ocDirty) {
+				system('mkdir -p /etc/cortex');
+				writefile(`${OVPN_CC}.n`, sprintf('%J', oc));
+				system(`mv -f ${OVPN_CC}.n ${OVPN_CC}`);
+			}
 			return exits(out);
 		}
 	},
