@@ -36,6 +36,8 @@ const callWhere = rpc.declare({ object: 'cortex.extra', method: 'vpn_where' });
 const callIps = rpc.declare({ object: 'cortex.extra', method: 'vpn_ips' });
 const callTest = rpc.declare({ object: 'cortex.extra', method: 'vpn_test', params: [ 'name', 'start', 'node' ] });
 const callTs = rpc.declare({ object: 'cortex.tailscale', method: 'status' });
+const callPins = rpc.declare({ object: 'cortex.extra', method: 'vpn_pins', expect: { pins: [] } });
+const callPinsSet = rpc.declare({ object: 'cortex.extra', method: 'vpn_pins_set', params: [ 'pins' ], expect: { pins: [] } });
 /* "AmneziaWG awgin", "Tailscale exit node" */
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 let vpnNames = {};
@@ -84,7 +86,8 @@ return view.extend({
 			L.resolveDefault(callLights(), null), L.resolveDefault(callTs(), null),
 			/* what the list shows, there with the page (10 to 20 ms each); Tailscale's
 			   answer takes 100: asked once drawn, its row starts with the last one known */
-			L.resolveDefault(callIps(), null), L.resolveDefault(callWhere(), null), zerotier.status(), awg.tick() ]);
+			L.resolveDefault(callIps(), null), L.resolveDefault(callWhere(), null), zerotier.status(), awg.tick(),
+			L.resolveDefault(callPins(), []).then((p) => { this.pins = p || []; }) ]);
 	},
 
 	render([ , , live, ifaces, routes, vpn, isp, , vl, ts, ips, where, zt ]) {
@@ -477,6 +480,8 @@ return view.extend({
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
 			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ],
+			/* its Route All on the Dashboard (the VPN Route All card), up to 3 */
+			[ _('Dashboard'), (s) => s.ts || s2s(s) ? '-' : this.pinBtn(s['.name']), 'u-vpin-c' ],
 			[ _('Delay and Speed'), (s) => s.zt || s2s(s) ? '-' : s.ts ? this.testCell('tailscale', () => !tailscale.exitAddr(), () => tailscale.exitAddr()) : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
 		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
 	},
@@ -555,6 +560,31 @@ return view.extend({
 			...recent.map((b) => set.info(_('%s: Route All of %s was turned off, because %s already carried all traffic. It stays connected.')
 				.format(fmt.format(new Date(b.time * 1000)), vpnName(b.kind, b.name), vpnName(b.by_kind, b.by_name))))
 		]);
+	},
+
+	/* pin a tunnel's Route All to the Dashboard, or unpin it: at most 3, kept
+	   on the router (cortex.extra vpn_pins_set) */
+	pinBtn(sid) {
+		const draw = (b) => {
+			const on = (this.pins || []).indexOf(sid) >= 0, full = !on && (this.pins || []).length >= 3;
+			b.classList.toggle('on', on);
+			b.setAttribute('aria-pressed', String(on));
+			b.disabled = full;
+			b.dataset.tip = on ? _('On the Dashboard: click to remove') : full ? _('Up to 3 VPNs can be on the Dashboard') : _('Show its Route All switch on the Dashboard');
+		};
+		const b = E('button', { 'type': 'button', 'class': 'u-vpin', 'data-pin': sid, 'aria-label': _('Pin to the Dashboard'),
+			'click': async (ev) => {
+				ev.stopPropagation();
+				const cur = (this.pins || []).slice(), i = cur.indexOf(sid);
+				if (i >= 0) cur.splice(i, 1); else if (cur.length < 3) cur.push(sid); else return;
+				b.disabled = true;
+				this.pins = await L.resolveDefault(callPinsSet(cur), this.pins) || this.pins;
+				document.querySelectorAll('.u-vpin[data-pin]').forEach((x) => x.cxDraw?.());
+				set.toast('ok', i >= 0 ? _('Removed from the Dashboard.') : _('Pinned to the Dashboard.'), 3000);
+			} }, [ cui.icon('pin') ]);
+		b.cxDraw = () => draw(b);
+		draw(b);
+		return b;
 	},
 
 	/* the error to show when kind/name may not start now (another VPN runs), else null */

@@ -60,6 +60,7 @@ const callWifiInfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ '
 const callWifiAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: [ 'device' ], expect: { results: [] } });
 const callSla = rpc.declare({ object: 'cortex.tools', method: 'sla', params: [ 'iface' ] });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
+const callVpnPins = rpc.declare({ object: 'cortex.extra', method: 'vpn_pins', expect: { pins: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
 /* the dashboard chart: smallest and largest height, and the room left under the cards */
@@ -205,6 +206,9 @@ return view.extend({
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			L.resolveDefault(uci.load('ddns'), null),
 			L.resolveDefault(callVpn(), null).then((v) => { this.vpnSt = v; }),
+			/* VPN Route All card: pinned tunnels; the VPN switches (cortex.set) only then */
+			L.resolveDefault(callVpnPins(), []).then((p) => { this.vpnPins = p || []; return this.vpnPins.length ?
+				Promise.all([ uci.load('network'), L.require('cortex.set').then((m) => { this.setMod = m; }) ]) : null; }).catch(() => null),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
 
@@ -1804,6 +1808,7 @@ return view.extend({
 				E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]),
 				...s.radios.map(widths)
 			]) : '',
+			this.vpinCard(),
 			this.qosCard(),
 			E('button', { 'type': 'button', 'class': 'u-link u-dlink', 'click': () => dashw.customize(this) }, [ _('Dashboard Widgets') ])
 		]);
@@ -1974,6 +1979,60 @@ return view.extend({
 			[ _('Transmit Rate'), rate(peer?.tx) ],
 			[ _('Connected For'), peer?.connected_time ? data.fmtDuration(peer.connected_time) : '-' ]
 		]), { extra: q ? E('span', { 'class': q == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[q] ]) : null });
+	},
+
+	/*
+	 * VPN Route All: the Route All switches of up to 3 tunnels pinned on the
+	 * VPN page (cortex.extra vpn_pins), between Default WiFi Speeds and
+	 * Traffic Prioritization; shown or hidden in Dashboard Widgets. The same
+	 * switch and rules as the VPN page: one VPN carries all traffic; on for
+	 * another tunnel of the same kind moves it there (the other one stays
+	 * connected), another kind must be turned off first.
+	 */
+	vpinCard() {
+		const set = this.setMod, pins = (this.vpnPins || []).filter((sid) => uci.get('network', sid));
+
+		if (!set || !pins.length || cui.store('cortex.dash.vpncard') === false)
+			return '';
+
+		const names = this.vpnSt?.names || {};
+		const up = (sid) => (this.snap?.ifaces || []).some((i) => i.interface == sid && i.up);
+		const key = pins.map((sid) => [ sid, uci.get('network', sid, 'route_allowed_ips'), uci.get('network', sid, 'disabled'), up(sid), names[sid] ].join(':')).join('|');
+
+		if (this.vpinEl?.dataset.key == key) return this.vpinEl;
+		set.vpnNames = names;
+
+		const logo = (s) => set.vpnProvider(s) || ({ amneziawg: 'amnezia', openvpn: 'openvpn' })[s.proto] || 'wireguard';
+		const kind = (sid) => uci.get('network', sid, 'proto');
+		const guard = async (sid) => {
+			const v = await L.resolveDefault(callVpn(), null), r = v?.running;
+			if (!r || (r.kind == kind(sid) && r.name == sid)) return null;
+			const same = uci.get('network', r.name) && r.kind == kind(sid) &&
+				(r.kind != 'wireguard' || (uci.get('network', r.name, 'cortex_provider') || '') == (uci.get('network', sid, 'cortex_provider') || ''));
+			if (same) {
+				set.vpnMove(r.name, sid, set.netLabel(r.name, names), set.netLabel(sid, names));
+				return null;
+			}
+			return _('Only one VPN can carry all traffic at a time, and %s does now. Turn it off first, or keep Route All off for this one.')
+				.format(r.kind == 'tailscale' ? 'Tailscale' : set.netLabel(r.name, names));
+		};
+
+		this.vpinEl = E('section', { 'class': 'u-box u-console u-dvpin', 'data-key': key }, [
+			E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/vpn') }, [ E('span', {}, [ _('VPN Route All') ]),
+				E('span', {}, [ _('VPN'), cui.icon('chevron-right') ]) ]),
+			...pins.map((sid) => {
+				const s = uci.get('network', sid);
+				const off = s.disabled == '1';
+				return E('div', { 'class': 'u-dvpin-r' }, [
+					/* as on the VPN page: green carries all traffic, blue connected, grey not */
+					E('i', { 'class': `u-dwsw-d${up(sid) ? s.route_allowed_ips != '0' ? ' up' : ' part' : ''}`, 'aria-hidden': 'true' }),
+					vpnlogos.logo(logo(s), 'u-dvpn-logo'),
+					E('span', { 'class': 'u-dvpin-n', 'data-tip': off ? _('Off: Route All applies once it is enabled') : null }, [ set.netLabel(sid, names) ]),
+					set.vpnRouteAll(sid, () => guard(sid))
+				]);
+			})
+		]);
+		return this.vpinEl;
 	},
 
 	/* Smart Queues (sqm-scripts, cake): cake serves sparse, latency-sensitive

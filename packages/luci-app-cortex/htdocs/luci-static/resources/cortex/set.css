@@ -733,3 +733,11 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 768px) {
 	body.u-k-set .u-set > .u-sbox:first-child > .u-sbox-h { padding-left: 22px; }
 }
+
+/* VPN page: pin a tunnel's Route All to the Dashboard */
+.u-vpin { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t4, #999); cursor: pointer; }
+.u-vpin .cx-icon { width: 16px; height: 16px; stroke-width: 1.5; }
+.u-vpin:hover:not(:disabled) { background: var(--u-tint); color: var(--u-t1); }
+.u-vpin.on { color: var(--u-blue, #4797ff); }
+.u-vpin.on .cx-icon { fill: currentColor; }
+.u-vpin:disabled { opacity: .35; cursor: default; }

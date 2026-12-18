@@ -357,3 +357,11 @@ span.u-dpick-logo { display: none; }
 .u-dmetric select { padding-left: 32px; }
 .u-dash .u-chart-card .u-chart-bar > .u-dmetric { flex: 1 1 120px; min-width: 0; max-width: 240px; }
 .u-dmetric select { width: 100%; }
+
+/* VPN Route All card: tunnels pinned on the VPN page, one row each */
+.u-dvpin-r { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.u-dvpin-r .u-dvpn-logo { flex: none; width: 18px; height: 18px; }
+.u-dvpin-n { flex: 1; min-width: 0; overflow: hidden; color: var(--u-t1); text-overflow: ellipsis; white-space: nowrap; }
+.u-dvpin-r .u-ks { flex: none; }
+.u-wvpin { margin: 4px 0 0 26px; font-size: 12px; }
+.u-dvpin-r .u-dwsw-d.part { background: var(--u-blue, #4797ff); }

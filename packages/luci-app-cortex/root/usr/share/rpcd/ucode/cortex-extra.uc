@@ -909,6 +909,30 @@ const methods = {
 	/* the bell's notifications (/etc/cortex/notes.json, written by cortex-isp
 	   and kept here): delete the given ones; a USB modem's or Ethernet adapter's note is generated
 	   by the theme and only remembered as dismissed (for that device) */
+	/* VPN tunnels pinned to the Dashboard (its VPN Route All card), at most
+	   3, in order; /etc/cortex/vpn-pins.json, the same in every browser */
+	vpn_pins: {
+		call: function() {
+			let p = null;
+			try { p = json(readfile('/etc/cortex/vpn-pins.json') ?? 'null'); } catch (e) { p = null; }
+			return { pins: filter(type(p?.pins) == 'array' ? p.pins : [], (x) => type(x) == 'string' && match(x, IFACE)) };
+		}
+	},
+
+	vpn_pins_set: {
+		args: { pins: [] },
+		call: function(req) {
+			const c = cursor();
+			const pins = [];
+			for (let x in (type(req.args?.pins) == 'array' ? req.args.pins : []))
+				if (type(x) == 'string' && match(x, IFACE) && c.get('network', x) == 'interface' && index(pins, x) < 0 && length(pins) < 3)
+					push(pins, x);
+			system('mkdir -p /etc/cortex');
+			writefile('/etc/cortex/vpn-pins.json', sprintf('%J\n', { pins }));
+			return { ok: true, pins };
+		}
+	},
+
 	notes_del: {
 		args: { ids: [] },
 		call: function(req) {
