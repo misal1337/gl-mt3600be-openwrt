@@ -7,3 +7,4 @@
 /etc/cortex/wol.json
 /etc/cortex/ovpn-countries.json
 /etc/cortex/wol-pins.json
+/etc/cortex/notes.json
