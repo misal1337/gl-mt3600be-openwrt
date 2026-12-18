@@ -53,7 +53,7 @@ if [ -n "$modem" ]; then
 	uci commit network; uci commit firewall
 	touch /etc/beryl7-mobile-done
 	logger -t usbwan "4G/5G modem ($drv) at $usbdev: interface mobile"
-	(sleep 10; /etc/init.d/firewall reload; ifup mobile) >/dev/null 2>&1 &
+	(sleep 10; /etc/init.d/firewall reload; ifup mobile; sleep 10; /usr/libexec/neophoenix-modem </dev/null) >/dev/null 2>&1 &
 	exit 0
 fi
 
@@ -122,3 +122,5 @@ touch /etc/beryl7-usb-done
 /usr/sbin/beryl7-ip6mode sync   # usb6 relays IPv6 to the LAN in passthrough mode
 logger -t usbwan "USB tethering ($drv) on $I: interfaces usb, usb6"
 (/etc/init.d/firewall reload; ifup usb; ifup usb6) >/dev/null 2>&1 &
+# the modem's band and signal, read once now: the Internet page has them at once
+(sleep 20; /usr/libexec/neophoenix-modem) </dev/null >/dev/null 2>&1 &

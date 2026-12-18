@@ -418,6 +418,42 @@
 				title="{{ _('Set one password for the 2.4 GHz and 5 GHz WiFi networks.') }}"
 				style="width:auto;padding:0 10px;font-size:13px;font-weight:600;text-decoration:none;color:#f5a524">{{ _('Set WiFi password') }}</a>
 			{% endif %}
+			{#- a 4G/5G modem plugged in by USB (Quectel): the bell, with one note on
+			    USB power; unread (the number) until opened in this browser, again
+			    for another modem. The Dashboard shows "USB modem connected" from it. -#}
+			{% let cxUsbModem = null;
+			if (ctx.authsession && p1 != 'setup')
+				for (let d in (fs.lsdir('/sys/bus/usb/devices') ?? [])) {
+					const b = '/sys/bus/usb/devices/' + d;
+					if (index(d, ':') >= 0 || trim(fs.readfile(b + '/idVendor') ?? '') != '2c7c')
+						continue;
+					const pr = trim(fs.readfile(b + '/idProduct') ?? '');
+					cxUsbModem = {
+						name: trim(fs.readfile(b + '/product') ?? '') || 'Quectel',
+						key: '2c7c:' + pr + ':' + (trim(fs.readfile(b + '/serial') ?? '') || d)
+					};
+					break;
+				}
+			%}
+			{% if (cxUsbModem): %}
+			<button type="button" id="u-bell" class="u-iconbtn" aria-label="{{ _('Notifications') }}" aria-haspopup="dialog" aria-expanded="false"
+				data-key="usbmodem:{{ striptags(cxUsbModem.key) }}" data-name="{{ striptags(cxUsbModem.name) }}">
+				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-bell"/></svg>
+				<span class="u-bell-n" hidden>1</span>
+			</button>
+			<script>(function(){try{var b=document.getElementById('u-bell'),r=JSON.parse(localStorage.getItem('cortex.read')||'[]');if(r.indexOf(b.getAttribute('data-key'))<0)b.querySelector('.u-bell-n').hidden=false}catch(x){}})();</script>
+			<div id="u-bellmenu" role="dialog" aria-label="{{ _('Notifications') }}" hidden>
+				<div class="u-um-label">{{ _('Notifications') }}</div>
+				<div class="u-note">
+					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-zap"/></svg>
+					<div>
+						<strong>{{ _('USB modem: power') }}</strong>
+						<p>{{ sprintf(_('%s is connected by USB. 4G/5G modems can draw more power than a USB port gives, most of all when they send at full speed or the signal is weak. The modem then restarts by itself and the Internet through it drops for about a minute.'), striptags(cxUsbModem.name)) }}</p>
+						<p>{{ _('If it keeps dropping, give it its own power: a powered USB hub, or a Y-cable with a second USB power supply. A short, good cable helps too.') }}</p>
+					</div>
+				</div>
+			</div>
+			{% endif %}
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
 				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
 			</button>

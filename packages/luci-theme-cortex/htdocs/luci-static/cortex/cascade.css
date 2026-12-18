@@ -495,6 +495,42 @@ span.u-logo, span.u-login-logo {
 .u-iconbtn:hover { color: var(--u-t1); }
 .u-iconbtn .cx-icon { width: 24px; height: 24px; stroke-width: 1.25; }
 
+/* notifications (the bell: a USB modem's power note) */
+#u-bell { position: relative; }
+.u-bell-n {
+	position: absolute;
+	top: 6px;
+	right: 5px;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 8px;
+	background: #f0383b;
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
+}
+.u-bell-n[hidden] { display: none; }
+#u-bellmenu {
+	position: fixed;
+	top: 46px;
+	right: 48px;
+	z-index: 600;
+	width: 320px;
+	max-width: calc(100vw - 16px);
+	padding: 8px;
+	border-radius: 8px;
+	background: var(--u-card);
+	box-shadow: var(--u-sh-high);
+}
+#u-bellmenu[hidden] { display: none; }
+.u-note { display: flex; gap: 10px; padding: 8px; border-radius: 4px; color: var(--u-t1); }
+.u-note .cx-icon { flex: none; width: 20px; height: 20px; margin-top: 1px; color: #f5a524; stroke-width: 1.5; }
+.u-note strong { display: block; margin-bottom: 4px; }
+.u-note p { margin: 0 0 6px; color: var(--u-t2); font-size: 12px; line-height: 17px; }
+
 /* user menu */
 #u-usermenu {
 	position: fixed;

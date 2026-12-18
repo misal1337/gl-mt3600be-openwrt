@@ -382,6 +382,34 @@ return baseclass.extend({
 		const body = document.body;
 		const user = byId('u-user');
 		const menu = byId('u-usermenu');
+
+		/* the bell: open its notes; opening marks them read in this browser */
+		const bell = byId('u-bell');
+		const bellMenu = byId('u-bellmenu');
+		const closeBell = () => {
+			if (!bellMenu || bellMenu.hidden)
+				return;
+			bellMenu.hidden = true;
+			bell.setAttribute('aria-expanded', 'false');
+		};
+		bell?.addEventListener('click', (ev) => {
+			ev.stopPropagation();
+			bellMenu.hidden = !bellMenu.hidden;
+			bell.setAttribute('aria-expanded', String(!bellMenu.hidden));
+			if (!bellMenu.hidden) {
+				const n = bell.querySelector('.u-bell-n');
+				if (n) n.hidden = true;
+				try {
+					const k = bell.getAttribute('data-key');
+					const r = JSON.parse(localStorage.getItem('cortex.read') || '[]').filter((x) => !x.startsWith('usbmodem:') || x == k);
+					if (r.indexOf(k) < 0) r.push(k);
+					localStorage.setItem('cortex.read', JSON.stringify(r.slice(-20)));
+				} catch (e) {}
+			}
+		});
+		bellMenu?.addEventListener('click', (ev) => ev.stopPropagation());
+		document.addEventListener('click', closeBell);
+		document.addEventListener('keydown', (ev) => { if (ev.key == 'Escape') closeBell(); });
 		const scrim = byId('u-scrim');
 		const root = document.documentElement;
 

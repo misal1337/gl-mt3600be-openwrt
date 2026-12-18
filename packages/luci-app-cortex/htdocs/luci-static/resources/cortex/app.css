@@ -1131,3 +1131,8 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-dvalert { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; padding: 10px 12px; border-radius: 4px; background: rgba(var(--u-orange-rgb), .12); color: var(--u-t1); font-size: 13px; line-height: 20px; }
 .u-dvalert > .cx-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--u-orange); }
 .u-dvalert a { color: var(--u-blue); }
+
+/* Dashboard: a USB modem is connected (its power note is in the bell) */
+.u-dusb { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--u-card); color: var(--u-t1); font-size: 13px; }
+.u-dusb span { color: var(--u-t3); }
+.u-dusb-dot { width: 8px; height: 8px; border-radius: 50%; background: #38c172; }

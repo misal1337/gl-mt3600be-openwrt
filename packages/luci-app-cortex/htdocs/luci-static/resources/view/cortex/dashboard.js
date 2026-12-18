@@ -383,9 +383,18 @@ return view.extend({
 		this.chart.tip.classList.add('u-dash-tip');
 		this.chart.legend.classList.add('u-dchecks');
 
+		/* a 4G/5G modem on USB (the theme's bell found it): a small line on top;
+		   its power note is in the bell */
+		const usbm = document.getElementById('u-bell')?.getAttribute('data-name');
+		const usbNote = usbm ? E('div', { 'class': 'u-dusb', 'role': 'status' }, [
+			E('i', { 'class': 'u-dusb-dot', 'aria-hidden': 'true' }),
+			_('USB modem connected'), E('span', {}, [ ' \u00b7 ' + usbm ])
+		]) : '';
+
 		const root = this.root = E('div', { 'class': 'u-dash' }, [
 			this.console,
 			E('div', { 'class': 'u-dmain' }, [
+				usbNote,
 				dashw.box(null, [
 					E('div', { 'class': 'u-chart-bar' }, [
 						cui.cap([ { id: 'internet', label: _('Internet') }, { id: 'wifi', label: _('WiFi') } ], this.chartView, (view) => {
