@@ -1,0 +1,36 @@
+diff -ruN pa/ucode/panel.uc pb/ucode/panel.uc
+--- a/ucode/panel.uc	2026-12-18 17:04:43.288676000 +0530
++++ b/ucode/panel.uc	2026-12-18 17:04:57.653971400 +0530
+@@ -66,12 +66,30 @@
+ if (!lv.init())
+ 	die('cannot initialise LVGL');
+ 
+-if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
++/* NeoPhoenix: without the panel's DRM and touch drivers (OpenWrt 25.12),
++   the panel on spidev and the touch on i2c-dev, as the start script found them */
++let spi_device = getenv('PANEL_SPI_DEVICE');
++
++if (spi_device) {
++	if (!lv.display_spi({ spi: spi_device, chip: getenv('PANEL_GPIOCHIP'),
++			      dc: +(getenv('PANEL_DC_GPIO') ?? 22), reset: +(getenv('PANEL_RESET_GPIO') ?? 10),
++			      init: getenv('PANEL_INIT'), speed: +(getenv('PANEL_SPI_SPEED') ?? 40000000) }))
++		die('cannot open the SPI display');
++}
++else if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
+ 	die('cannot open the DRM display');
+ 
+ let touch_device = getenv('PANEL_TOUCH_DEVICE');
++let touch_i2c = getenv('PANEL_TOUCH_I2C');
+ 
+-if (touch_device)
++if (touch_i2c) {
++	if (!lv.indev_cst3530({ i2c: touch_i2c, chip: getenv('PANEL_GPIOCHIP'),
++				irq: +(getenv('PANEL_TOUCH_IRQ') ?? 11), reset: +(getenv('PANEL_TOUCH_RESET') ?? 8),
++				swap: getenv('PANEL_TOUCH_SWAP') != '0', invert_x: getenv('PANEL_TOUCH_INVX') == '1',
++				invert_y: getenv('PANEL_TOUCH_INVY') != '0' }))
++		warn('panel: the touch controller did not answer\n');
++}
++else if (touch_device)
+ 	lv.indev_evdev(touch_device);
+ 
+ runtime_init({ config: CONFIG });
