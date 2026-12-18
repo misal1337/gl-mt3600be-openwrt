@@ -32,6 +32,7 @@ phone-call
 video
 gamepad-2
 monitor-check list box route hard-drive-download
+bell
 """.split()
 
 # Our own device glyphs, drawn on the same 24 px grid with the same stroke
