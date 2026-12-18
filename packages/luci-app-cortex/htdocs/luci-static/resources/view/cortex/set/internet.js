@@ -48,6 +48,19 @@ const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expec
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
 const callUpstream6 = rpc.declare({ object: 'cortex.extra', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
+/* the USB trident, upright, for a USB tile in Gateway Ports */
+function usbGlyph() {
+	const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+
+	svg.setAttribute('class', 'u-gp-usb');
+	svg.setAttribute('viewBox', '0 0 10 20');
+	svg.setAttribute('aria-hidden', 'true');
+	svg.innerHTML = '<path d="M5 2.2v14.3M5 13.2 1.8 10.2V7.6M5 11.2l3.2-2.4V6.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
+		+ '<path d="M5 0 3.3 2.6h3.4z"/><circle cx="1.8" cy="6.6" r="1.25"/><rect x="7" y="4.4" width="2.4" height="2.2"/><circle cx="5" cy="17.6" r="1.8"/>';
+	svg.setAttribute('fill', 'currentColor');
+	return svg;
+}
+
 return view.extend({
 	load() {
 		/* all at once: each .then() step would be another round trip, and the
@@ -221,10 +234,10 @@ return view.extend({
 		const tile = (p, i, small) => {
 			const n = p.tether ? p.tether.iface : wanOn(p.device);
 
-			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
+			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}${(p.usb || p.tether) && !small ? ' usb' : ''}`,
 				'data-tip': small ? null : [ p.device, p.usb ? _('USB Ethernet adapter') : p.tether ? _('USB Internet') : null, n ? this.connLabel(n) : data.portLabel(p.device), speed(p) ].filter(Boolean).join(' · ') }, [
 				n ? data.icon('globe', 'cx-icon u-gp-i') : '',
-				(p.usb || p.tether) && !small ? E('span', { 'class': 'u-gp-usb' }, [ 'USB' ]) : '',
+				(p.usb || p.tether) && !small ? usbGlyph() : '',
 				small ? '' : E('span', { 'class': 'u-gp-n' }, [ data.portTile(p.device, i + 1) ]),
 				!small && live(n) ? data.icon('chevron-up', 'cx-icon u-gp-u') : ''
 			]);

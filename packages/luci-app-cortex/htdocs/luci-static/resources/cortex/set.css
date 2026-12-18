@@ -608,6 +608,10 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-stbl .u-gp-sel.on { background-color: var(--u-hover); border-radius: 3px; }
 /* a USB Ethernet adapter (LAN only): "USB" on its tile, its speed choice beside the speed */
 .u-gp-t .u-gp-usb { position: absolute; right: 3px; top: 2px; font-size: 8px; font-weight: 700; line-height: 10px; letter-spacing: .2px; opacity: .8; }
+/* a USB tile: an upright USB trident on its right edge, clear of the globe; its
+   uplink arrow then top right */
+.u-gp-t.usb .u-gp-usb { top: 50%; right: 3px; width: 6px; height: 14px; transform: translateY(-50%); opacity: .75; }
+.u-gp-t.usb .u-gp-u { bottom: auto; top: 3px; }
 .u-gp-us { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; vertical-align: top; white-space: nowrap; }
 /* the speed text in a fixed width and the drop-downs one size: their arrows line up */
 .u-gp-us > .u-gp-s { display: inline-block; min-width: 84px; }
