@@ -14,7 +14,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - **Your ISP at a glance**: name and logo for every Internet connection, IPv4 and IPv6 addresses, uptime and the link speed of each port
 - **Internet chart** for the last hour, day, week or month: throughput, latency to up to 3 services you pick, packet loss and connections, a line per ISP
 - **Internet health bars**: an hourly bar per connection for the last 31 days, green, yellow or red, grey while the router was off
-- **Speed test** on each connection, **Wake on LAN** for wired devices, monthly data usage
+- **Speed test** and latency of each connection, **Wake on LAN** for wired devices (pin the ones you wake often), monthly data usage
 - Router picture, NeoPhoenix, OpenWrt and Linux kernel versions, and a retro dot-matrix clock in the top bar
 - **Blur IPs** in the user menu: one switch that blurs every IPv4 and IPv6 address and the router's own domain names (Dynamic DNS, certificates) in the web interface, for screenshots and for showing it to others
 - **Topology** map, **Clients** with device pictures, **Ports** and **Insights**
@@ -52,6 +52,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 
 ### Management
 - **One-click firmware updates** from this repository, checked every 6 hours, with optional automatic installs at a set time; or upload a file and choose what to keep
+- **Search Settings**: type a setting's name (or a short one, such as DDNS or SSID); the result opens its page and marks it
 - **Setup wizard** on first start; country, time zone (automatic from your connection), language and 12- or 24-hour clock
 - Root password with a strength bar, SSH, scheduled restart, LED colour and night mode
 - Full LuCI and a root web terminal (LAN, Tailscale and your DDNS name)
