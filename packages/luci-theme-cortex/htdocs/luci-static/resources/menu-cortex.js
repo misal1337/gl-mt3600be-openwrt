@@ -52,6 +52,34 @@ const RAIL_ALIAS = {
 const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, insights: 1, logout: 1, 'status/logs': 1 };
 
 /*
+ * Search Settings: every label of the settings pages (headings, field names,
+ * switches, column names), read from the pages' own scripts and the cortex
+ * modules only that page uses; built the first time the box is used. A
+ * label in one of the VPN page's tabs opens that tab.
+ */
+const FIND_TAB = { 'cortex.wg': 'wireguard', 'cortex.tailscale': 'tailscale', 'cortex.zerotier': 'zerotier', 'cortex.ovpn': 'openvpn',
+	'cortex.vpnpro': 'proton', 'cortex.awg': 'amnezia', 'cortex.page.vpnroutes': 'routes' };
+
+function findSrc(path) {
+	return fetch(`${L.env.resource}/${path}.js?v=${encodeURIComponent(L.env.resource_version || '')}`, { credentials: 'same-origin' })
+		.then((r) => r.ok ? r.text() : '').catch(() => '');
+}
+
+/* _('…') strings that read as labels: 3-48 characters, not a sentence or a
+   message with a value in it, nor a state ("Connected, Route All on") */
+function findLabels(s) {
+	const out = [];
+
+	for (const m of s.matchAll(/\b_\((['"])((?:\\.|(?!\1)[^\\])*)\1\)/g)) {
+		const t = m[2].replace(/\\(.)/g, '$1');
+
+		if (t.length >= 3 && t.length <= 48 && !/%[a-z%]|[.:!?…]$|^[^A-Za-z0-9]|, /.test(t))
+			out.push(t);
+	}
+	return out;
+}
+
+/*
  * Settings groups. A page goes to the first group listing its exact path
  * ("cat/page"); failing that, to the first group listing its category
  * ("cat"); failing that, to Other, so no installed page is ever hidden.
@@ -440,8 +468,10 @@ return baseclass.extend({
 
 		this.renderRail(cats, path, first);
 
-		if (document.body.classList.contains('u-k-set'))
+		if (document.body.classList.contains('u-k-set')) {
 			this.renderSettingsNav(groups, path, native);
+			this.findOnPage();
+		}
 
 		this.renderTabs(tree, path);
 	},
@@ -464,11 +494,12 @@ return baseclass.extend({
 			kids.forEach((kid) => {
 				const key = `${cat.name}/${kid.name}`;
 				/* a native section with pages of its own (Policy Engine) */
+				const view = (n) => n?.action?.type == 'view' ? n.action.path : null;
 				const sub = cat.name == 'settings' ? ui.menu.getChildren(kid).map((k) => ({
-					key: `${key}/${k.name}`, name: k.name, url: L.url('admin', cat.name, kid.name, k.name), title: _(k.title) })) : [];
+					key: `${key}/${k.name}`, name: k.name, url: L.url('admin', cat.name, kid.name, k.name), title: _(k.title), view: view(k) })) : [];
 
 				if (!NOT_SETTINGS[key])
-					out.push({ key: key, cat: cat.name, url: L.url('admin', cat.name, kid.name), title: _(kid.title), kids: sub.length ? sub : null });
+					out.push({ key: key, cat: cat.name, url: L.url('admin', cat.name, kid.name), title: _(kid.title), kids: sub.length ? sub : null, view: view(kid) });
 			});
 		});
 
@@ -602,9 +633,14 @@ return baseclass.extend({
 
 			list.replaceChildren(...nodes);
 		};
+		const drawAll = (q) => {
+			draw(q);
+			this.findHits(list, (q || '').trim());
+		};
 
 		draw('');
-		query?.addEventListener('input', () => draw(query.value));
+		query?.addEventListener('input', () => drawAll(query.value));
+		query?.addEventListener('focus', () => this.findIndex(native).then(() => query.value && drawAll(query.value)), { once: true });
 
 		/* Phone (10.6 web at 412 px): no bar above the page; a 48 px menu
 		   button in the content's top-left corner opens the navigation as
@@ -626,6 +662,176 @@ return baseclass.extend({
 			if (ev.target.closest('a'))
 				document.body.classList.remove('u-side-open');
 		});
+	},
+
+	/* the search index: { pages: [[url, title]], items: [[label, page, tab]] } */
+	findIndex(pages) {
+		return this.findP ??= (async () => {
+			const key = `cortex.sidx.${L.env.resource_version || ''}`;
+
+			try { const c = JSON.parse(sessionStorage.getItem(key)); if (c?.items) return (this.findData = c); } catch (e) {}
+
+			const leaf = [];
+
+			pages.forEach((p) => p.kids ? leaf.push(...p.kids) : leaf.push(p));
+
+			const views = await Promise.all(leaf.map((p) => p.view ? findSrc(`view/${p.view}`) : ''));
+			const req = views.map((s) => Array.from(s.matchAll(/^'require (cortex\.[\w.]+) as \w+';/gm), (m) => m[1]));
+			const uses = {};
+
+			req.flat().forEach((m) => uses[m] = (uses[m] || 0) + 1);
+
+			/* a module only one page uses is that page's (the VPN tabs, the
+			   Internet editor); shared ones (set, data) belong to none */
+			const mods = {};
+
+			await Promise.all(Object.keys(uses).filter((m) => uses[m] == 1).map((m) => findSrc(m.replace(/\./g, '/')).then((s) => mods[m] = s)));
+
+			const items = [];
+
+			leaf.forEach((p, i) => {
+				const seen = new Set([ p.title.toLowerCase() ]);
+				const add = (s, tab) => findLabels(s).forEach((t) => {
+					const k = t.toLowerCase();
+
+					if (!seen.has(k)) { seen.add(k); items.push([ t, i, tab || '' ]); }
+				});
+
+				add(views[i]);
+				req[i].forEach((m) => mods[m] != null && add(mods[m], FIND_TAB[m]));
+			});
+
+			const r = { pages: leaf.map((p) => [ p.url, p.title ]), items };
+
+			try { sessionStorage.setItem(key, JSON.stringify(r)); } catch (e) {}
+
+			return (this.findData = r);
+		})();
+	},
+
+	/* under the pages the box filters: the settings whose label matches */
+	findHits(list, q) {
+		const d = this.findData;
+
+		if (!d || q.length < 2)
+			return;
+
+		const lq = q.toLowerCase();
+		const hits = d.items.map(([ t, i, tab ]) => ({ t: _(t), i, tab })).filter((h) => h.t.toLowerCase().indexOf(lq) >= 0)
+			.sort((a, b) => (b.t.toLowerCase().startsWith(lq) - a.t.toLowerCase().startsWith(lq)) || a.t.length - b.t.length).slice(0, 25);
+
+		if (!hits.length)
+			return;
+
+		list.appendChild(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
+		hits.forEach((h) => {
+			const [ url, title ] = d.pages[h.i];
+			const href = url + (h.tab ? `#${h.tab}` : '');
+
+			list.appendChild(E('li', {}, E('a', { 'class': 'u-snav-i u-snav-hit', 'href': href, 'click': (ev) => {
+				ev.preventDefault();
+				try { sessionStorage.setItem('cortex.find', JSON.stringify({ text: h.t, at: Date.now() })); } catch (e) {}
+
+				const to = new URL(href, location.href);
+
+				if (to.pathname != location.pathname) return location.assign(href);
+				if (to.hash && to.hash != location.hash) { location.hash = to.hash; return location.reload(); }
+				document.body.classList.remove('u-side-open');
+				this.findOnPage();
+			} }, [ E('span', { 'class': 'u-snav-hit-t' }, [ h.t ]), E('span', { 'class': 'u-snav-hit-p' }, [ title ]) ])));
+		});
+	},
+
+	/* after a search result opened this page: the setting, scrolled to and
+	   marked in light blue for a few seconds */
+	findOnPage() {
+		let f = null;
+
+		try { f = JSON.parse(sessionStorage.getItem('cortex.find')); sessionStorage.removeItem('cortex.find'); } catch (e) {}
+
+		if (!f?.text || Date.now() - f.at > 60000)
+			return;
+
+		const want = f.text.trim().toLowerCase(), t0 = Date.now();
+		/* the page is drawn: LuCI's "Loading view…" spinner gone 2 s ago */
+		let drawn = 0;
+		const ready = () => {
+			if (document.querySelector('#view > .spinning')) return false;
+			drawn = drawn || Date.now();
+			return Date.now() - drawn >= 2000;
+		};
+		const look = () => {
+			const root = byId('maincontent') || document.body;
+			const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+			let part = null;
+
+			for (let n; (n = w.nextNode()); ) {
+				const v = n.nodeValue.trim().toLowerCase();
+
+				if (!v || v.indexOf(want) < 0 || n.parentElement.closest('script, style, .u-setbar'))
+					continue;
+				if (v == want) return n.parentElement;
+				/* a near match only ("Route All:"), not a longer line that
+				   merely contains the words */
+				if (v.length <= want.length + 3) part = part || n.parentElement;
+			}
+			return part;
+		};
+		const tick = () => {
+			let el = look();
+
+			if (!el && Date.now() - t0 < 20000 && !ready())
+				return window.setTimeout(tick, 300);
+
+			if (!el)
+				return void ui.addTimeLimitedNotification?.(null, E('p', {}, [ _('"%s" is in the settings of an item on this page: open one with its pencil button, or Create New.').format(f.text) ]), 8000, 'info');
+
+			el = el.closest('select') || el;
+
+			/* in a folded box or behind "Advanced": open it */
+			el.closest('.u-sbox.shut')?.querySelector('.u-sbox-fold')?.click();
+			if (!el.getClientRects().length)
+				el.closest('form, .u-sbox, .modal')?.querySelector('.u-fold[aria-expanded="false"]')?.click();
+
+			el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+
+			/* the mark: a rectangle over the setting, outside the page's boxes
+			   (they clip), following it while the page scrolls or redraws it */
+			const mark = E('div', { 'class': 'u-find-hl', 'aria-hidden': 'true' });
+			const place = () => {
+				const r = el.getBoundingClientRect();
+
+				Object.assign(mark.style, { left: `${r.left - 6}px`, top: `${r.top - 4}px`, width: `${r.width + 12}px`, height: `${r.height + 8}px` });
+			};
+
+			document.body.appendChild(mark);
+			place();
+			window.addEventListener('scroll', place, true);
+			window.addEventListener('resize', place);
+
+			/* pages that draw a section again (Internet, every few seconds)
+			   replace the marked element: the new one is marked */
+			const t1 = Date.now();
+			const keep = window.setInterval(() => {
+				const late = Date.now() - t1;
+
+				if (!el.isConnected) {
+					const again = look();
+
+					if (again) el = again.closest('select') || again;
+				}
+				place();
+				if (late >= 5000) mark.classList.add('u-find-out');
+				if (late >= 6000) {
+					window.clearInterval(keep);
+					window.removeEventListener('scroll', place, true);
+					window.removeEventListener('resize', place);
+					mark.remove();
+				}
+			}, 100);
+		};
+
+		tick();
 	},
 
 	/* Native pages in their 11.1 sections, then "Advanced (LuCI)" holding
