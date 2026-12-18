@@ -74,3 +74,20 @@ ts_wan() {
 	ip route flush table $TSW_TABLE 2>/dev/null
 	log "Tailscale follows the normal routes"
 }
+
+# A full network restart takes netifd's "tailscale" interface down, and with
+# it every route on tailscale0 (table 52); tailscaled does not put them back.
+# Tailscale and the router's own DNS (100.100.100.100) are then lost until
+# it restarts: done here, at most once every 10 minutes.
+ts_routes() {
+	local T=/tmp/neophoenix-tsroutes now
+	pidof tailscaled >/dev/null || return 0
+	ip -4 addr show dev tailscale0 2>/dev/null | grep -q 'inet ' || return 0
+	[ -z "$(ip route show table 52 2>/dev/null | head -n1)" ] || return 0
+	[ "$(tailscale status --json 2>/dev/null | jsonfilter -e '@.BackendState' 2>/dev/null)" = Running ] || return 0
+	now=$(date +%s)
+	[ -f "$T" ] && [ $((now - $(cat "$T" 2>/dev/null || echo 0))) -lt 600 ] && return 0
+	echo "$now" > "$T"
+	log "Tailscale: its routes were gone (after a network restart), Tailscale restarted"
+	/etc/init.d/tailscale restart >/dev/null 2>&1 &
+}

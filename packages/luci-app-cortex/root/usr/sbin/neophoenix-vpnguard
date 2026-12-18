@@ -418,6 +418,7 @@ check() {
 	vpn_rules "$eff"
 	exit_rules "$eff"
 	ts_wan "$run"
+	ts_routes
 	vpn_dns "$eff"
 	v6_block "$eff"
 	ddns_gate "$run"
