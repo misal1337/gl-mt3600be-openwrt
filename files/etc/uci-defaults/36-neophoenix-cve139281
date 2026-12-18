@@ -1,0 +1,28 @@
+#!/bin/sh
+# CVE-2026-139281 (Linux IPv6 conntrack: fragments with a long chain of
+# extension headers get past the firewall). Fixed in Linux 6.12.119; on an
+# older kernel this drops IPv6 fragments coming in from anywhere but the
+# LAN, before the kernel reassembles them (priority -450, reassembly is
+# -400). Real IPv6 traffic is rarely fragmented (some large DNS answers).
+# Checked after every flash: gone once the kernel has the fix.
+F=/usr/share/nftables.d/table-post/30-neophoenix-cve139281.nft
+v=$(uname -r | cut -d- -f1); IFS=. read -r a b c <<EOV
+$v
+EOV
+if [ "$a" -lt 6 ] || { [ "$a" = 6 ] && { [ "$b" -lt 12 ] || { [ "$b" = 12 ] && [ "${c:-0}" -lt 119 ]; }; }; }; then
+	mkdir -p "${F%/*}"
+	cat > "$F" <<'NFT'
+# NeoPhoenix: CVE-2026-139281 stopgap (kernel older than 6.12.119)
+chain neophoenix_frag6 {
+	type filter hook prerouting priority -450; policy accept;
+	iifname "lo" accept
+	iifname "br-lan*" accept
+	exthdr frag exists counter drop comment "CVE-2026-139281: IPv6 fragments from outside"
+}
+NFT
+	logger -t neophoenix "kernel $v: IPv6 fragments from outside the LAN are dropped (CVE-2026-139281)"
+else
+	rm -f "$F"
+fi
+fw4 -q reload 2>/dev/null
+exit 0
