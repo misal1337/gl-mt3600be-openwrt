@@ -58,9 +58,9 @@ Split only, out of order|--dpi-desync=multidisorder --dpi-desync-split-pos=1,mid
 S
 }
 
-# the sites the test opens: uci neophoenix.zapret.test (list), else these
-# (blocked by name by many providers)
-TEST_DEFAULT='thepiratebay.org 1337x.to rutracker.org'
+# the sites the test opens: uci neophoenix.zapret.test (list), named by the
+# user (sites their provider blocks); there are no built-in ones
+TEST_DEFAULT=''
 
 # the options in use: the saved ones, else the first strategy
 opts() {

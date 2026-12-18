@@ -252,6 +252,8 @@ const methods = {
 			if (length(req.args?.hosts ?? []) && length(hosts) != length(req.args.hosts))
 				return { ok: false, error: 'Enter site names such as example.com.' };
 			if (length(hosts) > 5) return { ok: false, error: 'Enter up to 5 sites.' };
+			if (!length(hosts) && !length(trim(sh("uci -q get neophoenix.zapret.test"))))
+				return { ok: false, error: 'Enter a site your provider blocks, such as example.com.' };
 			if (length(hosts)) {
 				const c = cursor();
 				c.load('neophoenix');
