@@ -42,6 +42,7 @@ const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expec
 /* the repeater on/off (travelmate), as the Repeater page's Turn On / Turn Off */
 const callRepEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable', params: [ 'on' ] });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
+const callTether = rpc.declare({ object: 'cortex.extra', method: 'usbtether', expect: { 'ports': [] } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
@@ -180,7 +181,19 @@ return view.extend({
 	 * staged like every other change (Save & Apply).
 	 */
 	portsBox() {
-		const ports = (this.snap?.ports || []).filter((p) => p.device);
+		/* a USB modem or phone in use for the Internet (cortex.extra usbtether):
+		   after the other ports while it is plugged in, asked every 10 s */
+		const now = Date.now();
+		if (!this.tetherAt || now - this.tetherAt > 10000) {
+			this.tetherAt = now;
+			L.resolveDefault(callTether(), null).then((t) => {
+				if (!t || JSON.stringify(t) == JSON.stringify(this.tether || [])) return;
+				this.tether = t;
+				this.list();
+			});
+		}
+		const ports = (this.snap?.ports || []).filter((p) => p.device)
+			.concat((this.tether || []).filter((t) => t.name).map((t) => ({ device: t.name, tether: t, up: !!t.up })));
 
 		if (!ports.length)
 			return '';
@@ -194,24 +207,32 @@ return view.extend({
 		const wanOn = (dev) => eth.filter((w) => wan.portOf(w['.name']) == dev)[0]?.['.name'];
 		const uplink = this.snap?.uplink?.iface?.interface;
 		const live = (n) => !!n && (uplink == n || uplink == `${n}6` || uplink == `${n}_6`);
-		const tier = (p) => !p.up ? 'off' : !(p.speed > 0) ? 'auto' : p.speed > 10000 ? 'xg' : p.speed >= 10000 ? '10g' :
+		const tier = (p) => p.tether ? (!p.up ? 'off' : p.tether.usb_speed >= 5000 ? 'u3' : 'u2') : !p.up ? 'off' : !(p.speed > 0) ? 'auto' : p.speed > 10000 ? 'xg' : p.speed >= 10000 ? '10g' :
 			p.speed >= 5000 ? '5g' : p.speed >= 2500 ? '2g5' : p.speed >= 1000 ? '1g' : p.speed >= 100 ? '100' : '10';
-		const TIER = { '10': '10 Mbps', '100': '100 Mbps', '1g': 'GbE', '2g5': '2.5 GbE', '5g': '5 GbE', '10g': '10 GbE', 'xg': _('Above 10 GbE'), 'off': _('Disconnected') };
-		const speed = (p) => !p.up ? _('Disconnected') : !(p.speed > 0) ? _('Auto') :
+		const TIER = { 'u2': 'USB 2', 'u3': 'USB 3', '10': '10 Mbps', '100': '100 Mbps', '1g': 'GbE', '2g5': '2.5 GbE', '5g': '5 GbE', '10g': '10 GbE', 'xg': _('Above 10 GbE'), 'off': _('Disconnected') };
+		const speed = (p) => p.tether ? usbSpeed(p.tether) : !p.up ? _('Disconnected') : !(p.speed > 0) ? _('Auto') :
 			p.speed > 10000 || p.speed == 5000 || p.speed == 2500 || p.speed == 10000 ? `${p.speed / 1000} GbE` : p.speed == 1000 ? 'GbE' : `${p.speed} Mbps`;
+		/* the USB link as agreed by the two ends: its name and rate */
+		const usbSpeed = (t) => {
+			const r = +t.usb_speed;
+			return !r ? '-' : r >= 20000 ? 'USB 3.2 Gen 2x2 · 20 Gbps' : r >= 10000 ? 'USB 3.2 Gen 2 · 10 Gbps' : r >= 5000 ? 'USB 3.2 Gen 1 · 5 Gbps' :
+				r >= 480 ? 'USB 2.0 · 480 Mbps' : r >= 12 ? 'USB 1.1 · 12 Mbps' : `USB · ${r} Mbps`;
+		};
 		const tile = (p, i, small) => {
-			const n = wanOn(p.device);
+			const n = p.tether ? p.tether.iface : wanOn(p.device);
 
 			return E('span', { 'class': `u-gp-t u-gp-${tier(p)}${small ? ' sm' : ''}`,
-				'data-tip': small ? null : [ p.device, p.usb ? _('USB Ethernet adapter') : null, n ? this.connLabel(n) : data.portLabel(p.device), speed(p) ].filter(Boolean).join(' · ') }, [
+				'data-tip': small ? null : [ p.device, p.usb ? _('USB Ethernet adapter') : p.tether ? _('USB Internet') : null, n ? this.connLabel(n) : data.portLabel(p.device), speed(p) ].filter(Boolean).join(' · ') }, [
 				n ? data.icon('globe', 'cx-icon u-gp-i') : '',
-				p.usb && !small ? E('span', { 'class': 'u-gp-usb' }, [ 'USB' ]) : '',
+				(p.usb || p.tether) && !small ? E('span', { 'class': 'u-gp-usb' }, [ 'USB' ]) : '',
 				small ? '' : E('span', { 'class': 'u-gp-n' }, [ data.portTile(p.device, i + 1) ]),
 				!small && live(n) ? data.icon('chevron-up', 'cx-icon u-gp-u') : ''
 			]);
 		};
 		const NEW = '+', LAN = '-';
 		const assign = (p) => {
+			if (p.tether)
+				return E('span', { 'data-tip': _('A modem or phone on the USB port is always an Internet connection.') }, [ p.tether.iface ? this.inetName(p.tether.iface) : 'WAN' ]);
 			if (p.usb)
 				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ data.portLabel(p.device) ]);
 			const cur = wanOn(p.device) || '';
@@ -262,7 +283,7 @@ return view.extend({
 			return sel;
 		};
 		const conn = (p) => {
-			const n = wanOn(p.device);
+			const n = p.tether ? p.tether.iface : wanOn(p.device);
 
 			if (n) return this.ispTag(this.ispOf(n)) || E('span', { 'class': 'u-muted' }, [ this.connLabel(n) ]);
 			if (!p.up) return '-';
@@ -271,7 +292,7 @@ return view.extend({
 			return c == 1 ? _('LAN · 1 device') : c ? _('LAN · %d devices').format(c) : _('LAN');
 		};
 		const seen = [ ...new Set(ports.map(tier)) ];
-		const order = [ '10', '100', '1g', '2g5', '5g', '10g', 'xg' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
+		const order = [ '10', '100', '1g', '2g5', '5g', '10g', 'xg', 'u2', 'u3' ].filter((t) => seen.indexOf(t) >= 0).concat([ 'off' ]);
 
 		/* UniFi's layout: the label on the left, tiles, legend and table in
 		   the settings column */
@@ -284,12 +305,15 @@ return view.extend({
 			set.table([
 				[ _('Port'), (p) => E('span', { 'class': 'u-gp-pn' }, [ tile(p, ports.indexOf(p), true), p.device ]), 'u-gp-c1' ],
 				[ _('WAN & LAN'), assign, 'u-gp-c2' ],
-				[ _('Speed'), (p) => this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
+				/* USB: the link speed only, nothing to choose */
+				[ _('Speed'), (p) => p.tether ? E('span', { 'class': `u-gp-s u-gp-${tier(p)}`, 'data-tip': p.tether.usb_version ? _('The device speaks USB %s.').format(p.tether.usb_version) : null }, [ speed(p) ]) :
+					this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
 				[ _('Connection'), conn, 'u-gp-c4' ],
-				[ _('Chipset'), (p) => this.chipOf(p), 'u-gp-c5' ],
+				[ _('Chipset'), (p) => p.tether ? E('span', { 'data-tip': [ p.tether.driver ? _('Driver: %s').format(p.tether.driver) : null, p.tether.vid ? `USB ID ${p.tether.vid}:${p.tether.pid}` : null ].filter(Boolean).join(' · ') || null },
+					[ [ p.tether.maker, p.tether.product ].filter(Boolean).join(' ').replace(/^(\S+) \1 /, '$1 ') || '-' ]) : this.chipOf(p), 'u-gp-c5' ],
 				/* the kernel's count since boot: a loose cable or a modem/fibre box restarting */
 				[ _('Link Drops'), (p) => {
-					const d = this.chips?.[p.device]?.drops;
+					const d = p.tether ? p.tether.drops : this.chips?.[p.device]?.drops;
 
 					return d == null ? '-' : E('span', { 'class': d ? 'u-gp-drops' : 'u-muted',
 						'data-tip': _('How often the link on this port went down since the router started: a loose cable, or the modem or fibre box restarting.') }, [ String(d) ]);

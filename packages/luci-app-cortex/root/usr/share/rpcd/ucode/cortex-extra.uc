@@ -860,6 +860,43 @@ const methods = {
 		}
 	},
 
+	/* USB Internet in use: a phone, a hotspot stick or a 4G/5G modem on USB
+	   that is not part of the LAN (hotplug 30-beryl7-usbwan made it a
+	   connection). The Gateway Ports list shows it after the built-in ports,
+	   with its USB link (usb_speed in Mb/s: 480 USB 2, 5000 / 10000 / 20000
+	   USB 3), USB version, maker and product. No speed to choose: the USB
+	   link is what the two ends agreed on. */
+	usbtether: {
+		call: function() {
+			const out = [];
+			const c = cursor();
+			let br = replace(c.get('network', 'lan', 'device') ?? 'br-lan', /\.[0-9]+$/, '');
+			if (!match(br, DEV)) br = 'br-lan';
+			for (let n in sort(lsdir('/sys/class/net') ?? [])) {
+				const dev = realpath(`/sys/class/net/${n}/device`);
+				if (!dev || index(dev, '/usb') < 0 || !match(n, DEV)) continue;
+				/* USB Ethernet adapters on the LAN are usbports' */
+				if (realpath(`/sys/class/net/${n}/master`) == realpath(`/sys/class/net/${br}`)) continue;
+				/* Wi-Fi on USB is no port */
+				if (access(`/sys/class/net/${n}/phy80211`)) continue;
+				const u = replace(dev, /\/[^\/]+$/, '');
+				const rd = (f) => trim(readfile(`${u}/${f}`) ?? '');
+				const drv = replace(realpath(`/sys/class/net/${n}/device/driver`) ?? '', /^.*\//, '');
+				let iface = null;
+				c.foreach('network', 'interface', (s) => { if (!iface && s.device == n && s.proto != 'dhcpv6') iface = s['.name']; });
+				const dc = trim(readfile(`/sys/class/net/${n}/carrier_down_count`) ?? '');
+				/* the device coming back on this USB port (hotplug 30-beryl7-usbwan
+				   counts each arrival) counts as a drop too */
+				const back = +trim(readfile(`/var/run/neophoenix/usbwan-${replace(u, /^.*\//, '')}`) ?? '0') || 0;
+				push(out, { name: n, iface, usb_speed: +rd('speed') || null, usb_version: rd('version') || null,
+					maker: rd('manufacturer') || null, product: rd('product') || null, vid: rd('idVendor'), pid: rd('idProduct'),
+					driver: drv || null, up: trim(readfile(`/sys/class/net/${n}/carrier`) ?? '') == '1',
+					drops: (length(dc) ? +dc : 0) + (back > 1 ? back - 1 : 0) });
+			}
+			return { ports: out };
+		}
+	},
+
 	/* each Ethernet port's chipset (Gateway Ports), on any board: a built-in
 	   port by its PHY driver's name ("RTL8221B-VB-CG 2.5Gbps PHY (C45)" ->
 	   "RTL8221B-VB-CG"), a USB adapter by its USB ID, else its driver */

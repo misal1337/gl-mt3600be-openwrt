@@ -17,6 +17,13 @@ case "$(readlink -f "/sys/class/net/$I/device")" in */usb*) ;; *) exit 0 ;; esac
 drv=$(basename "$(readlink -f "/sys/class/net/$I/device/driver")")
 # a USB Ethernet adapter: the LAN took it (25-beryl7-usblan)
 [ -e "/var/run/beryl7-usblan/$I" ] && exit 0
+# Gateway Ports, Link Drops: each time a USB Internet device comes on a USB
+# port, counted per port since the router started (a modem that loses power
+# for a moment comes back as a new device, its counters at 0)
+U=$(basename "$(dirname "$(readlink -f "/sys/class/net/$I/device")")")
+mkdir -p /var/run/neophoenix
+N=$(cat "/var/run/neophoenix/usbwan-$U" 2>/dev/null)
+echo $(( ${N:-0} + 1 )) > "/var/run/neophoenix/usbwan-$U"
 . /lib/functions.sh
 
 in_wan_zone() { # interface
