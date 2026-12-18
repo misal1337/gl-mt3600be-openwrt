@@ -1,0 +1,24 @@
+#!/bin/sh
+# odhcpd watchdog (cron, every minute). On 2026-12-18 odhcpd (the IPv6 RA,
+# DHCPv6 and NDP relay) spun at 100% of a CPU core for 40 minutes after an
+# uplink's IPv6 died (relay mode), and the router felt unresponsive until it
+# was restarted. If it uses a whole core over 5 s at two checks in a row, its
+# state is saved to /tmp/odhcpd-spin (for a bug report) and odhcpd alone is
+# restarted. Costs one 5 s sleep a minute, nothing else.
+P=$(pidof odhcpd) || exit 0
+F=/tmp/neophoenix-odhcpd-watch
+t() { awk '{ print $14 + $15 }' "/proc/$P/stat" 2>/dev/null; }
+a=$(t); sleep 5; b=$(t)
+[ -n "$a" ] && [ -n "$b" ] || exit 0
+# 100 ticks a second: 450 of 500 = 90% of a core
+if [ $((b - a)) -lt 450 ]; then
+	rm -f "$F"
+	exit 0
+fi
+[ -f "$F" ] || { touch "$F"; exit 0; }
+rm -f "$F"
+D=/tmp/odhcpd-spin; mkdir -p "$D"
+{ date; ip -6 addr; ip -6 route show table all; ip -6 neigh show proxy; ip -6 rule; } > "$D/state.txt" 2>&1
+uci -q show dhcp > "$D/dhcp.txt"
+logger -t neophoenix "odhcpd used a whole CPU core for over a minute: restarted it (state in $D)"
+/etc/init.d/odhcpd restart

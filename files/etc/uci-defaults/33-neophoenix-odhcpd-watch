@@ -1,0 +1,6 @@
+#!/bin/sh
+# odhcpd watchdog: restarts odhcpd if it spins (/usr/libexec/neophoenix-odhcpd-watch)
+grep -q 'neophoenix-odhcpd-watch' /etc/crontabs/root 2>/dev/null ||
+	echo '* * * * * /usr/libexec/neophoenix-odhcpd-watch' >> /etc/crontabs/root
+/etc/init.d/cron enable 2>/dev/null
+exit 0
