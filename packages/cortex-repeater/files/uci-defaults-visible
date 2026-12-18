@@ -98,6 +98,38 @@ if [ -f "$H" ] && ! grep -q uplink_note "$H"; then
 	fi
 fi
 
+# hostapd.uc: a repeater uplink on the radio adds "noscan=1" to the radio's
+# settings, so losing or getting back the uplink changed them, and hostapd
+# restarted the access point (clients dropped, again at every travelmate
+# try: 4 restarts in 60 s in the 2.7 test). noscan only matters when an
+# access point starts; a change of it alone now reloads instead.
+if [ -f "$H" ] && ! grep -q radio_same "$H"; then
+	if [ "$(count "$H" 'if (!old_config || !is_equal(old_config.radio, config.radio))')" = 1 ] &&
+	   [ "$(count "$H" 'function iface_reload_config(name, phydev, config, old_config)')" = 1 ]; then
+		awk '
+		/^function iface_reload_config\(name, phydev, config, old_config\)/ {
+			print "// NeoPhoenix: radio settings the same but for noscan (a repeater uplink"
+			print "// added or gone): no restart of the access point"
+			print "function radio_same(a, b)"
+			print "{"
+			print "\tlet f = (r) => ({ ...r, data: filter(r.data ?? [], (l) => index(l, \"noscan=\") != 0) });"
+			print "\treturn is_equal(f(a), f(b));"
+			print "}"
+			print ""
+		}
+		{ sub(/if \(!old_config \|\| !is_equal\(old_config\.radio, config\.radio\)\)/, "if (!old_config || !radio_same(old_config.radio, config.radio))"); print }
+		' "$H" > "$H.new"
+		if [ -s "$H.new" ] && { [ -n "$1" ] || ucode -c -o /dev/null "$H.new" 2>/dev/null; }; then
+			cat "$H.new" > "$H"
+		else
+			log "hostapd.uc: the noscan change does not compile, left as it is"
+		fi
+		rm -f "$H.new"
+	else
+		log "hostapd.uc changed: a repeater uplink coming or going restarts the access point"
+	fi
+fi
+
 if [ -f "$T" ] && ! grep -q 'NeoPhoenix: band' "$T"; then
 	SCAN='	result="$("${trm_ubuscmd}" -S call iwinfo scan "{\"device\":\"${radio}\"}" 2>/dev/null)"'
 	if [ "$(count "$T" '		json_get_var channel channel')" = 1 ] && [ "$(count "$T" "$SCAN")" = 1 ] &&
