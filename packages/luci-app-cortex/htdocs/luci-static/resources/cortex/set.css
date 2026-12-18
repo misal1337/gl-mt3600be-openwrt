@@ -458,11 +458,13 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-fctl .u-wlist-add > input.u-wlist-code { flex: 0 0 76px; }
 .u-wlist-add > .btn { flex: none; height: 32px; }
 .u-wddns .u-stbl { width: 100%; }
-.u-wddns-host { overflow-wrap: anywhere; }
-/* the hostname cell wraps and takes the spare width: with every cell on one
-   line (nowrap) a long name pushed the table past the editor and the
-   wrapper showed a scrollbar all the time */
-.u-wddns .u-stbl td:has(> .u-wddns-host) { width: 100%; min-width: 120px; white-space: normal; }
+/* the hostname takes the spare width on one line, "…" when it does not fit
+   (the full name on hover): it broke anywhere ("beryl7.sanke4.co / m"), and
+   one line wide pushed the SSL column out of the editor. One piece of text,
+   so Blur IPs still finds it. */
+.u-wddns .u-stbl th, .u-wddns .u-stbl td { padding-left: 6px; padding-right: 6px; }
+.u-wddns .u-stbl td:has(> .u-wddns-host) { width: 100%; max-width: 0; }
+.u-wddns-host { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .u-wddns .u-slinks { margin-top: 6px; }
 .u-wmodal .u-form { min-width: min(420px, 80vw); }
 

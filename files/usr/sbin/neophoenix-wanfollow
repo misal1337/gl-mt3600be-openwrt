@@ -143,7 +143,10 @@ vpn_follow() {
 			cur=$(ip route show "$ep/32" 2>/dev/null | grep -v ^unreachable)
 			# no host route: only a tunnel that routes everything needs one (it was
 			# missing: every packet for the server went back into the tunnel)
-			[ -n "$cur" ] || $t show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' || continue
+			# (a tunnel without one follows the default route, the Primary's: said
+			# in the log too when the Primary changed, as for the others)
+			[ -n "$cur" ] || $t show "$i" allowed-ips 2>/dev/null | grep -q '0\.0\.0\.0/0' ||
+				{ [ "$moved" = 1 ] && log "VPN $i: server $ep now through $p ($pdev, the default route)"; continue; }
 			echo "$cur" | grep -q " dev $pdev\( \|$\)" && [ "$(echo "$cur" | wc -l)" = 1 ] &&
 				{ [ "$t" = neophoenix-ovpn ] || ip route show "$ep/32" | grep -q ^unreachable; } && continue
 			while ip route del "$ep/32" 2>/dev/null; do :; done

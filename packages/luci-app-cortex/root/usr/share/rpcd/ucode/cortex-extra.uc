@@ -866,6 +866,40 @@ const methods = {
 	   with its USB link (usb_speed in Mb/s: 480 USB 2, 5000 / 10000 / 20000
 	   USB 3), USB version, maker and product. No speed to choose: the USB
 	   link is what the two ends agreed on. */
+	/* Internet page, Latency column: one ping to 1.1.1.1 through each
+	   connection with a default route that is up, all at once (2 s at most),
+	   kept 20 s. (mwan3 times its pings only with check_quality, which
+	   would change how failover decides.) */
+	wanping: {
+		call: function() {
+			const f = '/tmp/neophoenix-wanping.json';
+			const st = stat(f);
+
+			if (st && time() - st.mtime < 20) {
+				const old = json(readfile(f) ?? '{}');
+				if (type(old?.ms) == 'object') return old;
+			}
+			const dump = json(sh('ubus call network.interface dump').out || '{}')?.interface ?? [];
+			const jobs = [];
+			for (let i in dump) {
+				const dev = i.l3_device, n = i.interface;
+				if (!i.up || !dev || !match(dev, DEV) || !match(n ?? '', DEV) || match(n, /^(loopback|lan)/)) continue;
+				if (!length(filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0))) continue;
+				push(jobs, `(ping -4 -c 1 -W 2 -I '${dev}' 1.1.1.1 2>/dev/null | sed -n 's/.*time=\\([0-9.]*\\).*/${n} \\1/p') &`);
+			}
+			const ms = {};
+			if (length(jobs)) {
+				for (let l in split(sh(`${join(' ', jobs)} wait`).out, '\n')) {
+					const m = match(l, /^(\S+) ([0-9.]+)$/);
+					if (m) ms[m[1]] = +m[2];
+				}
+			}
+			const out = { ms };
+			writefile(f, sprintf('%J', out));
+			return out;
+		}
+	},
+
 	usbtether: {
 		call: function() {
 			const out = [];

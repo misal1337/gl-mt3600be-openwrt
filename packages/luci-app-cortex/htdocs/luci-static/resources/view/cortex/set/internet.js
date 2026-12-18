@@ -43,6 +43,7 @@ const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expec
 const callRepEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable', params: [ 'on' ] });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
 const callTether = rpc.declare({ object: 'cortex.extra', method: 'usbtether', expect: { 'ports': [] } });
+const callWanPing = rpc.declare({ object: 'cortex.extra', method: 'wanping', expect: { 'ms': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
@@ -617,10 +618,20 @@ return view.extend({
 		const reps = this.repeaters().filter((s) => !gone(s));
 		const isRep = (s) => /^trm_/.test(s['.name']);
 		const gw = this.snap?.uplink;
+		/* each connection's own time to 1.1.1.1 (cortex.extra wanping, asked
+		   every 20 s): the first latency target's figure was shown on every row */
+		if (!this.pingAt || Date.now() - this.pingAt > 20000) {
+			this.pingAt = Date.now();
+			L.resolveDefault(callWanPing(), null).then((m) => {
+				if (!m || JSON.stringify(m) == JSON.stringify(this.wanMs || {})) return;
+				this.wanMs = m;
+				this.list();
+			});
+		}
 		const lat = (s) => {
-			const t = this.lat?.targets?.filter((x) => x.enabled !== false && x.current != null)[0];
+			const ms = this.wanMs?.[s['.name']];
 
-			return this.live[s['.name']]?.up && t ? `${Math.round(t.current)} ms` : null;
+			return this.live[s['.name']]?.up && ms != null ? `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms` : null;
 		};
 		/* the VLAN a WAN is tagged with: "eth0.744", or a VLAN device (8021q/8021ad) */
 		const vlanOf = (s) => {

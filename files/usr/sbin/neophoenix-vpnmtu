@@ -128,8 +128,19 @@ is_server() {
 }
 
 # set $1's MTU to $2 (and say why: $3) when it differs
+# the Primary this run measures for ($p) is still the Primary; else the run
+# stops and leaves the work to the one the change started (it waits for this
+# one): a failover's measurement that ended after the fallback set the USB
+# modem's 1196 on the repeater's tunnels for a minute
+still() {
+	[ "$(cat "$RUN/primary" 2>/dev/null)" = "$p" ] && return 0
+	log "VPN MTU: $p is no longer the Primary, left to the next check"
+	exit 0
+}
+
 apply() {
 	local cur
+	still
 	cur=$(cat "/sys/class/net/$1/mtu" 2>/dev/null)
 	[ -n "$cur" ] && [ "$cur" != "$2" ] || return 0
 	ip link set dev "$1" mtu "$2" 2>/dev/null && log "VPN $1: MTU $2 ($3)"
@@ -150,6 +161,7 @@ if [ -n "$PING" ]; then
 		pm=$2
 	else
 		pm=$(path_mtu "$dev" "$lm")
+		still
 		if [ -n "$pm" ]; then
 			echo "$lm $pm $now" > "$RUN/pathmtu-$p"
 			[ "$pm" != "$2" ] && [ "$pm" -lt "$lm" ] && log "Path MTU of $p ($dev): $pm (the link says $lm)"
@@ -207,6 +219,7 @@ for i in $(np_vpns); do
 		old=$(cat "/sys/class/net/$i/mtu")
 		ip link set dev "$i" mtu "$max" 2>/dev/null
 		w=$(tun_mtu "$i" "$max")
+		[ "$(cat "$RUN/primary" 2>/dev/null)" = "$p" ] || { ip link set dev "$i" mtu "$old" 2>/dev/null; still; }
 		if [ -n "$w" ]; then
 			# a margin below the largest clean size, on a 4-byte step
 			[ "$w" -lt "$max" ] && w=$(( (w - 16) / 4 * 4 ))

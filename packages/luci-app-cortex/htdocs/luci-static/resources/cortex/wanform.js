@@ -272,7 +272,7 @@ return baseclass.extend({
 			dom.content(wrap, [
 				shown.length ? set.table([
 					[ _('Service'), (i) => i.service ? label(i.service) : (i.url ? _('Custom') : '-') ],
-					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host' }, [ i.host || '-' ]) ],
+					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host', 'title': i.host || null }, [ i.host || '-' ]) ],
 					[ _('Address'), (i) => E('span', { 'class': 'u-wssl-a' }, [ this.sslLock(i), `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ]) ],
 					[ _('SSL'), (i) => i.manual ? _('Uploaded') : i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
 				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ pub.v4 || pub.v6 ? _('No Dynamic DNS service uses this connection.') :
