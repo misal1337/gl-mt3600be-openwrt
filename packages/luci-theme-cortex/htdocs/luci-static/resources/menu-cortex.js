@@ -192,6 +192,8 @@ function modelName(m) {
 		return 'Beryl AX';
 	if (/MT6000/i.test(m || ''))
 		return 'Flint 2';
+	if (/BE10000/i.test(m || ''))
+		return 'Slate 7 Pro';
 
 	const w = String(m || '').trim().split(/\s+/);
 

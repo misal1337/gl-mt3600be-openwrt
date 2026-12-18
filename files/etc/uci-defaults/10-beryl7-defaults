@@ -10,6 +10,7 @@
 	case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
 	glinet,gl-mt3000) uci set system.@system[0].hostname=BerylAX ;;
 	glinet,gl-mt6000) uci set system.@system[0].hostname=Flint2 ;;
+	glinet,gl-be10000) uci set system.@system[0].hostname=Slate7Pro ;;
 	*) uci set system.@system[0].hostname=Beryl7 ;;
 	esac
 	uci commit system

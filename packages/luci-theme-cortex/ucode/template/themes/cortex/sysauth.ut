@@ -7,9 +7,9 @@
 {% const cx = { login: true }; include('header', { blank_page: true, cx_out: cx }) %}
 {% const board = ubus.call('system', 'board') ?? {}; %}
 {# the default names Beryl7 / BerylAX shown as "Beryl 7" / "Beryl AX" #}
-{% const hostlabel = match(board.hostname ?? '', /^Flint2$/i) ? 'Flint 2' : ((m) => m ? `Beryl ${uc(m[1])}` : (board.hostname ?? ''))(match(board.hostname ?? '', /^Beryl(7|AX)$/i)); %}
-{# the product photo is of the Beryl 7 (GL-MT3600BE) or, in their images, the Beryl AX (GL-MT3000) or Flint 2 (GL-MT6000); other boards get the name alone #}
-{% const photo = match(board.model ?? '', /MT3600BE|MT3000|MT6000/) ? `${media}/router.png?v=${cx.v}` : null; %}
+{% const hostlabel = match(board.hostname ?? '', /^Flint2$/i) ? 'Flint 2' : match(board.hostname ?? '', /^Slate7Pro$/i) ? 'Slate 7 Pro' : ((m) => m ? `Beryl ${uc(m[1])}` : (board.hostname ?? ''))(match(board.hostname ?? '', /^Beryl(7|AX)$/i)); %}
+{# the product photo is of the Beryl 7 (GL-MT3600BE) or, in their images, the Beryl AX (GL-MT3000) Flint 2 (GL-MT6000) or Slate 7 Pro (GL-BE10000); other boards get the name alone #}
+{% const photo = match(board.model ?? '', /MT3600BE|MT3000|MT6000|BE10000/) ? `${media}/router.png?v=${cx.v}` : null; %}
 
 <main class="u-login">
 <section class="u-login-pane">

@@ -10,6 +10,8 @@ MARK=/etc/beryl7-ssids-done
 # "Flint 2.4G" and "Flint 5.0G" on the Flint 2
 NAME=Beryl
 grep -qx 'glinet,gl-mt6000' /tmp/sysinfo/board_name 2>/dev/null && NAME=Flint
+# "Slate 2.4G", "Slate 5.0G" and "Slate 6G" on the Slate 7 Pro
+grep -qx 'glinet,gl-be10000' /tmp/sysinfo/board_name 2>/dev/null && NAME=Slate
 
 done=0
 rename() {
@@ -24,9 +26,17 @@ rename() {
 			# without one (world rules) 160 MHz is not allowed and the radio
 			# would not start, so beryl7-country switches it then (marker)
 			touch /etc/beryl7-5g160 ;;
+		6g) uci set wireless.$s.ssid="$NAME 6G" ;;
 		*) return 0 ;;
 	esac
-	uci set wireless.$s.encryption=none
+	# 6 GHz has no unencrypted networks: open there is Enhanced Open (OWE),
+	# still without a password
+	if [ "$band" = 6g ]; then
+		uci set wireless.$s.encryption=owe
+		uci set wireless.$s.ieee80211w=2
+	else
+		uci set wireless.$s.encryption=none
+	fi
 	uci -q delete wireless.$s.key
 	uci set wireless.$s.disabled=0
 	uci -q delete wireless.$dev.disabled

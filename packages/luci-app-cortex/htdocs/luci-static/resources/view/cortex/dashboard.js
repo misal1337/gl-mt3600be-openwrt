@@ -1738,7 +1738,7 @@ return view.extend({
 		dom.content(this.console, [
 			this.vpnAlert(),
 			E('section', { 'class': 'u-box u-console' }, [
-				E('div', { 'class': 'u-dident' }, [ /MT3600BE|MT3000|MT6000/.test(b.model || '')
+				E('div', { 'class': 'u-dident' }, [ /MT3600BE|MT3000|MT6000|BE10000/.test(b.model || '')
 					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture) */
 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 62, 'height': 18 })
 					: cui.glyph('gateway'), E('strong', {}, [ b.label || b.hostname || '?' ]), this.wolBtn(), this.zapBtn() ]),

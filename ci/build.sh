@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Beryl 7 (or, DEVICE=berylax or flint2, the Beryl AX or Flint 2) firmware on Linux x86_64 (GitHub Actions):
+# Build the Beryl 7 (or, DEVICE=berylax, flint2 or slate7pro, the Beryl AX, Flint 2 or Slate 7 Pro) firmware on Linux x86_64 (GitHub Actions):
 # OPENWRT=25.12.6 (default, the release), 25.12-SNAPSHOT or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
@@ -21,13 +21,25 @@ WIFI=${WIFI:-backport}
 # OpenWrt main as of 2026-12-14 (bce80a4): its mac80211 and mt76 (2026-12-09)
 OWRT_MAIN=bce80a4b28e4d5cbf42b99433bf2d1563764ee4f
 TARGET=mediatek/filogic
-# DEVICE=beryl7 (GL-MT3600BE, default), berylax (GL-MT3000) or flint2
+# DEVICE=beryl7 (GL-MT3600BE, default), berylax (GL-MT3000), flint2 or slate7pro (GL-BE10000)
 # (GL-MT6000): one source, three images. The Beryl AX and the Flint 2 keep OpenWrt's own mt7915e Wi-Fi driver (the
 # backport is the Beryl 7's MT7990 driver) and is built on releases only.
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 DEVICE=${DEVICE:-beryl7}
+# Wi-Fi kmods of the backported mt76 we build: the Beryl 7's MT7990, plus the
+# Slate 7 Pro's MT7995 firmware (2+3+3 antennas) for that image
+WIFI_KMODS="mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common"
 case $DEVICE in
 beryl7) PROFILE=glinet_gl-mt3600be ;;
+# Slate 7 Pro (GL-BE10000): the Beryl 7's chip and ports, tri-band MT7995 Wi-Fi.
+# OpenWrt 25.12 has no profile for it (main has): ci/build.sh adds one to the
+# Image Builder and compiles its device tree (devices/slate7pro/dts)
+slate7pro)
+	PROFILE=glinet_gl-be10000
+	[ "$VER" != snapshot ] || { echo "$DEVICE is built on OpenWrt releases only" >&2; exit 1; }
+	WIFI_KMODS="$WIFI_KMODS mt7996-233-firmware"
+	[ -s "$TOP/devices/$DEVICE/files/www/luci-static/cortex/router.png" ] ||
+		{ echo "devices/$DEVICE: no photo of it (www/luci-static/cortex/router.png)" >&2; exit 1; } ;;
 berylax|flint2)
 	PROFILE=glinet_gl-mt3000
 	[ $DEVICE = flint2 ] && PROFILE=glinet_gl-mt6000
@@ -36,7 +48,7 @@ berylax|flint2)
 	# its own photo (login page, topology), never the Beryl 7's
 	[ -s "$TOP/devices/$DEVICE/files/www/luci-static/cortex/router.png" ] ||
 		{ echo "devices/$DEVICE: no photo of it (www/luci-static/cortex/router.png)" >&2; exit 1; } ;;
-*) echo "DEVICE=$DEVICE: beryl7, berylax or flint2" >&2; exit 1 ;;
+*) echo "DEVICE=$DEVICE: beryl7, berylax, flint2 or slate7pro" >&2; exit 1 ;;
 esac
 # a fixed name: the in-UI updater (cortex-update, DEVICES) looks for it
 IMGNAME=$DEVICE-neophoenix-sysupgrade.bin
@@ -252,9 +264,9 @@ backport)
 	cp -r "$TOP/packages-snapshot/mt76" package/beryl7-backport/mt76
 	mkdir -p package/beryl7-backport/mt76/patches
 	cp "$TOP"/packages-snapshot/mt76-backport-patches/*.patch package/beryl7-backport/mt76/patches/
-	# only the Beryl's chip: the SDK packages every kmod the Makefile
-	# defines, compiled or not ("module mt7615e.ko is missing")
-	sed -i -E '/^\$\(eval \$\(call KernelPackage,/{/,(mt76-core|mt76-connac|mt7996e|mt7990-firmware|mt7996-firmware-common)\)\)$/!d}' package/beryl7-backport/mt76/Makefile
+	# only the Beryl's chip (and the Slate's firmware): the SDK packages every
+	# kmod the Makefile defines, compiled or not ("module mt7615e.ko is missing")
+	sed -i -E '/^\$\(eval \$\(call KernelPackage,/{/,('"$(echo $WIFI_KMODS | tr ' ' '|')"')\)\)$/!d}' package/beryl7-backport/mt76/Makefile
 	grep '^$(eval $(call KernelPackage,' package/beryl7-backport/mt76/Makefile
 	find package -maxdepth 3 \( -name mt76 -o -name mac80211 \) ! -path "package/beryl7-backport/*" -exec rm -rf {} + 2>/dev/null || true ;;
 *)
@@ -287,14 +299,14 @@ COLLECTD=$(sed -n 's/^$(eval $(call BuildPlugin,\([^,]*\),.*/collectd-mod-\1/p' 
 printf 'CONFIG_PACKAGE_%s=m\n' $COLLECTD >> .config
 # the Beryl's Wi-Fi driver and firmware, when we build it
 case $WIFI in snapshot|backport)
-	printf 'CONFIG_PACKAGE_kmod-%s=m\n' mt76-core mt76-connac mt7996e mt7990-firmware mt7996-firmware-common >> .config ;;
+	printf 'CONFIG_PACKAGE_kmod-%s=m\n' $WIFI_KMODS >> .config ;;
 esac
 [ "$WIFI" != backport ] || printf 'CONFIG_PACKAGE_kmod-%s=m\n' cfg80211 mac80211 >> .config
 # only the Beryl's chip: the SDK's config selects every mt76 driver, and
 # some (mt7915e) need a newer kernel's WED interface than 25.12's 6.12
 case $WIFI in snapshot|backport)
 	for k in $(sed -n 's/^define KernelPackage\/\(mt7[0-9a-z-]*\)$/\1/p' "$TOP/packages-snapshot/mt76/Makefile"); do
-		case $k in mt76-core|mt76-connac|mt7996e|mt7990-firmware|mt7996-firmware-common) continue ;; esac
+		case " $WIFI_KMODS " in *" $k "*) continue ;; esac
 		sed -i "/^CONFIG_PACKAGE_kmod-$k=/d" .config
 		echo "# CONFIG_PACKAGE_kmod-$k is not set" >> .config
 	done ;;
@@ -315,6 +327,8 @@ if [ "$WIFI" = backport ]; then
 		basename "$SDK"
 		sed -n '/^elif \[ "$WIFI" = backport \]/,/^fi$/p' "$TOP/ci/build.sh"
 		(cd "$TOP/packages-snapshot" && find mt76 mt76-backport-patches -type f | LC_ALL=C sort | xargs sha256sum)
+		# the Slate's extra firmware kmod (the Beryl 7's key stays as it was)
+		[ "$DEVICE" != slate7pro ] || echo "$WIFI_KMODS"
 	} | sha256sum | cut -c1-16)
 	WIFI_STORE=$WORK/wifi-store/$key
 	find "$WORK/wifi-store" -mindepth 1 -maxdepth 1 ! -name "$key" -exec rm -rf {} + 2>/dev/null || true
@@ -388,7 +402,7 @@ ls -l "$OUT/packages"
 # (a library with an ABI version carries it in the name: libustream-mbedtls20201210-<version>.apk)
 missing=$(for p in $(ourpkgs) $COLLECTD; do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
 if [ "$WIFI" = backport ]; then
-	for p in kmod-cfg80211 kmod-mac80211 kmod-mt7996e; do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || missing="$missing $p"; done
+	for p in kmod-cfg80211 kmod-mac80211 kmod-mt7996e $([ "$DEVICE" != slate7pro ] || echo kmod-mt7996-233-firmware); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || missing="$missing $p"; done
 fi
 [ -z "$missing" ] || { echo "not compiled:" $missing; exit 1; }
 
@@ -416,6 +430,56 @@ printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FIL
 log "Image Builder $VER"
 N=$(pick 'openwrt-imagebuilder-[^ ]*\.tar\.zst')
 IB=$(fetch "$BASE/$N")
+if [ "$DEVICE" = slate7pro ]; then
+	# The Image Builder of 25.12 has no Slate 7 Pro: add its profile (as
+	# OpenWrt main defines it, without the touch panel's packages, which need
+	# main's kernel) and its device tree, compiled from devices/slate7pro/dts
+	# with the SDK's kernel headers. Every step runs again on a cached tree.
+	log "Slate 7 Pro profile"
+	KD=$(ls -d "$IB"/build_dir/target-*/linux-mediatek_filogic | head -n 1)
+	LX=$(ls -d "$SDK"/build_dir/target-*/linux-mediatek_filogic/linux-6.12* | head -n 1)
+	[ -d "$KD" ] && [ -d "$LX/include/dt-bindings" ] || { echo "no kernel dir in the Image Builder ($KD) or SDK ($LX)"; exit 1; }
+	DTC=$LX/scripts/dtc/dtc; [ -x "$DTC" ] || DTC=$(command -v dtc) || { echo "no dtc"; exit 1; }
+	DT=$TOP/devices/slate7pro/dts
+	cpp -nostdinc -x assembler-with-cpp -undef -D__DTS__ -I"$DT" -I"$LX/include" \
+		-I"$LX/scripts/dtc/include-prefixes" -o "$WORK/be10000.dts" "$DT/mt7987a-glinet-gl-be10000.dts"
+	"$DTC" -q -O dtb -I dts -i "$DT" --pad 4096 -o "$KD/image-mt7987a-glinet-gl-be10000.dtb" "$WORK/be10000.dts"
+	ls -l "$KD/image-mt7987a-glinet-gl-be10000.dtb"
+	# the profile list: a copy of the Beryl 7's entry
+	TI=$IB/.targetinfo
+	[ -f "$TI" ] && grep -q '^Target-Profile: DEVICE_glinet_gl-mt3600be$' "$TI" || { echo "no Beryl 7 profile in $TI"; exit 1; }
+	if ! grep -q '^Target-Profile: DEVICE_glinet_gl-be10000$' "$TI"; then
+		awk '{ print }
+			/^Target-Profile: DEVICE_glinet_gl-mt3600be$/ { b = 1 }
+			b { c = c $0 "\n" }
+			b && /^@@$/ { b = 0
+				gsub(/glinet_gl-mt3600be/, "glinet_gl-be10000", c); gsub(/glinet,gl-mt3600be/, "glinet,gl-be10000", c)
+				gsub(/GL-MT3600BE/, "GL-BE10000", c); gsub(/kmod-mt7990-firmware/, "kmod-mt7996-233-firmware", c)
+				printf "%s", c }' "$TI" > "$TI.new" && mv "$TI.new" "$TI"
+		rm -f "$IB/.profiles.mk"
+	fi
+	sed -n '/^Target-Profile: DEVICE_glinet_gl-be10000$/,/^@@$/p' "$TI"
+	MK=$IB/target/linux/mediatek/image/filogic.mk
+	grep -q '^define Device/glinet_gl-be10000$' "$MK" || cat >> "$MK" <<'EOF'
+
+# NeoPhoenix: the Slate 7 Pro of OpenWrt main (00f7f33), without the panel
+define Device/glinet_gl-be10000
+  DEVICE_VENDOR := GL.iNet
+  DEVICE_MODEL := GL-BE10000
+  DEVICE_DTS := mt7987a-glinet-gl-be10000
+  DEVICE_DTS_DIR := ../dts
+  DEVICE_DTC_FLAGS := --pad 4096
+  DEVICE_DTS_LOADADDR := 0x4ff00000
+  DEVICE_PACKAGES := mt7987-2p5g-phy-firmware kmod-mt7996-233-firmware kmod-hwmon-pwmfan kmod-usb3
+  UBINIZE_OPTS := -E 5
+  BLOCKSIZE := 256k
+  PAGESIZE := 4096
+  IMAGE_SIZE := 482304k
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+endef
+TARGET_DEVICES += glinet_gl-be10000
+EOF
+fi
 rm -f "$IB"/packages/*.apk
 cp "$OUT"/packages/*.apk "$IB/packages/"
 cd "$IB"
@@ -458,4 +522,9 @@ if [ "$WIFI" = snapshot ] || [ "$WIFI" = backport ]; then
 	grep -h '^kmod-mt7996e - ' "$OUT"/*.manifest | awk -v v="$mtv" '{ if (substr($3, length($3) - length(v) + 1) == v) f = 1 } END { exit !f }' || {
 		echo "expected kmod-mt7996e $mtv"
 		echo "the image does not have our mt76:"; grep '^kmod-mt7996e' "$OUT"/*.manifest; exit 1; }
+fi
+# the Slate 7 Pro's Wi-Fi firmware (MT7995, 2+3+3 antennas) and its device tree
+if [ "$DEVICE" = slate7pro ]; then
+	grep -q '^kmod-mt7996-233-firmware - ' "$OUT"/*.manifest || {
+		echo "the Slate 7 Pro image has no kmod-mt7996-233-firmware"; exit 1; }
 fi

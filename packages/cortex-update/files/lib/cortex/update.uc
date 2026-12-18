@@ -14,7 +14,7 @@
 
 import * as fs from 'fs';
 
-/* one firmware source for three routers: each has its own image name and
+/* one firmware source for four routers: each has its own image name and
  * its own repository of releases (the fwtool board check refuses the other's
  * image anyway). old: earlier image names still taken. */
 export const DEVICES = {
@@ -24,6 +24,8 @@ export const DEVICES = {
 		old: [], repo: 'misal1337/gl-mt3000-openwrt' },
 	'glinet,gl-mt6000': { name: 'Flint 2', asset: 'flint2-neophoenix-sysupgrade.bin',
 		old: [], repo: 'saptarshibarat/gl-mt6000-openwrt' },
+	'glinet,gl-be10000': { name: 'Slate 7 Pro', asset: 'slate7pro-neophoenix-sysupgrade.bin',
+		old: [], repo: 'misal1337/gl-be10000-openwrt' },
 };
 function this_board() {
 	const b = trim(fs.readfile('/tmp/sysinfo/board_name') ?? '');

@@ -999,10 +999,12 @@ return baseclass.extend({
 	},
 
 	/* the router's name as shown: a hostname cannot hold a space, so the
-	   default names Beryl7 / BerylAX / Flint2 show as GL.iNet writes them,
-	   "Beryl 7", "Beryl AX" and "Flint 2"; any other name as it is */
+	   default names Beryl7 / BerylAX / Flint2 / Slate7Pro show as GL.iNet
+	   writes them, "Beryl 7", "Beryl AX", "Flint 2" and "Slate 7 Pro"; any
+	   other name as it is */
 	hostLabel(h) {
 		if (/^Flint2$/i.test(String(h || ''))) return 'Flint 2';
+		if (/^Slate7Pro$/i.test(String(h || ''))) return 'Slate 7 Pro';
 		const m = String(h || '').match(/^Beryl(7|AX)$/i);
 
 		return m ? `Beryl ${m[1].toUpperCase()}` : h;
