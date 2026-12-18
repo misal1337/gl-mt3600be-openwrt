@@ -24,11 +24,18 @@ echo "$USER" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$' || fail "invalid user name"
 DROPBEAR_PASSWORD=$(cat "$PW"); rm -f "$PW"
 export DROPBEAR_PASSWORD
 
-# this router's WAN port: its MAC address and public IPv6 addresses
-DEV=$(ifstatus wan 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-[ -n "$DEV" ] || DEV=$(uci -q get network.wan.device)
+# the link that leads to the router in front (the WAN port, or a USB modem
+# or phone, which has a MAC of its own): its MAC address and public IPv6
+# addresses. Each link is set up as its own entry (SET comes from its MAC),
+# so a modem moved from the WAN port to USB needs Set Up once more and
+# keeps both.
+DEV=$(ip route get "$HOST" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
+case "$DEV" in ""|lo|br-lan*|tailscale*|awg*|wg*|ovpn*|ztnp*|proton*)
+	DEV=$(ifstatus wan 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+	[ -n "$DEV" ] || DEV=$(uci -q get network.wan.device) ;;
+esac
 MAC=$(cat "/sys/class/net/$DEV/address" 2>/dev/null | tr A-F a-f)
-echo "$MAC" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || fail "the WAN port has no MAC address"
+echo "$MAC" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || fail "the link to $HOST ($DEV) has no MAC address"
 SET=np_$(echo "$MAC" | tr -d : | cut -c7-12)
 ADDRS=$(ip -6 addr show dev "$DEV" scope global 2>/dev/null | awk '$1 == "inet6" { split($2, a, "/"); print a[1] }' | tr '\n' ' ')
 

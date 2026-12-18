@@ -832,10 +832,11 @@ return view.extend({
 		f.input('pass', _('SSH Password'), '', { password: true,
 			help: _('Used once to sign in. It is never saved.') });
 
-		/* the gateway from the live WAN status when the WAN uses DHCP */
+		/* the gateway from the live status: the WAN port's, else a USB
+		   modem's (a modem in front can sit on either) */
 		set.ifaces().then((l) => {
-			const s = (l || []).find((x) => x.interface == 'wan');
-			const nh = (s?.route || []).find((r) => r.target == '0.0.0.0' && r.nexthop)?.nexthop;
+			const hop = (n) => ((l || []).find((x) => x.interface == n)?.route || []).find((r) => r.target == '0.0.0.0' && r.nexthop)?.nexthop;
+			const nh = hop('wan') || hop('usb');
 			const el = [ ...f.node.querySelectorAll('input') ].find((i) => i.getAttribute('aria-label') == _('Router Address'));
 			if (nh && el && !el.value) el.value = nh;
 		});
