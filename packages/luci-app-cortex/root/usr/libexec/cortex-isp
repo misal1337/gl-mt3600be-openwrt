@@ -459,7 +459,7 @@ function logo_site(asn) {
 }
 
 /*
- * cortex-isp watch (cron, every 2 minutes): a connection behind another
+ * cortex-isp watch (cron, every 30 s): a connection behind another
  * router or CGNAT keeps its device and gateway when that router fails over
  * to another ISP (a UniFi gateway moving from one fibre to another), so the
  * lookup alone would show the old ISP for a day. For each such connection,
