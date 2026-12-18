@@ -255,7 +255,11 @@ function serial(usb, first) {
 	if (first && first in ports) ports = [ first, ...filter(ports, (p) => p != first) ];
 	if (!length(ports) && bindserial(usb)) ports = atports(usb);
 	for (let p in ports) {
-		const t = sh(`printf 'ATE0\\rAT+CGMM\\rAT+COPS?\\rAT+QENG="servingcell"\\rAT+CPSI?\\rAT+CESQ\\r' | socat -t 1.5 -T 1.5 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
+		/* one command per call: a modem (RM520N-GL) answers only the first of
+		   several sent at once; a port that does not answer ATE0 is left */
+		const at = (c) => sh(`printf '%s\\r' '${c}' | socat -t 0.4 -T 1 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
+		if (!length(trim(at('ATE0')))) continue;
+		const t = join('', map([ 'AT+CGMM', 'AT+COPS?', 'AT+QENG="servingcell"', 'AT+CPSI?', 'AT+CESQ' ], at));
 		const m = qeng(t, 'serial') ?? cpsi(t) ?? cesq(t);
 		if (m) return { ...m, model: model(t) ?? gmm(t), port: p };
 	}

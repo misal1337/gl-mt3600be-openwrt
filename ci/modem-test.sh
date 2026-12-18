@@ -9,8 +9,11 @@ ok() { [ "$2" = "$3" ] && echo "PASS $1" || echo "FAIL $1: got '$2', want '$3'";
 
 cat > $T/bin/socat <<'S'
 #!/bin/sh
-cat >/dev/null
-for a; do case "$a" in *ttyUSB*) f=$(echo "$a" | sed 's/.*\(ttyUSB[0-9]*\).*/\1/'); [ -f $T/at.$f ] && cat $T/at.$f; esac; done
+# one command per call (neophoenix-modem): ATE0 gets OK, the next one the
+# whole made-up answer, the rest nothing
+c=$(cat | tr -d '\r')
+for a; do case "$a" in *ttyUSB*) f=$(echo "$a" | sed 's/.*\(ttyUSB[0-9]*\).*/\1/'); [ -f $T/at.$f ] || continue
+	case "$c" in ATE0) printf 'OK\r\n' ;; AT+CGMM) cat $T/at.$f ;; esac ;; esac; done
 S
 cat > $T/bin/curl <<'S'
 #!/bin/sh
