@@ -885,13 +885,19 @@ const methods = {
 				const dev = i.l3_device, n = i.interface;
 				if (!i.up || !dev || !match(dev, DEV) || !match(n ?? '', DEV) || match(n, /^(loopback|lan)/)) continue;
 				if (!length(filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0))) continue;
-				push(jobs, `(ping -4 -c 1 -W 2 -I '${dev}' 1.1.1.1 2>/dev/null | sed -n 's/.*time=\\([0-9.]*\\).*/${n} \\1/p') &`);
+				push(jobs, `(ping -4 -c 3 -i 0.2 -W 2 -I '${dev}' 1.1.1.1 2>/dev/null | sed -n 's/.*time=\\([0-9.]*\\).*/${n} \\1/p') &`);
 			}
-			const ms = {};
+			/* 3 pings, the middle one: a single lost or slow reply showed "-" or
+			   a figure like 671 ms on the Internet page */
+			const ms = {}, all = {};
 			if (length(jobs)) {
 				for (let l in split(sh(`${join(' ', jobs)} wait`).out, '\n')) {
 					const m = match(l, /^(\S+) ([0-9.]+)$/);
-					if (m) ms[m[1]] = +m[2];
+					if (m) push(all[m[1]] ??= [], +m[2]);
+				}
+				for (let n, v in all) {
+					v = sort(v, (x, y) => x - y);
+					ms[n] = v[length(v) >> 1];
 				}
 			}
 			const out = { ms };
