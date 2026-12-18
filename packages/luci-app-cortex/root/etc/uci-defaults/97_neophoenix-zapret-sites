@@ -1,0 +1,9 @@
+#!/bin/sh
+# NeoPhoenix 2.7: no built-in Zapret test sites. The list the test saved
+# while it still had its old built-in sites is cleared (matched by checksum;
+# a list the user typed is kept).
+t=$(uci -q get neophoenix.zapret.test) || exit 0
+[ "$(printf '%s' "$t" | sha256sum | cut -d' ' -f1)" = abfef5b4ce9e126d304d9af2648cd35fbc9267e016828963ae71d2a522cab4bc ] || exit 0
+uci -q delete neophoenix.zapret.test
+uci commit neophoenix
+exit 0
