@@ -1,0 +1,596 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt	2026-12-18 17:03:54.397307400 +0530
++++ b/CMakeLists.txt	2026-12-18 17:01:44.337659100 +0530
+@@ -62,6 +62,7 @@
+   ucode-lv.c
+   ucode-lv-obj.c
+   ucode-lv-group.c
++  ucode-lv-spi.c
+ )
+ 
+ SET_TARGET_PROPERTIES(lv_lib PROPERTIES OUTPUT_NAME lv PREFIX "")
+diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
+--- a/ucode/lvgl/runtime.uc	2026-12-18 17:03:54.392877700 +0530
++++ b/ucode/lvgl/runtime.uc	2026-12-18 17:04:00.142934500 +0530
+@@ -88,6 +88,21 @@
+ function backlight_init() {
+ 	let found = glob('/sys/class/backlight/*');
+ 
++	/* NeoPhoenix: no backlight driver (OpenWrt 25.12), a PWM channel the
++	   start script exported and enabled: its duty cycle in ns, up to the period */
++	let pwm = getenv('PANEL_BACKLIGHT_PWM');
++
++	if (!length(found) && pwm) {
++		let period = +trim(readfile(pwm + '/period') ?? '0');
++
++		if (period > 0) {
++			backlight.path = pwm + '/duty_cycle';
++			backlight.max = period;
++		}
++
++		return;
++	}
++
+ 	if (!length(found))
+ 		return;
+ 
+diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
+--- a/ucode-lv-spi.c	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode-lv-spi.c	2026-12-18 17:01:34.257882200 +0530
+@@ -0,0 +1,518 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-only
++ *
++ * A MIPI DBI panel on spidev and a Hynitron CST3530 touch controller on
++ * i2c-dev, both from user space, for kernels without the panel-mipi-dbi
++ * DRM driver or the CST3530 input driver (OpenWrt 25.12 on the GL.iNet
++ * GL-BE10000). NeoPhoenix addition to ucode-mod-lvgl.
++ *
++ *   lv.display_spi({ spi, chip, dc, reset, init, speed, width, height })
++ *   lv.indev_cst3530({ i2c, chip, irq, reset, addr, swap, invert_x, invert_y })
++ *
++ * The panel: an ST7789-type controller in 4-wire SPI (D/C line), RGB565.
++ * Its init sequence is a text file in the mipi-dbi-cmd format
++ * ("command 0x.. 0x.." and "delay <ms>" lines), the same one OpenWrt
++ * compiles for the panel-mipi-dbi driver. Every flush is one SPI transfer
++ * (the draw buffer fits spidev's bufsiz), so chip select stays low for
++ * the whole RAMWR.
++ *
++ * The touch: a 9-byte frame read from register 0xd0070000, then an
++ * acknowledge write of 0xd00002ab, as the upstream CST3530 driver does;
++ * read when the interrupt line fell or while the finger is down.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <sys/ioctl.h>
++#include <linux/gpio.h>
++#include <linux/i2c.h>
++#include <linux/i2c-dev.h>
++#include <linux/spi/spidev.h>
++
++#include "ucode-lv.h"
++
++#define SPI_DEFAULT_SPEED	40000000
++#define CST_FRAME_LEN		9
++#define CST_MAX_X		240
++#define CST_MAX_Y		320
++
++static int spi_fd = -1;
++static int dc_fd = -1;		/* line request: [0] D/C, [1] reset */
++static uint32_t spi_speed = SPI_DEFAULT_SPEED;
++static uint8_t *draw_buf;
++
++static int ts_fd = -1;
++static int ts_irq_fd = -1;
++static uint16_t ts_addr = 0x58;
++static bool ts_swap = true, ts_inv_x, ts_inv_y = true;
++static bool ts_down;
++static lv_point_t ts_last;
++
++static const char *
++opt_str(uc_value_t *o, const char *k, const char *def)
++{
++	uc_value_t *v = ucv_object_get(o, k, NULL);
++
++	return ucv_type(v) == UC_STRING ? ucv_string_get(v) : def;
++}
++
++static int64_t
++opt_int(uc_value_t *o, const char *k, int64_t def)
++{
++	uc_value_t *v = ucv_object_get(o, k, NULL);
++
++	return (ucv_type(v) == UC_INTEGER || ucv_type(v) == UC_DOUBLE) ? ucv_to_integer(v) : def;
++}
++
++static bool
++opt_bool(uc_value_t *o, const char *k, bool def)
++{
++	uc_value_t *v = ucv_object_get(o, k, NULL);
++
++	return v ? ucv_is_truish(v) : def;
++}
++
++/* the GPIO chip with the most lines: the SoC's pin controller */
++static int
++gpiochip_open(const char *path)
++{
++	struct gpiochip_info info;
++	char p[32];
++	int fd, best = -1, lines = 0, i;
++
++	if (path)
++		return open(path, O_RDWR | O_CLOEXEC);
++
++	for (i = 0; i < 16; i++) {
++		snprintf(p, sizeof(p), "/dev/gpiochip%d", i);
++		fd = open(p, O_RDWR | O_CLOEXEC);
++
++		if (fd < 0)
++			continue;
++
++		if (ioctl(fd, GPIO_GET_CHIPINFO_IOCTL, &info) == 0 && (int)info.lines > lines) {
++			if (best >= 0)
++				close(best);
++			best = fd;
++			lines = info.lines;
++		} else {
++			close(fd);
++		}
++	}
++
++	return best;
++}
++
++static int
++gpio_request(int chip, const unsigned int *offs, unsigned int n, uint64_t flags,
++	     uint64_t values, const char *label)
++{
++	struct gpio_v2_line_request req;
++	unsigned int i;
++
++	memset(&req, 0, sizeof(req));
++
++	for (i = 0; i < n; i++)
++		req.offsets[i] = offs[i];
++
++	req.num_lines = n;
++	req.config.flags = flags;
++
++	if (flags & GPIO_V2_LINE_FLAG_OUTPUT) {
++		req.config.num_attrs = 1;
++		req.config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES;
++		req.config.attrs[0].attr.values = values;
++		req.config.attrs[0].mask = (1ULL << n) - 1;
++	}
++
++	snprintf(req.consumer, sizeof(req.consumer), "%s", label);
++
++	if (ioctl(chip, GPIO_V2_GET_LINE_IOCTL, &req) < 0)
++		return -1;
++
++	return req.fd;
++}
++
++static int
++gpio_set(int fd, uint64_t mask, uint64_t bits)
++{
++	struct gpio_v2_line_values v = { .bits = bits, .mask = mask };
++
++	return ioctl(fd, GPIO_V2_LINE_SET_VALUES_IOCTL, &v);
++}
++
++static int
++spi_write(const void *buf, size_t len)
++{
++	struct spi_ioc_transfer t;
++
++	if (!len)
++		return 0;
++
++	memset(&t, 0, sizeof(t));
++	t.tx_buf = (uintptr_t)buf;
++	t.len = len;
++	t.speed_hz = spi_speed;
++	t.bits_per_word = 8;
++
++	return ioctl(spi_fd, SPI_IOC_MESSAGE(1), &t) < 0 ? -1 : 0;
++}
++
++/* D/C low for the command byte, high for its parameters or pixels */
++static int
++dbi_cmd(uint8_t cmd, const void *data, size_t len)
++{
++	if (gpio_set(dc_fd, 1, 0) < 0 || spi_write(&cmd, 1) < 0)
++		return -1;
++
++	if (!len)
++		return 0;
++
++	if (gpio_set(dc_fd, 1, 1) < 0)
++		return -1;
++
++	return spi_write(data, len);
++}
++
++/* the panel's init sequence, in the mipi-dbi-cmd text format */
++static bool
++dbi_init(const char *path)
++{
++	char line[512], *tok, *save;
++	uint8_t args[64];
++	FILE *f = fopen(path, "r");
++	size_t n;
++	long v;
++
++	if (!f)
++		return false;
++
++	while (fgets(line, sizeof(line), f)) {
++		tok = strtok_r(line, " \t\r\n", &save);
++
++		if (!tok || *tok == '#')
++			continue;
++
++		if (!strcmp(tok, "delay")) {
++			tok = strtok_r(NULL, " \t\r\n", &save);
++			usleep(tok ? strtol(tok, NULL, 0) * 1000 : 0);
++			continue;
++		}
++
++		if (strcmp(tok, "command"))
++			continue;
++
++		tok = strtok_r(NULL, " \t\r\n", &save);
++
++		if (!tok)
++			continue;
++
++		v = strtol(tok, NULL, 0);
++
++		for (n = 0; n < sizeof(args) && (tok = strtok_r(NULL, " \t\r\n", &save)); n++)
++			args[n] = (uint8_t)strtol(tok, NULL, 0);
++
++		if (dbi_cmd((uint8_t)v, args, n) < 0) {
++			fclose(f);
++			return false;
++		}
++	}
++
++	fclose(f);
++
++	return true;
++}
++
++static void
++spi_flush(lv_display_t *disp, const lv_area_t *a, uint8_t *px)
++{
++	uint8_t ca[4] = { a->x1 >> 8, a->x1 & 0xff, a->x2 >> 8, a->x2 & 0xff };
++	uint8_t ra[4] = { a->y1 >> 8, a->y1 & 0xff, a->y2 >> 8, a->y2 & 0xff };
++	size_t n = (size_t)lv_area_get_width(a) * lv_area_get_height(a), i;
++	uint8_t t;
++
++	/* LVGL draws RGB565 little-endian; the panel takes it big-endian */
++	for (i = 0; i < n * 2; i += 2) {
++		t = px[i];
++		px[i] = px[i + 1];
++		px[i + 1] = t;
++	}
++
++	dbi_cmd(0x2a, ca, sizeof(ca));
++	dbi_cmd(0x2b, ra, sizeof(ra));
++	dbi_cmd(0x2c, px, n * 2);
++
++	lv_display_flush_ready(disp);
++}
++
++/* the largest single transfer spidev takes (its bufsiz parameter) */
++static size_t
++spidev_bufsiz(void)
++{
++	FILE *f = fopen("/sys/module/spidev/parameters/bufsiz", "r");
++	unsigned long v = 4096;
++
++	if (f) {
++		if (fscanf(f, "%lu", &v) != 1)
++			v = 4096;
++		fclose(f);
++	}
++
++	return v;
++}
++
++uc_value_t *
++uc_lv_display_spi(uc_vm_t *vm, size_t nargs)
++{
++	uc_value_t *o = uc_fn_arg(0);
++	unsigned int offs[2];
++	int64_t w, h, lines;
++	uint8_t mode = SPI_MODE_3, bits = 8;
++	size_t bytes;
++	int chip;
++
++	if (!uclv_ready()) {
++		uc_vm_raise_exception(vm, EXCEPTION_RUNTIME, "lv.init() has not been called");
++		return NULL;
++	}
++
++	if (ucv_type(o) != UC_OBJECT) {
++		uc_vm_raise_exception(vm, EXCEPTION_TYPE, "expecting an options object");
++		return NULL;
++	}
++
++	if (uclv_display_get())
++		return ucv_boolean_new(true);
++
++	w = opt_int(o, "width", 320);
++	h = opt_int(o, "height", 240);
++	spi_speed = (uint32_t)opt_int(o, "speed", SPI_DEFAULT_SPEED);
++
++	spi_fd = open(opt_str(o, "spi", "/dev/spidev1.0"), O_RDWR | O_CLOEXEC);
++	chip = gpiochip_open(opt_str(o, "chip", NULL));
++
++	if (spi_fd < 0 || chip < 0)
++		goto fail;
++
++	ioctl(spi_fd, SPI_IOC_WR_MODE, &mode);
++	ioctl(spi_fd, SPI_IOC_WR_BITS_PER_WORD, &bits);
++	ioctl(spi_fd, SPI_IOC_WR_MAX_SPEED_HZ, &spi_speed);
++
++	offs[0] = (unsigned int)opt_int(o, "dc", 22);
++	offs[1] = (unsigned int)opt_int(o, "reset", 10);
++	/* D/C low, reset high (running) */
++	dc_fd = gpio_request(chip, offs, 2, GPIO_V2_LINE_FLAG_OUTPUT, 2, "panel");
++	close(chip);
++
++	if (dc_fd < 0)
++		goto fail;
++
++	/* the reset of mipi_dbi_hw_reset(): low, then high and 120 ms */
++	gpio_set(dc_fd, 2, 0);
++	usleep(1000);
++	gpio_set(dc_fd, 2, 2);
++	usleep(120000);
++
++	if (!dbi_init(opt_str(o, "init", "/usr/share/neophoenix-panel/panel.txt")))
++		goto fail;
++
++	/* whole lines that fit one transfer, at most a fifth of the screen */
++	lines = spidev_bufsiz() / (w * 2);
++
++	if (lines > h / 5)
++		lines = h / 5;
++
++	if (lines < 1)
++		goto fail;
++
++	bytes = (size_t)(w * lines * 2);
++	draw_buf = malloc(bytes);
++
++	if (!draw_buf)
++		goto fail;
++
++	uclv_display_set(lv_display_create(w, h));
++
++	if (!uclv_display_get())
++		goto fail;
++
++	lv_display_set_color_format(uclv_display_get(), LV_COLOR_FORMAT_RGB565);
++	lv_display_set_buffers(uclv_display_get(), draw_buf, NULL, bytes,
++			       LV_DISPLAY_RENDER_MODE_PARTIAL);
++	lv_display_set_flush_cb(uclv_display_get(), spi_flush);
++
++	return ucv_boolean_new(true);
++
++fail:
++	fprintf(stderr, "lv.display_spi: %s\n", strerror(errno));
++
++	if (dc_fd >= 0)
++		close(dc_fd);
++	if (spi_fd >= 0)
++		close(spi_fd);
++
++	dc_fd = spi_fd = -1;
++	free(draw_buf);
++	draw_buf = NULL;
++
++	return ucv_boolean_new(false);
++}
++
++static int
++cst_xfer(struct i2c_msg *m, int n)
++{
++	struct i2c_rdwr_ioctl_data d = { .msgs = m, .nmsgs = n };
++
++	return ioctl(ts_fd, I2C_RDWR, &d) == n ? 0 : -1;
++}
++
++static int
++cst_frame(uint8_t *frame)
++{
++	uint8_t reg[4] = { 0xd0, 0x07, 0x00, 0x00 };
++	struct i2c_msg m[2] = {
++		{ .addr = ts_addr, .flags = 0, .len = sizeof(reg), .buf = reg },
++		{ .addr = ts_addr, .flags = I2C_M_RD, .len = CST_FRAME_LEN, .buf = frame },
++	};
++
++	return cst_xfer(m, 2);
++}
++
++static void
++cst_frame_end(void)
++{
++	uint8_t reg[4] = { 0xd0, 0x00, 0x02, 0xab };
++	struct i2c_msg m = { .addr = ts_addr, .flags = 0, .len = sizeof(reg), .buf = reg };
++
++	cst_xfer(&m, 1);
++}
++
++static void
++cst_read(lv_indev_t *dev, lv_indev_data_t *data)
++{
++	struct gpio_v2_line_event ev;
++	uint8_t f[CST_FRAME_LEN];
++	bool poll = ts_down || ts_irq_fd < 0;
++	int32_t x, y, t;
++	uint16_t sum;
++
++	/* the line falls for every frame the controller has ready */
++	while (ts_irq_fd >= 0 && read(ts_irq_fd, &ev, sizeof(ev)) == sizeof(ev))
++		poll = true;
++
++	if (poll) {
++		bool down = false;
++
++		if (cst_frame(f) == 0) {
++			sum = 0x55 + f[4] + f[5] + f[6] + f[7] + f[8];
++
++			if ((uint16_t)(f[0] | f[1] << 8) == sum) {
++				x = f[4] | (f[7] & 0x0f) << 8;
++				y = f[5] | (f[7] & 0xf0) << 4;
++
++				if (x < CST_MAX_X && y < CST_MAX_Y && (f[8] >> 4)) {
++					/* as touchscreen_report_pos(): invert, then swap */
++					if (ts_inv_x)
++						x = CST_MAX_X - 1 - x;
++					if (ts_inv_y)
++						y = CST_MAX_Y - 1 - y;
++					if (ts_swap) {
++						t = x;
++						x = y;
++						y = t;
++					}
++
++					ts_last.x = x;
++					ts_last.y = y;
++					down = true;
++				}
++			}
++
++			cst_frame_end();
++		}
++
++		ts_down = down;
++	}
++
++	data->point = ts_last;
++	data->state = ts_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
++}
++
++uc_value_t *
++uc_lv_indev_cst3530(uc_vm_t *vm, size_t nargs)
++{
++	uc_value_t *o = uc_fn_arg(0);
++	uint8_t f[CST_FRAME_LEN];
++	unsigned int off;
++	lv_indev_t *dev;
++	int chip, rfd;
++
++	if (!uclv_display_get()) {
++		uc_vm_raise_exception(vm, EXCEPTION_RUNTIME, "no display has been opened");
++		return NULL;
++	}
++
++	if (ucv_type(o) != UC_OBJECT) {
++		uc_vm_raise_exception(vm, EXCEPTION_TYPE, "expecting an options object");
++		return NULL;
++	}
++
++	ts_addr = (uint16_t)opt_int(o, "addr", 0x58);
++	ts_swap = opt_bool(o, "swap", true);
++	ts_inv_x = opt_bool(o, "invert_x", false);
++	ts_inv_y = opt_bool(o, "invert_y", true);
++
++	ts_fd = open(opt_str(o, "i2c", "/dev/i2c-0"), O_RDWR | O_CLOEXEC);
++
++	if (ts_fd < 0)
++		return ucv_boolean_new(false);
++
++	chip = gpiochip_open(opt_str(o, "chip", NULL));
++
++	if (chip >= 0) {
++		/* reset is active low: asserted 50 ms, released, 100 ms */
++		off = (unsigned int)opt_int(o, "reset", 8);
++		rfd = gpio_request(chip, &off, 1, GPIO_V2_LINE_FLAG_OUTPUT, 0, "touch-reset");
++
++		if (rfd >= 0) {
++			usleep(50000);
++			gpio_set(rfd, 1, 1);
++			usleep(100000);
++			/* kept: a released line could float back into reset */
++		}
++
++		off = (unsigned int)opt_int(o, "irq", 11);
++		ts_irq_fd = gpio_request(chip, &off, 1,
++					 GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_EDGE_FALLING,
++					 0, "touch-irq");
++
++		if (ts_irq_fd >= 0)
++			fcntl(ts_irq_fd, F_SETFL, fcntl(ts_irq_fd, F_GETFL) | O_NONBLOCK);
++
++		close(chip);
++	}
++
++	/* the controller answers once it is out of reset */
++	if (cst_frame(f) < 0) {
++		fprintf(stderr, "lv.indev_cst3530: no answer at 0x%02x\n", ts_addr);
++		close(ts_fd);
++		ts_fd = -1;
++
++		return ucv_boolean_new(false);
++	}
++
++	cst_frame_end();
++
++	dev = lv_indev_create();
++	lv_indev_set_type(dev, LV_INDEV_TYPE_POINTER);
++	lv_indev_set_read_cb(dev, cst_read);
++	lv_indev_set_display(dev, uclv_display_get());
++	uclv_indev_set(dev);
++
++	return ucv_boolean_new(true);
++}
+diff -ruN a/ucode-lv.c b/ucode-lv.c
+--- a/ucode-lv.c	2026-12-18 17:03:54.390870200 +0530
++++ b/ucode-lv.c	2026-12-18 17:01:44.224248900 +0530
+@@ -1123,6 +1123,8 @@
+ static const uc_function_list_t global_fns[] = {
+ 	{ "init",		uc_lv_init },
+ 	{ "display_drm",	uc_lv_display_drm },
++	{ "display_spi",	uc_lv_display_spi },
++	{ "indev_cst3530",	uc_lv_indev_cst3530 },
+ 	{ "indev_evdev",	uc_lv_indev_evdev },
+ 	{ "touch_calibrate",	uc_lv_touch_calibrate },
+ 	{ "touch_swap_axes",	uc_lv_touch_swap_axes },
+@@ -1290,3 +1292,9 @@
+ 		ucv_object_add(scope, constants[i].name,
+ 			       ucv_int64_new(constants[i].value));
+ }
++
++/* NeoPhoenix: for ucode-lv-spi.c (the SPI display and CST3530 touch) */
++bool uclv_ready(void) { return lv_ready; }
++lv_display_t *uclv_display_get(void) { return display; }
++void uclv_display_set(lv_display_t *d) { display = d; }
++void uclv_indev_set(lv_indev_t *d) { indev = d; }
+diff -ruN a/ucode-lv.h b/ucode-lv.h
+--- a/ucode-lv.h	2026-12-18 17:03:54.388857600 +0530
++++ b/ucode-lv.h	2026-12-18 17:01:44.291387500 +0530
+@@ -79,4 +79,12 @@
+ const lv_image_dsc_t *uclv_image(size_t index);
+ size_t uclv_image_add(const lv_image_dsc_t *dsc);
+ 
++/* NeoPhoenix: ucode-lv-spi.c */
++bool uclv_ready(void);
++lv_display_t *uclv_display_get(void);
++void uclv_display_set(lv_display_t *d);
++void uclv_indev_set(lv_indev_t *d);
++uc_value_t *uc_lv_display_spi(uc_vm_t *vm, size_t nargs);
++uc_value_t *uc_lv_indev_cst3530(uc_vm_t *vm, size_t nargs);
++
+ #endif /* UCODE_LV_H */
