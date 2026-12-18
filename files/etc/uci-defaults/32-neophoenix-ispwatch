@@ -1,0 +1,6 @@
+#!/bin/sh
+# ISP name: notice a failover of the router in front (cortex-isp watch)
+grep -q 'cortex-isp watch' /etc/crontabs/root 2>/dev/null ||
+	echo '*/2 * * * * /usr/libexec/cortex-isp watch' >> /etc/crontabs/root
+/etc/init.d/cron enable 2>/dev/null
+exit 0

@@ -458,6 +458,74 @@ function logo_site(asn) {
 	return g == '200' ? { site: d } : g == '404' ? { site: null } : { site: null, error: true };
 }
 
+/*
+ * cortex-isp watch (cron, every 2 minutes): a connection behind another
+ * router or CGNAT keeps its device and gateway when that router fails over
+ * to another ISP (a UniFi gateway moving from one fibre to another), so the
+ * lookup alone would show the old ISP for a day. For each such connection,
+ * ask Cloudflare which address the Internet sees through it; when its
+ * network (first two numbers) changes, the connection is looked up again at
+ * the next status. Kept: an md5 of that network per connection, in /tmp only.
+ */
+if (ARGV[0] == 'watch') {
+	const v = trim(ask_text('uci -q get cortex.ui.isp_lookup'));
+	const run = stat(`${DIR}/isp.running`);
+	let c = null;
+
+	try { c = json(readfile(OUT) ?? 'null'); } catch (e) { c = null; }
+	if (v == '0' || v == 'false' || v == 'off' || type(c?.wans) != 'object' ||
+	    (run != null && time() - run.mtime < 120))
+		exit(0);
+
+	const SEEN = `${DIR}/isp-seen.json`;
+	let seen = null;
+	try { seen = json(readfile(SEEN) ?? 'null'); } catch (e) { seen = null; }
+	seen = type(seen) == 'object' ? seen : {};
+
+	const out = {}, moved = [];
+	for (let iface in c.wans) {
+		const e = c.wans[iface];
+		const dev = split(e?.id ?? '', '/')[1];
+
+		/* only behind NAT (a public address of its own changes with its
+		   gateway), never a VPN or an exit node (their address is shown) */
+		if (e?.nat4 !== true || !dev || iface == 'tailscale' ||
+		    match(trim(ask_text(`uci -q get network.'${iface}'.proto 2>/dev/null`)), /^(wireguard|amneziawg|openvpn)$/))
+			continue;
+
+		let ip = null;
+		for (let cmd in via(iface, dev, true, TRACE)) {
+			ip = match(ask_text(cmd), /(^|\n)ip=([0-9.]+)/)?.[2];
+			if (ip) break;
+		}
+		/* no answer (the connection is down): keep what was seen */
+		if (!ip) {
+			if (seen[iface]) out[iface] = seen[iface];
+			continue;
+		}
+
+		const net = join('.', slice(split(ip, '.'), 0, 2));
+		const h = match(ask_text(`printf %s '${net}' | md5sum`), /^[0-9a-f]{32}/)?.[0];
+		if (!h) continue;
+		out[iface] = h;
+		/* a different network, or none seen yet (the first run after a
+		   start) for an answer older than 10 minutes: look it up again */
+		if (seen[iface] ? seen[iface] != h : time() - +(e.time ?? 0) > 600) {
+			e.time = 0;
+			push(moved, iface);
+		}
+	}
+
+	mkdir(DIR);
+	writefile(SEEN, sprintf('%J', out));
+	if (length(moved)) {
+		writefile(OUT, sprintf('%J', c));
+		unlink(`${DIR}/isp.attempt`);
+		system(`logger -t cortex-isp 'the Internet address of ${join(", ", moved)} moved to another network: ISP looked up again'`);
+	}
+	exit(0);
+}
+
 if (ARGV[0] == 'logo') {
 	const asn = int(ARGV[1] ?? 0);
 	let all = null;
