@@ -1,0 +1,92 @@
+#!/bin/sh /etc/rc.common
+# The Slate 7 Pro's touchscreen (blogic's glinet-panel-ui). OpenWrt 25.12 has
+# no driver for its panel or touch controller, so the panel goes on spidev,
+# the touch on i2c-dev and the backlight on PWM, found here from the device
+# tree; panel.uc draws through them (ucode-mod-lvgl's lv.display_spi()).
+# A failure only leaves the screen dark: nothing else depends on it.
+
+START=99
+USE_PROCD=1
+
+PWM_CH=2		# pwms = <&pwm 2 50000> (the backlight node)
+PWM_PERIOD=50000
+SPIDEV_BUF=32768	# one draw buffer (320 x 48 x 2) per SPI transfer
+
+log() { logger -t neophoenix-panel "$*"; }
+
+# the panel's SPI device, bound to spidev: /dev/spidevB.C on stdout
+panel_spi() {
+	local d n
+	for d in /sys/bus/spi/devices/*; do
+		grep -q panel-mipi-dbi-spi "$d/of_node/compatible" 2>/dev/null || continue
+		n=${d##*/}
+		# spidev with a buffer for a whole draw buffer (default 4096)
+		if [ "$(cat /sys/module/spidev/parameters/bufsiz 2>/dev/null)" != "$SPIDEV_BUF" ]; then
+			rmmod spidev 2>/dev/null
+			insmod spidev bufsiz=$SPIDEV_BUF 2>/dev/null || modprobe spidev
+		fi
+		echo spidev > "$d/driver_override"
+		[ -e "$d/driver" ] || echo "$n" > /sys/bus/spi/drivers/spidev/bind 2>/dev/null
+		sleep 1
+		ls "$d"/spidev 2>/dev/null | head -n1 | sed 's|^|/dev/|'
+		return
+	done
+}
+
+# the touch controller's I2C bus (its client exists even with no driver)
+touch_i2c() {
+	local c
+	for c in /sys/bus/i2c/devices/*-0058; do
+		[ -e "$c" ] || continue
+		c=${c##*/}
+		echo "/dev/i2c-${c%-0058}"
+		return
+	done
+}
+
+# the backlight PWM channel, exported and running: its sysfs directory
+backlight_pwm() {
+	local c p
+	for c in /sys/class/pwm/pwmchip*; do
+		readlink -f "$c/device" | grep -q 10048000 || continue
+		p=$c/pwm$PWM_CH
+		[ -d "$p" ] || echo $PWM_CH > "$c/export" 2>/dev/null
+		[ -d "$p" ] || return
+		[ "$(cat "$p/period")" = "$PWM_PERIOD" ] || {
+			echo 0 > "$p/duty_cycle"; echo $PWM_PERIOD > "$p/period"; }
+		echo $PWM_PERIOD > "$p/duty_cycle"
+		echo 1 > "$p/enable"
+		echo "$p"
+		return
+	done
+}
+
+start_service() {
+	local spi i2c pwm
+
+	grep -qx 'glinet,gl-be10000' /tmp/sysinfo/board_name 2>/dev/null || return 0
+	[ "$(uci -q get glinet_panel.@panel[0].enabled)" = 0 ] && return 0
+
+	spi=$(panel_spi)
+	[ -c "$spi" ] || { log "no SPI device for the panel: screen stays dark"; return 0; }
+	i2c=$(touch_i2c)
+	pwm=$(backlight_pwm)
+	log "panel on $spi, touch on ${i2c:-none}, backlight ${pwm:-none}"
+
+	procd_open_instance
+	procd_set_param command /usr/bin/ucode /usr/share/ucode/glinet-panel-ui/panel.uc
+	procd_set_param env PANEL_SPI_DEVICE="$spi" PANEL_INIT=/usr/share/neophoenix-panel/panel.txt \
+		${i2c:+PANEL_TOUCH_I2C="$i2c"} ${pwm:+PANEL_BACKLIGHT_PWM="$pwm"}
+	# a crash loop stops after 5 tries in 10 minutes
+	procd_set_param respawn 600 10 5
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	# backlight off with the screen
+	local p
+	for p in /sys/class/pwm/pwmchip*/pwm$PWM_CH; do
+		[ -d "$p" ] && echo 0 > "$p/duty_cycle"
+	done
+}
