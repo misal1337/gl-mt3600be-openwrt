@@ -1213,9 +1213,22 @@ return view.extend({
 	 * (neophoenix-labels): no service reloads, the order stays as it is.
 	 */
 	inetNum(n) {
-		const i = this.mwOrder(this.wans().concat(this.repeaters()).map((x) => x['.name'])).indexOf(n);
+		const order = this.mwOrder(this.wans().concat(this.repeaters()).map((x) => x['.name']));
 
-		return i < 0 ? null : i + 1;
+		if (!order.includes(n)) return null;
+		/* by place in the order, skipping a number another connection's own
+		   name already uses (a saved "Internet 2" and a second connection
+		   would both read Internet 2 after a reorder) */
+		const used = new Set(order.map((x) => data.wanLabel(x)).filter(Boolean));
+		let k = 0;
+
+		for (const x of order) {
+			if (data.wanLabel(x) && x !== n) continue;
+			k++;
+			while (used.has(_('Internet %d').format(k)) && data.wanLabel(x) !== _('Internet %d').format(k)) k++;
+			if (x === n) return k;
+		}
+		return null;
 	},
 
 	inetName(n) {
