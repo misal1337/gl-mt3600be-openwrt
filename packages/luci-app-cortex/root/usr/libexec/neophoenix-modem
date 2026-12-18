@@ -9,18 +9,26 @@
 //                  its model only after signing in: typed in on the page)
 //   AT commands    /cgi-bin/get_atcommand?atcmd=... (Simple Admin): the one
 //                  question AT+QENG="servingcell" (Quectel)
+//   goform         /goform/goform_get_cmd_process (the status page of many
+//                  USB sticks and pocket routers that are a router themselves)
+//   /api           /api/device/signal (the other common kind of such page)
 // Only a wired connection's own gateway with a private address is asked; one
 // that is no such modem is left alone for 10 minutes.
 //
 // A modem plugged in by USB:
-//   its AT port    the same question, on a Quectel's port nobody has open
+//   its AT port    any maker's serial port nobody has open: Quectel's
+//                  servingcell, SIMCom's AT+CPSI?, else the standard AT+CESQ
+//                  (signal without a band). A stick whose serial ports no
+//                  driver knows gets them from the option driver: its
+//                  vendor-specific interfaces nothing else took, once
 //   ModemManager   the serving cells of any modem it drives (it keeps the AT
-//                  ports for itself); the band follows from the channel
+//                  ports for itself), else its signal readings (MBIM, QMI);
+//                  the band follows from the channel
 
 import * as fs from 'fs';
 
 const SYS = getenv('NP_SYS') ?? '/sys', DEV = getenv('NP_DEV') ?? '/dev'; // (tests)
-const RUN = '/var/run/neophoenix', OUT = `${RUN}/modem.json`, RETRY = 600;
+const RUN = getenv('NP_RUN') ?? '/var/run/neophoenix', OUT = `${RUN}/modem.json`, RETRY = 600;
 
 fs.mkdir(RUN);
 const lock = fs.open(`${RUN}/modem.lock`, 'w');
@@ -40,9 +48,11 @@ function num(v) {
 	return substr(t, -2) == '.0' ? int(+t) : +t;
 }
 
-function get(dev, host, path) {
+/* hdr: extra request headers, already checked to be plain text */
+function get(dev, host, path, hdr) {
+	const h = join('', map(hdr ?? [], (x) => ` -H '${x}'`));
 	for (let p in [ 'https', 'http' ]) {
-		const t = sh(`curl -sk -m 4 --max-filesize 65536 --interface '${dev}' '${p}://${host}${path}' 2>/dev/null`);
+		const t = sh(`curl -sk -m 4 --max-filesize 65536${h} --interface '${dev}' '${p}://${host}${path}' 2>/dev/null`);
 		if (length(t)) return t;
 	}
 	return '';
@@ -95,6 +105,98 @@ function qeng(t, source) {
 /* the modem's model in an answer to AT+CGMM, e.g. RM520N-GL */
 const model = (t) => match(t ?? '', /(^|[^A-Z0-9])((RM|RG|EM|EP|EC|EG|BG|SIM|FM|LN|LM|FN|SDX|MV|T)[0-9][A-Z0-9-]{2,20})/)?.[2];
 
+/* any maker's answer to AT+CGMM, the second question (ATE0 turns the echo
+   off): the first line that is no echo, OK or +answer */
+function gmm(t) {
+	for (let l in split(t ?? '', /\r?\n/)) {
+		const v = trim(l);
+		if (v == '' || v == 'OK' || match(v, /^AT/)) continue;
+		return !match(v, /ERROR|^\+/) && match(v, /^[A-Za-z0-9 ._-]{2,24}$/) ? v : null;
+	}
+	return null;
+}
+
+const carrierOf = (t) => substr(match(t, /\+COPS: *[0-9]+,[0-9]+,"([^"]*)"/)?.[1] ?? '', 0, 40);
+
+/* SIMCom's AT+CPSI?: signal in tenths (-850 = -85.0 dBm) */
+const tenth = (v) => match(`${v ?? ''}`, /^-?[0-9]+$/) ? num(+v / 10.0) : null;
+function cpsi(t) {
+	if (index(t, '+CPSI:') < 0) return null;
+	let kind = null, bands = [];
+	const bn = (x) => match(x ?? '', /BAND([0-9]{1,3})/)?.[1];
+	for (let l in split(t, /\r?\n/)) {
+		const m = match(l, /\+CPSI: *(.*)$/);
+		if (!m) continue;
+		const f = map(split(m[1], ','), (x) => trim(x));
+		if (f[0] == 'NR5G_SA' && bn(f[6])) {
+			kind = '5G-SA';
+			push(bands, band({ band: `N${bn(f[6])}`, rsrp: tenth(f[8]), rsrq: tenth(f[9]), sinr: tenth(f[10]) }));
+		}
+		else if (f[0] == 'NR5G_NSA' && bn(f[2])) {
+			kind = '5G-NSA';
+			push(bands, band({ band: `N${bn(f[2])}`, rsrp: tenth(f[4]), rsrq: tenth(f[5]), sinr: tenth(f[6]) }));
+		}
+		else if (f[0] == 'LTE' && f[1] == 'Online' && bn(f[6])) {
+			kind ??= 'LTE';
+			push(bands, band({ band: `B${bn(f[6])}`, mhz: LTE[num(f[8]) ?? 99], rsrp: tenth(f[11]), rsrq: tenth(f[10]), sinr: num(f[13]) }));
+		}
+	}
+	/* the LTE anchor first, as in Quectel's answer */
+	bands = filter(bands, heard);
+	bands = [ ...filter(bands, (b) => substr(b.band, 0, 1) == 'B'), ...filter(bands, (b) => substr(b.band, 0, 1) == 'N') ];
+	if (!length(bands)) return null;
+	return { source: 'serial', connected: true, type: kind ?? '', carrier: carrierOf(t), bands, rsrp: bands[0].rsrp, rsrq: bands[0].rsrq, sinr: bands[0].sinr };
+}
+
+/* the standard AT+CESQ: LTE's RSRP and RSRQ, no band; the kind of network
+   from AT+COPS?'s access technology */
+function cesq(t) {
+	const m = match(t, /\+CESQ: *([0-9]+), *([0-9]+), *([0-9]+), *([0-9]+), *([0-9]+), *([0-9]+)/);
+	if (!m || +m[6] == 255 || +m[6] == 0) return null;
+	const act = +(match(t, /\+COPS: *[0-9]+,[0-9]+,"[^"]*",([0-9]+)/)?.[1] ?? -1);
+	return { source: 'serial', connected: true, type: act == 13 ? '5G-NSA' : act == 11 || act == 12 ? '5G-SA' : act == 7 ? 'LTE' : '',
+		carrier: carrierOf(t), bands: [], rsrp: -141 + +m[6], rsrq: +m[5] == 255 ? null : num(-20 + +m[5] / 2), sinr: null };
+}
+
+/* goform: the status page of many sticks and pocket routers. The page
+   itself asks with a Referer of its own; values are text, empty when unknown */
+function goform(dev, gw) {
+	const j = parse(get(dev, gw, '/goform/goform_get_cmd_process?isTest=false&multi_data=1&cmd=network_type,network_provider,lte_rsrp,lte_rsrq,lte_snr,lte_band,lte_ca_pcell_band,Z5g_rsrp,Z5g_rsrq,Z5g_SINR,nr5g_action_band',
+		[ `Referer: http://${gw}/index.html` ]));
+	if (type(j) != 'object' || !('network_type' in j)) return null;
+	const nt = uc(`${j.network_type ?? ''}`), bn = (v) => match(`${v ?? ''}`, /([0-9]{1,3})/)?.[1];
+	let bands = [];
+	const lb = bn(j.lte_ca_pcell_band) ?? bn(j.lte_band), nb = bn(j.nr5g_action_band);
+	if (lb) push(bands, band({ band: `B${lb}`, rsrp: j.lte_rsrp, rsrq: j.lte_rsrq, sinr: j.lte_snr }));
+	if (nb) push(bands, band({ band: `N${nb}`, rsrp: j.Z5g_rsrp, rsrq: j.Z5g_rsrq, sinr: j.Z5g_SINR }));
+	bands = filter(bands, heard);
+	const b = bands[0] ?? {};
+	return { source: 'goform', connected: length(bands) > 0,
+		type: match(nt, /SA$/) && !match(nt, /NSA/) ? '5G-SA' : match(nt, /ENDC|NSA|5G/) ? '5G-NSA' : match(nt, /LTE|4G/) ? 'LTE' : '',
+		carrier: substr(`${j.network_provider ?? ''}`, 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
+}
+
+/* /api: the other common status page. A session cookie and token from the
+   page first (no sign-in), then the signal as XML; values carry units */
+function api(dev, gw) {
+	const tok = get(dev, gw, '/api/webserver/SesTokInfo');
+	const sid = match(tok, /<SesInfo>([A-Za-z0-9=._-]{1,200})<\/SesInfo>/)?.[1], tk = match(tok, /<TokInfo>([A-Za-z0-9+\/=._-]{1,200})<\/TokInfo>/)?.[1];
+	if (!sid || !tk) return null;
+	const hdr = [ `Cookie: ${sid}`, `__RequestVerificationToken: ${tk}` ];
+	const x = get(dev, gw, '/api/device/signal', hdr);
+	if (index(x, '<response>') < 0) return null;
+	const v = (k) => num(match(x, regexp(`<${k}>(-?[0-9.]+)`))?.[1]);
+	let bands = [];
+	if (v('band') != null) push(bands, band({ band: `B${v('band')}`, rsrp: v('rsrp'), rsrq: v('rsrq'), sinr: v('sinr') }));
+	if (v('nrband') != null || v('nrrsrp') != null) push(bands, band({ band: v('nrband') != null ? `N${v('nrband')}` : null, rsrp: v('nrrsrp'), rsrq: v('nrrsrq'), sinr: v('nrsinr') }));
+	bands = filter(bands, heard);
+	const b = bands[0] ?? {}, mode = v('mode');
+	const plmn = get(dev, gw, '/api/net/current-plmn', hdr);
+	return { source: 'api', connected: length(bands) > 0,
+		type: length(filter(bands, (x) => substr(x.band, 0, 1) == 'N')) ? (length(bands) > 1 ? '5G-NSA' : '5G-SA') : mode == 7 ? 'LTE' : '',
+		carrier: substr(match(plmn, /<FullName>([^<]{1,60})<\/FullName>/)?.[1] ?? '', 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
+}
+
 /* (asked once: kept with the last answer) */
 function at(dev, gw, was) {
 	const m = qeng(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BQENG%3D%22servingcell%22'), 'at');
@@ -112,26 +214,50 @@ function usbdev(dev) {
 /* its serial ports, the AT one (interface 2) first, without those another
    program has open: two readers would take each other's answers */
 function atports(usb) {
-	if (trim(fs.readfile(`${usb}/idVendor`) ?? '') != '2c7c') return [];
 	let held = {}, out = [];
 	for (let l in fs.glob('/proc/[0-9]*/fd/*')) {
 		if (split(l, '/')[2] in split(getenv('NP_SKIP') ?? '', ' ')) continue;
 		const t = fs.readlink(l);
 		if (t) held[t] = true;
 	}
-	for (let i in [ '02', '03', '04' ])
-		for (let t in fs.glob(`${usb}/*:*.${+i}/ttyUSB*`)) {
+	/* a Quectel answers on interface 2; any other: each port in turn */
+	const ifn = (d) => +(match(d, /\.([0-9]+)$/)?.[1] ?? 99);
+	let ifs = sort(fs.glob(`${usb}/*:*.*`) ?? [], (a, b) => ifn(a) - ifn(b));
+	if (trim(fs.readfile(`${usb}/idVendor`) ?? '') == '2c7c')
+		ifs = [ ...filter(ifs, (d) => ifn(d) == 2), ...filter(ifs, (d) => ifn(d) != 2) ];
+	for (let d in ifs)
+		for (let t in [ ...(fs.glob(`${d}/ttyUSB*`) ?? []), ...(fs.glob(`${d}/tty/ttyACM*`) ?? []) ]) {
 			const p = `${DEV}/${fs.basename(t)}`;
 			if (!held[fs.realpath(p) ?? p]) push(out, p);
 		}
-	return out;
+	return slice(out, 0, 4);
 }
 
-function serial(usb) {
-	for (let p in atports(usb)) {
-		const t = sh(`printf 'ATE0\\rAT+CGMM\\rAT+COPS?\\rAT+QENG="servingcell"\\r' | socat -t 1.5 -T 1.5 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
-		const m = qeng(t, 'serial');
-		if (m) return { ...m, model: model(t) };
+/* a stick with vendor-specific interfaces no driver took and no serial port
+   at all: they go to the option driver, once per stick (its network
+   interface keeps its own driver) */
+function bindserial(usb) {
+	if (length(fs.glob(`${usb}/*:*/ttyUSB*`) ?? []) || length(fs.glob(`${usb}/*:*/tty/ttyACM*`) ?? [])) return false;
+	const v = trim(fs.readfile(`${usb}/idVendor`) ?? ''), p = trim(fs.readfile(`${usb}/idProduct`) ?? '');
+	const mark = `${RUN}/modem-bound-${v}${p}`, nd = `${SYS}/bus/usb-serial/drivers/option1/new_id`;
+	if (!match(v, /^[0-9a-f]{4}$/) || !match(p, /^[0-9a-f]{4}$/) || fs.access(mark) || !fs.access(nd)) return false;
+	fs.writefile(mark, '');
+	if (!length(filter(fs.glob(`${usb}/*:*`) ?? [], (d) => trim(fs.readfile(`${d}/bInterfaceClass`) ?? '') == 'ff' && !fs.access(`${d}/driver`))))
+		return false;
+	fs.writefile(nd, `${v} ${p} ff`);
+	sleep(1500);
+	return true;
+}
+
+function serial(usb, first) {
+	let ports = atports(usb);
+	/* the port that answered last time first */
+	if (first && first in ports) ports = [ first, ...filter(ports, (p) => p != first) ];
+	if (!length(ports) && bindserial(usb)) ports = atports(usb);
+	for (let p in ports) {
+		const t = sh(`printf 'ATE0\\rAT+CGMM\\rAT+COPS?\\rAT+QENG="servingcell"\\rAT+CPSI?\\rAT+CESQ\\r' | socat -t 1.5 -T 1.5 - '${p}',raw,echo=0,nonblock 2>/dev/null`);
+		const m = qeng(t, 'serial') ?? cpsi(t) ?? cesq(t);
+		if (m) return { ...m, model: model(t) ?? gmm(t), port: p };
 	}
 	return null;
 }
@@ -158,8 +284,27 @@ function mm(usb) {
 		else if (k == 'lte') { lte = true; const b = inband(LTEB, f('earfcn')); push(bands, band({ band: b ? `B${b}` : null, rsrp: f('rsrp'), rsrq: f('rsrq') })); }
 	}
 	bands = filter(bands, heard);
-	const b = bands[0] ?? {};
-	return { source: 'mm', model: replace(substr(`${st.generic?.model ?? ''}`, 0, 24), /^--$/, ''), connected: length(bands) > 0, type: nr ? (lte ? '5G-NSA' : '5G-SA') : lte ? 'LTE' : '',
+	let b = bands[0] ?? {};
+	/* no cell list (MBIM, QMI): its signal readings, without a band. It
+	   gathers them only once asked to (every 10 s: set once per modem) */
+	if (!length(bands)) {
+		const sig = () => parse(sh(`mmcli -J -m '${usb}' --signal-get 2>/dev/null`))?.modem?.signal ?? {};
+		const val = (o, k) => num(o?.[k]);
+		const pick = (s) => { for (let k in [ '5g', 'nr5g', 'lte' ]) if (val(s[k], 'rsrp') != null) return { k, o: s[k] }; return null; };
+		let s = sig(), p = pick(s);
+		if (!p && `${s.refresh?.rate ?? '0'}` == '0') {
+			sh(`mmcli -m '${usb}' --signal-setup=10 >/dev/null 2>&1`);
+			sleep(1500);
+			p = pick(s = sig());
+		}
+		if (p) {
+			b = { rsrp: val(p.o, 'rsrp'), rsrq: val(p.o, 'rsrq'), sinr: val(p.o, 'snr') ?? val(p.o, 'sinr') };
+			const at = st.generic?.['access-technologies'] ?? [];
+			nr = p.k != 'lte' || '5gnr' in at;
+			lte = p.k == 'lte' || 'lte' in at;
+		}
+	}
+	return { source: 'mm', model: replace(substr(`${st.generic?.model ?? ''}`, 0, 24), /^--$/, ''), connected: length(bands) > 0 || (b.rsrp != null && b.rsrp > -140), type: nr ? (lte ? '5G-NSA' : '5G-SA') : lte ? 'LTE' : '',
 		carrier: substr(replace(`${st['3gpp']?.['operator-name'] ?? ''}`, /^--$/, ''), 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
 }
 
@@ -179,7 +324,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	if (usb) {
 		const id = `usb ${usb}`, t = old.none?.[id];
 		if (t == null || now < t || now - t >= 60) {
-			const m = serial(usb) ?? mm(usb);
+			const m = serial(usb, old.wans?.[i.interface]?.port) ?? mm(usb);
 			if (m) { wans[i.interface] = { ...m, t: now }; continue; }
 			if (!old.wans?.[i.interface]) none[id] = now;
 		}
@@ -194,7 +339,11 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	const id = `${dev} ${gw}`, t = old.none?.[id];
 	if (t != null && now >= t && now - t < RETRY) { none[id] = t; continue; }
 	const last = old.wans?.[i.interface], was = last?.source;
-	const m = was == 'at' ? (at(dev, gw, last) ?? qmanager(dev, gw)) : (qmanager(dev, gw) ?? at(dev, gw));
+	/* the kind that answered last time first */
+	const ask = { qmanager: () => qmanager(dev, gw), at: () => at(dev, gw, last), goform: () => goform(dev, gw), api: () => api(dev, gw) };
+	let m = null;
+	for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ])
+		if ((m = ask[k]())) break;
 	if (m) wans[i.interface] = { ...m, t: now };
 	/* a modem that misses one answer is asked again next time */
 	else if (!was) none[id] = now;

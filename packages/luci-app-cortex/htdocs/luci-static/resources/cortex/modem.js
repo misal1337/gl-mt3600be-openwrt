@@ -73,7 +73,8 @@ return baseclass.extend({
 
 		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
 		ifs.forEach((n) => {
-			const m = wans[n], on = m.connected && m.bands?.length, b0 = on ? m.bands[0] : {};
+			/* (some modems give the signal only, without a band) */
+			const m = wans[n], on = m.connected && (m.bands?.length || m.rsrp != null), b0 = on ? m.bands?.[0] ?? {} : {};
 			const rsrp = on ? m.rsrp ?? b0.rsrp : null, snr = on ? m.sinr ?? b0.sinr : null;
 			const cell = (k, label) => E('div', { 'class': `u-modem-c ${k}` }, [ E('span', {}, [ label ]), E('span', {}) ]);
 			const row = this.rows[n] ??= this.el.appendChild(E('div', { 'class': 'u-modem' }, [
@@ -86,7 +87,7 @@ return baseclass.extend({
 			const model = this.model?.(n) || m.model || '';
 			mod.hidden = !model;
 			if (model) this.put(mod, model);
-			this.put(band, on ? m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + ') : _('No service'));
+			this.put(band, !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));
 			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm` : '-', rsrp != null ? tone(rsrp) : '');
 			this.put(sn, snr != null ? `${snr} dB` : '-');
 		});

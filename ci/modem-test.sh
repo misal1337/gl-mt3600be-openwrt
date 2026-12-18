@@ -1,0 +1,99 @@
+# Mobile modem line (neophoenix-modem), on the test router (smoke.sh): modems of
+# other makers, made up from their documented answers. Fake socat, mmcli, curl
+# and ubus come first in PATH; /sys and /dev are small trees of our own.
+which ucode >/dev/null 2>&1 || { echo SKIP; exit 0; }
+T=/tmp/modemt; rm -rf $T; mkdir -p $T/bin
+M=${M:-/usr/libexec/neophoenix-modem}
+J() { jsonfilter -i $T/run/modem.json -e "$1" 2>/dev/null; }
+ok() { [ "$2" = "$3" ] && echo "PASS $1" || echo "FAIL $1: got '$2', want '$3'"; }
+
+cat > $T/bin/socat <<'S'
+#!/bin/sh
+cat >/dev/null
+for a; do case "$a" in *ttyUSB*) f=$(echo "$a" | sed 's/.*\(ttyUSB[0-9]*\).*/\1/'); [ -f $T/at.$f ] && cat $T/at.$f; esac; done
+S
+cat > $T/bin/curl <<'S'
+#!/bin/sh
+for a; do case "$a" in http*://*) u="$a";; esac; done
+case "$u" in http://*) ;; *) exit 7;; esac
+case "$u" in
+	*goform_get_cmd_process*) [ -f $T/goform ] && cat $T/goform ;;
+	*SesTokInfo) [ -f $T/api.sig ] && printf '<response><SesInfo>SessionID=abc123</SesInfo><TokInfo>tok456</TokInfo></response>' ;;
+	*device/signal) [ -f $T/api.sig ] && case "$*" in *tok456*) cat $T/api.sig ;; esac ;;
+	*current-plmn) [ -f $T/api.sig ] && printf '<response><FullName>Test Mobile</FullName></response>' ;;
+esac
+exit 0
+S
+cat > $T/bin/mmcli <<'S'
+#!/bin/sh
+case "$*" in
+	*--signal-setup*) touch $T/mm.setup ;;
+	*--signal-get*) [ -f $T/mm.setup ] && echo '{"modem":{"signal":{"refresh":{"rate":"10"},"5g":{"rsrp":"-88.00","rsrq":"-11.00","snr":"14.50"},"lte":{"rsrp":"--"}}}}' \
+		|| echo '{"modem":{"signal":{"refresh":{"rate":"0"},"5g":{"rsrp":"--"},"lte":{"rsrp":"--"}}}}' ;;
+	*--get-cell-info*) ;;
+	-J*) echo '{"modem":{"generic":{"model":"VOS 5G","access-technologies":["5gnr"]},"3gpp":{"operator-name":"Test Mobile"}}}' ;;
+esac
+S
+cat > $T/bin/ubus <<'S'
+#!/bin/sh
+cat $T/dump
+S
+chmod +x $T/bin/*
+export T PATH="$T/bin:$PATH"
+
+# a USB stick at usb0 (vendor 1234:5678) with interfaces 0..3, the network one is 4
+stick() {
+	rm -rf $T/sys $T/dev $T/run $T/at.* $T/goform $T/api.sig $T/mm.setup; mkdir -p $T/dev $T/run $T/sys/class/net $T/sys/bus/usb-serial/drivers/option1
+	U=$T/sys/devices/usb1/1-1; mkdir -p $U/1-1:1.4; echo 1234 > $U/idVendor; echo 5678 > $U/idProduct; : > $T/sys/bus/usb-serial/drivers/option1/new_id
+	for i in 0 1 2 3; do mkdir -p $U/1-1:1.$i; echo ff > $U/1-1:1.$i/bInterfaceClass; done
+	mkdir -p $T/sys/class/net/usb0; ln -s $U/1-1:1.4 $T/sys/class/net/usb0/device
+	printf '{"interface":[{"interface":"wwan","proto":"dhcp","up":true,"l3_device":"%s","route":[{"target":"0.0.0.0","mask":0,"nexthop":"192.168.0.1"}]}]}' "${1:-usb0}" > $T/dump
+}
+port() { mkdir -p $U/1-1:1.$1/ttyUSB$2; : > $T/dev/ttyUSB$2; }
+run() { NP_SYS=$T/sys NP_DEV=$T/dev NP_RUN=$T/run ucode -S $M; }
+
+# 1. SIMCom-style, 5G NSA: the first port says nothing (a diagnostics port)
+stick; port 0 0; port 2 1
+printf 'ATE0\r\nOK\r\nSIM8200EA-M2\r\nOK\r\n+COPS: 0,0,"Test Mobile",13\r\nOK\r\nERROR\r\n+CPSI: LTE,Online,404-45,0x1A2B,12345678,301,EUTRAN-BAND3,1300,5,5,-94,-905,-620,15\r\n+CPSI: NR5G_NSA,512,NR5G_BAND78,636666,-882,-110,215\r\nOK\r\n+CESQ: 99,99,255,255,24,50\r\nOK\r\n' > $T/at.ttyUSB1
+run
+ok "SIMCom: bands" "$(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')" "B3 N78 "
+ok "SIMCom: LTE signal" "$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.bands[0].mhz')" "-90.5 20"
+ok "SIMCom: 5G signal" "$(J '@.wans.wwan.bands[1].rsrp') $(J '@.wans.wwan.bands[1].sinr')" "-88.2 21.5"
+ok "SIMCom: kind, model, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.model')|$(J '@.wans.wwan.carrier')" "5G-NSA|SIM8200EA-M2|Test Mobile"
+ok "SIMCom: the port that answered is kept" "$(J '@.wans.wwan.port')" "$T/dev/ttyUSB1"
+
+# 2. only the standard commands: signal without a band, the model as it says it
+stick; port 1 0
+printf 'ATE0\r\nOK\r\nVOS5G\r\nOK\r\n+COPS: 0,0,"Test Mobile",11\r\nOK\r\nERROR\r\nERROR\r\n+CESQ: 99,99,255,255,30,50\r\nOK\r\n' > $T/at.ttyUSB0
+run
+ok "standard: signal" "$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.rsrq') $(J '@.wans.wwan.connected')" "-91 -5 true"
+ok "standard: kind, model, no band" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.model')|$(J '@.wans.wwan.bands[0]')" "5G-SA|VOS5G|"
+
+# 3. no serial port: its loose interfaces go to the option driver once; then ModemManager's signal readings
+stick; echo usb-net > $U/1-1:1.4/bInterfaceClass; mkdir -p $U/1-1:1.0/driver
+run
+ok "no ports: given to the option driver" "$(cat $T/sys/bus/usb-serial/drivers/option1/new_id)" "1234 5678 ff"
+ok "ModemManager: signal after setup" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.sinr')" "mm -88 14.5"
+ok "ModemManager: kind, model" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.model')" "5G-SA|VOS 5G"
+: > $T/sys/bus/usb-serial/drivers/option1/new_id; run
+ok "the option driver is asked only once" "$(cat $T/sys/bus/usb-serial/drivers/option1/new_id)" ""
+
+# 4. a stick that is a router itself, goform status page
+stick eth9
+printf '{"network_type":"ENDC","network_provider":"Test Mobile","lte_rsrp":"-97","lte_rsrq":"-12","lte_snr":"8","lte_band":"","lte_ca_pcell_band":"3","Z5g_rsrp":"-85","Z5g_rsrq":"-11","Z5g_SINR":"18.5","nr5g_action_band":"n78"}' > $T/goform
+run
+ok "goform: bands and signal" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.bands[1].sinr')" "goform B3 N78 -97 18.5"
+ok "goform: kind, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')" "5G-NSA|Test Mobile"
+
+# 5. the other status page (/api), with session token
+stick eth9
+printf '<?xml version="1.0"?><response><rsrp>-102dBm</rsrp><rsrq>-13.0dB</rsrq><sinr>6dB</sinr><band>40</band><mode>7</mode></response>' > $T/api.sig
+run
+ok "/api: band and signal" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[0].band') $(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.sinr')" "api B40 -102 6"
+ok "/api: kind, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')" "LTE|Test Mobile"
+
+# 6. nothing answers: left alone, no made-up modem
+stick eth9
+run
+ok "nothing answers: no modem" "$(J '@.wans.wwan')" ""
+rm -rf $T
