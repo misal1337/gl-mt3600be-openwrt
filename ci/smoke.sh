@@ -828,7 +828,7 @@ grep -q SKIP "$W/pia.txt" || for t in PIA_REGIONS PIA_ASKS PIA_REFUSED PIA_SIGNI
 
 log "the mobile modem line with other makers' modems (made-up answers)"
 S 'sh -s' < "$TOP/ci/modem-test.sh" > "$W/modem.txt" 2>&1; cat "$W/modem.txt"
-grep -q SKIP "$W/modem.txt" || { grep -q '^PASS' "$W/modem.txt" || bad "modem: no result"; grep '^FAIL' "$W/modem.txt" | while read -r l; do bad "modem: $l"; done; }
+grep -q SKIP "$W/modem.txt" || { grep -q '^PASS' "$W/modem.txt" || bad "modem: no result"; ! grep -q '^FAIL' "$W/modem.txt" || bad "modem: $(grep '^FAIL' "$W/modem.txt" | tr '\n' ' ')"; }
 
 log "the IPv6 check with two IPv6 connections"
 S 'apk add ip-full kmod-veth >/dev/null 2>&1; sh -s' < "$TOP/ci/ip6check-test.sh" > "$W/ip6check.txt" 2>&1; cat "$W/ip6check.txt"
