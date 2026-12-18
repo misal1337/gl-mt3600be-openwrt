@@ -321,32 +321,38 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	if (match(i.proto, /^(dhcpv6|none)$/) || match(i.interface, /_[46]$/)) continue;
 	const usb = i.proto == 'modemmanager' ? trim(sh(`uci -q get network.'${i.interface}'.device`))
 		: dev && match(dev, /^[A-Za-z0-9_.@-]{1,32}$/) ? usbdev(dev) : null;
+	/* a stick that is a router itself and connects on its own (ModemManager
+	   keeps it disabled, so it has the model but no readings): its gateway's
+	   status page below, with that model */
+	let usbm = null;
 	if (usb) {
 		const id = `usb ${usb}`, t = old.none?.[id];
 		if (t == null || now < t || now - t >= 60) {
 			const m = serial(usb, old.wans?.[i.interface]?.port) ?? mm(usb);
-			if (m) { wans[i.interface] = { ...m, t: now }; continue; }
-			if (!old.wans?.[i.interface]) none[id] = now;
+			if (m && (m.connected || length(m.bands) || m.rsrp != null || !i.up)) { wans[i.interface] = { ...m, t: now }; continue; }
+			if (m) usbm = m;
+			else if (!old.wans?.[i.interface]) none[id] = now;
 		}
 		else none[id] = t;
 	}
+	const keep = () => { if (usbm) wans[i.interface] = { ...usbm, t: now }; };
 
-	if (!i.up || !dev || !match(dev, /^[A-Za-z0-9_.@-]{1,32}$/)) continue;
+	if (!i.up || !dev || !match(dev, /^[A-Za-z0-9_.@-]{1,32}$/)) { keep(); continue; }
 	/* a Wi-Fi uplink is somebody else's router */
-	if (fs.access(`/sys/class/net/${dev}/phy80211`)) continue;
+	if (fs.access(`/sys/class/net/${dev}/phy80211`)) { keep(); continue; }
 	const gw = filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0)[0]?.nexthop;
-	if (!gw || !match(gw, PRIV)) continue;
+	if (!gw || !match(gw, PRIV)) { keep(); continue; }
 	const id = `${dev} ${gw}`, t = old.none?.[id];
-	if (t != null && now >= t && now - t < RETRY) { none[id] = t; continue; }
+	if (t != null && now >= t && now - t < RETRY) { none[id] = t; keep(); continue; }
 	const last = old.wans?.[i.interface], was = last?.source;
 	/* the kind that answered last time first */
 	const ask = { qmanager: () => qmanager(dev, gw), at: () => at(dev, gw, last), goform: () => goform(dev, gw), api: () => api(dev, gw) };
 	let m = null;
 	for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ])
 		if ((m = ask[k]())) break;
-	if (m) wans[i.interface] = { ...m, t: now };
+	if (m) wans[i.interface] = { ...m, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
 	/* a modem that misses one answer is asked again next time */
-	else if (!was) none[id] = now;
+	else { keep(); if (!was) none[id] = now; }
 }
 
 fs.writefile(`${OUT}.new`, sprintf('%J\n', { t: now, wans, none }));

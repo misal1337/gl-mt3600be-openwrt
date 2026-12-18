@@ -18,6 +18,7 @@ for a; do case "$a" in http*://*) u="$a";; esac; done
 case "$u" in http://*) ;; *) exit 7;; esac
 case "$u" in
 	*goform_get_cmd_process*) [ -f $T/goform ] && cat $T/goform ;;
+	*quecmanager/public/overview.sh) [ -f $T/qm ] && cat $T/qm ;;
 	*SesTokInfo) [ -f $T/api.sig ] && printf '<response><SesInfo>SessionID=abc123</SesInfo><TokInfo>tok456</TokInfo></response>' ;;
 	*device/signal) [ -f $T/api.sig ] && case "$*" in *tok456*) cat $T/api.sig ;; esac ;;
 	*current-plmn) [ -f $T/api.sig ] && printf '<response><FullName>Test Mobile</FullName></response>' ;;
@@ -27,7 +28,7 @@ S
 cat > $T/bin/mmcli <<'S'
 #!/bin/sh
 case "$*" in
-	*--signal-setup*) touch $T/mm.setup ;;
+	*--signal-setup*) [ -f $T/mm.off ] || touch $T/mm.setup ;;
 	*--signal-get*) [ -f $T/mm.setup ] && echo '{"modem":{"signal":{"refresh":{"rate":"10"},"5g":{"rsrp":"-88.00","rsrq":"-11.00","snr":"14.50"},"lte":{"rsrp":"--"}}}}' \
 		|| echo '{"modem":{"signal":{"refresh":{"rate":"0"},"5g":{"rsrp":"--"},"lte":{"rsrp":"--"}}}}' ;;
 	*--get-cell-info*) ;;
@@ -43,7 +44,7 @@ export T PATH="$T/bin:$PATH"
 
 # a USB stick at usb0 (vendor 1234:5678) with interfaces 0..3, the network one is 4
 stick() {
-	rm -rf $T/sys $T/dev $T/run $T/at.* $T/goform $T/api.sig $T/mm.setup; mkdir -p $T/dev $T/run $T/sys/class/net $T/sys/bus/usb-serial/drivers/option1
+	rm -rf $T/sys $T/dev $T/run $T/at.* $T/goform $T/api.sig $T/mm.setup $T/mm.off $T/qm; mkdir -p $T/dev $T/run $T/sys/class/net $T/sys/bus/usb-serial/drivers/option1
 	U=$T/sys/devices/usb1/1-1; mkdir -p $U/1-1:1.4; echo 1234 > $U/idVendor; echo 5678 > $U/idProduct; : > $T/sys/bus/usb-serial/drivers/option1/new_id
 	for i in 0 1 2 3; do mkdir -p $U/1-1:1.$i; echo ff > $U/1-1:1.$i/bInterfaceClass; done
 	mkdir -p $T/sys/class/net/usb0; ln -s $U/1-1:1.4 $T/sys/class/net/usb0/device
@@ -97,4 +98,12 @@ ok "/api: kind, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')" "L
 stick eth9
 run
 ok "nothing answers: no modem" "$(J '@.wans.wwan')" ""
+
+# 7. a USB modem that is a router itself and connects on its own: ModemManager
+#    keeps it disabled (model, no readings); its gateway's QManager page tells
+stick; echo usb-net > $U/1-1:1.4/bInterfaceClass; mkdir -p $U/1-1:1.0/driver; touch $T/mm.off
+printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mobile","bands":[{"band":"N28","bandwidth_mhz":10,"rsrp":-89,"rsrq":-13,"sinr":3.2},{"band":"N78","bandwidth_mhz":100,"rsrp":-111,"rsrq":-16,"sinr":-3.2}]},"signal":{"rsrp":-88,"rsrq":-12,"sinr":3}}' > $T/qm
+run
+ok "USB router modem: its status page" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.connected')" "qmanager N28 N78 -88 true"
+[ -x /usr/bin/mmcli ] && ok "USB router modem: ModemManager's model kept" "$(J '@.wans.wwan.model')" "VOS 5G"
 rm -rf $T
