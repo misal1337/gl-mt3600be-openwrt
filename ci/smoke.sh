@@ -452,7 +452,7 @@ grep -h local-service /var/etc/dnsmasq.conf.*
 q() { ip netns exec npc nslookup -type=a np.smoke 2606:4700:4700::1111 2>&1 | grep -c 192.0.2.7; }
 echo "before=$(q)"
 echo "direct=$(ip netns exec npc nslookup -type=a np.smoke fd77::1 2>&1 | grep -c 192.0.2.7)"
-sed -n "/^v6_dns() {/,/^}/p;/^v6_load() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/v6dns.sh; . /tmp/v6dns.sh
+sed -n "/^v6_dns() {/,/^}/p;/^v6_load() {/,/^}/p" /usr/lib/neophoenix/vpnguard-v6.sh > /tmp/v6dns.sh; . /tmp/v6dns.sh
 v6_load eth9 "$(v6_dns eth9 wg9)" && v6_load eth9 "$(v6_dns eth9 wg9)" && echo LOADED; v6_load eth9 "" wg9 && echo "nat6=$(nft list table inet np_vpn6 | grep -c "oifname .wg9. masquerade")"; v6_load eth9 "$(v6_dns eth9 wg9)" "" && echo "nonat=$(nft list table inet np_vpn6 | grep -c masquerade)"; nft list table inet np_vpn6; echo "chains=$(nft list table inet np_vpn6 | grep -c "chain v6")"
 ip link add npt2 type veth peer name npt3; ip link set npt3 up; ip link set npt2 up; ip -6 addr add 2001:db8:77::1/64 dev npt2 nodad
 v6_load eth9 "$(v6_dns eth9 wg9)"; echo "own=$(ip netns exec npc nslookup -type=a np.smoke 2001:db8:77::53 2>&1 | grep -c 192.0.2.7)"; ip link del npt2
@@ -516,7 +516,7 @@ if ! grep -q '^SKIP' "$W/updon.txt"; then
 fi
 
 log "Exit node: the LAN stays reachable, remote access is answered by its WAN, IPv6 is translated"
-S 'sed -n "/^ts_lan() {/,/^}/p; /^wan4_back() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/tl.sh
+S 'sed -n "/^ts_lan() {/,/^}/p; /^wan4_back() {/,/^}/p" /usr/sbin/neophoenix-vpnguard /usr/lib/neophoenix/vpnguard-ts.sh > /tmp/tl.sh
 log() { echo "log: $*"; }; WAN4=/tmp/tl.wan4; . /tmp/tl.sh
 tailscale() { [ "$1" = debug ] && echo "{\"ExitNodeAllowLANAccess\":$AL}" || echo "SET $*" >> /tmp/tl.set; }
 rm -f /tmp/tl.set; AL=true; ts_lan; [ -f /tmp/tl.set ] && echo TOUCHED; AL=false; ts_lan; grep -q -- "--exit-node-allow-lan-access=true" /tmp/tl.set && echo HEALED
@@ -563,7 +563,7 @@ for a in 192.0.2.9 192.0.2.10; do while ip route del $a 2>/dev/null; do :; done;
 grep -q '^SKIP' "$W/wgroute.txt" || for t in 'route=1 of 1 blocked=1' 'moved=1 left=0' 'local=0'; do grep -q "^$t" "$W/wgroute.txt" || bad "WireGuard server route: no '$t'"; done
 
 log "VPN: DNS through the tunnel while it carries all traffic, the connections' own servers again after"
-S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/vd.sh
+S 'sed -n "/^vpn_dns() {/,/^}/p" /usr/lib/neophoenix/vpnguard-dns.sh > /tmp/vd.sh
 log() { echo "log: $*"; }
 ubus() { [ "$1" = -S ] || { command ubus "$@"; return; }; case "$3" in *.wgt) echo "{\"l3_device\":\"wgt\"$VD}" ;; *) command ubus "$@" ;; esac; }
 . /tmp/vd.sh
