@@ -241,7 +241,7 @@ function post(dev, host, path, form) {
 }
 
 function qcmapweb(dev, host) {
-	const st = `${RUN}/modem-qcmap-${dev}.json`, s = parse(fs.readfile(st) ?? '') ?? {}, now = clock(true)[0];
+	const st = `${RUN}/modem-qcmap-${dev}.json`, s = parse(fs.readfile(st) ?? '') ?? {}, t0 = clock(true)[0];
 	const user = trim(sh("uci -q get neophoenix.modem.qcmap_user")) || 'admin', pass = getenv('NP_QPASS') ?? (trim(sh("uci -q get neophoenix.modem.qcmap_pass")) || 'admin'); // (NP_QPASS: tests)
 	const pw = xxtea64(pass, 'O2xiAxil09'), save = (x) => fs.writefile(st, sprintf('%J', { q: true, ...x }));
 	/* only a QCMAP page is ever sent a sign-in: other routers are left alone */
@@ -250,17 +250,17 @@ function qcmapweb(dev, host) {
 		s.q = true; save({});
 	}
 	/* taken over by a browser, or a password the stick refused */
-	if (s.away && now - s.away < 600 && now >= s.away) return null;
+	if (s.away && t0 - s.away < 600 && t0 >= s.away) return null;
 	/* (no readings: the page shows a password field for it) */
 	const locked = { source: 'qcmap', login: 'password', connected: false, type: '', carrier: '', bands: [], rsrp: null, rsrq: null, sinr: null };
 	if (s.refused == pw) return locked;
 	const ask = (page, f) => parse(post(dev, host, '/cgi-bin/qcmap_web_cgi', { Page: page, mask: '0', ...f, token: s.token ?? '' }));
 	let h = s.token ? ask('GetHomePageInfo', { network_signal_strength_lte: '0', network_signal_strength_nr5g: '0', network_signal_strength_result: 'SUCCESS' }) : null;
-	if (h?.result == 'Token_mismatch' || h?.result == 'AUTH_FAIL') { save({ away: now }); return null; }
+	if (h?.result == 'Token_mismatch' || h?.result == 'AUTH_FAIL') { save({ away: t0 }); return null; }
 	if (!h || h.result == 'NOT_LOGIN') {
 		const r = parse(post(dev, host, '/cgi-bin/qcmap_auth', { type: 'login', pwd: pw, timeout: '300', user }));
 		if (type(r) != 'object') return null;
-		if (r.result == 1) { save({ away: now }); return null; }
+		if (r.result == 1) { save({ away: t0 }); return null; }
 		if (!(r.result in [ 0, 2, '0', '2' ]) || !match(`${r.token ?? ''}`, /^[A-Za-z0-9+\/=_.-]{1,128}$/)) { save({ refused: pw }); return locked; }
 		s.token = r.token;
 		save({ token: s.token });
