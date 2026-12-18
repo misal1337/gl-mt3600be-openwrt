@@ -1,0 +1,38 @@
+#!/bin/sh /etc/rc.common
+# LuCI: a ubus connection of its own for every web request.
+#
+# uhttpd loads LuCI's dispatcher once and forks a worker per request, and
+# the dispatcher connects to ubus when it is loaded, so all workers shared
+# one connection. Two LuCI requests at the same time (a browser opening the
+# web interface makes several) read each other's replies, dropped them as
+# not theirs and waited until uhttpd killed them after 60 s; with at most
+# 3 workers, every page queued behind them: the web interface froze for
+# minutes. Upstream LuCI (25.12 and master, 2026-12) still has it.
+#
+# Inserts one line into the installed dispatcher, before uhttpd starts
+# (START 49 < 50), so it also covers a LuCI updated later; does nothing if
+# it is there already; says so in the log if LuCI's code has changed.
+START=49
+
+D=/usr/share/ucode/luci/dispatcher.uc
+MARK='NeoPhoenix: own ubus connection'
+
+boot() { start boot; }
+
+start() {
+	[ -f "$D" ] || return 0
+	grep -q "$MARK" "$D" && return 0
+	if ! grep -q '^dispatch = function(_http, path) {$' "$D" ||
+	   ! grep -q '^let ubus = connect();$' "$D"; then
+		logger -t neophoenix "LuCI's dispatcher has changed: its ubus fix was not applied"
+		return 0
+	fi
+	sed -i "/^dispatch = function(_http, path) {\$/,/^\thttp = _http;\$/ {
+		/^\thttp = _http;\$/a\\
+\tubus = connect() ?? ubus;	/* $MARK per request (see /etc/init.d/neophoenix-luci-ubus) */
+	}" "$D" && logger -t neophoenix "LuCI: own ubus connection per request"
+	# a running uhttpd still has the old dispatcher loaded
+	if [ "$1" != boot ] && /etc/init.d/uhttpd running; then
+		/etc/init.d/uhttpd restart
+	fi
+}

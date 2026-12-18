@@ -1,0 +1,5 @@
+#!/bin/sh
+# LuCI: own ubus connection per request (/etc/init.d/neophoenix-luci-ubus)
+/etc/init.d/neophoenix-luci-ubus enable
+/etc/init.d/neophoenix-luci-ubus start
+exit 0
