@@ -72,6 +72,21 @@ if [ "$drv" != ipheth ]; then
 	h=$(printf '%s' "$key" | md5sum | cut -c1-12)
 	mac=$(printf '%02x:%s:%s:%s:%s:%s' $(( (0x$(echo $h | cut -c1-2) & 0xfc) | 0x02 )) \
 		$(echo $h | cut -c3-4) $(echo $h | cut -c5-6) $(echo $h | cut -c7-8) $(echo $h | cut -c9-10) $(echo $h | cut -c11-12))
+	# kept as a netifd device section, so from the next plug-in on netifd
+	# sets it before the link comes up (no extra down/up, no DHCP restart);
+	# written once per device and name (a flash write only then)
+	sec=usbmac_$(echo $h | cut -c1-8)
+	if [ "$(uci -q get network.$sec.name)" != "$I" ] || [ "$(uci -q get network.$sec.macaddr)" != "$mac" ]; then
+		# another device that had this name before gives it up
+		for o in $(uci -q show network | sed -n "s/^network\.\(usbmac_[0-9a-f]*\)\.name='$I'$/\1/p"); do
+			[ "$o" = "$sec" ] || uci -q delete "network.$o"
+		done
+		uci set network.$sec=device
+		uci set network.$sec.name="$I"
+		uci set network.$sec.macaddr="$mac"
+		uci commit network
+	fi
+	# this time (first plug-in, or netifd was not told yet): set it now
 	if [ "$(cat "/sys/class/net/$I/address")" != "$mac" ]; then
 		up=; ip link show dev "$I" | grep -q '[<,]UP[,>]' && up=1
 		[ -n "$up" ] && ip link set dev "$I" down
