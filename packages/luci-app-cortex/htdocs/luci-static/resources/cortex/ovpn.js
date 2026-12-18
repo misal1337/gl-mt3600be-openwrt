@@ -73,7 +73,10 @@ return baseclass.extend({
 					E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(label(s)),
 						'data-tip': _('Remove'), 'click': () => this.remove(s) }, [ data.icon('trash-2') ]) ]) ]
 			], rows, null, _('No OpenVPN tunnels yet.')),
-			st.version ? E('p', { 'class': 'u-muted' }, [ st.version ]) : ''
+			/* the version alone (the build's [SSL] [EPOLL]… list says nothing to
+			   people), and whether Kernel Acceleration can work (DCO in that list) */
+			st.version ? E('p', { 'class': 'u-muted' }, [ [ (/OpenVPN [0-9.]+/.exec(st.version) || [ st.version ])[0],
+				/\[DCO\]/.test(st.version) ? _('Kernel Acceleration available') : null ].filter(Boolean).join(' · ') ]) : ''
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
 
