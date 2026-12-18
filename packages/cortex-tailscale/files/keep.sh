@@ -48,7 +48,8 @@ header() {
 # it is loaded, so it never stays loaded)
 unlocked() {
 	local rc
-	modprobe mtd-rw i_want_a_brick=1 2>/dev/null || insmod mtd-rw i_want_a_brick=1 2>/dev/null || {
+	# insmod: OpenWrt's modprobe drops the module option, so it always failed first
+	insmod mtd-rw i_want_a_brick=1 2>/dev/null || {
 		log "kmod-mtd-rw is missing"; return 1; }
 	"$@"; rc=$?
 	rmmod mtd-rw 2>/dev/null

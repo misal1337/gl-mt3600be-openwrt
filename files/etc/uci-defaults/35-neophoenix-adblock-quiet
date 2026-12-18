@@ -1,0 +1,23 @@
+#!/bin/sh
+# Ad Blocking switched off: adblock-fast still started itself at every
+# connection up and logged "[ERROR] ... is currently disabled!" (44 times
+# in one afternoon). Switched off, it now waits only for its settings to
+# change (switching it on in Cybersecure starts it as before).
+F=/etc/init.d/adblock-fast
+[ -f "$F" ] || exit 0
+grep -q 'NeoPhoenix: off' "$F" && exit 0
+L='		procd_add_raw_trigger "interface.*.up" 5000 "/etc/init.d/${packageName}" start'
+if [ "$(grep -cxF -- "$L" "$F")" != 1 ]; then
+	logger -t neophoenix "adblock-fast changed: its start at every connection up is left as it is"
+	exit 0
+fi
+awk -v l="$L" '$0 == l {
+	print "\t\t# NeoPhoenix: off: wait for the settings to change, not for every connection up"
+	print "\t\tif [ \"$(uci -q get \"${packageName}.config.enabled\")\" != 1 ]; then"
+	print "\t\t\tprocd_add_config_trigger \"config.change\" \"$packageName\" \"/etc/init.d/${packageName}\" reload"
+	print "\t\telse"
+	print "\t" $0
+	print "\t\tfi"
+	next } { print }' "$F" > "$F.new" && sh -n "$F.new" && cat "$F.new" > "$F"
+rm -f "$F.new"
+exit 0
