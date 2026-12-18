@@ -436,7 +436,9 @@ fi
 [ -z "$WIFI_STORE" ] || echo "$key" > "$OUT/packages/WIFI_KEY"
 ls -l "$OUT/packages"
 # (a library with an ABI version carries it in the name: libustream-mbedtls20201210-<version>.apk)
-missing=$(for p in $(ourpkgs) $COLLECTD; do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
+# a build-only library (BUILDONLY:=1, the Slate's lvgl) makes no package of its own
+buildonly=$(grep -l '^ *BUILDONLY:=1' "$TOP"/packages/*/Makefile "$TOP"/devices/"$DEVICE"/packages/*/Makefile 2>/dev/null | xargs -r -n1 dirname | xargs -r -n1 basename)
+missing=$(for p in $(ourpkgs | grep -vxF "${buildonly:-.}") $COLLECTD; do { ls "$OUT/packages/$p"-[0-9]*.apk || ls "$OUT/packages/$p"[0-9]*-[0-9]*.apk; } >/dev/null 2>&1 || echo "$p"; done)
 if [ "$WIFI" = backport ]; then
 	for p in kmod-cfg80211 kmod-mac80211 kmod-mt7996e $([ "$DEVICE" != slate7pro ] || echo kmod-mt7996-233-firmware); do ls "$OUT/packages/$p"-[0-9]*.apk >/dev/null 2>&1 || missing="$missing $p"; done
 fi
