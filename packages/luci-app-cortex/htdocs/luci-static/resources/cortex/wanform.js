@@ -527,6 +527,12 @@ return baseclass.extend({
 		   trm_wwan) is set up on Settings › Repeater, which picks the network */
 		const rep = !n && !!ctx.repeater;
 
+		/* the USB connection follows whatever is plugged into the USB port
+		   (hotplug 30-beryl7-usbwan): its port is shown, not chosen */
+		if (n == 'usb' && r.port && data.portLabel(r.port) == r.port)
+			f.select('port', _('Port'), r.port, [ [ r.port, `USB · ${r.port}` ] ], { fixed: true,
+				help: _('The phone or modem plugged into the USB port. Another one plugged in later is used by itself.') });
+		else
 		f.select('port', _('Port'), r.port, [ [ '', _('Select a port') ], ...eth.map((p) => [ p, ctx.up(p) ? _('%s (link active)').format(`${data.portLabel(p)} · ${p}`) : `${data.portLabel(p)} · ${p}` ]),
 			...(rep ? [ [ REPEATER, _('WiFi Repeater (hotel, café or other Wi-Fi)') ] ] : []),
 			...(pon ? [ [ PON, tx ? _('Fibre (PON)') : _('Fibre (PON), upstream not available yet') ] ] : []) ], {

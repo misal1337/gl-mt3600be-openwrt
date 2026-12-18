@@ -231,6 +231,8 @@ const Form = baseclass.extend({
 		const s = E('select', { 'class': 'cbi-input-select', 'aria-label': typeof label == 'string' && label ? label : null,
 			'change': () => this.changed() },
 			choices.map(([ v, t ]) => E('option', { 'value': v, 'selected': String(v) == String(val ?? '') ? '' : null }, [ t ])));
+		/* o.fixed: shown, kept, not changeable */
+		if (o?.fixed) s.disabled = true;
 
 		return this.add(Object.assign({ key, ctl: s, get: () => s.value }, o), label);
 	},
