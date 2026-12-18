@@ -64,6 +64,9 @@ OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tail
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor
 	ustream-ssl ttyd openvpn collectd)
+# the Slate 7 Pro's touchscreen (devices/slate7pro/packages): LVGL, blogic's
+# ucode module for it (with our SPI panel and CST3530 touch) and his panel app
+[ "$DEVICE" != slate7pro ] || OURS+=(lvgl ucode-mod-lvgl neophoenix-panel)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -133,6 +136,9 @@ IMAGE_PACKAGES=(
 	ttyd luci-app-ttyd curl ca-bundle jsonfilter ip-full ethtool resolveip
 	luci-app-firewall luci-app-package-manager luci-app-pbr
 )
+# the Slate 7 Pro: its touchscreen (spidev for the panel; i2c-dev, GPIO and
+# PWM are in the kernel)
+[ "$DEVICE" != slate7pro ] || IMAGE_PACKAGES+=(neophoenix-panel kmod-spi-dev)
 
 log() { printf '\n=== %s\n' "$*"; }
 
@@ -232,7 +238,8 @@ SDK=$(fetch "$BASE/$N")
 cd "$SDK"
 # feeds: fetched once per cache (the release feeds of 25.12)
 [ -d feeds/packages ] || { ./scripts/feeds update -a >/dev/null && ./scripts/feeds install -a >/dev/null; }
-rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
+rm -rf package/beryl7 package/beryl7-snapshot package/beryl7-device && ln -s "$TOP/packages" package/beryl7
+[ ! -d "$TOP/devices/$DEVICE/packages" ] || ln -s "$TOP/devices/$DEVICE/packages" package/beryl7-device
 # our wireless-regdb (India DFS) replaces the SDK's own copy, and so do our
 # ustream-ssl and ttyd (a certificate per Dynamic DNS name: /etc/ssl/sni),
 # openvpn (master's, with its netifd protocol) and collectd (packages/collectd)
@@ -285,7 +292,8 @@ printf '# CONFIG_ALL_KMODS is not set\n# CONFIG_ALL_NONSHARED is not set\n# CONF
 # selected by itself (a fresh SDK, e.g. a new snapshot, compiles nothing)
 ourpkgs() { # the binary packages of packages/*
 	local mk
-	for mk in "$TOP"/packages/*/Makefile; do
+	for mk in "$TOP"/packages/*/Makefile "$TOP"/devices/"$DEVICE"/packages/*/Makefile; do
+		[ -f "$mk" ] || continue
 		sed -n -e 's/^define Package\/\([A-Za-z0-9._+-]*\)$/\1/p' -e 's/^define KernelPackage\/\([A-Za-z0-9._+-]*\)$/kmod-\1/p' "$mk"
 		if grep -q 'luci\.mk' "$mk"; then basename "$(dirname "$mk")"; fi
 	done | sort -u
@@ -384,6 +392,7 @@ mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
 	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' -o -name 'collectd*' \
+	-o -name 'ucode-mod-lvgl*' -o -name 'neophoenix-panel*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
