@@ -22,7 +22,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 ### Internet
 - **Multi-WAN failover** across the WAN port, the Wi-Fi repeater and USB tethering: order them with WAN Priority, and the dashboard follows
 - **Hotel Wi-Fi repeater** with captive-portal login pages, shared with every device; saved networks join automatically
-- **Internet over USB**: Android and iPhone tethering, 4G/5G modems, with their model, band and signal shown
+- **Internet over USB**: Android and iPhone tethering, 4G/5G modems and sticks of any maker, with their model, band, signal and USB link speed shown
 - **USB Ethernet adapters** (1G to 10G: Realtek, ASIX, Aquantia and more) become extra LAN ports when plugged in
 - **Gateway Ports**: each port coloured by its link speed, with its chipset and a speed setting (Auto, or a maximum)
 - **IPv6 Passthrough** on by default, hardware NAT (PPPoE included), Detect MTU, Smart Queues
@@ -41,7 +41,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - **AmneziaWG**: import from the Amnezia app; shows the country, server and last handshake
 - **PIA VPN**, **NordVPN** and **Proton VPN**: pick regions or import the provider's files; **OpenVPN** for everyone else
 - **WireGuard** tunnels; **Route All** and **Kill Switch** switches on every VPN, one VPN carrying all traffic at a time
-- **Dynamic DNS** (Cloudflare and more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own
+- **Dynamic DNS** (Cloudflare and more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own; it follows the connection in use
 - **WAN Access** to the web page, separately for IPv4 and IPv6
 
 ### Network and security
