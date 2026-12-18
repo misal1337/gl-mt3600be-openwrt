@@ -260,9 +260,9 @@ return baseclass.extend({
 		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem);
 		/* why an address family is not offered: a private IPv4 (another
 		   router or CGNAT in front), or no public IPv6 */
-		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 is not available: this connection has %s, a private address (behind another router or the provider\'s CGNAT), so Dynamic DNS and SSL certificates cannot use IPv4.').format(pub.addr) :
-			_('IPv4 is not available: this connection has no public IPv4 address.');
-		const why6 = pub.v6 ? null : _('IPv6 is not available: this connection has no public IPv6 address.');
+		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 DDNS is not available: this connection has %s, a private address (behind another router or the provider\'s CGNAT), so Dynamic DNS and SSL certificates cannot use IPv4.').format(pub.addr) :
+			_('IPv4 DDNS is not available: this connection has no public IPv4 address.');
+		const why6 = pub.v6 ? null : _('IPv6 DDNS is not available: this connection has no public IPv6 address.');
 		const wrap = E('div', { 'class': 'u-wddns' });
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
 		const label = (s) => s == CF ? 'Cloudflare' : s;
