@@ -153,7 +153,7 @@ return baseclass.extend({
 			help: _('If the server asks for one: the OpenVPN username from your provider\'s account page (Proton VPN and NordVPN have separate OpenVPN credentials, not your account login; Private Internet Access uses the account login).') });
 		f.input('password', _('Password'), '', { password: true,
 			placeholder: s?.password ? _('Unchanged') : '', help: _('Kept on this router, readable only by its administrators.') });
-		f.check('dco', _('Kernel Acceleration'), s?.dco == '1', _('Run the tunnel inside the kernel'), { toggle: true,
+		f.check('dco', '', s?.dco == '1', _('Kernel Acceleration'), { toggle: true,
 			help: _('Faster: the encryption runs in the kernel, as with WireGuard, instead of in the OpenVPN program. Needs an AES-GCM or ChaCha20 cipher (most providers); with other ciphers the tunnel runs the normal way. Off by default while it is new.') });
 
 		const done = (close) => () => { close(); this.refresh(); };
