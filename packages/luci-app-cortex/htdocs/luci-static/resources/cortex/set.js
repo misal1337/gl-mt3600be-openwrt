@@ -998,7 +998,11 @@ return baseclass.extend({
 		if (VPN_NAME[proto]) {
 			const pro = this.vpnProvider(s), kind = PRO_NAME[pro] || VPN_NAME[proto];
 			const same = uci.sections('network', 'interface').filter((x) => x.proto == proto && this.vpnProvider(x) == pro).length;
-			return same > 1 || pro ? `${kind} · ${s.cortex_label || exits?.[n] || n}` : kind;
+			/* its own name or exit country whenever one is known, even for the
+			   only tunnel of its kind (one OpenVPN read just "OpenVPN") */
+			const where = s.cortex_label || exits?.[n];
+
+			return same > 1 || pro ? `${kind} · ${where || n}` : where ? `${kind} · ${where}` : kind;
 		}
 		return n.length <= 4 ? n.toUpperCase() : n;
 	},
