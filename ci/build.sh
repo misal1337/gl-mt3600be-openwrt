@@ -70,8 +70,9 @@ IMAGE_PACKAGES=(
 	cortex-repeater travelmate luci-app-travelmate
 	cortex-amneziawg amneziawg-tools kmod-amneziawg
 	# OpenVPN as a network interface (proto openvpn: packages/openvpn, OpenWrt
-	# packages master's, on OpenSSL which the image has already)
-	openvpn-openssl
+	# packages master's, on OpenSSL which the image has already); its data
+	# channel offload module, used only by tunnels that turn it on
+	openvpn-openssl kmod-ovpn-backports
 	# Zapret Unblocking (Dashboard): DPI circumvention, no tunnel
 	zapret-nfqws kmod-nft-queue
 	# USB Internet (files/etc/hotplug.d/net/30-beryl7-usbwan sets it up):
@@ -278,8 +279,9 @@ ourpkgs() { # the binary packages of packages/*
 }
 ourpkgs | sed 's/.*/CONFIG_PACKAGE_&=m/' >> .config
 # openvpn names its packages with $(call ...): not found above; its OpenSSL
-# build only (DCO off: packages/openvpn/Config-openssl.in)
-printf 'CONFIG_PACKAGE_openvpn-openssl=m\n' >> .config
+# build only, with data channel offload (DCO); each tunnel has it off unless
+# turned on (files/lib/netifd/proto/openvpn.uc)
+printf 'CONFIG_PACKAGE_openvpn-openssl=m\nCONFIG_OPENVPN_openssl_ENABLE_DCO=y\nCONFIG_PACKAGE_kmod-ovpn-backports=m\n' >> .config
 # collectd's plugins are named by a $(call ...) too
 COLLECTD=$(sed -n 's/^$(eval $(call BuildPlugin,\([^,]*\),.*/collectd-mod-\1/p' "$TOP/packages/collectd/Makefile")
 printf 'CONFIG_PACKAGE_%s=m\n' $COLLECTD >> .config

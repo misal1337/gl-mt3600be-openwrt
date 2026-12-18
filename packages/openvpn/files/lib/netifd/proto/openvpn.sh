@@ -124,6 +124,8 @@ proto_openvpn_init_config() {
 	option_builder add OPENVPN_PARAMS_STRING string
 	option_builder add OPENVPN_PARAMS_FILE file
 	option_builder add OPENVPN_LIST list
+	# data channel offload (the tunnel in the kernel): only when asked for
+	proto_config_add_boolean "dco:bool"
 }
 
 proto_openvpn_setup() {
@@ -157,6 +159,11 @@ proto_openvpn_setup() {
 	option_builder build OPENVPN_PARAMS_STRING string
 	option_builder build OPENVPN_PARAMS_FILE file
 	option_builder build OPENVPN_LIST list
+
+	# data channel offload only for a tunnel with option dco '1': off by
+	# default, also for tunnels made before there was a choice
+	json_get_vars dco disable_dco
+	[ "$dco" = 1 ] || [ "$disable_dco" = 1 ] || append exec_params "--disable-dco"
 
 	proto_add_dynamic_defaults
 

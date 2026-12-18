@@ -11,8 +11,9 @@
 # the Primary connection by the router itself, not a netifd host dependency
 # (a failover took the tunnel down with the old connection), and a default
 # route only when the configuration asks for all traffic. Data channel
-# offload (DCO) is off: its kernel module was slower than plain OpenVPN on
-# some 25.12 routers. PKG_RELEASE 100 so the image takes it.
+# offload (DCO) is built in but off for each tunnel unless its option dco is
+# '1' (Settings > VPN, "Kernel acceleration"): it measured faster, but not
+# yet proven steady. PKG_RELEASE 100 so the image takes it.
 
 include $(TOPDIR)/rules.mk
 
