@@ -5,3 +5,4 @@
 /etc/cortex/isp-known.json
 # the wired devices the dashboard can wake (Wake on LAN)
 /etc/cortex/wol.json
+/etc/cortex/ovpn-countries.json
