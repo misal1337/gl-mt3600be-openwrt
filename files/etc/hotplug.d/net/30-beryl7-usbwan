@@ -58,6 +58,27 @@ if [ -n "$modem" ]; then
 fi
 
 case "$drv" in rndis_host|cdc_ether|cdc_ncm|cdc_eem|ipheth) ;; *) exit 0 ;; esac
+
+# A fixed MAC for this device: modems that act as a router on USB (the
+# RM520N's ECM) and Android tethering make up a new one each time they
+# come up, so the IPv6 address changed with every replug or restart and
+# the modem's IPv6 allow (Set Up, cortex-upstream6, kept per MAC) no
+# longer matched. Locally administered, from the device's maker, model and
+# serial number (its USB port when it has none): the same device always
+# gets the same one. Not for iPhones (ipheth: the phone's own, fixed MAC).
+if [ "$drv" != ipheth ]; then
+	ud=$(dirname "$(readlink -f "/sys/class/net/$I/device")")
+	key="$(cat "$ud/idVendor" "$ud/idProduct" 2>/dev/null | tr '\n' :)$(cat "$ud/serial" 2>/dev/null || basename "$ud")"
+	h=$(printf '%s' "$key" | md5sum | cut -c1-12)
+	mac=$(printf '%02x:%s:%s:%s:%s:%s' $(( (0x$(echo $h | cut -c1-2) & 0xfc) | 0x02 )) \
+		$(echo $h | cut -c3-4) $(echo $h | cut -c5-6) $(echo $h | cut -c7-8) $(echo $h | cut -c9-10) $(echo $h | cut -c11-12))
+	if [ "$(cat "/sys/class/net/$I/address")" != "$mac" ]; then
+		up=; ip link show dev "$I" | grep -q '[<,]UP[,>]' && up=1
+		[ -n "$up" ] && ip link set dev "$I" down
+		ip link set dev "$I" address "$mac" && logger -t usbwan "$I ($drv): fixed MAC $mac"
+		[ -n "$up" ] && ip link set dev "$I" up
+	fi
+fi
 if uci -q get network.usb >/dev/null; then
 	# replugged (the name can change, usb0 / usb1 / eth1): follow it, unless
 	# the owner pointed it somewhere else than a USB port
