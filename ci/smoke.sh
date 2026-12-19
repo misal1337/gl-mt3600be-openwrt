@@ -961,7 +961,8 @@ ip link set mulsrv netns mul
 n="ip netns exec mul"; $n ip link set lo up; $n ip link set mulsrv up
 for a in 10.64.0.1 100.64.0.7 1.1.1.1 8.8.8.8; do $n ip addr add $a/32 dev mulsrv; done
 $n ip route add default dev mulsrv
-$n dnsmasq -C /dev/null --no-resolv --no-hosts --user=root --bind-interfaces --listen-address=10.64.0.1 --address=/np.mull/192.0.2.9 --pid-file=/tmp/mull.pid
+$n dnsmasq -C /dev/null --no-resolv --no-hosts --user=root --bind-interfaces --listen-address=10.64.0.1 --address=/np.mull/9.9.9.77 --pid-file=/tmp/mull.pid
+# (a public address: dnsmasq's rebind protection drops private and test ones)
 # a device behind the router
 ip link add vmc0 type veth peer name vmc1 && ip link set vmc1 netns cli && ip link set vmc0 up && { ip link set vmc0 master "$lan" 2>/dev/null || echo NOBRIDGE; }
 c="ip netns exec cli"; $c ip link set lo up; $c ip link set vmc1 up; $c ip addr add "${me%.*}.77/24" dev vmc1; $c ip route add default via "$me"
@@ -1016,8 +1017,8 @@ $c ping -q -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 && echo DEVICE_OK
 ping -q -c 2 -W 3 -I mullvad0 100.64.0.7 >/dev/null 2>&1 && echo CGNAT_OK
 echo "tsret=$(iptables -S ts-input | grep -cE -- '-i (mullvad|wgc)[0-9] -j RETURN')"
 F=$(sed -n "s/^conf-dir=\([^,]*\).*/\1/p" /var/etc/dnsmasq.conf.* | head -n1)/neophoenix-vpndns.conf
-echo "dns=$(grep -c '^server=10.64.0.1@mullvad0$' "$F") other=$(grep '^server=[0-9]' "$F" | grep -vc '^server=10.64.0.1@mullvad0$')"; sleep 2
-nslookup np.mull 127.0.0.1 2>/dev/null | grep -q 192.0.2.9 && echo DNS_OK
+echo "dns=$(grep -c '^server=10.64.0.1@mullvad0$' "$F") other=$(grep '^server=[0-9]' "$F" | grep -vc '^server=10.64.0.1@mullvad0$')"; for i in 1 2 3 4 5; do sleep 2; nslookup -type=a np.mull 127.0.0.1 2>/dev/null | grep -q 9.9.9.77 && { echo DNS_OK; break; }; [ $i != 5 ] || { echo "direct: $(nslookup -type=a np.mull 10.64.0.1 2>&1 | tail -n 3 | tr '\n' ' ')"; pgrep -af dnsmasq; cat "$F"; logread | grep dnsmasq | tail -n 8; }; done
+$c nslookup -type=a np.mull "$me" 2>/dev/null | grep -q 9.9.9.77 && echo DNS_DEVICE_OK
 echo "masq=$(nft list ruleset | grep -cE 'srcnat_(mullvad|wgc)[0-9] *\{|chain srcnat_(mullvad|wgc)[0-9]')"
 # nothing new comes in from the tunnel
 $n ping -q -c 1 -W 2 10.71.2.3 >/dev/null 2>&1; nft list chain inet fw4 input_mullvad0 | grep -q reject && echo IN_REJECT
@@ -1044,7 +1045,7 @@ EOS
 cat "$W/mull.txt"
 if grep -q '^SKIP' "$W/mull.txt"; then echo "SKIPPED: no WireGuard in this kernel"
 else
-	for t in 'TSRULE' 'up=6' 'run=wireguard mullvad0' 'rules=11' 'default=mullvad0' ROUTER_OK DEVICE_OK CGNAT_OK 'tsret=6' 'dns=1 other=0' DNS_OK 'masq=[6-9]' IN_REJECT KS_OK KS_DEVICE_OK \
+	for t in 'TSRULE' 'up=6' 'run=wireguard mullvad0' 'rules=11' 'default=mullvad0' ROUTER_OK DEVICE_OK CGNAT_OK 'tsret=6' 'dns=1 other=0' DNS_OK DNS_DEVICE_OK 'masq=[6-9]' IN_REJECT KS_OK KS_DEVICE_OK \
 		'second=0/0 first=1 run=wireguard mullvad0' STILL_OK 'off=0/gone/0' TUNNEL_STAYS 'left=0'; do grep -qE "^$t\$" "$W/mull.txt" || bad "Mullvad: no '$t'"; done
 	grep -q '^FWMSG' "$W/mull.txt" && bad "Mullvad: the firewall complains about the tunnels' zones"
 fi
