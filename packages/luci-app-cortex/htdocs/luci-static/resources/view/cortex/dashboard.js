@@ -1390,9 +1390,10 @@ return view.extend({
 	 * switch (vpn), or only a line with one connection (one).
 	 *
 	 * Between vpn and the others it changes with a short animation, in two
-	 * halves: stripLeave on the old row (a third and further tiles go, the
-	 * labels fade; the old row stays in place meanwhile), then stripEnter on
-	 * the new one (one tile splits into two, both make way for the switch).
+	 * halves: stripLeave on the old row (its labels and a third and further
+	 * tiles go; the old row stays in place meanwhile), then stripEnter on the
+	 * new one (one tile splits into two, both make way for the switch, and
+	 * the labels come in when the tiles have their size).
 	 */
 	strip(mode, tiles, make) {
 		const el = this.stripEl, old = this.stripMode;
@@ -1471,23 +1472,18 @@ return view.extend({
 		el.classList.add('anim');
 		if (old == 'wan') {
 			const more = b.slice(2);
+			labels(b.slice(0, 2));
 			more.forEach((x) => go(x, gone, 200));
-			labels(b.slice(0, 2), more.length ? 110 : 0);
-			return (more.length ? 250 : 140) * SLOW;
+			return (more.length ? 210 : 140) * SLOW;
 		}
 		go(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 140);
-		go(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 260);
-		if (tiles > 1) {
-			labels(b, 120);
-			return 260 * SLOW;
-		}
-		go(b[1], gone, 260);
-		if (mode == 'wan') {
-			labels(b.slice(0, 1), 120);
-			return 260 * SLOW;
-		}
-		go(el, { ...(this.stripLine || { height: '1px' }), opacity: 0 }, 140, 260);
-		return 400 * SLOW;
+		/* the labels first, then the empty tiles take the room back */
+		labels(b);
+		go(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 260, 110);
+		if (tiles < 2) go(b[1], gone, 260, 110);
+		if (mode == 'wan') return 370 * SLOW;
+		go(el, { ...(this.stripLine || { height: '1px' }), opacity: 0 }, 140, 370);
+		return 510 * SLOW;
 	},
 
 	stripEnter(el, from, mode) {
@@ -1499,18 +1495,20 @@ return view.extend({
 
 		el.classList.add('anim');
 		if (mode == 'wan') {
-			labels(b.slice(0, from.tiles));
-			b.slice(from.tiles).forEach((x) => come(x, gone, 260));
-			return 270 * SLOW;
+			const more = b.slice(from.tiles);
+			more.forEach((x) => come(x, gone, 260));
+			labels(b, more.length ? 250 : 0);
+			return (more.length ? 460 : 210) * SLOW;
 		}
 		/* one tile: the row opens from the line, then the tile splits */
 		const open = from.line ? 140 : 0, split = from.tiles < 2;
 		if (open) come(el, { ...from.line, opacity: 0 }, open);
-		else labels(split ? b.slice(0, 1) : b);
 		come(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 320, open);
 		if (split) come(b[1], gone, 320, open);
 		come(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 220, open + 110);
-		return (open + 340) * SLOW;
+		/* ISP and VPN: once the tiles have their size */
+		labels(b, open + 310);
+		return (open + 520) * SLOW;
 	},
 
 	wanSwitch(wlAll, ui, act) {
