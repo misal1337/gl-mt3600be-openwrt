@@ -352,6 +352,12 @@ span.u-dpick-logo { display: none; }
 .u-dvpin-r .u-dvpn-logo { flex: none; width: 18px; height: 18px; }
 .u-dvpin-n { flex: 1; min-width: 0; overflow: hidden; color: var(--u-t1); text-overflow: ellipsis; white-space: nowrap; }
 .u-dvpin-r .u-ks { flex: none; margin-left: 14px; }
+/* disabled on the VPN page: nothing to switch here */
+.u-dvpin-r.off .u-dvpn-logo { opacity: .45; }
+.u-dvpin-r.off .u-dvpin-n { color: var(--u-t3, var(--u-t2)); }
+.u-dvpin-r.off .u-ks { cursor: not-allowed; }
+.u-dvpin-r.off input.u-toggle { pointer-events: none; }
+.u-dvpin-o { flex: none; font-size: 12px; }
 /* the ring and tick of a switch being applied: left of it, inside the card
    (right of it is the line between the columns) */
 .u-dvpin-r .u-ksi { right: calc(100% + 6px); left: auto; }

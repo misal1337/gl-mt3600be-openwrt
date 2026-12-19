@@ -1787,7 +1787,7 @@ return view.extend({
 	vpnLock() {
 		const show = () => {
 			const on = this.vpnLocked();
-			[ ...(this.vpinEl?.querySelectorAll('input.u-toggle') || []), this.vswEl?.querySelector('.u-toggle') ].forEach((t) => { if (t) t.disabled = on; });
+			[ ...(this.vpinEl?.querySelectorAll('input.u-toggle') || []), this.vswEl?.querySelector('.u-toggle') ].forEach((t) => { if (t) t.disabled = on || !!t.closest('.u-dvpin-r.off'); });
 			return on;
 		};
 		if (!show() || this.lockTimer) return;
@@ -2356,11 +2356,25 @@ return view.extend({
 		/* as on the VPN page: green carries all traffic, blue connected, grey not */
 		const all = (sid) => uci.get('network', sid, 'route_allowed_ips') != '0' || (this.vpnWait?.st || this.vpnSt)?.running?.name == sid;
 		const dot = (sid) => `u-dwsw-d${up(sid) ? all(sid) ? ' up' : ' part' : ''}`;
+		/* a disabled VPN (Enabled off on the VPN page) carries nothing: its
+		   switch is grey and off until it is enabled there */
+		const off = (sid) => uci.get('network', sid, 'disabled') == '1' && !up(sid);
 		/* the VPN that carries all traffic is on here whatever waits in this
 		   browser's unsaved changes */
 		const sync = (el) => el.querySelectorAll('.u-dvpin-r').forEach((r) => {
 			r.querySelector('.u-dwsw-d').className = dot(r.dataset.sid);
-			if (!switching() && !this.vpnBusy) r.querySelector('input.u-toggle').checked = all(r.dataset.sid);
+			if (switching() || this.vpnBusy) return;
+			const t = r.querySelector('input.u-toggle'), no = off(r.dataset.sid);
+			r.classList.toggle('off', no);
+			t.checked = !no && all(r.dataset.sid);
+			t.disabled = no || this.vpnLocked();
+			r.querySelector('.u-dvpin-o').hidden = !no;
+			[ r.querySelector('.u-dvpin-n'), t.closest('.u-ks') ].forEach((e) => {
+				e.cxTip ??= e.dataset.tip || '';
+				const tip = no ? _('This VPN is disabled. Enable it on the VPN page first.') : e.cxTip;
+				if (tip) e.dataset.tip = tip;
+				else delete e.dataset.tip;
+			});
 		});
 		const key = pins.map((sid) => [ sid, uci.get('network', sid, 'disabled'), names[sid] ].join(':')).join('|');
 
@@ -2384,13 +2398,17 @@ return view.extend({
 				E('span', {}, [ _('VPN'), cui.icon('chevron-right') ]) ]),
 			...pins.map((sid) => {
 				const s = uci.get('network', sid);
-				const off = s.disabled == '1';
-				return E('div', { 'class': 'u-dvpin-r', 'data-sid': sid }, [
+				const sw = set.vpnRouteAll(sid, () => guard(sid)), box = sw.querySelector('input.u-toggle'), was = box.cxSync;
+				const row = E('div', { 'class': 'u-dvpin-r', 'data-sid': sid }, [
 					E('i', { 'class': dot(sid), 'aria-hidden': 'true' }),
 					vpnlogos.logo(logo(s), 'u-dvpn-logo'),
-					E('span', { 'class': 'u-dvpin-n', 'data-tip': off ? _('Off: Route All applies once it is enabled') : null }, [ set.netLabel(sid, names) ]),
-					set.vpnRouteAll(sid, () => guard(sid))
+					E('span', { 'class': 'u-dvpin-n' }, [ set.netLabel(sid, names) ]),
+					E('span', { 'class': 'u-dvpin-o u-muted', 'hidden': '' }, [ _('Disabled') ]),
+					sw
 				]);
+				/* after another switch was applied every switch is set from the settings */
+				box.cxSync = () => { if (row.classList.contains('off')) box.checked = false; else was(); };
+				return row;
 			})
 		]);
 		this.vpinEl.addEventListener('change', (ev) => {
