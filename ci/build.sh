@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build the Beryl 7 (or, DEVICE=berylax, flint2 or slate7pro, the Beryl AX, Flint 2 or Slate 7 Pro) firmware on Linux x86_64 (GitHub Actions):
-# OPENWRT=25.12.6 (default, the release), 25.12-SNAPSHOT or OPENWRT=snapshot (OpenWrt main as
+# OPENWRT=25.12-SNAPSHOT (default, the 25.12 branch), 25.12.6 (a release) or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
-#   1. OpenWrt SDK 25.12.6 (mediatek/filogic) compiles packages/* (Cortex UI,
+#   1. OpenWrt's SDK (mediatek/filogic) compiles packages/* (Cortex UI,
 #      Tailscale, AmneziaWG module + tools) against the release kernel;
-#   2. the Image Builder 25.12.6 makes the sysupgrade image from the release
+#   2. the Image Builder makes the sysupgrade image from the release
 #      packages plus ours, with files/ on top.
 # WIFI=backport (default on a release base): the Wi-Fi stack and driver of
 # OpenWrt main (mac80211 7.2 + mt76, pinned at OWRT_MAIN) compiled in the
@@ -14,9 +14,10 @@
 # Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
 set -euo pipefail
 
-# Default 25.12.6, the release (v0.4 went back to it from v0.3's branch
-# build). 25.12-SNAPSHOT builds OpenWrt's nightly of the 25.12 branch.
-VER=${OPENWRT:-25.12.6}
+# Default 25.12-SNAPSHOT, OpenWrt's nightly of the 25.12 branch, since 2.10:
+# its kernel has the fix for CVE-2026-139281 (6.12.119+), which the 25.12.6
+# release (6.12.112, 0.4 to 2.9) does not. Back to a release with 25.12.7.
+VER=${OPENWRT:-25.12-SNAPSHOT}
 WIFI=${WIFI:-backport}
 # OpenWrt main as of 2026-12-14 (bce80a4): its mac80211 and mt76 (2026-12-09)
 OWRT_MAIN=bce80a4b28e4d5cbf42b99433bf2d1563764ee4f
@@ -501,6 +502,14 @@ log "done: $(basename "$IMG")"
 ls -l "$OUT"
 du -sh "$WORK"/*/ 2>/dev/null || true
 
+# the kernel must have the fix for CVE-2026-139281 (IPv6 fragments past the
+# firewall; 6.12.119). A release without it builds only when asked for by name.
+KV=$(sed -n 's/^kernel - \([0-9.]*\).*/\1/p' "$OUT"/*.manifest | head -n 1)
+echo "kernel $KV"
+case $VER in *-SNAPSHOT)
+	[ -n "$KV" ] && [ "$(printf '%s\n' 6.12.119 "$KV" | sort -V | head -n 1)" = 6.12.119 ] || {
+		echo "kernel ${KV:-unknown} is older than 6.12.119: CVE-2026-139281 is not fixed"; exit 1; } ;;
+esac
 # our regulatory database (India: DFS-ETSI, so DFS channels work)
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
