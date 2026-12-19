@@ -473,7 +473,7 @@ return view.extend({
 		poll.add(() => this.history(), 60);
 		/* a VPN turned on or off (here, on the VPN page or by the guard): the switch follows */
 		this.vpnKey = JSON.stringify([ this.vpnSt?.running ?? null, !!this.vpnSt?.fallback, !!this.vpnSt?.dead ]);
-		poll.add(() => L.resolveDefault(callVpn(), this.vpnSt).then((v) => {
+		const vpnNow = () => L.resolveDefault(callVpn(), this.vpnSt).then(async (v) => {
 			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			const v6 = this.vpnSt?.v6_addr;
 			this.vpnSt = v;
@@ -481,13 +481,22 @@ return view.extend({
 			if (k != this.vpnKey && !this.vpnBusy) {
 				this.vpnKey = k;
 				this.vswEl = null;
+				/* the tunnel's route is new too: without it the Internet card
+				   waited for the next 30 s reading to show the VPN */
+				await Promise.all([ this.pinLoad(), L.resolveDefault(data.load(true), null).then((n) => {
+					if (n) { this.snap = n; this.snapAt = Date.now(); }
+				}) ]);
 				/* another VPN or server: its address and ISP are asked anew */
 				const n = v?.running?.kind == 'tailscale' ? 'tailscale' : v?.running?.name;
 				if (n && this.isp?.wans) delete this.isp.wans[n];
 				this.ispAsked = 0;
 				this.draw();
 			}
-		}), 10);
+		});
+		poll.add(vpnNow, 10);
+		/* a switch of the VPN Route All card was applied: the Internet card
+		   follows now, not at the next poll */
+		document.addEventListener('cortex-switched', vpnNow);
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
 		poll.add(() => Promise.all([ update.status().then((u) => u || this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
@@ -1504,8 +1513,8 @@ return view.extend({
 		return L.resolveDefault(callVpnOff(vr.kind, vr.name), null).then((r) => {
 			if (!r?.ok)
 				ui.addNotification(null, E('p', {}, [ _('%s could not be turned off. Try again on the VPN page.').format(title) ]), 'danger');
-			return L.resolveDefault(callVpn(), this.vpnSt);
-		}).then((v) => {
+			return Promise.all([ L.resolveDefault(callVpn(), this.vpnSt), this.pinLoad() ]);
+		}).then(([ v ]) => {
 			this.vpnSt = v;
 			this.vpnKey = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			this.vpnBusy = false;
@@ -1981,6 +1990,15 @@ return view.extend({
 		]), { extra: q ? E('span', { 'class': q == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[q] ]) : null });
 	},
 
+	/* the pinned VPNs' settings as the router has them now (turned off in the
+	   Internet card, on the VPN page or by the guard); not while a switch is
+	   being applied, its change would be dropped (it loads them itself) */
+	pinLoad() {
+		if (!this.setMod || document.documentElement.classList.contains('u-switching')) return Promise.resolve();
+		uci.unload('network');
+		return uci.load('network').catch(() => null);
+	},
+
 	/*
 	 * VPN Route All: the Route All switches of up to 3 tunnels pinned on the
 	 * VPN page (cortex.extra vpn_pins), between Default WiFi Speeds and
@@ -1997,9 +2015,19 @@ return view.extend({
 
 		const names = this.vpnSt?.names || {};
 		const up = (sid) => (this.snap?.ifaces || []).some((i) => i.interface == sid && i.up);
-		const key = pins.map((sid) => [ sid, uci.get('network', sid, 'route_allowed_ips'), uci.get('network', sid, 'disabled'), up(sid), names[sid] ].join(':')).join('|');
+		/* as on the VPN page: green carries all traffic, blue connected, grey not */
+		const dot = (sid) => `u-dwsw-d${up(sid) ? uci.get('network', sid, 'route_allowed_ips') != '0' ? ' up' : ' part' : ''}`;
+		const key = pins.map((sid) => [ sid, uci.get('network', sid, 'disabled'), names[sid] ].join(':')).join('|');
 
-		if (this.vpinEl?.dataset.key == key) return this.vpinEl;
+		/* kept, with its dots and switches brought up to date: a rebuilt row
+		   lost the ring and the tick of a switch being applied */
+		if (this.vpinEl?.dataset.key == key) {
+			this.vpinEl.querySelectorAll('.u-dvpin-r').forEach((r) => {
+				r.querySelector('.u-dwsw-d').className = dot(r.dataset.sid);
+				if (!document.documentElement.classList.contains('u-switching')) r.querySelector('input.u-toggle')?.cxSync?.();
+			});
+			return this.vpinEl;
+		}
 		set.vpnNames = names;
 
 		const logo = (s) => set.vpnProvider(s) || ({ amneziawg: 'amnezia', openvpn: 'openvpn' })[s.proto] || 'wireguard';
@@ -2023,9 +2051,8 @@ return view.extend({
 			...pins.map((sid) => {
 				const s = uci.get('network', sid);
 				const off = s.disabled == '1';
-				return E('div', { 'class': 'u-dvpin-r' }, [
-					/* as on the VPN page: green carries all traffic, blue connected, grey not */
-					E('i', { 'class': `u-dwsw-d${up(sid) ? s.route_allowed_ips != '0' ? ' up' : ' part' : ''}`, 'aria-hidden': 'true' }),
+				return E('div', { 'class': 'u-dvpin-r', 'data-sid': sid }, [
+					E('i', { 'class': dot(sid), 'aria-hidden': 'true' }),
 					vpnlogos.logo(logo(s), 'u-dvpn-logo'),
 					E('span', { 'class': 'u-dvpin-n', 'data-tip': off ? _('Off: Route All applies once it is enabled') : null }, [ set.netLabel(sid, names) ]),
 					set.vpnRouteAll(sid, () => guard(sid))
