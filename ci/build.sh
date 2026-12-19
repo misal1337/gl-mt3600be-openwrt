@@ -514,9 +514,19 @@ esac
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
 # our web server TLS and web terminal (a certificate per name, /etc/ssl/sni)
-for p in libustream-mbedtls20201210 ttyd openvpn-openssl collectd; do
+for p in libustream-mbedtls20201210 ttyd openvpn-openssl; do
 	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
 		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
+done
+# collectd: ours (packages/collectd, for when the feed has none) or the feed's,
+# which is taken when it is newer (5.12.3 since 2026-12-19); the plugins of the
+# statistics pages must be of the same version
+cv=$(sed -n 's/^collectd - //p' "$OUT"/*.manifest | head -n 1)
+[ -n "$cv" ] || { echo "the image has no collectd"; exit 1; }
+echo "collectd $cv"
+for p in conntrack cpu interface iwinfo load memory network rrdtool; do
+	grep -qxF "collectd-mod-$p - $cv" "$OUT"/*.manifest || {
+		echo "collectd is $cv, but:"; grep "^collectd-mod-$p " "$OUT"/*.manifest || echo "no collectd-mod-$p"; exit 1; }
 done
 # the newest Wi-Fi driver, on the snapshot and in a backport build
 if [ "$WIFI" = backport ]; then

@@ -9,7 +9,8 @@
 # 40286ea), only the plugins the image has. On 2026-12-15 the feed lost
 # collectd for aarch64_cortex-a53 (its build failed: "Some plugins are missing
 # dependencies") and no image could be made. PKG_RELEASE 100 so the image
-# takes this one when the feed has it again.
+# takes this one when the feed has it again with the same version; a newer one
+# of the feed is taken instead (5.12.3 since 2026-12-19).
 
 include $(TOPDIR)/rules.mk
 
