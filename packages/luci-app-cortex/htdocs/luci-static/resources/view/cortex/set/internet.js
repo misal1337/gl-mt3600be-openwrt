@@ -716,6 +716,7 @@ return view.extend({
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
 			this.zapNode ??= this.zapret(),
+			set.box(_('5G Modem Status'), 'radio-tower', this.modemFar(), null, 'internet-modem'),
 			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
 			/* the web page of an ONU/ONT in bridge mode in front of a PPPoE or DHCP WAN */
 			onu.render(this) || '',
@@ -1270,6 +1271,39 @@ return view.extend({
 
 		f.node.insertBefore(fld.row, f.node.firstChild);
 		return fld;
+	},
+
+	/* ask the router behind the gateway for a modem's band and signal, too
+	   (neophoenix-modem, hop 2): off unless switched on here. Kept with the names:
+	   nothing reloads when that file changes */
+	modemFar() {
+		const cur = uci.get('neophoenix-labels', 'modem_scan', 'hop2') == '1';
+		const f = new set.Form();
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+
+		f.check('hop2', _('Modem Behind Another Router'), cur, _('Look for a 4G/5G modem up to 2 hops away'), {
+			help: _('Turn this on when this router is connected to another router and that one to the modem. The band and signal then appear below the connections. Only addresses that start with 192.168 are asked, and no password is sent.') });
+
+		btn.addEventListener('click', () => {
+			const on = !!f.values().hop2;
+
+			msg.className = 'u-ebar-msg';
+			if (on == (uci.get('neophoenix-labels', 'modem_scan', 'hop2') == '1')) { dom.content(msg, _('Nothing changed.')); return; }
+			if (!uci.get('neophoenix-labels', 'modem_scan')) uci.add('neophoenix-labels', 'labels', 'modem_scan');
+			if (on) uci.set('neophoenix-labels', 'modem_scan', 'hop2', '1'); else uci.unset('neophoenix-labels', 'modem_scan', 'hop2');
+			btn.disabled = true;
+			uci.save().then(() => ui.changes.init()).then(() => {
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+			}, (e) => {
+				dom.content(msg, e.message);
+				msg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		});
+		f.refresh();
+
+		return [ f.node, E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ]) ];
 	},
 
 	/* the model of the mobile modem in front, for the line under the table,

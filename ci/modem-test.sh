@@ -19,6 +19,8 @@ cat > $T/bin/curl <<'S'
 #!/bin/sh
 d=; p=; for a; do case "$p" in -d) d="$a";; esac; p="$a"; case "$a" in http*://*) u="$a";; esac; done
 case "$u" in http://*) ;; *) exit 7;; esac
+# only the router two hops away has a page
+[ -f $T/far ] && { echo "$u" >> $T/farlog; case "$u" in *"//$(cat $T/far)/"*) ;; *) exit 7 ;; esac; }
 # a QCMAP stick (VOS 5G): login.html, sign-in with the XXTEA of admin, then a token
 if [ -f $T/qcmap ]; then
 	case "$u" in
@@ -56,6 +58,10 @@ case "$*" in
 	*--get-cell-info*) ;;
 	-J*) echo '{"modem":{"generic":{"model":"VOS 5G","access-technologies":["5gnr"]},"3gpp":{"operator-name":"Test Mobile"}}}' ;;
 esac
+S
+cat > $T/bin/traceroute <<'S'
+#!/bin/sh
+[ -f $T/hop ] && printf 'traceroute to 1.1.1.1 (1.1.1.1), 2 hops max, 46 byte packets\n 2  %s  2.703 ms  *\n' "$(cat $T/hop)"
 S
 cat > $T/bin/ubus <<'S'
 #!/bin/sh
@@ -163,6 +169,23 @@ printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mo
 run
 ok "USB router modem: its status page" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.connected')" "qmanager N28 N78 -88 true"
 [ -x /usr/bin/mmcli ] && ok "USB router modem: ModemManager's model kept" "$(J '@.wans.wwan.model')" "VOS 5G"
+
+# 13. a modem behind the router in front (hop 2)
+stick eth9; echo 192.168.225.1 > $T/hop; echo 192.168.225.1 > $T/far; rm -f $T/farlog
+printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mobile","bands":[{"band":"N78","bandwidth_mhz":100,"rsrp":-74,"rsrq":-12,"sinr":3}]},"signal":{"rsrp":-74,"rsrq":-12,"sinr":3}}' > $T/qm
+NP_HOP2=0 run
+ok "hop 2: off, only the gateway is asked" "$(J '@.wans.wwan')|$(grep -c '//192.168.225.1/' $T/farlog)" "|0"
+export NP_HOP2=1; run
+ok "hop 2: found behind the gateway" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.hop') $(J '@.wans.wwan.rsrp')" "qmanager 192.168.225.1 -74"
+rm -f $T/farlog; run
+ok "hop 2: the gateway is not asked again" "$(grep -c '//192.168.0.1/' $T/farlog)|$(J '@.wans.wwan.rsrp')" "0|-74"
+rm -f $T/hop; run
+ok "hop 2: gone when the way changes" "$(J '@.wans.wwan')" ""
+echo 10.20.30.1 > $T/hop; echo 10.20.30.1 > $T/far; rm -f $T/farlog $T/run/modem.json; run
+ok "hop 2: the provider's own is never asked" "$(grep -c '//10.20' $T/farlog)" "0"
+touch $T/qcmap; rm -f $T/qm $T/qlog; echo 192.168.225.1 > $T/hop; echo 192.168.225.1 > $T/far; rm -f $T/run/modem.json; run
+ok "hop 2: no sign-in there" "$(grep -c ^LOGIN $T/qlog 2>/dev/null || echo 0)" "0"
+rm -f $T/hop $T/far $T/qcmap; unset NP_HOP2
 
 # 12. ModemManager leaves a USB modem that is a router itself alone
 #    (neophoenix-mm-skip): an ECM modem yes, a QMI modem and a vendor-only one no

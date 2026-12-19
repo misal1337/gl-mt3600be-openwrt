@@ -12,8 +12,12 @@
 //   goform         /goform/goform_get_cmd_process (the status page of many
 //                  USB sticks and pocket routers that are a router themselves)
 //   /api           /api/device/signal (the other common kind of such page)
-// Only a wired connection's own gateway with a private address is asked; one
-// that is no such modem is left alone for 10 minutes.
+// Only a wired connection's own gateway with a private address is asked, and
+// when that is no such modem and it is switched on (Settings > Internet,
+// neophoenix-labels.modem_scan.hop2, off by default), the router behind it, if its address is
+// 192.168.x.x: a modem in front of the router in front. Further ones, or the
+// provider's own (10.x, 172.x), never. One that is no modem is left alone for
+// 10 minutes.
 //
 // A modem plugged in by USB:
 //   its AT port    any maker's serial port nobody has open: Quectel's
@@ -48,11 +52,16 @@ function num(v) {
 	return substr(t, -2) == '.0' ? int(+t) : +t;
 }
 
+/* a host behind the gateway: with Multi-WAN its marks choose the way, so
+   binding to the device alone fails (set while hop 2 is asked) */
+let through = null;
+
 /* hdr: extra request headers, already checked to be plain text */
 function get(dev, host, path, hdr) {
 	const h = join('', map(hdr ?? [], (x) => ` -H '${x}'`));
 	for (let p in [ 'https', 'http' ]) {
-		const t = sh(`curl -sk -m 4 --max-filesize 65536${h} --interface '${dev}' '${p}://${host}${path}' 2>/dev/null`);
+		let t = sh(`${through ?? ''}curl -sk -m 4 --max-filesize 65536${h}${through ? '' : ` --interface '${dev}'`} '${p}://${host}${path}' 2>/dev/null`);
+		if (through) t = replace(t, /^Running '[^\n]*\n/, '');
 		if (length(t)) return t;
 	}
 	return '';
@@ -403,6 +412,16 @@ function mm(usb) {
 }
 
 const PRIV = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+$/;
+/* the router behind the gateway (two packets that get two hops far), when it
+   is one at home */
+function hop2(iface, dev, gw) {
+	if (!match(iface, /^[A-Za-z0-9_]+$/)) return null;
+	const use = fs.access('/usr/sbin/mwan3') && length(trim(sh(`uci -q get mwan3.'${iface}' 2>/dev/null`))) ? `/usr/sbin/mwan3 use '${iface}' ` : '';
+	const h = match(sh(`${use}traceroute -n -q 2 -w 1 -f 2 -m 2${use ? '' : ` -i '${dev}'`} 1.1.1.1 2>/dev/null`), /\n *2 +(\* +)?(192\.168\.[0-9]+\.[0-9]+) /)?.[2];
+	return h && h != gw ? { host: h, through: length(use) ? use : null } : null;
+}
+
+const HOP2 = (getenv('NP_HOP2') ?? trim(sh('uci -q get neophoenix-labels.modem_scan.hop2'))) == '1'; // (NP_HOP2: tests)
 const old = parse(fs.readfile(OUT) ?? '') ?? {};
 const now = clock(true)[0];
 let wans = {}, none = {};
@@ -445,17 +464,37 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	if (fs.access(`/sys/class/net/${dev}/phy80211`)) { keep(); continue; }
 	const gw = filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0)[0]?.nexthop;
 	if (!gw || !match(gw, PRIV)) { keep(); continue; }
-	const id = `${dev} ${gw}`, t = old.none?.[id];
-	if (t != null && now >= t && now - t < RETRY) { none[id] = t; keep(); continue; }
 	const last = old.wans?.[i.interface], was = last?.source;
+	/* (tried less than 10 minutes ago, no modem) */
+	const rest = (id) => { const t = old.none?.[id]; if (t == null || now < t || now - t >= RETRY) return false; none[id] = t; return true; };
 	/* the kind that answered last time first */
-	const ask = { qmanager: () => qmanager(dev, gw), at: () => at(dev, gw, last), goform: () => goform(dev, gw), api: () => api(dev, gw), qcmap: () => qcmapweb(dev, gw) };
-	let m = null;
-	for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ])
-		if ((m = ask[k]())) break;
+	const find = (host, far) => {
+		const ask = { qmanager: () => qmanager(dev, host), at: () => at(dev, host, last), goform: () => goform(dev, host), api: () => api(dev, host),
+			/* (it signs in: the gateway only) */
+			...(far ? {} : { qcmap: () => qcmapweb(dev, host) }) };
+		for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ]) {
+			const r = ask[k]();
+			if (r) return r;
+		}
+		return null;
+	};
+	const id = `${dev} ${gw}`;
+	let m = last?.hop || rest(id) ? null : find(gw);
+	/* (each time anew: the router in front may send this one another way now) */
+	const h2 = m || usbm || !HOP2 ? null : hop2(i.interface, dev, gw);
+	if (h2) {
+		const id2 = `${id} ${h2.host}`;
+		if (!rest(id2)) {
+			through = h2.through;
+			m = find(h2.host, true);
+			through = null;
+			if (m) m.hop = h2.host;
+			else if (last?.hop != h2.host) none[id2] = now;
+		}
+	}
 	if (m) wans[i.interface] = { ...m, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
 	/* a modem that misses one answer is asked again next time */
-	else { keep(); if (!was) none[id] = now; }
+	else { keep(); if (!was && none[id] == null) none[id] = now; }
 }
 
 fs.writefile(`${OUT}.new`, sprintf('%J\n', { t: now, wans, none }));
