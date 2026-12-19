@@ -320,7 +320,10 @@ return view.extend({
 			iface: () => this.testIface() });
 		this.speed.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
-		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
+		/* the rows under the chart come a little later: their room (as high as
+		   last time in this browser) is kept, so the chart does not shrink then */
+		const roomH = +cui.store('cortex.dash.health-h') || 0;
+		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': roomH ? null : '', 'style': roomH ? `min-height:${Math.min(roomH, 200)}px` : null });
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
 			cui.store(`cortex.dash.src2.${this.chartView}`, this.sourceMenu.value);
 			this.tail = [];
@@ -1213,6 +1216,7 @@ return view.extend({
 				if (this.chart.fitH)
 					this.chart.node.style.height = `${this.chart.fitH}px`;
 				dom.content(this.chartBody, this.chart.node);
+				this.fitChart();
 			}
 		});
 	},
@@ -1289,6 +1293,7 @@ return view.extend({
 				if (this.chart.fitH)
 					c.node.style.height = `${this.chart.fitH}px`;
 				dom.content(this.chartBody, c.node);
+				this.fitChart();
 			}
 		});
 	},
@@ -1299,7 +1304,7 @@ return view.extend({
 	 * CHART_MIN and CHART_MAX. In the one-column layout (narrow windows) the
 	 * page scrolls anyway: a fixed middle height.
 	 */
-	fitChart(main) {
+	fitChart(main = this.root?.lastElementChild) {
 		const el = this.chartBody.firstElementChild;
 
 		if (!el || !main?.isConnected)
@@ -1383,7 +1388,7 @@ return view.extend({
 		const rank = (n) => order.indexOf(n) >= 0 ? order.indexOf(n) :
 			100 + (/^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3);
 
-		cui.patch(this.healthEl, wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
+		this.drawHealthRows(wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
 			/* each hour: the first service picked on the dashboard (after the two
 			   verification servers in the log's SLA set), else Cloudflare (older
 			   hours); its latency colours the hour and names the tooltip */
@@ -1423,6 +1428,16 @@ return view.extend({
 					cells.map((c) => E('i', { 'style': `flex-grow:${c.b - c.a}`, 'data-tip': `${name} · ${fmt.format(new Date(c.t * 1000))} · ${c.what}` })))
 			]);
 		}));
+	},
+
+	/* the card keeps its height: what the rows need is taken from the chart
+	   before anything is painted (a frame later the cards below jumped) */
+	drawHealthRows(rows) {
+		this.healthEl.style.minHeight = '';
+		cui.patch(this.healthEl, rows);
+		const h = Math.round(this.healthEl.getBoundingClientRect().height);
+		if (h && h != cui.store('cortex.dash.health-h')) cui.store('cortex.dash.health-h', h);
+		this.fitChart();
 	},
 
 	/* Internet 1 | 2 | 3: kept between redraws (only their state changes),
