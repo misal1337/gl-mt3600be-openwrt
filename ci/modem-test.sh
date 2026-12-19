@@ -41,6 +41,7 @@ if [ -f $T/qcmap ]; then
 fi
 case "$u" in
 	*goform_get_cmd_process*) [ -f $T/goform ] && cat $T/goform ;;
+	*quecmanager/public/hostname.sh) [ -f $T/hn ] && printf '{"hostname":"%s"}' "$(cat $T/hn)" ;;
 	*quecmanager/public/overview.sh) [ -f $T/qm ] && cat $T/qm ;;
 	*SesTokInfo) [ -f $T/api.sig ] && printf '<response><SesInfo>SessionID=abc123</SesInfo><TokInfo>tok456</TokInfo></response>' ;;
 	*device/signal) [ -f $T/api.sig ] && case "$*" in *tok456*) cat $T/api.sig ;; esac ;;
@@ -177,6 +178,11 @@ NP_HOP2=0 run
 ok "hop 2: off, only the gateway is asked" "$(J '@.wans.wwan')|$(grep -c '//192.168.225.1/' $T/farlog)" "|0"
 export NP_HOP2=1; run
 ok "hop 2: found behind the gateway" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.hop') $(J '@.wans.wwan.rsrp')" "qmanager 192.168.225.1 -74"
+ok "its name unknown: no model" "$(J '@.wans.wwan.model')|$(J '@.wans.wwan.at')" "|192.168.225.1"
+echo rm551e-gl-office > $T/hn; rm -f $T/run/modem.json; run
+ok "named after its model" "$(J '@.wans.wwan.host') $(J '@.wans.wwan.model')" "rm551e-gl-office RM551E-GL"
+echo Office > $T/hn; rm -f $T/run/modem.json; run
+ok "another name: no model made up" "$(J '@.wans.wwan.host') $(J '@.wans.wwan.model')" "Office "
 rm -f $T/farlog; run
 ok "hop 2: the gateway is not asked again" "$(grep -c '//192.168.0.1/' $T/farlog)|$(J '@.wans.wwan.rsrp')" "0|-74"
 rm -f $T/hop; run

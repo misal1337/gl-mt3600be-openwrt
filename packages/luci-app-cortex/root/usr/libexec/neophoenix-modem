@@ -6,7 +6,8 @@
 //
 // A modem in front, by its own web page, without signing in:
 //   QManager       /cgi-bin/quecmanager/public/overview.sh (its status card;
-//                  its model only after signing in: typed in on the page)
+//                  its model only after signing in: typed in on the page, for
+//                  the modem of this name, public/hostname.sh)
 //   AT commands    /cgi-bin/get_atcommand?atcmd=... (Simple Admin): the one
 //                  question AT+QENG="servingcell" (Quectel)
 //   goform         /goform/goform_get_cmd_process (the status page of many
@@ -71,13 +72,17 @@ function get(dev, host, path, hdr) {
 const band = (b) => ({ band: match(`${b.band ?? ''}`, /^[NB]?[0-9]{1,3}$/)?.[0], mhz: num(b.mhz), rsrp: num(b.rsrp), rsrq: num(b.rsrq), sinr: num(b.sinr) });
 const heard = (b) => b.band && b.rsrp != null && b.rsrp > -140 && b.rsrp < -20;
 
-function qmanager(dev, gw) {
+/* was: its last answer (its name is asked again after a minute) */
+function qmanager(dev, gw, was) {
 	const j = parse(get(dev, gw, '/cgi-bin/quecmanager/public/overview.sh'));
 	if (type(j?.network) != 'object') return null;
 	const n = j.network, s = j.signal ?? {};
 	/* (service_status: connected, optimal, ... or the lack of one) */
 	const bands = filter(map(type(n.bands) == 'array' ? n.bands : [], (b) => band({ ...b, mhz: b.bandwidth_mhz })), heard);
-	return { source: 'qmanager', connected: length(bands) > 0 && !match(`${n.service_status ?? ''}`, /^(no|not|search|disconn|unknown|offline)/), type: substr(`${n.type ?? ''}`, 0, 16),
+	const host = was?.named != null && clock(true)[0] - was.named < 60 && clock(true)[0] >= was.named ? was
+		: { host: substr(replace(`${parse(get(dev, gw, '/cgi-bin/quecmanager/public/hostname.sh'))?.hostname ?? ''}`, /[^A-Za-z0-9._-]/g, ''), 0, 40), named: clock(true)[0] };
+	/* (a modem often is named after its model: rm520n-gl-travel) */
+	return { source: 'qmanager', host: host.host, named: host.named, model: match(uc(host.host ?? ''), /(RM|RG)[0-9]{3}[A-Z]{0,2}(-[A-Z]{2})?/)?.[0], connected: length(bands) > 0 && !match(`${n.service_status ?? ''}`, /^(no|not|search|disconn|unknown|offline)/), type: substr(`${n.type ?? ''}`, 0, 16),
 		carrier: substr(`${n.carrier ?? ''}`, 0, 40),
 		bands,
 		rsrp: num(s.rsrp), rsrq: num(s.rsrq), sinr: num(s.sinr) };
@@ -469,7 +474,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	const rest = (id) => { const t = old.none?.[id]; if (t == null || now < t || now - t >= RETRY) return false; none[id] = t; return true; };
 	/* the kind that answered last time first */
 	const find = (host, far) => {
-		const ask = { qmanager: () => qmanager(dev, host), at: () => at(dev, host, last), goform: () => goform(dev, host), api: () => api(dev, host),
+		const ask = { qmanager: () => qmanager(dev, host, last?.at == host ? last : null), at: () => at(dev, host, last), goform: () => goform(dev, host), api: () => api(dev, host),
 			/* (it signs in: the gateway only) */
 			...(far ? {} : { qcmap: () => qcmapweb(dev, host) }) };
 		for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ]) {
@@ -492,7 +497,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 			else if (last?.hop != h2.host) none[id2] = now;
 		}
 	}
-	if (m) wans[i.interface] = { ...m, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
+	if (m) wans[i.interface] = { ...m, at: m.hop ?? gw, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
 	/* a modem that misses one answer is asked again next time */
 	else { keep(); if (!was && none[id] == null) none[id] = now; }
 }

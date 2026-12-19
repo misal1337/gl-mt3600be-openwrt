@@ -27,8 +27,8 @@ return baseclass.extend({
 		this.rows = {};
 	},
 
-	/* name(iface): what the connection is called in the table; model(iface):
-	   the modem's model typed in by hand (QManager gives it only after a
+	/* name(iface): what the connection is called in the table; model(iface,
+	   which modem): its model typed in by hand (QManager gives it only after a
 	   sign-in) */
 	node(name, model) {
 		this.name = name;
@@ -45,6 +45,9 @@ return baseclass.extend({
 
 	/* this connection has a modem in front that answers */
 	has(n) { return !!this.rows[n]; },
+	/* which modem it is now: { id, hop }, id from its address and its own name,
+	   as a uci option's name. Another modem on the same port is another one */
+	which(n) { return this.ids?.[n]; },
 	/* it says its model itself */
 	knows(n) { return this.said?.[n]; },
 	/* its own page needs a sign-in (a QCMAP stick such as the VOS 5G): the
@@ -73,6 +76,7 @@ return baseclass.extend({
 		const ifs = Object.keys(wans).sort();
 
 		this.said = Object.fromEntries(ifs.map((n) => [ n, wans[n].model || '' ]));
+		this.ids = Object.fromEntries(ifs.filter((n) => wans[n].at).map((n) => [ n, { id: `m_${wans[n].at}_${wans[n].host || ''}`.replace(/[^A-Za-z0-9]/g, '_'), hop: !!wans[n].hop } ]));
 		this.kind = Object.fromEntries(ifs.map((n) => [ n, { source: wans[n].source, login: wans[n].login } ]));
 
 		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
@@ -88,7 +92,7 @@ return baseclass.extend({
 
 			if (net.firstElementChild.textContent != label) net.firstElementChild.textContent = label;
 			this.put(net, [ m.carrier, GEN[m.type] || m.type ].filter(Boolean).join(' · ') || '-');
-			const model = this.model?.(n) || m.model || '';
+			const model = this.model?.(n, this.ids[n]) || m.model || '';
 			mod.hidden = !model;
 			if (model) this.put(mod, model);
 			this.put(band, m.login == 'password' ? _('Password needed') : !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));

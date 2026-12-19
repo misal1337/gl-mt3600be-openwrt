@@ -703,7 +703,7 @@ return view.extend({
 						this.list();
 					} ] : null ]);
 		/* a mobile modem in front: its band and signal, at the right end of the links */
-		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (n) => uci.get('neophoenix-labels', 'modem', n)));
+		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (n, w) => this.modemModel(n, w)));
 
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
@@ -1308,10 +1308,18 @@ return view.extend({
 
 	/* the model of the mobile modem in front, for the line under the table,
 	   where one answers: some tell it only after signing in */
+	/* the model typed in for the modem that is there now (w: modem.which). Up
+	   to 2.10 it was kept for the connection, and another modem got it too: such
+	   a one counts only for a modem right in front */
+	modemModel(n, w) {
+		const C = 'neophoenix-labels';
+		return (w && uci.get(C, 'modem_names', w.id)) || (w?.hop ? '' : uci.get(C, 'modem', n)) || '';
+	},
+
 	modemField(f, n) {
 		if (!modem.has(n)) return;
 		const said = modem.knows(n);
-		const fld = f.input('modem', _('Modem Model'), uci.get('neophoenix-labels', 'modem', n) || '', { placeholder: said || 'RM520N-GL',
+		const fld = f.input('modem', _('Modem Model'), this.modemModel(n, modem.which(n)), { placeholder: said || 'RM520N-GL',
 			help: said ? _('Empty: the model the modem gives.') : _('Shown beside its band and signal. This modem does not give its model without signing in.'),
 			validate: (v) => !v || /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,23}$/.test(v) ? null : _('Use up to 24 letters, digits, spaces, dots and hyphens.') });
 		f.node.insertBefore(fld.row, f.node.children[2] || null);
@@ -1332,12 +1340,15 @@ return view.extend({
 	},
 
 	setModem(n, v) {
-		const C = 'neophoenix-labels', old = uci.get(C, 'modem', n);
+		const C = 'neophoenix-labels', w = modem.which(n);
 
-		if (v == null || (v = String(v).trim()) == (old || '')) return;
-		if (!v) return uci.unset(C, 'modem', n);
-		if (!uci.get(C, 'modem')) uci.add(C, 'labels', 'modem');
-		uci.set(C, 'modem', n, v);
+		if (v == null || (v = String(v).trim()) == this.modemModel(n, w)) return;
+		/* (a USB modem read by its serial port: for its connection) */
+		const s = w ? 'modem_names' : 'modem', o = w ? w.id : n;
+		if (w && !w.hop && uci.get(C, 'modem', n)) uci.unset(C, 'modem', n);
+		if (!v) { if (uci.get(C, s, o)) uci.unset(C, s, o); return; }
+		if (!uci.get(C, s)) uci.add(C, 'labels', s);
+		uci.set(C, s, o, v);
 	},
 
 	/*
