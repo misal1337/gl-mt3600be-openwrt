@@ -28,8 +28,10 @@ return baseclass.extend({
 	},
 
 	/* name(iface): what the connection is called in the table; model(which):
-	   a modem's model typed in by hand (QManager gives it only after a sign-in) */
-	node(name, model) {
+	   a modem's model typed in by hand (QManager gives it only after a sign-in);
+	   edit(iface): opens the connection, to type it in */
+	node(name, model, edit) {
+		this.edit = edit;
 		this.name = name;
 		this.model = model;
 		if (!this.el) {
@@ -92,7 +94,9 @@ return baseclass.extend({
 			if (net.firstElementChild.textContent != label) net.firstElementChild.textContent = label;
 			this.put(net, [ m.carrier, GEN[m.type] || m.type ].filter(Boolean).join(' · ') || '-');
 			const model = m.model || this.model?.(this.ids[n]) || '';
-			this.put(mod, model || _('Not known'));
+			const ask = !model && this.ids[n] && this.edit;
+			this.put(mod, model || (ask ? _('Set model') : _('Not known')), ask ? 'ask' : '');
+			mod.onclick = ask ? () => this.edit(n) : null;
 			this.put(band, m.login == 'password' ? _('Password needed') : !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));
 			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm` : '-', rsrp != null ? tone(rsrp) : '');
 			this.put(sn, snr != null ? `${snr} dB` : '-');

@@ -193,6 +193,17 @@ ok "hop 2: the provider's own is never asked" "$(grep -c '//10.20' $T/farlog)" "
 touch $T/qcmap; rm -f $T/qm $T/qlog; echo 192.168.225.1 > $T/hop; echo 192.168.225.1 > $T/far; rm -f $T/run/modem.json; run
 ok "hop 2: no sign-in there" "$(grep -c ^LOGIN $T/qlog 2>/dev/null || echo 0)" "0"
 rm -f $T/hop $T/far $T/qcmap; unset NP_HOP2
+# a model typed in for the connection (up to 2.10) goes to the first modem there, once
+cat > $T/bin/uci <<'S'
+#!/bin/sh
+exec /sbin/uci -c $T/uci "$@"
+S
+chmod +x $T/bin/uci; mkdir -p $T/uci; printf "config labels 'modem'\n\toption wwan 'RM520N-GL'\n" > $T/uci/neophoenix-labels
+stick eth9; echo aa:aa > $T/cert; printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mobile","bands":[{"band":"N78","rsrp":-74}]},"signal":{"rsrp":-74}}' > $T/qm
+run; a=$(J '@.wans.wwan.id'); echo bb:bb > $T/cert; run; b=$(J '@.wans.wwan.id')
+ok "an old typed model goes to the modem there" "$(uci -q get neophoenix-labels.modem_names.$a)|$(uci -q get neophoenix-labels.modem.wwan)" "RM520N-GL|"
+ok "the next modem does not get it" "$(uci -q get neophoenix-labels.modem_names.$b)" ""
+rm -rf $T/bin/uci $T/uci $T/cert $T/qm
 
 # 12. ModemManager leaves a USB modem that is a router itself alone
 #    (neophoenix-mm-skip): an ECM modem yes, a QMI modem and a vendor-only one no

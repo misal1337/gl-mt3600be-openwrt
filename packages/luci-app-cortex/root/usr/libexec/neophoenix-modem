@@ -516,5 +516,16 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	else { keep(); if (!was && none[id] == null) none[id] = now; }
 }
 
+/* up to 2.10 a model typed in was kept for the connection (section modem): it
+   goes to the modem found right in front there first, once */
+for (let n, m in wans) {
+	if (m.hop || m.model || !match(m.id ?? '', /^[a-z0-9]+$/i) || !match(n, /^[A-Za-z0-9_]+$/)) continue;
+	const C = 'neophoenix-labels', v = trim(sh(`uci -q get ${C}.modem.'${n}'`));
+	if (!match(v, /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,23}$/)) continue;
+	if (!length(trim(sh(`uci -q get ${C}.modem_names.'${m.id}'`))))
+		sh(`uci -q set ${C}.modem_names=labels; uci -q set ${C}.modem_names.'${m.id}'='${v}'`);
+	sh(`uci -q delete ${C}.modem.'${n}'; uci commit ${C}`);
+}
+
 fs.writefile(`${OUT}.new`, sprintf('%J\n', { t: now, wans, none }));
 fs.rename(`${OUT}.new`, OUT);

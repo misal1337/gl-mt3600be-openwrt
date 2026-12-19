@@ -703,7 +703,8 @@ return view.extend({
 						this.list();
 					} ] : null ]);
 		/* a mobile modem in front: its band and signal, at the right end of the links */
-		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (w) => this.modemModel(w)));
+		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (w) => this.modemModel(w),
+			(n) => { const s = this.wans().find((x) => x['.name'] == n); if (s) this.edit(s); }));
 
 		dom.content(this.root, [
 			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
