@@ -1105,8 +1105,8 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-v6.has { border-radius: 2px; cursor: copy; }
 .u-v6.cut { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
 .u-v6:focus-visible { outline: 2px solid var(--u-blue); -webkit-mask-image: none; mask-image: none; }
-.u-v6box { position: fixed; z-index: 1000; padding: 6px 10px; border: 1px solid rgba(var(--u-blue-rgb), .55); border-radius: 8px; background: linear-gradient(rgba(var(--u-blue-rgb), .2), rgba(var(--u-blue-rgb), .2)), var(--u-card); box-shadow: 0 4px 14px rgba(0, 0, 0, .25); color: #000; font-size: 13px; line-height: 18px; white-space: nowrap; pointer-events: none; animation: u-v6in .14s ease-out; }
-:root[data-darkmode="true"] .u-v6box { background: linear-gradient(rgba(var(--u-blue-rgb), .5), rgba(var(--u-blue-rgb), .5)), var(--u-card); color: var(--u-t1); }
+.u-v6box { position: fixed; z-index: 1000; padding: 6px 10px; border-radius: 8px; background: #006fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); color: #000; font-size: 13px; line-height: 18px; white-space: nowrap; pointer-events: none; animation: u-v6in .14s ease-out; }
+:root[data-darkmode="true"] .u-v6box { color: #fff; }
 @keyframes u-v6in { from { opacity: 0; } }
 
 /* Horizontal scrollers (wide tables): a thin rounded bar in the theme's
