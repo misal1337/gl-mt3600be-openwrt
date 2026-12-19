@@ -1,6 +1,6 @@
 The Slate 7 Pro (GL-BE10000) is in OpenWrt main only, not in 25.12, so ci/build.sh
-compiles its device tree itself and adds the profile to the 25.12.6 Image Builder.
+compiles its device tree itself and adds the profile to the 25.12 Image Builder.
 
 mt7987a-glinet-gl-be10000.dts, .dtsi: OpenWrt main (commits 00f7f33 and 84ae6ac),
   with #address-cells/#size-cells for spi1 that main's mt7987.dtsi has.
-mt7987.dtsi, mt7987a.dtsi: OpenWrt v25.12.6, unchanged (the kernel of the image).
+mt7987.dtsi, mt7987a.dtsi: OpenWrt 25.12, unchanged (the kernel of the image).
