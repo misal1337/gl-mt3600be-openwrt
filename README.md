@@ -43,6 +43,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - **WireGuard** tunnels; **Route All** and **Kill Switch** switches on every VPN, one VPN carrying all traffic at a time
 - **Dynamic DNS** (Cloudflare and more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own; it follows the connection in use
 - **WAN Access** to the web page, separately for IPv4 and IPv6
+- **Ping from the Internet** answered or ignored, separately for IPv4 and IPv6
 
 ### Network and security
 - **Networks**: LAN, guest and IoT networks, VLANs, and every VPN tunnel by name
