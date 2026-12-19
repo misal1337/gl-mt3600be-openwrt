@@ -82,7 +82,7 @@ jobs:
         with:
           path: work
           key: ${{ needs.check.outputs.key }}
-          restore-keys: work-${{ env.OPENWRT }}-
+          restore-keys: none-test-from-scratch
       # an earlier run's compiled Wi-Fi stack (ci/wifi-prebuilt: run id and
       # artifact): used as it is when it was built from the same pins (its
       # WIFI_KEY) for this kernel, so the 40-minute compile is skipped. Empty,
