@@ -4,8 +4,9 @@
  * cortex/app.css. Licensed under the Apache License 2.0.
  */
 
-.u-dash { gap: 10px; }
-.u-dash .u-dmain { gap: 10px; }
+/* one gap between all cards, down and across */
+.u-dash { gap: 8px; }
+.u-dash .u-dmain { gap: 8px; }
 
 /* console */
 .u-dash .u-console { padding: 12px; }

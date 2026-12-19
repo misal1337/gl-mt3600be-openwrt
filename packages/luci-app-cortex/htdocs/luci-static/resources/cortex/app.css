@@ -385,8 +385,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 
 /* dashboard */
 /* UniFi 11.1: a 280 px column, its chart card 8 px from it */
-.u-dash { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px 8px; align-items: start; }
-.u-dcol, .u-dmain { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.u-dash { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 8px; align-items: start; }
+.u-dcol, .u-dmain { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .u-dcol { gap: 8px; }
 .u-console { padding: 12px; }
 .u-console .u-tile { width: 48px; height: 48px; }
@@ -445,7 +445,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-widget { min-width: 0; padding: 12px 16px 16px; }
 .u-widget-h { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-bottom: 8px; color: var(--u-t2); font-size: 11px; line-height: 16px; font-weight: 400; }
 .u-widget-h a { font-weight: 400; }
-.u-dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.u-dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
 .u-dgrid .u-w-wide { grid-column: 1 / -1; }
 /* the folded rings (Application, WiFi Technology): a bar that opens them */
 .u-dfold { grid-column: 1 / -1; }
@@ -1136,6 +1136,6 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-dvalert a { color: var(--u-blue); }
 
 /* Dashboard: a USB modem is connected (its power note is in the bell) */
-.u-dusb { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--u-card); color: var(--u-t1); font-size: 13px; }
+.u-dusb { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; background: var(--u-card); color: var(--u-t1); font-size: 13px; }
 .u-dusb span { color: var(--u-t3); }
 .u-dusb-dot { width: 8px; height: 8px; border-radius: 50%; background: #38c172; }
