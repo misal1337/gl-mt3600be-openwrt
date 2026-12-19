@@ -265,7 +265,7 @@ return view.extend({
 			ssh: db ? db.enable != '0' : null,
 			adblock: uci.get('adblock-fast', 'config') ? uci.get('adblock-fast', 'config', 'enabled') == '1' : null,
 			upnp: uci.get('upnpd', 'config') ? uci.get('upnpd', 'config', 'enabled') == '1' : null,
-			ping: ping ? ping.enabled != '0' : null
+			ping: ping ? set.ping(4) && set.ping(6) : null
 		};
 
 		this.steps = this.defs().filter((s) => !s.when || s.when());
@@ -936,7 +936,7 @@ return view.extend({
 				if (v.upnp != null && !!v.upnp != c.upnp)
 					set.put('upnpd', 'config', 'enabled', v.upnp ? '1' : '0');
 				if (this.pingSid && v.ping != null && !!v.ping != c.ping)
-					set.put('firewall', this.pingSid, 'enabled', v.ping ? null : '0');
+					[ 4, 6 ].forEach((n) => set.setPing(n, !!v.ping));
 			},
 			review: (v) => [
 				!this.dev && v.ssh != null && (v.ssh == 'on') != c.ssh ? [ _('SSH access'), v.ssh == 'on' ? _('On, from the local network') : _('Off') ] : null,

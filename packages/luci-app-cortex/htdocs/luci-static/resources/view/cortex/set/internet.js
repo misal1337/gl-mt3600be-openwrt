@@ -717,6 +717,7 @@ return view.extend({
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
+			set.box(_('Ping from the Internet'), 'activity', this.pings(), null, 'internet-ping'),
 			this.zapNode ??= this.zapret(),
 			set.box(_('5G Modem Status'), 'radio-tower', this.modemFar(), null, 'internet-modem'),
 			set.box(_('IPv6 Through the Router in Front'), 'shield', this.upstream6(), null, 'internet-upstream6'),
@@ -887,6 +888,40 @@ return view.extend({
 			f.node,
 			E('div', { 'class': 'u-slinks' }, [ b(_('Set Up'), 'install', 'cbi-button-positive important'), b(_('Check'), 'status'), b(_('Remove'), 'remove', 'cbi-button-negative') ]),
 			msg
+		];
+	},
+
+	pings() {
+		const f = new set.Form();
+		const msg = E('span', { 'class': 'u-ebar-msg' });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+
+		f.check('v4', _('IPv4'), set.ping(4), _('Answer IPv4 pings from the Internet'), { toggle: true,
+			help: _('Behind CGNAT or another router, IPv4 pings from the Internet usually do not reach this router at all.') });
+		f.check('v6', _('IPv6'), set.ping(6), _('Answer IPv6 pings from the Internet'), { toggle: true,
+			help: _('Off: pings to the devices behind this router are dropped, too. Only pings: the other ICMPv6 messages stay allowed, because IPv6 needs them.') });
+
+		btn.addEventListener('click', () => {
+			const v = f.values(), diff = [ 4, 6 ].filter((n) => !!v[`v${n}`] != set.ping(n));
+
+			msg.className = 'u-ebar-msg';
+			if (!diff.length) { dom.content(msg, _('Nothing changed.')); return; }
+			diff.forEach((n) => set.setPing(n, !!v[`v${n}`]));
+			btn.disabled = true;
+			uci.save().then(() => ui.changes.init()).then(() => {
+				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
+				msg.className = 'u-ebar-msg u-ok';
+			}, (e) => {
+				dom.content(msg, e.message);
+				msg.className = 'u-ebar-msg u-bad';
+			}).finally(() => { btn.disabled = false; });
+		});
+		f.refresh();
+
+		return [
+			f.node,
+			set.info(_('Pings from your own network, from Tailscale and by this router keep working.')),
+			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
 		];
 	},
 

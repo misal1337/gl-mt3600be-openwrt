@@ -916,6 +916,38 @@ return baseclass.extend({
 		uci.set(conf, sid, opt, val);
 	},
 
+	/*
+	 * Pings from the Internet (f: 4 or 6): answered, unless rules of our own
+	 * (np_noping...) drop the echo request. They stand before all other rules,
+	 * so OpenWrt's Allow-Ping and Allow-ICMPv6 stay as they are: the rest of
+	 * ICMPv6 is needed for IPv6 to work. Over IPv6 the devices behind the
+	 * router are covered, too: they have public addresses of their own.
+	 */
+	ping(f) {
+		const own = f == 4 ? [ 'np_noping4' ] : [ 'np_noping6', 'np_noping6_lan' ];
+		const on = (sid) => { const r = uci.get('firewall', sid); return !!r && r.enabled != '0'; };
+		const std = f == 4 ? uci.sections('firewall', 'rule').find((r) => r.name == 'Allow-Ping') : null;
+
+		return !own.some(on) && std?.enabled != '0';
+	},
+
+	setPing(f, yes) {
+		if (yes == this.ping(f)) return;
+		/* (switched off there by the setup wizard up to 2.10) */
+		const std = f == 4 ? uci.sections('firewall', 'rule').find((r) => r.name == 'Allow-Ping') : null;
+		if (yes && std) this.put('firewall', std['.name'], 'enabled', null);
+
+		(f == 4 ? [ 'np_noping4' ] : [ 'np_noping6', 'np_noping6_lan' ]).forEach((sid) => {
+			if (uci.get('firewall', sid)) uci.remove('firewall', sid);
+			if (yes) return;
+			const first = uci.sections('firewall', 'rule')[0];
+			uci.add('firewall', 'rule', sid);
+			Object.entries({ name: `Ignore-Ping-WAN-IPv${f}${/_lan$/.test(sid) ? '-Devices' : ''}`, src: 'wan', dest: /_lan$/.test(sid) ? '*' : null,
+				proto: 'icmp', icmp_type: [ 'echo-request' ], family: `ipv${f}`, target: 'DROP' }).forEach(([ k, v ]) => { if (v != null) uci.set('firewall', sid, k, v); });
+			if (first) uci.move('firewall', sid, first['.name'], false);
+		});
+	},
+
 	/* text that follows the router: fn is asked again by the page's poll (refreshLive) */
 	live(fn) {
 		const el = E('span', { 'class': 'u-live' }, [ fn() ]);
