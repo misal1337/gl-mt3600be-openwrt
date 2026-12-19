@@ -211,8 +211,7 @@ return view.extend({
 			L.resolveDefault(uci.load('ddns'), null),
 			L.resolveDefault(callVpn(), null).then((v) => { this.vpnSt = v; }),
 			/* VPN Route All card: pinned tunnels; the VPN switches (cortex.set) only then */
-			L.resolveDefault(callVpnPins(), []).then((p) => { this.vpnPins = p || []; return this.vpnPins.length ?
-				Promise.all([ uci.load('network'), L.require('cortex.set').then((m) => { this.setMod = m; }) ]) : null; }).catch(() => null),
+			this.pinsNow(),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
 	},
 
@@ -464,7 +463,7 @@ return view.extend({
 		this.loadApps().then(() => dashw.draw(this));
 		this.startLive();
 
-		data.poll(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? L.resolveDefault(callChanai(), this.chanai) : this.chanai ]).then(([ s, c ]) => {
+		data.poll(() => this.pinsNow().then(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? L.resolveDefault(callChanai(), this.chanai) : this.chanai ])).then(([ s, c ]) => {
 			this.snap = s;
 			this.snapAt = Date.now();
 			this.chanai = c;
@@ -480,6 +479,8 @@ return view.extend({
 		const vpnNow = () => L.resolveDefault(callVpn(), this.vpnSt).then(async (v) => {
 			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			const v6 = this.vpnSt?.v6_addr;
+			/* from one VPN to another: the moment without any is not shown */
+			if (switching() && this.vpnSt?.running && !v?.running && !this.pinOff) return;
 			this.vpnSt = v;
 			if (k == this.vpnKey && v6 != v?.v6_addr && !this.vpnBusy) this.draw();
 			if (k != this.vpnKey && !this.vpnBusy) {
@@ -507,6 +508,7 @@ return view.extend({
 		   to another: after that, the moment without any is not shown) */
 		this.pinClicked = async (sid, on) => {
 			const run = this.vpnSt?.running;
+			this.pinOff = !on;
 			if (on ? run : run?.name != sid) return;
 			const t = on ? null : this.vswEl?.querySelector('.u-toggle');
 			if (t) { t.checked = false; t.disabled = true; }
@@ -1434,6 +1436,11 @@ return view.extend({
 		this.stripMode = mode;
 		this.stripEl = next;
 		if (from && from.mode != mode) this.kvIn = true;
+		/* another VPN in its tile: its label fades in */
+		if (mode == 'vpn' && old == 'vpn' && el && next != el && next.dataset.vpn != el.dataset.vpn && !document.hidden) {
+			this.kvIn = true;
+			[ ...next.querySelectorAll('.u-dwsw-b')[1].children ].forEach((c) => c.animate([ { opacity: 0 }, {} ], { duration: 220 * SLOW, easing: 'ease-out' }));
+		}
 		if (from && from.mode != mode && mode != 'one') {
 			this.stripIn = true;
 			/* measured once it is on the page, before it is painted */
@@ -1588,7 +1595,7 @@ return view.extend({
 			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn Route All off'),
 			'change': (ev) => this.vpnOffAsk(ev.target, vr, title, viaName) });
 
-		this.vswEl = E('div', { 'class': 'u-dvpn', 'data-key': key }, [
+		this.vswEl = E('div', { 'class': 'u-dvpn', 'data-key': key, 'data-vpn': `${vr.kind}/${vr.name}` }, [
 			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
 				b('wan', [ E('i', { 'class': `u-dwsw-d${via?.up ? ' up' : ''}` }), img, E('span', { 'class': 'u-dvpn-n' }, [ viaIsp?.name || viaName ]) ],
 					viaIsp?.name ? `${viaName} · ${viaIsp.name}` : viaName),
@@ -2148,6 +2155,17 @@ return view.extend({
 		]), { extra: q ? E('span', { 'class': q == 'good' ? 'u-dok' : 'u-dwarn' }, [ { good: _('Excellent'), fair: _('Fair'), poor: _('Poor') }[q] ]) : null });
 	},
 
+	/* which VPNs are pinned (the VPN page, maybe in another tab); their
+	   settings are read anew when that changed */
+	pinsNow() {
+		return L.resolveDefault(callVpnPins(), null).then((p) => {
+			if (!Array.isArray(p) || switching() || this.vpnBusy || p.join() == (this.vpnPins || []).join()) return;
+			const first = !this.vpnPins;
+			const mod = p.length && !this.setMod ? L.require('cortex.set').then((m) => { this.setMod = m; }) : null;
+			return Promise.resolve(mod).then(() => !p.length ? null : first ? uci.load('network') : this.pinLoad()).then(() => { this.vpnPins = p; });
+		}).catch(() => null);
+	},
+
 	/* the pinned VPNs' settings as the router has them now (turned off in the
 	   Internet card, on the VPN page or by the guard); not while a switch is
 	   being applied, its change would be dropped (it loads them itself) */
@@ -2186,7 +2204,7 @@ return view.extend({
 
 		/* kept, with its dots and switches brought up to date: a rebuilt row
 		   lost the ring and the tick of a switch being applied */
-		if (this.vpinEl?.dataset.key == key) {
+		if (this.vpinEl?.dataset.key == key || (this.vpinEl?.isConnected && switching())) {
 			sync(this.vpinEl);
 			return this.vpinEl;
 		}
