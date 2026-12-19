@@ -522,7 +522,8 @@ return baseclass.extend({
 		this.exitNow = cur;
 		const run = (node, v) => {
 			sel.disabled = sw.disabled = true;
-			return Promise.resolve(v && !on ? this.host?.vpnBusy?.('tailscale', 'exit-node') : null).then((err) => this.act(err ? Promise.resolve({ ok: false, error: err }) : callExit(node, v)))
+			/* another VPN carries all traffic: it hands it over */
+			return Promise.resolve(v && !on ? this.host?.vpnBusy?.('tailscale', 'exit-node') : null).then((busy) => busy ? set.vpnGive(this.host?.vpn?.running) : null).then((err) => this.act(err ? Promise.resolve({ ok: false, error: err }) : callExit(node, v)))
 				/* not redrawn (something else on the page is being edited): usable again */
 				.then(() => { sw.checked = sw.defaultChecked = on = isOn(this.s?.prefs); sel.disabled = sw.disabled = false; })
 				/* the lights and the line above follow (the guard has run by then) */

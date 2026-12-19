@@ -470,6 +470,7 @@ const Form = baseclass.extend({
 let vpnApplying = false;	/* vpnSwitch */
 
 const callCheck = rpc.declare({ object: 'cortex.extra', method: 'vpn_check', params: [ 'name', 'start' ] });
+const callVpnOff = rpc.declare({ object: 'cortex.extra', method: 'vpn_off', params: [ 'kind', 'name' ] });
 const callVpnNow = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 const pause = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
 let moveNote = '';	/* vpnMove */
@@ -1132,6 +1133,40 @@ return baseclass.extend({
 		const ks = uci.get('network', from, 'cortex_killswitch') == '1' && uci.get('network', to, 'cortex_killswitch') != '1';
 		if (ks) this.put('network', to, 'cortex_killswitch', '1');
 		moveNote = ` ${_('%s stays connected.').format(fromName)}${ks ? ` ${_('The Kill Switch is turned on for %s too.').format(toName)}` : ''}`;
+	},
+
+	/*
+	 * Route All of sid goes on while run (cortex.extra vpn, running) carries
+	 * all traffic: run hands it over, whatever kind of VPN the two are. A
+	 * tunnel is staged off with the same save and stays connected; a Tailscale
+	 * exit node is turned off first. Resolves to null, or to why not.
+	 */
+	async vpnTake(sid, run) {
+		if (!run || run.name == sid) return null;
+		const from = run.kind == 'tailscale' ? _('Tailscale Exit Node') : this.netLabel(run.name, this.vpnNames);
+
+		if (run.kind == 'tailscale') {
+			if (!(await L.resolveDefault(callVpnOff(run.kind, run.name), null))?.ok)
+				return _('%s could not be turned off.').format(from);
+			moveNote = ` ${_('%s is off.').format(from)}`;
+			return null;
+		}
+		if (!uci.get('network', run.name))
+			return _('Only one VPN can carry all traffic at a time, and %s does now. Turn it off first, or keep Route All off for this one.').format(from);
+		this.vpnMove(run.name, sid, from, this.netLabel(sid, this.vpnNames));
+		return null;
+	},
+
+	/* A Tailscale exit node goes on while the tunnel run carries all traffic:
+	   run's Route All off first. Not with its Kill Switch on: an exit node has
+	   none, and the devices would lose that protection unseen. */
+	async vpnGive(run) {
+		if (!run || run.kind == 'tailscale') return null;
+		const from = this.netLabel(run.name, this.vpnNames);
+
+		if (uci.get('network', run.name, 'cortex_killswitch') == '1')
+			return _('%s carries all traffic with its Kill Switch on, which an exit node does not have. Turn its Route All off first.').format(from);
+		return (await L.resolveDefault(callVpnOff(run.kind, run.name), null))?.ok ? null : _('%s could not be turned off.').format(from);
 	},
 
 	/* Enabled: the tunnel connects (network.<sid>.disabled). Another VPN

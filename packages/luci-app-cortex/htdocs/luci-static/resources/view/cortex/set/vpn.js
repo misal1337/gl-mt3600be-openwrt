@@ -576,7 +576,7 @@ return view.extend({
 			'click': async (ev) => {
 				ev.stopPropagation();
 				const cur = (this.pins || []).slice(), i = cur.indexOf(sid);
-				if (i >= 0) cur.splice(i, 1); else if (cur.length < 3) cur.push(sid); else return;
+				if (i >= 0) cur.splice(i, 1); else if (cur.length < 6) cur.push(sid); else return;
 				b.disabled = true;
 				this.pins = await L.resolveDefault(callPinsSet(cur), this.pins) || this.pins;
 				document.querySelectorAll('.u-vpin[data-pin]').forEach((x) => x.cxDraw?.());
@@ -590,22 +590,17 @@ return view.extend({
 	/* the error to show when kind/name may not start now (another VPN runs), else null */
 	async vpnBusy(kind, name) {
 		this.vpn = await L.resolveDefault(callVpn(), this.vpn);
-		vpnNames = this.vpn?.names || {};
+		vpnNames = set.vpnNames = this.vpn?.names || {};
 		const r = this.vpn?.running;
 
 		return r && !(r.kind == kind && r.name == name) ?
 			_('Only one VPN can carry all traffic at a time, and %s does now. Turn it off first, or keep Route All off for this one.').format(vpnName(r.kind, r.name)) : null;
 	},
 
-	/* Route All on while another WireGuard client carries all traffic: it moves
-	   to this one, the other stays connected. Any other VPN: refused. */
+	/* Route All on while another VPN carries all traffic: it moves to this one */
 	async switchTo(sid) {
-		const busy = await this.vpnBusy('wireguard', sid);
-		const r = this.vpn?.running;
-
-		if (!busy || r?.kind != 'wireguard' || uci.get('network', r.name, 'cortex_provider')) return busy;
-		set.vpnMove(r.name, sid, uci.get('network', r.name, 'cortex_label') || r.name, uci.get('network', sid, 'cortex_label') || sid);
-		return null;
+		await this.vpnBusy('wireguard', sid);
+		return set.vpnTake(sid, this.vpn?.running);
 	},
 
 	/* a peer as the kernel sees it now (endpoint, handshake, bytes) */

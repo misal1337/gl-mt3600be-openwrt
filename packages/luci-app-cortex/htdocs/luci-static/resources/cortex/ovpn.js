@@ -80,16 +80,10 @@ return baseclass.extend({
 		], st.installed ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
 
-	/* Another OpenVPN tunnel carrying all traffic: Route All moves to this one,
-	   the other stays connected. Any other VPN running: refused. */
+	/* Route All on while another VPN carries all traffic: it moves to this one */
 	async switchTo(s) {
-		const sid = s['.name'];
-		const busy = await this.host?.vpnBusy?.('openvpn', sid);
-		const r = this.host?.vpn?.running;
-
-		if (!busy || r?.kind != 'openvpn' || !uci.get('network', r.name)) return busy;
-		set.vpnMove(r.name, sid, label(uci.get('network', r.name)), label(s));
-		return null;
+		await this.host?.vpnBusy?.('openvpn', s['.name']);
+		return set.vpnTake(s['.name'], this.host?.vpn?.running);
 	},
 
 	unstage(name) {

@@ -119,16 +119,10 @@ return baseclass.extend({
 		], st.installed && rows.length < MAX ? [ [ _('Import'), () => this.edit(null) ] ] : null) ]);
 	},
 
-	/* Route All on while another Amnezia server (country) carries all traffic:
-	   it moves to this one, the other stays connected. Any other VPN: refused. */
+	/* Route All on while another VPN carries all traffic: it moves to this one */
 	async switchTo(s) {
-		const sid = s['.name'];
-		const busy = await this.host?.vpnBusy?.('amneziawg', sid);
-		const r = this.host?.vpn?.running;
-
-		if (!busy || r?.kind != 'amneziawg' || !uci.get('network', r.name)) return busy;
-		set.vpnMove(r.name, sid, label(uci.get('network', r.name), this.where(r.name)), label(s, this.where(sid)));
-		return null;
+		await this.host?.vpnBusy?.('amneziawg', s['.name']);
+		return set.vpnTake(s['.name'], this.host?.vpn?.running);
 	},
 
 	remove(s) {

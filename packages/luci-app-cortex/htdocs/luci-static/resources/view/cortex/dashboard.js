@@ -2287,8 +2287,8 @@ return view.extend({
 	 * VPN page (cortex.extra vpn_pins), between Default WiFi Speeds and
 	 * Traffic Prioritization; shown or hidden in Dashboard Widgets. The same
 	 * switch and rules as the VPN page: one VPN carries all traffic; on for
-	 * another tunnel of the same kind moves it there (the other one stays
-	 * connected), another kind must be turned off first.
+	 * another tunnel moves it there, whatever its kind (the other one stays
+	 * connected).
 	 */
 	vpinCard() {
 		const set = this.setMod, pins = (this.vpnPins || []).filter((sid) => uci.get('network', sid));
@@ -2318,18 +2318,10 @@ return view.extend({
 		set.vpnNames = names;
 
 		const logo = (s) => set.vpnProvider(s) || ({ amneziawg: 'amnezia', openvpn: 'openvpn' })[s.proto] || 'wireguard';
-		const kind = (sid) => uci.get('network', sid, 'proto');
 		const guard = async (sid) => {
-			const v = await L.resolveDefault(callVpn(), null), r = v?.running;
-			if (!r || (r.kind == kind(sid) && r.name == sid)) return null;
-			const same = uci.get('network', r.name) && r.kind == kind(sid) &&
-				(r.kind != 'wireguard' || (uci.get('network', r.name, 'cortex_provider') || '') == (uci.get('network', sid, 'cortex_provider') || ''));
-			if (same) {
-				set.vpnMove(r.name, sid, set.netLabel(r.name, names), set.netLabel(sid, names));
-				return null;
-			}
-			return _('Only one VPN can carry all traffic at a time, and %s does now. Turn it off first, or keep Route All off for this one.')
-				.format(r.kind == 'tailscale' ? 'Tailscale' : set.netLabel(r.name, names));
+			/* another VPN carries all traffic: it hands it over */
+			const v = await L.resolveDefault(callVpn(), null);
+			return set.vpnTake(sid, v?.running);
 		};
 
 		this.vpinEl = E('section', { 'class': 'u-box u-console u-dvpin', 'data-key': key }, [

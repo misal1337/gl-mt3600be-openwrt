@@ -192,16 +192,10 @@ return baseclass.extend({
 			(v) => v && uci.get('network', sid, 'disabled') != '1' ? this.switchTo(s) : null, (v) => set.routeDone(sid, v));
 	},
 
-	/* Another server of the same provider carrying all traffic: Route All moves
-	   to this one, the other stays connected. Any other VPN running: refused. */
+	/* Route All on while another VPN carries all traffic: it moves to this one */
 	async switchTo(s) {
-		const sid = s['.name'];
-		const busy = await this.host?.vpnBusy?.('wireguard', sid);
-		const r = this.host?.vpn?.running;
-
-		if (!busy || r?.kind != 'wireguard' || uci.get('network', r.name, 'cortex_provider') != s.cortex_provider) return busy;
-		set.vpnMove(r.name, sid, uci.get('network', r.name, 'cortex_label') || r.name, s.cortex_label || sid);
-		return null;
+		await this.host?.vpnBusy?.('wireguard', s['.name']);
+		return set.vpnTake(s['.name'], this.host?.vpn?.running);
 	},
 
 	freeName() {
