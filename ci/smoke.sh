@@ -821,6 +821,10 @@ ip rule show pref 970 | grep -q . || { nft list table inet np_routes >/dev/null 
 [ "$(uci -q get network.wan.np_smoke)" = 1 ] && { uci delete network.wan; uci commit network; ubus call network reload; }; true' | tee "$W/rt25.txt"
 for t in RT_MARK RT_RULE RT_STRICT RT_OFF; do grep -q "^$t$" "$W/rt25.txt" || bad "routes: no $t"; done
 
+log "Routes: IPv6 of a device chosen by its IPv4 address is refused (2.11)"
+S 'apk add ip-full kmod-veth >/dev/null 2>&1; modprobe veth 2>/dev/null; sh -s' < "$TOP/ci/routes-v6-test.sh" > "$W/rt6.txt" 2>&1; cat "$W/rt6.txt"
+grep -q SKIP "$W/rt6.txt" || for t in R6_BEFORE R6_LEARNED R6_REFUSED R6_KEPT R6_GONE; do grep -q "^$t$" "$W/rt6.txt" || bad "routes, IPv6 by address: no $t"; done
+
 log "the Kill Switch and the devices' DNS"
 # netifd knows the protocols that were there when it started
 S 'apk add wireguard-tools kmod-wireguard >/dev/null 2>&1; ubus call network get_proto_handlers | grep -q "\"wireguard\"" || { /etc/init.d/network restart; sleep 15; }; ubus call network get_proto_handlers | grep -c "\"wireguard\""'
