@@ -942,7 +942,7 @@ return view.extend({
 		/* another connection or ISP: logo and name come in from the left, too */
 		this.pickShown = `${cur?.name}/${cur?.isp?.name || ''}`;
 		if (was != this.pickShown && cur && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches && this.pickBtn.isConnected)
-			item.forEach((n) => n.nodeType == 1 && this.fromLeft(n, 18, { duration: 450, easing: 'cubic-bezier(.2, .6, .3, 1)' }));
+			item.forEach((n) => n.nodeType == 1 && this.fromLeft(n, 10, { duration: 360, easing: 'cubic-bezier(.2, .6, .3, 1)' }));
 		const list = Array.from(this.sources?.values() || []);
 		if (this.allSources().length > 1) list.unshift({ name: ALL });
 		dom.content(this.pickList, list.map((src) => E('button', {
@@ -1018,7 +1018,7 @@ return view.extend({
 			const img = el.querySelector('img');
 			if (logo && !(img?.complete && img.naturalWidth) && Date.now() < till) return window.setTimeout(show, 30);
 			el.style.opacity = '';
-			this.fromLeft(el, 18, { duration: 450, easing: 'cubic-bezier(.2, .6, .3, 1)' });
+			this.fromLeft(el, 10, { duration: 360, easing: 'cubic-bezier(.2, .6, .3, 1)' });
 		};
 		el.style.opacity = '0';
 		show();
@@ -1570,7 +1570,7 @@ return view.extend({
 			this.kvIn = true;
 			const kids = [ ...next.querySelectorAll('.u-dwsw-b')[1].children ];
 			kids.forEach((c) => { c.style.visibility = 'hidden'; });
-			window.requestAnimationFrame(() => kids.forEach((c) => { c.style.visibility = ''; this.fromLeft(c, 14, { duration: 300 * SLOW, easing: 'ease-out' }); }));
+			window.requestAnimationFrame(() => kids.forEach((c) => { c.style.visibility = ''; this.fromLeft(c, 10, { duration: 300 * SLOW, easing: 'ease-out' }); }));
 		}
 		if (from && from.mode != mode && mode != 'one') {
 			this.stripIn = true;
@@ -1649,7 +1649,7 @@ return view.extend({
 		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' });
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
-		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 14, { duration: 210 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 10, { duration: 210 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
 
 		el.classList.add('anim');
 		if (mode == 'wan') {
