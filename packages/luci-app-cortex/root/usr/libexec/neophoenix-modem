@@ -6,8 +6,8 @@
 //
 // A modem in front, by its own web page, without signing in:
 //   QManager       /cgi-bin/quecmanager/public/overview.sh (its status card;
-//                  its model only after signing in: typed in on the page, for
-//                  the modem of this name, public/hostname.sh)
+//                  its model only after signing in: typed in on the page,
+//                  for this one modem: see id)
 //   AT commands    /cgi-bin/get_atcommand?atcmd=... (Simple Admin): the one
 //                  question AT+QENG="servingcell" (Quectel)
 //   goform         /goform/goform_get_cmd_process (the status page of many
@@ -19,6 +19,10 @@
 // 192.168.x.x: a modem in front of the router in front. Further ones, or the
 // provider's own (10.x, 172.x), never. One that is no modem is left alone for
 // 10 minutes.
+//
+// id tells one modem from another, so that a model typed in for one is never
+// shown for the next one on the same port: its certificate (each modem makes
+// its own), without one its MAC address, by USB its serial number.
 //
 // A modem plugged in by USB:
 //   its AT port    any maker's serial port nobody has open: Quectel's
@@ -56,14 +60,22 @@ function num(v) {
 /* a host behind the gateway: with Multi-WAN its marks choose the way, so
    binding to the device alone fails (set while hop 2 is asked) */
 let through = null;
+/* the certificate of the last host that answered, shortened; null without one */
+let cert = null;
 
 /* hdr: extra request headers, already checked to be plain text */
 function get(dev, host, path, hdr) {
 	const h = join('', map(hdr ?? [], (x) => ` -H '${x}'`));
 	for (let p in [ 'https', 'http' ]) {
-		let t = sh(`${through ?? ''}curl -sk -m 4 --max-filesize 65536${h}${through ? '' : ` --interface '${dev}'`} '${p}://${host}${path}' 2>/dev/null`);
+		let t = sh(`${through ?? ''}curl -sk -m 4 --max-filesize 65536 -w '\n@@cert\n%{certs}'${h}${through ? '' : ` --interface '${dev}'`} '${p}://${host}${path}' 2>/dev/null`);
 		if (through) t = replace(t, /^Running '[^\n]*\n/, '');
-		if (length(t)) return t;
+		const c = split(t, '\n@@cert\n', 2);
+		if (length(c[0])) {
+			const hex = (n) => replace(match(c[1] ?? '', regexp(`(^|\n)${n}:([0-9a-fA-F:]+)`))?.[2] ?? '', /:/g, '');
+			const sn = hex('Serial Number'), sig = hex('Signature');
+			cert = length(sig) > 24 ? lc(`${substr(sn, 0, 12)}${substr(sig, -20)}`) : null;
+			return c[0];
+		}
 	}
 	return '';
 }
@@ -72,17 +84,13 @@ function get(dev, host, path, hdr) {
 const band = (b) => ({ band: match(`${b.band ?? ''}`, /^[NB]?[0-9]{1,3}$/)?.[0], mhz: num(b.mhz), rsrp: num(b.rsrp), rsrq: num(b.rsrq), sinr: num(b.sinr) });
 const heard = (b) => b.band && b.rsrp != null && b.rsrp > -140 && b.rsrp < -20;
 
-/* was: its last answer (its name is asked again after a minute) */
-function qmanager(dev, gw, was) {
+function qmanager(dev, gw) {
 	const j = parse(get(dev, gw, '/cgi-bin/quecmanager/public/overview.sh'));
 	if (type(j?.network) != 'object') return null;
 	const n = j.network, s = j.signal ?? {};
 	/* (service_status: connected, optimal, ... or the lack of one) */
 	const bands = filter(map(type(n.bands) == 'array' ? n.bands : [], (b) => band({ ...b, mhz: b.bandwidth_mhz })), heard);
-	const host = was?.named != null && clock(true)[0] - was.named < 60 && clock(true)[0] >= was.named ? was
-		: { host: substr(replace(`${parse(get(dev, gw, '/cgi-bin/quecmanager/public/hostname.sh'))?.hostname ?? ''}`, /[^A-Za-z0-9._-]/g, ''), 0, 40), named: clock(true)[0] };
-	/* (a modem often is named after its model: rm520n-gl-travel) */
-	return { source: 'qmanager', host: host.host, named: host.named, model: match(uc(host.host ?? ''), /(RM|RG)[0-9]{3}[A-Z]{0,2}(-[A-Z]{2})?/)?.[0], connected: length(bands) > 0 && !match(`${n.service_status ?? ''}`, /^(no|not|search|disconn|unknown|offline)/), type: substr(`${n.type ?? ''}`, 0, 16),
+	return { source: 'qmanager', connected: length(bands) > 0 && !match(`${n.service_status ?? ''}`, /^(no|not|search|disconn|unknown|offline)/), type: substr(`${n.type ?? ''}`, 0, 16),
 		carrier: substr(`${n.carrier ?? ''}`, 0, 40),
 		bands,
 		rsrp: num(s.rsrp), rsrq: num(s.rsrq), sinr: num(s.sinr) };
@@ -301,10 +309,10 @@ function qcmapweb(dev, host) {
 		carrier: sv.serving_system_result == 'SUCCESS' ? substr(`${sv.operator_name ?? ''}`, 0, 40) : '', bands, rsrp, rsrq: null, sinr: null };
 }
 
-/* (asked once: kept with the last answer) */
+/* (its model is asked once, as long as it is the same modem by its certificate) */
 function at(dev, gw, was) {
 	const m = qeng(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BQENG%3D%22servingcell%22'), 'at');
-	return m ? { ...m, model: was?.model ?? model(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BCGMM')) } : null;
+	return m ? { ...m, model: (cert && was?.id == `c${cert}` ? was.model : null) ?? model(get(dev, gw, '/cgi-bin/get_atcommand?atcmd=AT%2BCGMM')) } : null;
 }
 
 /* the USB device (its directory in /sys) a network device belongs to */
@@ -416,6 +424,11 @@ function mm(usb) {
 		carrier: substr(replace(`${st['3gpp']?.['operator-name'] ?? ''}`, /^--$/, ''), 0, 40), bands, rsrp: b.rsrp, rsrq: b.rsrq, sinr: b.sinr };
 }
 
+/* a stick's own serial number, else its kind */
+const usbid = (usb) => 'u' + join('', map([ 'idVendor', 'idProduct', 'serial' ], (f) => replace(trim(fs.readfile(`${usb}/${f}`) ?? ''), /[^A-Za-z0-9]/g, '')));
+/* the MAC address of a neighbour */
+const macid = (dev, ip) => { const m = match(sh(`ip neigh show '${ip}' dev '${dev}' 2>/dev/null`), /lladdr ([0-9a-f:]{17})/)?.[1]; return m ? 'm' + replace(m, /:/g, '') : null; };
+
 const PRIV = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+$/;
 /* the router behind the gateway (two packets that get two hops far), when it
    is one at home */
@@ -456,13 +469,13 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 				const q = qcmapweb(dev, '192.168.225.1');
 				if (q) m = { ...q, ...(m?.model && !q.model ? { model: m.model } : {}) };
 			}
-			if (m && (has(m) || m.login || !i.up)) { wans[i.interface] = { ...m, t: now }; continue; }
+			if (m && (has(m) || m.login || !i.up)) { wans[i.interface] = { ...m, id: usbid(usb), t: now }; continue; }
 			if (m) usbm = m;
 			else if (!old.wans?.[i.interface]) none[id] = now;
 		}
 		else none[id] = t;
 	}
-	const keep = () => { if (usbm) wans[i.interface] = { ...usbm, t: now }; };
+	const keep = () => { if (usbm) wans[i.interface] = { ...usbm, id: usbid(usb), t: now }; };
 
 	if (!i.up || !dev || !match(dev, /^[A-Za-z0-9_.@-]{1,32}$/)) { keep(); continue; }
 	/* a Wi-Fi uplink is somebody else's router */
@@ -474,12 +487,13 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	const rest = (id) => { const t = old.none?.[id]; if (t == null || now < t || now - t >= RETRY) return false; none[id] = t; return true; };
 	/* the kind that answered last time first */
 	const find = (host, far) => {
-		const ask = { qmanager: () => qmanager(dev, host, last?.at == host ? last : null), at: () => at(dev, host, last), goform: () => goform(dev, host), api: () => api(dev, host),
+		const ask = { qmanager: () => qmanager(dev, host), at: () => at(dev, host, last), goform: () => goform(dev, host), api: () => api(dev, host),
 			/* (it signs in: the gateway only) */
 			...(far ? {} : { qcmap: () => qcmapweb(dev, host) }) };
 		for (let k in [ ...(was in ask ? [ was ] : []), ...filter(keys(ask), (k) => k != was) ]) {
+			cert = null;
 			const r = ask[k]();
-			if (r) return r;
+			if (r) return { ...r, id: usb ? usbid(usb) : cert ? `c${cert}` : far ? null : macid(dev, host) };
 		}
 		return null;
 	};
@@ -497,7 +511,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 			else if (last?.hop != h2.host) none[id2] = now;
 		}
 	}
-	if (m) wans[i.interface] = { ...m, at: m.hop ?? gw, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
+	if (m) wans[i.interface] = { ...m, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
 	/* a modem that misses one answer is asked again next time */
 	else { keep(); if (!was && none[id] == null) none[id] = now; }
 }

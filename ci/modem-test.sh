@@ -18,7 +18,7 @@ S
 cat > $T/bin/curl <<'S'
 #!/bin/sh
 d=; p=; for a; do case "$p" in -d) d="$a";; esac; p="$a"; case "$a" in http*://*) u="$a";; esac; done
-case "$u" in http://*) ;; *) exit 7;; esac
+case "$u" in http://*) ;; *) [ -f $T/cert ] || exit 7;; esac
 # only the router two hops away has a page
 [ -f $T/far ] && { echo "$u" >> $T/farlog; case "$u" in *"//$(cat $T/far)/"*) ;; *) exit 7 ;; esac; }
 # a QCMAP stick (VOS 5G): login.html, sign-in with the XXTEA of admin, then a token
@@ -41,8 +41,7 @@ if [ -f $T/qcmap ]; then
 fi
 case "$u" in
 	*goform_get_cmd_process*) [ -f $T/goform ] && cat $T/goform ;;
-	*quecmanager/public/hostname.sh) [ -f $T/hn ] && printf '{"hostname":"%s"}' "$(cat $T/hn)" ;;
-	*quecmanager/public/overview.sh) [ -f $T/qm ] && cat $T/qm ;;
+	*quecmanager/public/overview.sh) [ -f $T/qm ] && cat $T/qm; [ -f $T/cert ] && printf '\n@@cert\nSubject:CN = QManager\nSerial Number:0b:c8:12:72:14:f6:a4:41\nSignature:30:46:02:21:00:81:84:8a:85:f7:19:a9:e6:06:%s:\n' "$(cat $T/cert)" ;;
 	*SesTokInfo) [ -f $T/api.sig ] && printf '<response><SesInfo>SessionID=abc123</SesInfo><TokInfo>tok456</TokInfo></response>' ;;
 	*device/signal) [ -f $T/api.sig ] && case "$*" in *tok456*) cat $T/api.sig ;; esac ;;
 	*current-plmn) [ -f $T/api.sig ] && printf '<response><FullName>Test Mobile</FullName></response>' ;;
@@ -90,6 +89,7 @@ ok "SIMCom: bands" "$(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')" "B3 N78 "
 ok "SIMCom: LTE signal" "$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.bands[0].mhz')" "-90.5 20"
 ok "SIMCom: 5G signal" "$(J '@.wans.wwan.bands[1].rsrp') $(J '@.wans.wwan.bands[1].sinr')" "-88.2 21.5"
 ok "SIMCom: kind, model, carrier" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.model')|$(J '@.wans.wwan.carrier')" "5G-NSA|SIM8200EA-M2|Test Mobile"
+ok "by USB: its own id" "$(J '@.wans.wwan.id')" "u12345678"
 ok "SIMCom: the port that answered is kept" "$(J '@.wans.wwan.port')" "$T/dev/ttyUSB1"
 
 # 2. only the standard commands: signal without a band, the model as it says it
@@ -178,11 +178,12 @@ NP_HOP2=0 run
 ok "hop 2: off, only the gateway is asked" "$(J '@.wans.wwan')|$(grep -c '//192.168.225.1/' $T/farlog)" "|0"
 export NP_HOP2=1; run
 ok "hop 2: found behind the gateway" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.hop') $(J '@.wans.wwan.rsrp')" "qmanager 192.168.225.1 -74"
-ok "its name unknown: no model" "$(J '@.wans.wwan.model')|$(J '@.wans.wwan.at')" "|192.168.225.1"
-echo rm551e-gl-office > $T/hn; rm -f $T/run/modem.json; run
-ok "named after its model" "$(J '@.wans.wwan.host') $(J '@.wans.wwan.model')" "rm551e-gl-office RM551E-GL"
-echo Office > $T/hn; rm -f $T/run/modem.json; run
-ok "another name: no model made up" "$(J '@.wans.wwan.host') $(J '@.wans.wwan.model')" "Office "
+ok "no certificate two hops away: not told apart" "$(J '@.wans.wwan.id')" ""
+echo aa:aa > $T/cert; run; a=$(J '@.wans.wwan.id'); run; a2=$(J '@.wans.wwan.id'); echo bb:bb > $T/cert; run; b=$(J '@.wans.wwan.id')
+ok "the same modem keeps its id" "$a" "$a2"
+ok "its id comes from its certificate" "$a" "c0bc8127214f6848a85f719a9e606aaaa"
+ok "another modem in its place: another id at once" "$b" "c0bc8127214f6848a85f719a9e606bbbb"
+rm -f $T/cert; run
 rm -f $T/farlog; run
 ok "hop 2: the gateway is not asked again" "$(grep -c '//192.168.0.1/' $T/farlog)|$(J '@.wans.wwan.rsrp')" "0|-74"
 rm -f $T/hop; run
