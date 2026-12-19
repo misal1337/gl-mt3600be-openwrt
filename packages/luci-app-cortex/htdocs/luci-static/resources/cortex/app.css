@@ -1107,6 +1107,20 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-v6:focus-visible { outline: 2px solid var(--u-blue); -webkit-mask-image: none; mask-image: none; }
 .u-v6box { position: fixed; z-index: 1000; padding: 6px 10px; border-radius: 8px; background: #006fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); color: #000; font-size: 13px; line-height: 18px; white-space: nowrap; pointer-events: none; animation: u-v6in .14s ease-out; }
 :root[data-darkmode="true"] .u-v6box { color: #fff; }
+/* lines between a table's headings that set the widths (cui.colSizer) */
+.u-stbl[data-cw] th { position: relative; }
+.u-cw { position: absolute; z-index: 1; top: 0; bottom: 0; right: -6px; width: 11px; cursor: col-resize; touch-action: none; }
+.u-cw::after { content: ''; position: absolute; top: 8px; bottom: 8px; left: 5px; width: 1px; background: var(--u-n05); }
+.u-cw:hover::after, .u-cw:active::after, .u-cw:focus-visible::after { top: 4px; bottom: 4px; left: 4px; width: 3px; border-radius: 2px; background: var(--u-blue); }
+.u-cw:focus-visible { outline: 0; }
+.u-cwing, .u-cwing * { cursor: col-resize !important; user-select: none !important; }
+.u-stbl.u-sized { min-width: 860px; table-layout: fixed; }
+.u-stbl.u-sized th, .u-stbl.u-sized td { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* (the heading itself would cut its line off; a cell its tip) */
+.u-stbl.u-sized th { overflow: visible; }
+.u-stbl.u-sized .u-cwt { display: block; overflow: hidden; text-overflow: ellipsis; }
+.u-stbl.u-sized td:has([data-tip]:hover) { overflow: visible; }
+.u-stbl.u-sized .u-v6 { width: auto; max-width: none; }
 @keyframes u-v6in { from { opacity: 0; } }
 
 /* Horizontal scrollers (wide tables): a thin rounded bar in the theme's

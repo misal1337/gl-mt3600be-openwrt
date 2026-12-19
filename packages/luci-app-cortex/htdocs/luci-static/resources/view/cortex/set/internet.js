@@ -694,7 +694,7 @@ return view.extend({
 			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
 		} }, [ _('Advanced'), data.icon('chevron-down') ]);
 
-		const conns = set.box(null, null, set.table(cols, byPrio, (s) => isRep(s) ? this.editRepeater(s) : this.edit(s)),
+		const conns = set.box(null, null, cui.colSizer(set.table(cols, byPrio, (s) => isRep(s) ? this.editRepeater(s) : this.edit(s)), 'internet'),
 				[ [ _('Create New'), () => this.edit(null) ],
 					/* only when something is left out (or shown because of it) */
 					hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {

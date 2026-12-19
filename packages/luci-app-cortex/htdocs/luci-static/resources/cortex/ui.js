@@ -573,6 +573,92 @@ return baseclass.extend({
 		return el;
 	},
 
+	/* lines between the headings of a settings table (set.table): dragged (or
+	   moved with the arrow keys), one column gets wider and the one beside it
+	   narrower; a double click goes back to automatic widths. Kept in this
+	   browser, for this set of columns. The page may draw the table again
+	   while a line is dragged: always the one shown (data-cw) is changed */
+	colSizer(wrap, id) {
+		const key = `cortex.cols.${id}`, MIN = 48;
+		const table = wrap.querySelector?.('table');
+		if (!table) return wrap;
+		const heads = (t) => [ ...t.tHead.rows[0].cells ];
+		const names = heads(table).map((h) => h.textContent);
+		const shown = () => document.querySelector(`table[data-cw="${id}"]`);
+		/* w: each column's share in percent, or null */
+		const apply = (t, w) => {
+			t.querySelector('colgroup')?.remove();
+			t.classList.toggle('u-sized', !!w);
+			if (w) t.prepend(E('colgroup', {}, w.map((x) => E('col', { 'style': `width:${x}%` }))));
+		};
+		/* move line i by dx pixels, from the widths px at the start */
+		const move = (px, i, dx) => {
+			const t = shown(), two = px[i] + px[i + 1], all = px.reduce((a, b) => a + b, 0);
+			if (!t || t.tHead.rows[0].cells.length != px.length) return null;
+			const l = Math.max(Math.min(MIN, px[i]), Math.min(two - Math.min(MIN, px[i + 1]), px[i] + dx));
+			const w = px.map((x, n) => +((n == i ? l : n == i + 1 ? two - l : x) / all * 100).toFixed(3));
+			apply(t, w);
+			return w;
+		};
+		const save = (w) => { if (w) store(key, { names, w }); };
+		/* the widths now. A table wider than its place (automatic widths) is made
+		   to fit by the empty room in its columns, so that no text is cut for it */
+		const now = () => {
+			const t = shown(), px = heads(t).map((h) => h.getBoundingClientRect().width);
+			if (t.classList.contains('u-sized')) return px;
+			const r = document.createRange();
+			const room = px.map((w, i) => w - Math.max(...[ ...t.rows ].filter((x) => x.cells[i]).map((x) => {
+				const c = x.cells[i], s = window.getComputedStyle(c);
+				r.selectNodeContents(c.querySelector('.u-cwt') || c);
+				return r.getBoundingClientRect().width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + 2;
+			})));
+			/* (2 px more than a text is wide: fixed widths are rounded) */
+			room.forEach((x, i) => { if (x < 0) { px[i] -= x; room[i] = 0; } });
+			let over = px.reduce((a, b) => a + b, 0) - t.parentElement.clientWidth;
+			px.map((w, i) => i).sort((a, b) => room[b] - room[a]).forEach((i) => {
+				const d = Math.max(0, Math.min(over, room[i]));
+				px[i] -= d;
+				over -= d;
+			});
+			return px;
+		};
+
+		table.dataset.cw = id;
+		const kept = store(key);
+		if (Array.isArray(kept?.w) && kept.w.length == names.length && JSON.stringify(kept.names) == JSON.stringify(names))
+			apply(table, kept.w);
+
+		heads(table).forEach((h) => { const s = E('span', { 'class': 'u-cwt' }); s.append(...h.childNodes); h.append(s); });
+		heads(table).slice(0, -1).forEach((h, i) => h.appendChild(E('span', { 'class': 'u-cw', 'role': 'separator', 'tabindex': '0',
+			'aria-orientation': 'vertical', 'aria-label': names[i],
+			'pointerdown': (ev) => {
+				if (ev.button) return;
+				ev.preventDefault();
+				const px = now(), x = ev.clientX;
+				let w = null;
+				const on = (e) => { if (e.pointerId == ev.pointerId && (w || Math.abs(e.clientX - x) > 2)) w = move(px, i, e.clientX - x) || w; };
+				const end = (e) => {
+					if (e.pointerId != ev.pointerId) return;
+					[ 'pointermove', 'pointerup', 'pointercancel' ].forEach((t) => document.removeEventListener(t, t == 'pointermove' ? on : end, true));
+					document.documentElement.classList.remove('u-cwing');
+					save(w);
+				};
+				document.documentElement.classList.add('u-cwing');
+				document.addEventListener('pointermove', on, true);
+				document.addEventListener('pointerup', end, true);
+				document.addEventListener('pointercancel', end, true);
+			},
+			'dblclick': () => { store(key, null); const t = shown(); if (t) apply(t, null); },
+			'keydown': (ev) => {
+				const d = { ArrowLeft: -10, ArrowRight: 10 }[ev.key];
+				if (!d) return;
+				ev.preventDefault();
+				save(move(now(), i, d));
+			}
+		})));
+		return wrap;
+	},
+
 	Table: Table,
 	Panel: Panel,
 	Timeline: Timeline,
