@@ -30,9 +30,13 @@
 //                 relays: [ { id, code, name, ms, v4, v6 } ] (fastest 4) }
 //                 tailscale netcheck (~5 s) + the DERP map (cached a day);
 //                 the last result is kept 10 min unless fresh is true
+//   check    the newest version on pkgs.tailscale.com
+//   netcheck and check measure in the background and answer { busy: true }
+//   until they are done (ask again without fresh): waiting here would stop
+//   rpcd, and with it every page of the web interface, for that long
 'use strict';
 
-import { readfile, writefile, popen, access, unlink } from 'fs';
+import { readfile, writefile, popen, access, unlink, stat } from 'fs';
 import { cursor } from 'uci';
 
 const TS = '/usr/sbin/tailscale';
@@ -41,6 +45,8 @@ const JOB = '/var/run/cortex-tailscale.job';
 const LATEST = '/var/run/cortex-tailscale.latest';
 const LOGIN_LOG = '/var/run/cortex-tailscale.login';
 const NETCHECK = '/var/run/cortex-tailscale.netcheck';
+const NETRAW = '/var/run/cortex-tailscale.netraw';
+const CHECKRAW = '/var/run/cortex-tailscale.checkraw';
 const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
 const CIDR = /^[0-9a-fA-F:.]+\/[0-9]{1,3}$/;
 const HOST = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
@@ -162,6 +168,29 @@ function derp_regions() {
 	return t?.regions ?? {};
 }
 
+/* a slow command in the background, its output in OUT when it is done.
+ * poll(): { busy } while it runs, { out } once when it is done, null when
+ * there is none (or it died: older than its time limit) */
+function slow_start(out, limit, cmd) {
+	unlink(out);
+	writefile(`${out}.tmp`, '');
+	/* (the router's busybox has no timeout) */
+	bg(`${cmd} >${out}.tmp 2>&1 & p=$!; (sleep ${limit}; kill $p) >/dev/null 2>&1 & k=$!; wait $p; kill $k; mv ${out}.tmp ${out}`);
+	return { busy: true };
+}
+
+function slow_poll(out, limit) {
+	const o = stat(out), t = stat(`${out}.tmp`);
+	if (o) {
+		const r = readfile(out) ?? '';
+		unlink(out);
+		/* left over from a page that was closed: too old to count */
+		if (time() - o.mtime < 60) return { out: r };
+	}
+	else if (t && time() - t.mtime < limit + 10) return { busy: true };
+	return null;
+}
+
 const ms = (ns) => ns ? int(ns / 100000 + 0.5) / 10 : null;
 
 const methods = {
@@ -170,14 +199,19 @@ const methods = {
 		call: function(req) {
 			if (!access(TS) || !running()) return { error: 'tailscaled is not running' };
 
+			const p = slow_poll(NETRAW, 30);
+			if (p?.busy) return p;
+
 			/* the last result, if under 10 minutes old: the box fills in at once */
-			if (!req.args?.fresh) {
+			if (!p && !req.args?.fresh) {
 				let c = null;
 				try { c = json(readfile(NETCHECK) ?? ''); } catch (e) {}
 				if (c?.time && time() - c.time < 600) return c;
 			}
 
-			const r = sh(`${TS} netcheck --format=json`);
+			if (!p) return slow_start(NETRAW, 30, `${TS} netcheck --format=json`);
+
+			const r = p;
 			let j = null;
 			/* a warning line comes before the JSON */
 			const at = index(r.out, '{');
@@ -233,7 +267,12 @@ const methods = {
 
 	check: {
 		call: function() {
-			const v = trim(sh(`curl -fsS --max-time 20 'https://pkgs.tailscale.com/stable/?mode=json' | jsonfilter -e '@.TarballsVersion'`).out);
+			const p = slow_poll(CHECKRAW, 25);
+			if (p?.busy) return p;
+			if (!p) return slow_start(CHECKRAW, 25, `curl -fsS --max-time 20 'https://pkgs.tailscale.com/stable/?mode=json'`);
+
+			let v = '';
+			try { v = json(p.out)?.TarballsVersion ?? ''; } catch (e) {}
 			if (match(v, /^[0-9]+\.[0-9]+\.[0-9]+$/))
 				writefile(LATEST, `version=${v}\ntime=${time()}\n`);
 			return { installed: version(), latest: match(v, /^[0-9.]+$/) ? v : null };

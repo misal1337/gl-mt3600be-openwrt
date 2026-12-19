@@ -30,6 +30,19 @@ const callKeep = rpc.declare({ object: 'cortex.tailscale', method: 'keep', param
 const callViaWan = rpc.declare({ object: 'cortex.tailscale', method: 'via_wan', params: [ 'on' ] });
 const callService = rpc.declare({ object: 'cortex.tailscale', method: 'service', params: [ 'enabled' ] });
 const callNetcheck = rpc.declare({ object: 'cortex.tailscale', method: 'netcheck', params: [ 'fresh' ], expect: { '': {} } });
+
+/* the router measures in the background and says busy until it is done
+   (up to 45 s); null when it never is */
+async function slowCall(start, again) {
+	const end = Date.now() + 45000;
+	let r = await start();
+
+	while (r?.busy && Date.now() < end) {
+		await new Promise((ok) => setTimeout(ok, 1000));
+		r = await again();
+	}
+	return r?.busy ? null : r;
+}
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 /* the default Tailscale name: the router's hostname in lower case (beryl7,
    berylax), read once */
@@ -210,7 +223,7 @@ return baseclass.extend({
 		const links = [
 			s.running && (b.state == 'Running' || b.state == 'Stopped') ? [ _('Unbind'), () => this.confirm(_('Unbind'),
 				_('Log this router out of the tailnet? It disappears from your devices until it is bound again.'), () => this.act(callLogout())) ] : null,
-			[ _('Check for Update'), () => this.act(callCheck()) ],
+			[ _('Check for Update'), () => this.act(slowCall(callCheck, callCheck)) ],
 			[ _('Remove'), () => this.confirm(_('Remove Tailscale'),
 				_('Remove the Tailscale programs? The login state in /etc/tailscale is kept, so installing again binds the router back to the same tailnet.'),
 				() => this.act(callJob('remove'))) ]
@@ -423,7 +436,8 @@ return baseclass.extend({
 		if (this.ncBusy) return;
 		this.ncBusy = true;
 		this.ncRedraw?.();
-		L.resolveDefault(callNetcheck(!!fresh), { error: _('No answer from the router.') }).then((r) => {
+		slowCall(() => callNetcheck(!!fresh), () => callNetcheck(false)).catch(() => null).then((r) => {
+			r ??= { error: _('No answer from the router.') };
 			this.nc = r;
 			this.ncTime = r?.time ? r.time * 1000 : Date.now();
 		}).finally(() => {
