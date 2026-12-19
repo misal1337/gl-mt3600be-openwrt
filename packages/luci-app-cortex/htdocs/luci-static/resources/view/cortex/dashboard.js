@@ -937,7 +937,12 @@ return view.extend({
 		if (!this.pickBtn) return;
 		const cur = this.sourceMenu.value == ALL ? { name: ALL } : this.sources?.get(this.sourceMenu.value);
 		this.pickBtn.disabled = this.sourceMenu.disabled;
-		dom.content(this.pickBtn, [ ...this.pickItem(cur), cui.icon('chevron-down') ]);
+		const item = this.pickItem(cur), was = this.pickShown;
+		dom.content(this.pickBtn, [ ...item, cui.icon('chevron-down') ]);
+		/* another connection or ISP: logo and name come in from the left, too */
+		this.pickShown = `${cur?.name}/${cur?.isp?.name || ''}`;
+		if (was != this.pickShown && cur && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches && this.pickBtn.isConnected)
+			item.forEach((n) => n.nodeType == 1 && this.fromLeft(n, 18, { duration: 450, easing: 'cubic-bezier(.2, .6, .3, 1)' }));
 		const list = Array.from(this.sources?.values() || []);
 		if (this.allSources().length > 1) list.unshift({ name: ALL });
 		dom.content(this.pickList, list.map((src) => E('button', {
@@ -997,9 +1002,9 @@ return view.extend({
 		if (prev?.key == key) return prev.box;
 		const el = make(), box = E('span', { 'class': 'u-tagx' }, [ el ]);
 		this.tagNow = { key, el, box };
-		if (!prev || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return box;
+		if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return box;
 
-		if (cross) {
+		if (cross && prev) {
 			const old = prev.el.cloneNode(true);
 			old.classList.add('u-tagx-out');
 			old.setAttribute('aria-hidden', 'true');
@@ -1008,10 +1013,12 @@ return view.extend({
 		}
 		const till = Date.now() + 700, logo = !!el.querySelector('img');
 		const show = () => {
+			/* (first once it is on the page: off it nothing moves) */
+			if (!el.isConnected && Date.now() < till + 2000) return window.setTimeout(show, 16);
 			const img = el.querySelector('img');
 			if (logo && !(img?.complete && img.naturalWidth) && Date.now() < till) return window.setTimeout(show, 30);
 			el.style.opacity = '';
-			this.fromLeft(el, 10, { duration: 320, easing: 'cubic-bezier(.2, 0, .2, 1)' });
+			this.fromLeft(el, 18, { duration: 450, easing: 'cubic-bezier(.2, .6, .3, 1)' });
 		};
 		el.style.opacity = '0';
 		show();
@@ -1022,12 +1029,15 @@ return view.extend({
 	   and transform: for those two the browser smooths the letters more weakly
 	   while they run, and the text turned brighter in one step at the end */
 	fromLeft(el, px, timing) {
-		if (window.getComputedStyle(el).position == 'static') el.style.position = 'relative';
+		const at = window.getComputedStyle(el).position;
+		if (!at || at == 'static') el.style.position = 'relative';
+		/* (seen early on the way, so that it is seen moving) */
+		const fade = { ...timing, duration: timing.duration * .7 };
 		el.animate([ { left: `-${px}px` }, { left: '0px' } ], timing);
 		[ el, ...el.querySelectorAll('*') ].forEach((n) => {
 			if (n.ownerSVGElement) return;
-			if (n.matches('img, svg') || !n.textContent.trim() && !n.children.length) n.animate([ { opacity: 0 }, {} ], timing);
-			else if (n == el || window.getComputedStyle(n).color != window.getComputedStyle(n.parentElement).color) n.animate([ { color: 'transparent' }, {} ], timing);
+			if (n.matches('img, svg') || !n.textContent.trim() && !n.children.length) n.animate([ { opacity: 0 }, {} ], fade);
+			else if (n == el || window.getComputedStyle(n).color != window.getComputedStyle(n.parentElement).color) n.animate([ { color: 'transparent' }, {} ], fade);
 		});
 	},
 
@@ -1558,7 +1568,9 @@ return view.extend({
 		/* another VPN in its tile: its label fades in */
 		if (mode == 'vpn' && old == 'vpn' && el && next != el && next.dataset.vpn != el.dataset.vpn && !document.hidden) {
 			this.kvIn = true;
-			[ ...next.querySelectorAll('.u-dwsw-b')[1].children ].forEach((c) => c.animate([ { opacity: 0 }, {} ], { duration: 220 * SLOW, easing: 'ease-out' }));
+			const kids = [ ...next.querySelectorAll('.u-dwsw-b')[1].children ];
+			kids.forEach((c) => { c.style.visibility = 'hidden'; });
+			window.requestAnimationFrame(() => kids.forEach((c) => { c.style.visibility = ''; this.fromLeft(c, 14, { duration: 300 * SLOW, easing: 'ease-out' }); }));
 		}
 		if (from && from.mode != mode && mode != 'one') {
 			this.stripIn = true;
@@ -1637,7 +1649,7 @@ return view.extend({
 		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' });
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
-		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 8, { duration: 200 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 14, { duration: 210 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
 
 		el.classList.add('anim');
 		if (mode == 'wan') {
