@@ -942,7 +942,7 @@ return view.extend({
 		/* another connection or ISP: logo and name come in from the left, too */
 		this.pickShown = `${cur?.name}/${cur?.isp?.name || ''}`;
 		if (was != this.pickShown && cur && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches && this.pickBtn.isConnected)
-			item.forEach((n) => n.nodeType == 1 && this.fromLeft(n, 10, { duration: 360, easing: 'cubic-bezier(.2, .6, .3, 1)' }));
+			item.forEach((n) => n.nodeType == 1 && this.fromLeft(n, 10, { duration: 440, easing: 'cubic-bezier(.3, .3, .6, 1)' }));
 		const list = Array.from(this.sources?.values() || []);
 		if (this.allSources().length > 1) list.unshift({ name: ALL });
 		dom.content(this.pickList, list.map((src) => E('button', {
@@ -1018,26 +1018,23 @@ return view.extend({
 			const img = el.querySelector('img');
 			if (logo && !(img?.complete && img.naturalWidth) && Date.now() < till) return window.setTimeout(show, 30);
 			el.style.opacity = '';
-			this.fromLeft(el, 10, { duration: 360, easing: 'cubic-bezier(.2, .6, .3, 1)' });
+			this.fromLeft(el, 10, { duration: 440, easing: 'cubic-bezier(.3, .3, .6, 1)' });
 		};
 		el.style.opacity = '0';
 		show();
 		return box;
 	},
 
-	/* a text fades in from the left by its colour and position, not by opacity
-	   and transform: for those two the browser smooths the letters more weakly
-	   while they run, and the text turned brighter in one step at the end */
+	/* a name and its logo come in from the left. Moved by transform: a moved
+	   "left" goes in whole pixels, and the logo jerked. While a transform runs
+	   the browser smooths letters more weakly and they turn brighter in one step
+	   when it ends: so it ends while the fade, by colour, still goes on */
 	fromLeft(el, px, timing) {
-		const at = window.getComputedStyle(el).position;
-		if (!at || at == 'static') el.style.position = 'relative';
-		/* (seen early on the way, so that it is seen moving) */
-		const fade = { ...timing, duration: timing.duration * .7 };
-		el.animate([ { left: `-${px}px` }, { left: '0px' } ], timing);
+		el.animate([ { transform: `translateX(-${px}px)` }, { transform: 'none' } ], { ...timing, duration: timing.duration * .68, easing: 'cubic-bezier(.2, .6, .35, 1)' });
 		[ el, ...el.querySelectorAll('*') ].forEach((n) => {
 			if (n.ownerSVGElement) return;
-			if (n.matches('img, svg') || !n.textContent.trim() && !n.children.length) n.animate([ { opacity: 0 }, {} ], fade);
-			else if (n == el || window.getComputedStyle(n).color != window.getComputedStyle(n.parentElement).color) n.animate([ { color: 'transparent' }, {} ], fade);
+			if (n.matches('img, svg') || !n.textContent.trim() && !n.children.length) n.animate([ { opacity: 0 }, {} ], timing);
+			else if (n == el || window.getComputedStyle(n).color != window.getComputedStyle(n.parentElement).color) n.animate([ { color: 'transparent' }, {} ], timing);
 		});
 	},
 
@@ -1570,7 +1567,7 @@ return view.extend({
 			this.kvIn = true;
 			const kids = [ ...next.querySelectorAll('.u-dwsw-b')[1].children ];
 			kids.forEach((c) => { c.style.visibility = 'hidden'; });
-			window.requestAnimationFrame(() => kids.forEach((c) => { c.style.visibility = ''; this.fromLeft(c, 10, { duration: 300 * SLOW, easing: 'ease-out' }); }));
+			window.requestAnimationFrame(() => kids.forEach((c) => { c.style.visibility = ''; this.fromLeft(c, 10, { duration: 360 * SLOW, easing: 'cubic-bezier(.3, .3, .6, 1)' }); }));
 		}
 		if (from && from.mode != mode && mode != 'one') {
 			this.stripIn = true;
@@ -1649,7 +1646,7 @@ return view.extend({
 		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' });
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
-		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 10, { duration: 210 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 10, { duration: 300 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
 
 		el.classList.add('anim');
 		if (mode == 'wan') {
