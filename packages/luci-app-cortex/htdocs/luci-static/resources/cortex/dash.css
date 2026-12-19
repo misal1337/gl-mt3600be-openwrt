@@ -353,6 +353,7 @@ span.u-dpick-logo { display: none; }
 .u-dvpin-n { flex: 1; min-width: 0; overflow: hidden; color: var(--u-t1); text-overflow: ellipsis; white-space: nowrap; }
 .u-dvpin-r .u-ks { flex: none; margin-left: 14px; }
 /* disabled on the VPN page: nothing to switch here */
+.u-dvpin-r.off .u-dwsw-d { background: var(--u-t3, #8a8f98); }
 .u-dvpin-r.off .u-dvpn-logo { opacity: .45; }
 .u-dvpin-r.off .u-dvpin-n { color: var(--u-t3, var(--u-t2)); }
 .u-dvpin-r.off .u-ks { cursor: not-allowed; }
