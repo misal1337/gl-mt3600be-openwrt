@@ -123,7 +123,7 @@ return view.extend({
 			{ key: 'ip', w: 98, title: _('IPv4 Address'), value: (c) => ipKey(c.ipaddrs?.[0] || ''), render: (c) => c.ipaddrs?.[0] || null },
 			/* the first global IPv6 address (ULA, then link-local, if none) */
 			{ key: 'ip6', w: 160, title: _('IPv6 Address'), hidden: true, cls: 'u-mono u-c-ip6',
-				value: (c) => ip6Of(c), render: (c) => ip6Of(c) ? E('span', { 'data-tip': (c.ip6addrs || []).join('\n') }, [ ip6Of(c) ]) : null },
+				value: (c) => ip6Of(c), render: (c) => ip6Of(c) ? cui.addr(ip6Of(c)) : null },
 			{ key: 'mac', title: _('MAC Address'), hidden: true, cls: 'u-mono' },
 			{ key: 'activity', w: 98, title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
 			{ key: 'down', w: 98, title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },

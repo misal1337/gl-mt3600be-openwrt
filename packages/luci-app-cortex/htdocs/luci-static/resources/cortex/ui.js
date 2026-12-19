@@ -476,7 +476,103 @@ const Timeline = baseclass.extend({
 	}
 });
 
+const ADDR = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f]{0,4}:[0-9a-f:]*:[0-9a-f:]*)(\/\d+)?$/i;
+
+/* copy text -> promise of true when it worked. The Clipboard API needs HTTPS:
+   over http://192.168.8.1 a hidden text area and execCommand('copy') do it */
+function copyText(text) {
+	const old = () => {
+		const ta = E('textarea', { 'readonly': '', 'style': 'position:fixed;top:0;left:0;opacity:0' }, [ text ]), had = document.activeElement;
+
+		document.body.appendChild(ta);
+		ta.select();
+		let ok = false;
+		try { ok = document.execCommand('copy'); } catch (e) {}
+		ta.remove();
+		had?.focus?.({ preventScroll: true });
+		return ok;
+	};
+
+	return navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText(text).then(() => true, old) : Promise.resolve(old());
+}
+
+/* the one blue box over an address (addr, below): { el, box, text, said, timer } */
+let tip = null;
+
+function tipClose() {
+	if (!tip) return;
+	window.clearTimeout(tip.timer);
+	tip.box.remove();
+	tip = null;
+	document.removeEventListener('pointermove', tipGone, true);
+	document.removeEventListener('pointerdown', tipGone, true);
+	window.removeEventListener('scroll', tipClose, true);
+	window.removeEventListener('resize', tipClose);
+}
+
+/* (the page drew the address again or away: no pointerleave came) */
+function tipGone(ev) {
+	if (!tip.el.isConnected && !ev.target.closest?.('.u-v6') || ev.type == 'pointerdown' && !tip.el.contains(ev.target)) tipClose();
+}
+
+function tipShow(el, text, said) {
+	if (tip && tip.text == text && !said) { tip.el = el; return; }
+	tipClose();
+	const box = E('div', { 'class': 'u-v6box', 'role': 'status' }, [ said ? `${text} · ${said}` : text ]);
+	document.body.appendChild(box);
+	const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+	box.style.left = `${Math.max(8, Math.min(r.left - 10, document.documentElement.clientWidth - b.width - 8))}px`;
+	box.style.top = `${r.top - b.height - 4 > 4 ? r.top - b.height - 4 : r.bottom + 4}px`;
+	tip = { el, box, text };
+	document.addEventListener('pointermove', tipGone, true);
+	document.addEventListener('pointerdown', tipGone, true);
+	window.addEventListener('scroll', tipClose, true);
+	window.addEventListener('resize', tipClose);
+}
+
 return baseclass.extend({
+	/* an IP address (text, or an element that follows the router): a click or
+	   Enter copies it. One too long for its place fades out at the end, and the
+	   whole of it shows in a blue box while the mouse or the focus is on it */
+	addr(x) {
+		const inner = x instanceof Element ? x : E('span', {}, [ x ?? '-' ]);
+		const el = E('span', { 'class': 'u-v6' }, [ inner ]);
+		const text = () => { const t = el.textContent.trim(); return ADDR.test(t) ? t : ''; };
+		const long = () => el.scrollWidth > el.clientWidth + 1;
+		const open = () => { if (text() && long()) tipShow(el, text()); };
+		const copy = (ev) => {
+			const t = text();
+			if (!t) return;
+			/* (not the table row's click) */
+			ev.preventDefault();
+			ev.stopPropagation();
+			copyText(t).then((ok) => {
+				if (!el.isConnected) return;
+				tipShow(el, t, ok ? _('Copied') : _('Could not copy'));
+				tip.timer = window.setTimeout(() => { const at = tip?.el; tipClose(); if (at?.isConnected && at.matches(':hover') && at.scrollWidth > at.clientWidth + 1) tipShow(at, t); }, 1500);
+			});
+		};
+		el.addEventListener('pointerenter', (ev) => { if (ev.pointerType == 'mouse') open(); });
+		el.addEventListener('pointerleave', () => { if (tip?.el == el && !tip.timer) tipClose(); });
+		el.addEventListener('focus', () => { if (el.matches(':focus-visible')) open(); });
+		el.addEventListener('blur', () => { if (tip?.el == el && !tip.timer) tipClose(); });
+		el.addEventListener('click', copy);
+		el.addEventListener('keydown', (ev) => { if (ev.key == 'Enter' || ev.key == ' ') copy(ev); });
+		/* (the address comes a moment after the page, and may change) */
+		const look = () => {
+			const t = text();
+			el.classList.toggle('cut', !!t && long());
+			if (el.classList.contains('has') == !!t) return;
+			el.classList.toggle('has', !!t);
+			if (t) { el.setAttribute('role', 'button'); el.tabIndex = 0; }
+			else [ 'role', 'tabindex' ].forEach((k) => el.removeAttribute(k));
+		};
+		const ro = new ResizeObserver(look);
+		ro.observe(el);
+		ro.observe(inner);
+		return el;
+	},
+
 	Table: Table,
 	Panel: Panel,
 	Timeline: Timeline,

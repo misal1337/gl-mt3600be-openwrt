@@ -242,45 +242,11 @@ return view.extend({
 			.filter((h, i, a) => a.indexOf(h) == i);
 	},
 
-	/* copy text; the element's tooltip says "Copied" for a moment. The
-	   Clipboard API needs HTTPS: over http://192.168.8.1 a hidden text area
-	   and execCommand('copy') do it */
-	copy(el, text) {
-		const said = (msg) => {
-			const tip = el.dataset.tip;
-
-			el.dataset.tip = msg;
-			el.classList.add('u-copied');
-			window.setTimeout(() => { el.dataset.tip = tip; el.classList.remove('u-copied'); }, 1500);
-		};
-		const old = () => {
-			const ta = E('textarea', { 'readonly': '', 'style': 'position:fixed;top:0;left:0;opacity:0' }, [ text ]);
-
-			document.body.appendChild(ta);
-			ta.select();
-			let ok = false;
-			try { ok = document.execCommand('copy'); } catch (e) {}
-			ta.remove();
-			said(ok ? _('Copied') : _('Could not copy'));
-		};
-
-		if (navigator.clipboard && window.isSecureContext)
-			navigator.clipboard.writeText(text).then(() => said(_('Copied')), old);
-		else
-			old();
-	},
-
 	/* an address with the padlock before it when a certificate covers it */
-	addr(text, fam, long, iface) {
+	addr(text, fam, iface) {
 		const names = text ? this.sslNames(fam, iface) : [];
 		if (!text) return '-';
-		/* the full address in the tooltip (on the outer element: the inner one
-		   clips its overflow, and the tooltip with it); a click copies it */
-		const tip = _('%s · click to copy').format(text);
-		const t = E('span', { 'class': 'u-copy', 'role': 'button', 'tabindex': '0', 'data-tip': tip, 'aria-label': tip,
-			'click': (ev) => this.copy(ev.currentTarget, text),
-			'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.copy(ev.currentTarget, text); } } },
-			[ E('span', { 'class': long ? 'u-ip6' : '' }, [ text ]) ]);
+		const t = cui.addr(text);
 		if (!names.length) return t;
 		/* the padlock before the address, as a browser shows it before the URL */
 		return E('span', { 'class': 'u-addr' }, [
@@ -2156,8 +2122,8 @@ return view.extend({
 							/* (never empty: a row without a value is left out, and the page moved while a tunnel was 0 s old) */
 							E('span', ui?.uptime != null ? { 'data-tip': _('Connected for') } : {}, [ ui?.uptime != null ? data.fmtDuration(ui.uptime) || '0s' : '' ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, false, ui?.interface) ],
-					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],
+					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, ui?.interface) ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, ui?.interface) ],
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						this.usageEl() ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
@@ -2279,8 +2245,8 @@ return view.extend({
 					[ _('Interface'), data.connName(ui.interface) ],
 					[ _('Port'), E('a', { 'href': L.url('admin/settings/internet') }, [ fibre ? _('Fibre (GPON)') : (lower.name || ui.device || '-') ]) ],
 					[ _('Protocol'), (ui.proto || '-').toUpperCase() ],
-					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4, false, ui.interface) ],
-					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui.interface) ]
+					[ _('IPv4 Address'), this.addr((ui['ipv4-address'] || [])[0]?.address, 4, ui.interface) ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, ui.interface) ]
 				])),
 				cui.section(_('Connection'), cui.kv([
 					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],

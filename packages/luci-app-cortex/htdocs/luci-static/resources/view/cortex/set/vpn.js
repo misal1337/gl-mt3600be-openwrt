@@ -479,7 +479,7 @@ return view.extend({
 				return E('span', { 'class': 'u-vcell' }, [ vpnlogos.logo(s.zt ? 'zerotier' : s.ts ? 'tailscale' : logo(s)), el ]);
 			}, 'u-vn' ],
 			[ _('IPv4'), (s) => s.ts ? s.ts.ip4 : addr(s, 'v4'), 'u-vip4' ],
-			[ _('IPv6'), (s) => set.longIp(s.ts ? s.ts.ip6 : addr(s, 'v6')), 'u-vip6' ],
+			[ _('IPv6'), (s) => cui.addr(s.ts ? s.ts.ip6 : addr(s, 'v6')), 'u-vip6' ],
 			[ _('Enabled'), (s) => s.ts ? s.ts.on : set.vpnEnabled(s['.name'], s2s(s) ? null : () => this.vpnBusy(s.proto, s['.name'])) ],
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],

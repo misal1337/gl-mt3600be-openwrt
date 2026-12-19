@@ -665,59 +665,6 @@ return baseclass.extend({
 		return x;
 	},
 
-	/* a long address in a narrow cell: its end fades out, and the whole of it
-	   shows in a blue box above, while the mouse is on it or (click, Enter) until
-	   the next click elsewhere; there it can be selected */
-	longIp(x) {
-		const el = E('span', { 'class': 'u-v6' }, [ x ]);
-		let box = null, pinned = false;
-		const close = () => {
-			if (!box) return;
-			box.remove();
-			box = null;
-			pinned = false;
-			el.setAttribute('aria-expanded', 'false');
-			[ 'pointerdown', 'pointermove', 'keydown' ].forEach((t) => document.removeEventListener(t, off, true));
-			window.removeEventListener('scroll', close, true);
-			window.removeEventListener('resize', close);
-		};
-		/* (pointermove: the table was drawn again under the open box) */
-		const off = (ev) => {
-			if (!el.isConnected || ev.type == 'keydown' && ev.key == 'Escape' ||
-				ev.type == 'pointerdown' && !box.contains(ev.target) && !el.contains(ev.target)) close();
-		};
-		const open = () => {
-			if (box || !el.classList.contains('cut')) return;
-			box = E('div', { 'class': 'u-v6box' }, [ el.textContent.trim() ]);
-			document.body.appendChild(box);
-			const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
-			box.style.left = `${Math.max(8, Math.min(r.left - 10, document.documentElement.clientWidth - b.width - 8))}px`;
-			box.style.top = `${r.top - b.height - 4 > 4 ? r.top - b.height - 4 : r.bottom + 4}px`;
-			el.setAttribute('aria-expanded', 'true');
-			[ 'pointerdown', 'pointermove', 'keydown' ].forEach((t) => document.addEventListener(t, off, true));
-			window.addEventListener('scroll', close, true);
-			window.addEventListener('resize', close);
-		};
-		const pin = () => {
-			if (pinned) return close();
-			open();
-			if (box) { pinned = true; box.classList.add('pin'); }
-		};
-		el.addEventListener('pointerenter', (ev) => { if (ev.pointerType == 'mouse') open(); });
-		el.addEventListener('pointerleave', () => { if (!pinned) close(); });
-		el.addEventListener('click', pin);
-		el.addEventListener('keydown', (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); pin(); } });
-		/* (the address comes a moment after the page, and may change) */
-		new ResizeObserver(() => {
-			const cut = el.scrollWidth > el.clientWidth + 1;
-			if (cut == el.classList.contains('cut')) return;
-			el.classList.toggle('cut', cut);
-			if (cut) Object.entries({ role: 'button', tabindex: '0', 'aria-expanded': 'false' }).forEach(([ k, v ]) => el.setAttribute(k, v));
-			else { close(); [ 'role', 'tabindex', 'aria-expanded' ].forEach((k) => el.removeAttribute(k)); }
-		}).observe(x instanceof Element ? x : el);
-		return el;
-	},
-
 	/* el came after the page was shown: it fades in (not behind the kept page) */
 	appear(el) {
 		if (el && !document.documentElement.classList.contains('cx-kept')) {
