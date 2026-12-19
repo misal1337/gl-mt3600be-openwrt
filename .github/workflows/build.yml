@@ -1,8 +1,9 @@
 name: build
 on:
   push:
-    branches: [ main ]
     tags: [ "v*" ]
+  schedule:
+    - cron: "15 20 * * *" # 01:45 in India
   workflow_dispatch:
     inputs:
       openwrt:
@@ -18,7 +19,38 @@ env:
   OPENWRT: ${{ inputs.openwrt || '25.12-SNAPSHOT' }}
   WIFI: ${{ inputs.wifi || 'backport' }}
 jobs:
+  # Every night: has OpenWrt's branch moved, or what we compile? Then the firmware
+  # is built and tested on it, and the work directory saved from main: the only
+  # cache every release tag can use (a tag's own cache is for that tag alone).
+  # So a release compiles only what changed, and an OpenWrt update that breaks
+  # something shows before a release, not in it.
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      key: ${{ steps.k.outputs.key }}
+      build: ${{ github.event_name != 'schedule' || steps.have.outputs.cache-hit != 'true' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Cache key
+        id: k
+        run: |
+          case $OPENWRT in
+          *-SNAPSHOT) rev=$(curl -fsS --retry 5 --retry-all-errors "https://downloads.openwrt.org/releases/$OPENWRT/targets/mediatek/filogic/version.buildinfo") ;;
+          *) rev=release ;;
+          esac
+          [ -n "$rev" ] || { echo "no OpenWrt revision"; exit 1; }
+          echo "key=work-$OPENWRT-$rev-${WIFI:-own}-${{ hashFiles('ci/build.sh', 'packages-snapshot/**', 'packages/*/Makefile') }}" | tee -a "$GITHUB_OUTPUT"
+      - name: Is there one already?
+        id: have
+        uses: actions/cache/restore@v4
+        with:
+          path: work
+          key: ${{ steps.k.outputs.key }}
+          lookup-only: true
+
   firmware:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -45,10 +77,11 @@ jobs:
       # compiled and downloaded: restored here, so a build only redoes what
       # changed (the Wi-Fi stack alone takes 40 minutes from scratch)
       - name: Restore build cache
+        id: cache
         uses: actions/cache/restore@v4
         with:
           path: work
-          key: work-${{ env.OPENWRT }}-${{ github.run_id }}
+          key: ${{ needs.check.outputs.key }}
           restore-keys: work-${{ env.OPENWRT }}-
       # an earlier run's compiled Wi-Fi stack (ci/wifi-prebuilt: run id and
       # artifact): used as it is when it was built from the same pins (its
@@ -66,12 +99,14 @@ jobs:
             echo "WIFI_PREBUILT=$PWD/wifi-prebuilt/packages" >> "$GITHUB_ENV" && ls wifi-prebuilt/packages | grep -E "^(kmod-(mt7|mac80211|cfg80211)|WIFI_KEY)"
       - name: Build firmware
         run: bash ci/build.sh
+      # (from main only: another branch's or a tag's cache is of no use to the next
+      # release, and pushed the useful ones out: 10 GB in all)
       - name: Save build cache
-        if: always()
+        if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: work
-          key: work-${{ env.OPENWRT }}-${{ github.run_id }}
+          key: ${{ needs.check.outputs.key }}
       - name: Upload the build log (failed builds)
         if: failure()
         uses: actions/upload-artifact@v4
@@ -129,6 +164,7 @@ jobs:
   # on a real settings overlay (OpenWrt x86-64 squashfs in QEMU): runs from
   # the source, so it needs no firmware build
   reset:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

@@ -200,7 +200,12 @@ case $VER in snapshot|*-SNAPSHOT)
 		echo "snapshot $SNAP (cache had $(cat "$WORK/.snapshot" 2>/dev/null || echo none)): fresh SDK and Image Builder"
 		rm -rf "$WORK"/openwrt-sdk-* "$WORK"/openwrt-imagebuilder-*
 	fi
-	echo "$SNAP" > "$WORK/.snapshot" ;;
+	echo "$SNAP" > "$WORK/.snapshot"
+	# the kernel's version and the hash of its configuration ("vermagic"): what
+	# a kernel module must have been compiled for
+	KERNEL=$(get "$BASE/profiles.json" | grep -o '"linux_kernel":{[^}]*}') || true
+	echo "$KERNEL" | grep -q '"vermagic":"[0-9a-f]\{32\}"' || { echo "no kernel in $BASE/profiles.json"; exit 1; }
+	echo "kernel of the snapshot: $KERNEL" ;;
 esac
 if [ "$VER" = snapshot ]; then
 	# the newest Wi-Fi driver (see packages-snapshot/README)
@@ -330,6 +335,13 @@ if [ "$WIFI" = backport ]; then
 		basename "$SDK"
 		sed -n '/^elif \[ "$WIFI" = backport \]/,/^fi$/p' "$TOP/ci/build.sh"
 		(cd "$TOP/packages-snapshot" && find mt76 mt76-backport-patches -type f | LC_ALL=C sort | xargs sha256sum)
+		# the branch's SDK has the same name every day: its kernel (version and
+		# configuration) instead. An OpenWrt update that leaves the kernel alone
+		# keeps the store; one with a new kernel compiles the stack again.
+		case $VER in *-SNAPSHOT)
+			echo "$KERNEL"
+			(cd "$TOP/packages-snapshot" && find mac80211-612-patches -type f | LC_ALL=C sort | xargs sha256sum) ;;
+		esac
 		# the Slate's extra firmware kmod (the Beryl 7's key stays as it was)
 		[ "$DEVICE" != slate7pro ] || echo "$WIFI_KMODS"
 	} | sha256sum | cut -c1-16)
@@ -380,6 +392,10 @@ if ! make -k -j"$JOBS" "${targets[@]}" V=s >"$WORK/build.log" 2>&1; then
 	grep -n -E -B3 -A12 "(^|[^a-z_])(error|Error [0-9]+|ERROR):" "$WORK/build.log" | grep -v "recursive dependency" | head -n 120 || true
 	echo "FAILED"; exit 1
 fi
+
+# where the time went (OpenWrt's own "time: package/x/compile#user#system#real")
+echo "slowest packages (seconds):"
+sed -n 's/^time: package\/\(.*\)#[0-9.]*#[0-9.]*#\([0-9.]*\)$/\2 \1/p' "$WORK/build.log" | sort -rn | head -n 15 || true
 
 log "collect packages"
 mkdir -p "$OUT/packages"
