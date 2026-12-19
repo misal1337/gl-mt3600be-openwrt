@@ -376,9 +376,11 @@ return view.extend({
 
 			return node ? (ts ? '' : _('Turn on Route All for Tailscale to test its exit node.')) : ts ? _('Turn off Route All for Tailscale to test this VPN.') : '';
 		};
-		/* (the texts that set its width: the widest there can be) */
-		const out = E('span', { 'class': 'u-vres', 'data-w': [ '888 ms · ↓ 8888 ↑ 8888 Mbps', `888 ms · ${_('speed not available')}`,
-			_('Another test is running'), _('Not finished. Try again.') ].join('\n') });
+		/* two lines beside the button, the delay above the speeds: on one line the
+		   table was wider than its box and the result cut off. (data-w: the text
+		   that sets its width, the widest there can be) */
+		const out = E('span', { 'class': 'u-vres', 'data-w': '↓ 8888 ↑ 8888 Mbps' });
+		const two = (a, b) => [ a, E('br'), b ];
 		/* the bar stays the same element over a test, so that it glides */
 		const bar = E('i', {}), prog = E('span', { 'class': 'u-vprog', 'aria-hidden': 'true' }, [ bar ]);
 		const txt = E('span', {});
@@ -410,9 +412,9 @@ return view.extend({
 			}
 			else prog.remove();
 			const so = (v) => v == null ? '…' : mb(v);
-			dom.content(txt, t.run ? [ l?.ms == null && l?.down == null ? _('Testing…') : `${l.ms == null ? '-' : l.ms} ms · ↓ ${so(l.down)} ↑ ${so(l.up)} Mbps` ] : !r ? [] : r.error || r.down == null && r.ms == null ?
+			dom.content(txt, t.run ? l?.ms == null && l?.down == null ? [ _('Testing…') ] : two(`${l.ms == null ? '-' : l.ms} ms`, `↓ ${so(l.down)} ↑ ${so(l.up)} Mbps`) : !r ? [] : r.error || r.down == null && r.ms == null ?
 				[ E('span', { 'class': 'u-bad' }, [ r.error == 'not connected' ? _('Not connected') : r.error == 'busy' ? _('Another test is running') : r.error == 'failed' ? _('Not finished. Try again.') : _('No answer') ]) ] :
-				[ `${r.ms == null ? '-' : `${r.ms} ms`} · ${r.down == null && r.up == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`}` ]);
+				two(r.ms == null ? '-' : `${r.ms} ms`, r.down == null && r.up == null ? _('speed not available') : `↓ ${mb(r.down)} ↑ ${mb(r.up)} Mbps`));
 		};
 		const all = () => this.root?.querySelectorAll('.u-vtest').forEach((x) => x.cxShow?.());
 
@@ -422,6 +424,8 @@ return view.extend({
 			t.run = true;
 			t.res = t.live = null;
 			all();
+			/* (a narrow window: the table scrolls to the result) */
+			out.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
 			let r = await L.resolveDefault(callTest(n, true, to), null);
 			for (let i = 0; i < 55 && r?.state == 'running'; i++) {
 				await new Promise((ok) => window.setTimeout(ok, 1000));

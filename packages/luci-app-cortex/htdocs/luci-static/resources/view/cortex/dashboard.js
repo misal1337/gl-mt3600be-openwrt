@@ -1011,11 +1011,24 @@ return view.extend({
 			const img = el.querySelector('img');
 			if (logo && !(img?.complete && img.naturalWidth) && Date.now() < till) return window.setTimeout(show, 30);
 			el.style.opacity = '';
-			el.animate([ { opacity: 0, transform: 'translateX(-10px)' }, {} ], { duration: 320, easing: 'cubic-bezier(.2, 0, .2, 1)' });
+			this.fromLeft(el, 10, { duration: 320, easing: 'cubic-bezier(.2, 0, .2, 1)' });
 		};
 		el.style.opacity = '0';
 		show();
 		return box;
+	},
+
+	/* a text fades in from the left by its colour and position, not by opacity
+	   and transform: for those two the browser smooths the letters more weakly
+	   while they run, and the text turned brighter in one step at the end */
+	fromLeft(el, px, timing) {
+		if (window.getComputedStyle(el).position == 'static') el.style.position = 'relative';
+		el.animate([ { left: `-${px}px` }, { left: '0px' } ], timing);
+		[ el, ...el.querySelectorAll('*') ].forEach((n) => {
+			if (n.ownerSVGElement) return;
+			if (n.matches('img, svg') || !n.textContent.trim() && !n.children.length) n.animate([ { opacity: 0 }, {} ], timing);
+			else if (n == el || window.getComputedStyle(n).color != window.getComputedStyle(n.parentElement).color) n.animate([ { color: 'transparent' }, {} ], timing);
+		});
 	},
 
 	/* a connection just shown whose ISP is still being asked: its place stays
@@ -1624,7 +1637,7 @@ return view.extend({
 		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' });
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
-		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => come(c, { opacity: 0, transform: 'translateX(-8px)' }, 200, delay)));
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => this.fromLeft(c, 8, { duration: 200 * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' })));
 
 		el.classList.add('anim');
 		if (mode == 'wan') {

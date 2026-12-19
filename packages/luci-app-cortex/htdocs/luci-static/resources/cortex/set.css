@@ -702,8 +702,11 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vtest { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 /* (room for the addresses, which come a moment after the page) */
 .u-stbl .u-vn { min-width: 270px; }
+.u-stbl td:has(> .u-vtest) { padding-right: 0; }
 .u-stbl .u-vip4 { min-width: 118px; }
 .u-stbl .u-vip6 { min-width: 186px; }
+/* a long one goes on on a second line */
+.u-stbl td.u-vip6 { max-width: 186px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
 .u-stbl .u-itu { min-width: 100px; }
 .u-stbl .u-itl, .u-stbl .u-itt { min-width: 72px; }
 /* addresses fade in with the page (--cx-ip, header.ut: once, not at every
@@ -711,9 +714,9 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-ip { opacity: var(--cx-ip, 1); }
 .u-ipin { animation: cx-ipin .45s ease-out; }
 @keyframes cx-ipin { from { opacity: 0; } }
-/* the result: always as wide as its widest text (data-w, one a line), so that
+/* the result: always as wide as its widest text (data-w), so that
    the columns stay where they are; while it runs, how far it is below */
-.u-vres { position: relative; display: inline-block; font-variant-numeric: tabular-nums; }
+.u-vres { position: relative; display: inline-block; font-size: 12px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: normal; }
 .u-vres::after { content: attr(data-w); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
 .u-vprog { position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; border-radius: 2px; background: rgba(var(--u-blue-rgb), .2); overflow: hidden; }
 .u-vprog > i { display: block; height: 100%; border-radius: 2px; background: var(--u-blue); transition: width 1s linear; }
