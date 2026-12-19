@@ -384,7 +384,15 @@ targets=(); for p in "${OURS[@]}"; do targets+=("package/$p/compile"); done
 # is uploaded by the workflow; "-k" lets the other packages finish, so
 # they are cached even when one fails)
 mkdir -p "$OUT"
-if ! make -k -j"$JOBS" "${targets[@]}" V=s >"$WORK/build.log" 2>&1; then
+# One target of our own that needs all of them: given several targets, OpenWrt's
+# make runs a whole pass for each, one after the other, and every pass that needs
+# a kernel module packs all of the kernel's again (7 minutes, nine times over).
+if ! grep -q '^neophoenix:' Makefile; then
+	awk '/^\$\(package\/stamp-compile\): / && !n { print "neophoenix: $(NP_TARGETS)\n.PHONY: neophoenix\n"; n = 1 } { print }' Makefile >"$WORK/Makefile.np"
+	grep -q '^neophoenix:' "$WORK/Makefile.np" || { echo "the SDK's Makefile has changed: no place for our target"; exit 1; }
+	cat "$WORK/Makefile.np" >Makefile
+fi
+if ! make -k -j"$JOBS" neophoenix NP_TARGETS="${targets[*]}" V=s >"$WORK/build.log" 2>&1; then
 	cp "$WORK/build.log" "$OUT/build.log"
 	echo "packages that failed:"
 	grep -E "ERROR: package/.* failed to build" "$WORK/build.log" | sort -u || true
