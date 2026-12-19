@@ -483,6 +483,15 @@ const toast = (kind, text, ms) => ui.changes.cxToast?.(kind, text, ms);
  * Saves what is staged first. Resolves true (saved), false (put back) or null (LuCI's own dialog took over:
  * the change touches the connection this page is open through).
  */
+async function undoStaged() {
+	const left = Object.keys(await uci.changes());
+	if (left.length)
+		await request.request(L.url('admin/uci', 'revert'), { method: 'post', query: { sid: L.env.sessionid, token: L.env.token } });
+	uci.unload('network');
+	await uci.load('network');
+	await ui.changes.init();
+}
+
 async function liveApply() {
 	const post = (what, query, timeout) => request.request(L.url('admin/uci', what), { method: 'post', query, timeout });
 	const auth = { sid: L.env.sessionid, token: L.env.token };
@@ -1036,8 +1045,11 @@ return baseclass.extend({
 				/* the top bar's Unsaved Changes has nothing to ask meanwhile (cascade.css) */
 				document.documentElement.classList.add('u-switching');
 				set('busy');
-				let ok = false;
+				let ok = false, clean = false;
 				try {
+					/* nothing else waits in Unsaved Changes: what this switch
+					   stages can be undone if it is not applied */
+					clean = !Object.keys(await uci.changes()).length;
 					const err = guard ? await Promise.resolve(guard(v)).catch((e) => e.message || String(e)) : null;
 					if (err) {
 						t.checked = !v;
@@ -1064,6 +1076,11 @@ return baseclass.extend({
 					document.dispatchEvent(new CustomEvent('cortex-switched'));
 				} catch (e) {
 					toast('warn', _('This was not saved: %s').format(e?.message || e), 12000);
+					/* a change left staged showed as the setting after a reload,
+					   while the router still ran the old one */
+					if (clean && !ok) await undoStaged().catch(() => {});
+					document.querySelectorAll('.u-ks > input.u-toggle').forEach((x) => x.cxSync?.());
+					document.dispatchEvent(new CustomEvent('cortex-switched'));
 				} finally {
 					vpnApplying = false;
 					document.documentElement.classList.remove('u-switching');

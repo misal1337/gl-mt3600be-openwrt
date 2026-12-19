@@ -45,6 +45,10 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 /* the VPN carrying all traffic (neophoenix-vpnguard), and the dashboard's switch to turn it off */
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn', expect: { '': {} } });
 const callIspServer = rpc.declare({ object: 'cortex.isp', method: 'server', params: [ 'addr' ], expect: { '': {} } });
+/* the pace of the connection row's animation (strip): times the durations there */
+const SLOW = 1.9;
+/* a VPN switch is being applied (cortex.set vpnSwitch) */
+const switching = () => document.documentElement.classList.contains('u-switching');
 const callVpnOff = rpc.declare({ object: 'cortex.extra', method: 'vpn_off', params: [ 'kind', 'name' ], expect: { '': {} } });
 const callIspRefresh = rpc.declare({ object: 'cortex.isp', method: 'refresh', params: [ 'iface' ], expect: { '': {} } });
 /* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
@@ -497,6 +501,23 @@ return view.extend({
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */
 		document.addEventListener('cortex-switched', vpnNow);
+		/* a switch of that card was just clicked: the Internet card's own
+		   switch goes off with it, and the row changes as soon as the router
+		   has done it, not only after the settings are confirmed (from one VPN
+		   to another: after that, the moment without any is not shown) */
+		this.pinClicked = async (sid, on) => {
+			const run = this.vpnSt?.running;
+			if (on ? run : run?.name != sid) return;
+			const t = on ? null : this.vswEl?.querySelector('.u-toggle');
+			if (t) { t.checked = false; t.disabled = true; }
+			await new Promise((ok) => window.setTimeout(ok, 600));
+			while (switching()) {
+				await vpnNow();
+				await new Promise((ok) => window.setTimeout(ok, 500));
+			}
+			/* not saved after all: both switches as they were */
+			this.draw();
+		};
 		poll.add(() => this.loadApps().then(() => dashw.draw(this)), 120);
 		poll.add(() => Promise.all([ update.status().then((u) => u || this.upd), latency.status(), L.resolveDefault(callIsp(), this.isp) ]).then(([ u, l, isp ]) => {
 			this.upd = u;
@@ -1411,6 +1432,7 @@ return view.extend({
 		this.stripFrom = null;
 		this.stripMode = mode;
 		this.stripEl = next;
+		if (from && from.mode != mode) this.kvIn = true;
 		if (from && from.mode != mode && mode != 'one') {
 			this.stripIn = true;
 			/* measured once it is on the page, before it is painted */
@@ -1426,9 +1448,22 @@ return view.extend({
 		return next;
 	},
 
+	/* the details under the row: they fade out with the old row and come in
+	   with the new one */
+	kvHold(make) {
+		if (this.stripOut && this.kvEl) {
+			const el = this.kvEl;
+			window.requestAnimationFrame(() => el.classList.add('out'));
+			return el;
+		}
+		this.kvEl = make();
+		this.kvIn = false;
+		return this.kvEl;
+	},
+
 	stripLeave(el, old, mode, tiles, held) {
 		const ease = 'cubic-bezier(.4, 0, .2, 1)';
-		const go = (n, to, duration, delay) => held.push(n.animate([ {}, to ], { duration, delay: delay || 0, easing: ease, fill: 'forwards' }));
+		const go = (n, to, duration, delay) => held.push(n.animate([ {}, to ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'forwards' }));
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
 		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => go(c, { opacity: 0 }, 130, delay)));
@@ -1438,26 +1473,26 @@ return view.extend({
 			const more = b.slice(2);
 			more.forEach((x) => go(x, gone, 200));
 			labels(b.slice(0, 2), more.length ? 110 : 0);
-			return more.length ? 250 : 140;
+			return (more.length ? 250 : 140) * SLOW;
 		}
 		go(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 140);
 		go(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 260);
 		if (tiles > 1) {
 			labels(b, 120);
-			return 260;
+			return 260 * SLOW;
 		}
 		go(b[1], gone, 260);
 		if (mode == 'wan') {
 			labels(b.slice(0, 1), 120);
-			return 260;
+			return 260 * SLOW;
 		}
 		go(el, { ...(this.stripLine || { height: '1px' }), opacity: 0 }, 140, 260);
-		return 400;
+		return 400 * SLOW;
 	},
 
 	stripEnter(el, from, mode) {
 		const ease = 'cubic-bezier(.4, 0, .2, 1)';
-		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration, delay: delay || 0, easing: ease, fill: 'backwards' });
+		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' });
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
 		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => come(c, { opacity: 0, transform: 'translateY(3px)' }, 200, delay)));
@@ -1466,7 +1501,7 @@ return view.extend({
 		if (mode == 'wan') {
 			labels(b.slice(0, from.tiles));
 			b.slice(from.tiles).forEach((x) => come(x, gone, 260));
-			return 270;
+			return 270 * SLOW;
 		}
 		/* one tile: the row opens from the line, then the tile splits */
 		const open = from.line ? 140 : 0, split = from.tiles < 2;
@@ -1475,7 +1510,7 @@ return view.extend({
 		come(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 320, open);
 		if (split) come(b[1], gone, 320, open);
 		come(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 220, open + 110);
-		return open + 340;
+		return (open + 340) * SLOW;
 	},
 
 	wanSwitch(wlAll, ui, act) {
@@ -1537,16 +1572,21 @@ return view.extend({
 		const viaIsp = via && this.isp?.enabled ? this.isp.wans?.[via.interface] : null;
 		const viaName = via ? (data.wanLabel(via.interface) || data.connName(via.interface)) : _('Internet');
 		const fb = !!this.vpnSt?.fallback, dead = fb || !!this.vpnSt?.dead;
-		const key = [ vr.kind, vr.name, title, via?.interface, viaIsp?.asn, viaIsp?.name, sel, !!via?.up, fb, dead, !!this.vpnBusy ].join('|');
+		const key = [ vr.kind, vr.name, title, via?.interface, viaIsp?.asn, viaIsp?.name, sel, !!via?.up, fb, dead ].join('|');
 
-		if (this.vswEl?.dataset.key == key) return this.vswEl;
+		if (this.vswEl?.dataset.key == key) {
+			/* still on (a change that was not saved): its switch too */
+			const t = this.vswEl.querySelector('.u-toggle');
+			if (!this.vpnBusy && !switching()) { t.checked = true; t.disabled = false; }
+			return this.vswEl;
+		}
 
 		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : [ 'proton', 'nord', 'pia' ].indexOf(vr.provider) >= 0 ? vr.provider :
 			({ amneziawg: 'amnezia', openvpn: 'openvpn' })[vr.kind] || 'wireguard';
 		const img = data.asnImg(viaIsp?.asn, { 'class': 'u-dvpn-logo', 'width': 18, 'height': 18 }, () => cui.icon('globe'));
 		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),
 			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
-		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': '', 'disabled': this.vpnBusy ? '' : null,
+		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': this.vpnBusy ? null : '', 'disabled': this.vpnBusy ? '' : null,
 			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn Route All off'),
 			'change': (ev) => this.vpnOffAsk(ev.target, vr, title, viaName) });
 
@@ -1622,14 +1662,18 @@ return view.extend({
 
 	vpnOff(vr, title) {
 		this.vpnBusy = true;
-		this.vswEl = null;
-		this.draw();
+		/* off at once; the row changes when the router has done it */
+		const t = this.vswEl?.querySelector('.u-toggle');
+		if (t) { t.checked = false; t.disabled = true; }
+		const pin = this.vpinEl?.querySelector(`[data-sid="${CSS.escape(vr.name)}"] input.u-toggle`);
+		if (pin) pin.checked = false;
 
 		return L.resolveDefault(callVpnOff(vr.kind, vr.name), null).then((r) => {
 			if (!r?.ok)
 				ui.addNotification(null, E('p', {}, [ _('%s could not be turned off. Try again on the VPN page.').format(title) ]), 'danger');
-			return Promise.all([ L.resolveDefault(callVpn(), this.vpnSt), this.pinLoad() ]);
-		}).then(([ v ]) => {
+			return Promise.all([ L.resolveDefault(callVpn(), this.vpnSt), L.resolveDefault(data.load(true), null), this.pinLoad() ]);
+		}).then(([ v, n ]) => {
+			if (n) { this.snap = n; this.snapAt = Date.now(); }
 			this.vpnSt = v;
 			this.vpnKey = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			this.vpnBusy = false;
@@ -1899,7 +1943,7 @@ return view.extend({
 				this.strip(vpnIf ? 'vpn' : wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? 'wan' : 'one',
 					wl.filter((i) => !hiddenWans.has(i.interface)).length,
 					() => vpnIf ? this.vpnSwitch(vr, vpnIf, via, vpnTitle) : this.wanSwitch(wl, ui, act)),
-				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
+				this.kvHold(() => E('div', { 'class': `u-dwan-kv${fadeIn || this.kvIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
 					/* not a link: the tip is the AS number only (the name is already shown) */
@@ -1910,7 +1954,7 @@ return view.extend({
 						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(ui); } } },
 						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : `globe:${ui?.interface}`,
 							() => wIsp ? this.ispTag(wIsp) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
-							!fadeIn) ]),
+							!fadeIn && !this.kvIn) ]),
 						/* the connection carrying the traffic: how long it is up (the share of
 						   latency probes answered is no longer shown here) */
 						!isAct && onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : isAct || ui?.up ? (ui?.uptime ? E('span', { 'data-tip': _('Connected for') }, [ data.fmtDuration(ui.uptime) ]) : '') :
@@ -1921,7 +1965,7 @@ return view.extend({
 						this.usageEl() ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), this.liveEl ]
-				])),
+				]))),
 				this.dev || this.testing ? this.sparkEl : '',
 				this.testing ? this.speed.info : '',
 				this.latency.bar,
@@ -2110,7 +2154,7 @@ return view.extend({
 	   Internet card, on the VPN page or by the guard); not while a switch is
 	   being applied, its change would be dropped (it loads them itself) */
 	pinLoad() {
-		if (!this.setMod || document.documentElement.classList.contains('u-switching')) return Promise.resolve();
+		if (!this.setMod || switching()) return Promise.resolve();
 		uci.unload('network');
 		return uci.load('network').catch(() => null);
 	},
@@ -2132,16 +2176,20 @@ return view.extend({
 		const names = this.vpnSt?.names || {};
 		const up = (sid) => (this.snap?.ifaces || []).some((i) => i.interface == sid && i.up);
 		/* as on the VPN page: green carries all traffic, blue connected, grey not */
-		const dot = (sid) => `u-dwsw-d${up(sid) ? uci.get('network', sid, 'route_allowed_ips') != '0' ? ' up' : ' part' : ''}`;
+		const all = (sid) => uci.get('network', sid, 'route_allowed_ips') != '0' || this.vpnSt?.running?.name == sid;
+		const dot = (sid) => `u-dwsw-d${up(sid) ? all(sid) ? ' up' : ' part' : ''}`;
+		/* the VPN that carries all traffic is on here whatever waits in this
+		   browser's unsaved changes */
+		const sync = (el) => el.querySelectorAll('.u-dvpin-r').forEach((r) => {
+			r.querySelector('.u-dwsw-d').className = dot(r.dataset.sid);
+			if (!switching() && !this.vpnBusy) r.querySelector('input.u-toggle').checked = all(r.dataset.sid);
+		});
 		const key = pins.map((sid) => [ sid, uci.get('network', sid, 'disabled'), names[sid] ].join(':')).join('|');
 
 		/* kept, with its dots and switches brought up to date: a rebuilt row
 		   lost the ring and the tick of a switch being applied */
 		if (this.vpinEl?.dataset.key == key) {
-			this.vpinEl.querySelectorAll('.u-dvpin-r').forEach((r) => {
-				r.querySelector('.u-dwsw-d').className = dot(r.dataset.sid);
-				if (!document.documentElement.classList.contains('u-switching')) r.querySelector('input.u-toggle')?.cxSync?.();
-			});
+			sync(this.vpinEl);
 			return this.vpinEl;
 		}
 		set.vpnNames = names;
@@ -2175,6 +2223,11 @@ return view.extend({
 				]);
 			})
 		]);
+		this.vpinEl.addEventListener('change', (ev) => {
+			const sid = ev.target.closest('.u-dvpin-r')?.dataset.sid;
+			if (sid) this.pinClicked?.(sid, ev.target.checked);
+		});
+		sync(this.vpinEl);
 		return this.vpinEl;
 	},
 
