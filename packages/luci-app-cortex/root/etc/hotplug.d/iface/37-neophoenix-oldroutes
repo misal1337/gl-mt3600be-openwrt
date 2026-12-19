@@ -1,0 +1,6 @@
+#!/bin/sh
+# netifd leaves the unreachable route of a gone IPv6 address behind: see
+# neophoenix-oldroutes
+case "$ACTION" in ifup|ifupdate|ifdown) ;; *) exit 0 ;; esac
+[ "$(uci -q get "network.$INTERFACE.proto")" = dhcpv6 ] || exit 0
+/usr/libexec/neophoenix-oldroutes </dev/null >/dev/null 2>&1

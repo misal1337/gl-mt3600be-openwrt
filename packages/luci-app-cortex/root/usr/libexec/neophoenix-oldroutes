@@ -1,0 +1,53 @@
+#!/usr/bin/ucode
+// neophoenix-oldroutes: removes "unreachable" IPv6 routes netifd left behind.
+//
+// For an IPv6 address whose network is not on-link (what DHCPv6 gives a WAN)
+// netifd adds an unreachable route for the address's network. When the
+// address goes it deletes that route as an IPv4 one (interface_update_proto_addr
+// reads v6 before it is set; OpenWrt 25.12 and main, 2026-12), so every new
+// prefix of a mobile modem left one behind: the networks of other customers
+// of the same carrier that stay unreachable from here until a restart.
+//
+// Only netifd's own kind is looked at (proto static, metric 2147483647), and
+// only those no interface has an address or a prefix in; never fc00::/7 (the
+// LAN's own prefix). Run by hotplug.d/iface/37-neophoenix-oldroutes.
+'use strict';
+
+import { popen } from 'fs';
+import { connect } from 'ubus';
+
+const dump = connect()?.call('network.interface', 'dump');
+if (!length(dump?.interface)) exit(0);	/* no answer: nothing is known to be old */
+
+/* the network of an address, as text: "2001:db8::/64" */
+function net(addr, mask) {
+	const a = iptoarr(addr ?? '');
+	if (length(a) != 16 || mask == null) return null;
+	for (let i = 0; i < 16; i++) {
+		const bits = min(8, max(0, mask - i * 8));
+		a[i] &= (0xff << (8 - bits)) & 0xff;
+	}
+	return `${arrtoip(a)}/${mask}`;
+}
+
+const used = {};
+for (let i in dump.interface) {
+	for (let l in [ i['ipv6-address'], i['ipv6-prefix'], i['ipv6-prefix-assignment'],
+	                i.inactive?.['ipv6-address'] ])
+		for (let a in l ?? []) {
+			const n = net(a.address, a.mask);
+			if (n) used[n] = true;
+		}
+}
+
+const p = popen('ip -6 route show table main type unreachable proto static metric 2147483647', 'r');
+let n = 0;
+for (let l in split(p?.read('all') ?? '', '\n')) {
+	const m = match(l, /^unreachable ([0-9a-f:]+)\/([0-9]+) dev lo /);
+	if (!m || match(m[1], /^f[cd]/)) continue;
+	const r = net(m[1], +m[2]);
+	if (!r || used[r]) continue;
+	if (system([ 'ip', '-6', 'route', 'del', 'unreachable', r, 'dev', 'lo', 'proto', 'static', 'metric', '2147483647' ]) == 0) n++;
+}
+p?.close();
+if (n) system([ 'logger', '-t', 'neophoenix', `IPv6: ${n} old unreachable route${n > 1 ? 's' : ''} removed` ]);
