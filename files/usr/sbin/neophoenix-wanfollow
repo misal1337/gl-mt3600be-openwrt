@@ -99,20 +99,23 @@ vpn_fw() {
 }
 
 # A tunnel's own public IPv6 address (Proton VPN gives one) is never the
-# sender of what the router itself sends by another connection: the kernel
-# chose it for sites whose address begins alike, and they did not open.
-# Deprecated, it is used only where nothing else fits, and on the tunnel
-# itself only the tunnel's addresses count (set first, so that what goes
-# through the tunnel keeps its sender).
+# sender of what the router itself sends by another connection: the WAN's
+# IPv6 routes are for its own addresses only, so the kernel chose among all
+# the router has, took the tunnel's for sites whose address begins alike, and
+# found no route from it. Deprecated, it is used only where nothing else fits,
+# and on the tunnel itself only the tunnel's addresses count (set first, so
+# that what goes through the tunnel keeps its sender). A tunnel that has a
+# private one too: both, or that one became the sender inside the tunnel.
 vpn_v6src() {
 	local i t a
 	vpn_list | while read -r i t; do
 		[ -w "/proc/sys/net/ipv6/conf/$i/use_oif_addrs_only" ] || continue
 		is_server "$i" && continue
-		ip -6 -o addr show dev "$i" scope global 2>/dev/null | grep -v -e deprecated -e tentative |
-			sed -n 's/.* inet6 \([23][0-9a-f:]*\/[0-9]*\) .*/\1/p' | while read -r a; do
-			echo 1 > "/proc/sys/net/ipv6/conf/$i/use_oif_addrs_only" &&
-				ip -6 addr change "$a" dev "$i" valid_lft forever preferred_lft 0 2>/dev/null
+		a=$(ip -6 -o addr show dev "$i" scope global 2>/dev/null | grep -v tentative)
+		echo "$a" | grep -v deprecated | grep -q ' inet6 [23]' || continue
+		echo 1 > "/proc/sys/net/ipv6/conf/$i/use_oif_addrs_only" || continue
+		for a in $(echo "$a" | sed -n 's/.* inet6 \([0-9a-f:]*\/[0-9]*\) .*/\1/p'); do
+			ip -6 addr change "$a" dev "$i" valid_lft forever preferred_lft 0 2>/dev/null
 		done
 	done
 }

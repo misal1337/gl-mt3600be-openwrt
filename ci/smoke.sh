@@ -945,7 +945,7 @@ grep -q "^rules=3" "$W/w4.txt" && grep -q "^reply: .*via 198.51.100.1 dev w4up" 
 	grep -q "^again: .*via 198.51.100.1 dev w4up" "$W/w4.txt" && grep -q "^left=0" "$W/w4.txt" || bad "a WAN's IPv4 answers do not leave by that WAN while a VPN runs"
 
 log "Mullvad VPN: the tunnels the page imports, against a WireGuard server of the test's own (routes, DNS, firewall, Tailscale's rule, Kill Switch)"
-S 'ubus call network get_proto_handlers 2>/dev/null | grep -q "\"wireguard\"" || { apk add kmod-wireguard wireguard-tools >/dev/null 2>&1; }; apk add iptables-nft ip-full kmod-veth >/dev/null 2>&1; true'
+S 'ubus call network get_proto_handlers 2>/dev/null | grep -q "\"wireguard\"" || { apk add kmod-wireguard wireguard-tools >/dev/null 2>&1; }; apk add iptables-nft ip-full kmod-veth ucode-mod-socket >/dev/null 2>&1; true'
 S 'cat > /lib/netifd/proto/wireguard.sh; chmod 755 /lib/netifd/proto/wireguard.sh' < "$TOP/files/lib/netifd/proto/wireguard.sh"
 S 'ubus call network get_proto_handlers 2>/dev/null | grep -q "\"wireguard\"" || (/etc/init.d/network restart >/dev/null 2>&1 &)'; sleep 12
 for i in $(seq 1 20); do S true 2>/dev/null && break; sleep 3; done
@@ -1022,13 +1022,6 @@ $c nslookup -type=a np.mull "$me" 2>/dev/null | grep -q 9.9.9.77 && echo DNS_DEV
 echo "masq=$(nft list ruleset | grep -cE 'srcnat_(mullvad|wgc)[0-9] *\{|chain srcnat_(mullvad|wgc)[0-9]')"
 # 2.13: a server that never answers is in the lights' list, the one that does is not
 d=$(ubus call cortex.extra vpn_lights); echo "$d" | grep -q '"mullvad2"' && ! echo "$d" | grep -q '"mullvad0"' && echo LIGHT_DEAD_OK
-# 2.13: a tunnel's public IPv6 address is not the sender by another connection, but is on the tunnel
-ip -6 addr add 2001:db8:5::1/64 dev "$lan" nodad; ip -6 addr add 2a07:b944::2:2/128 dev mullvad1 nodad
-ip -6 route add 2a07:b944:ffff::/48 dev "$lan"; ip -6 route add 2a07:b944:eeee::/48 dev mullvad1
-src() { ip -6 route get "$1" | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1; }
-b=$(src 2a07:b944:ffff::1); /usr/sbin/neophoenix-wanfollow vpnfw >/dev/null 2>&1
-echo "v6src=$b>$(src 2a07:b944:ffff::1)/$(src 2a07:b944:eeee::1)"
-ip -6 addr del 2001:db8:5::1/64 dev "$lan"; ip -6 route del 2a07:b944:ffff::/48 dev "$lan"; ip -6 route del 2a07:b944:eeee::/48 dev mullvad1; ip -6 addr del 2a07:b944::2:2/128 dev mullvad1
 # 2.13: pinned, for the end of this test
 ubus call cortex.extra vpn_pins_set '{"pins":["mullvad0","wgc0"]}' >/dev/null; echo "pins=$(ubus call cortex.extra vpn_pins | jsonfilter -e '@.pins[*]' | grep -c .)"
 # nothing new comes in from the tunnel
@@ -1045,6 +1038,20 @@ uci -q delete network.mullvad0.cortex_killswitch; uci commit network
 ubus call cortex.extra vpn_off '{"kind":"wireguard","name":"mullvad0"}' >/dev/null; sleep 6; /usr/sbin/neophoenix-vpnguard
 echo "off=$(ip rule show pref 991 | grep -c .)/$([ -f "$F" ] && echo left || echo gone)/$(ip route show default | grep -c mullvad)"
 ping -q -c 2 -W 3 -I mullvad0 1.1.1.1 >/dev/null 2>&1 && echo TUNNEL_STAYS
+# 2.13: a tunnel's public IPv6 address is not the sender by another connection, whose
+# IPv6 route is for its own addresses only (as a WAN's), but is on the tunnel
+ip -6 addr add 2001:db8:5::1/64 dev "$lan" nodad; ip -6 addr add 2a07:b944::2:2/128 dev mullvad1 nodad
+ip -6 route add 2a07:b944:ffff::/48 from 2001:db8:5::/64 dev "$lan"; ip -6 route add 2a07:b944:eeee::/48 dev mullvad1
+cat > /tmp/nps.uc <<'U'
+import * as socket from 'socket';
+const s = socket.connect({ address: ARGV[0], port: 9, family: socket.AF_INET6 }, null, { socktype: socket.SOCK_DGRAM });
+print(s ? s.sockname()?.address : 'none', '\n');
+U
+src() { ucode /tmp/nps.uc "$1" 2>&1 | head -n1; }
+b=$(src 2a07:b944:ffff::1); /usr/sbin/neophoenix-wanfollow vpnfw >/dev/null 2>&1
+echo "v6src=$b>$(src 2a07:b944:ffff::1)/$(src 2a07:b944:eeee::1)"
+ip -6 addr del 2001:db8:5::1/64 dev "$lan"; ip -6 addr del 2a07:b944::2:2/128 dev mullvad1; rm -f /tmp/nps.uc
+ip -6 route del 2a07:b944:ffff::/48 from 2001:db8:5::/64 dev "$lan" 2>/dev/null; ip -6 route del 2a07:b944:eeee::/48 dev mullvad1 2>/dev/null
 # all gone again
 iptables -D INPUT -j ts-input; iptables -F ts-input; iptables -X ts-input
 kill "$(cat /tmp/mull.pid)" 2>/dev/null
@@ -1058,7 +1065,7 @@ cat "$W/mull.txt"
 if grep -q '^SKIP' "$W/mull.txt"; then echo "SKIPPED: no WireGuard in this kernel"
 else
 	for t in 'TSRULE' 'up=6' 'run=wireguard mullvad0' 'rules=11' 'default=mullvad0' ROUTER_OK DEVICE_OK CGNAT_OK 'tsret=6' 'dns=1 other=0' DNS_OK DNS_DEVICE_OK 'masq=[6-9]' IN_REJECT KS_OK KS_DEVICE_OK \
-		LIGHT_DEAD_OK 'v6src=2a07:b944::2:2>2001:db8:5::1/2a07:b944::2:2' 'pins=2' 'pinsleft=0/0' \
+		LIGHT_DEAD_OK 'v6src=none>2001:db8:5::1/2a07:b944::2:2' 'pins=2' 'pinsleft=0/0' \
 		'second=0/0 first=1 run=wireguard mullvad0' STILL_OK 'off=0/gone/0' TUNNEL_STAYS 'left=0'; do grep -qE "^$t\$" "$W/mull.txt" || bad "Mullvad: no '$t'"; done
 	grep -q '^FWMSG' "$W/mull.txt" && bad "Mullvad: the firewall complains about the tunnels' zones"
 fi
