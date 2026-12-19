@@ -1363,6 +1363,121 @@ return view.extend({
 		}).map((i) => i.interface));
 	},
 
+	/*
+	 * The row of connections above the details: the Internet 1 | 2 switch
+	 * (mode wan), the WAN and the VPN that carries all traffic with its off
+	 * switch (vpn), or only a line with one connection (one).
+	 *
+	 * Between vpn and the others it changes with a short animation, in two
+	 * halves: stripLeave on the old row (a third and further tiles go, the
+	 * labels fade; the old row stays in place meanwhile), then stripEnter on
+	 * the new one (one tile splits into two, both make way for the switch).
+	 */
+	strip(mode, tiles, make) {
+		const el = this.stripEl, old = this.stripMode;
+
+		/* half way: the row stays as it is, a draw() follows at the end */
+		if (this.stripOut || (this.stripIn && mode == old)) return el;
+
+		const moves = old && old != mode && (old == 'vpn' || mode == 'vpn') && el?.isConnected && !document.hidden &&
+			!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		if (moves && !this.stripFrom) {
+			const from = { mode: old, tiles: old == 'one' ? 1 : el.querySelectorAll('.u-dwsw-b').length };
+			if (old == 'one') {
+				const c = getComputedStyle(el);
+				from.line = { height: `${el.getBoundingClientRect().height}px`, marginTop: c.marginTop, marginBottom: c.marginBottom };
+				this.stripLine = from.line;
+				this.stripFrom = from;
+			}
+			else {
+				/* (kept here: a row that is off the page does not list its own) */
+				const held = [], ms = this.stripLeave(el, old, mode, tiles, held);
+				this.stripOut = true;
+				window.setTimeout(() => {
+					this.stripOut = false;
+					this.stripFrom = from;
+					this.draw();
+					this.stripFrom = null;
+					/* kept rows are shown again later */
+					el.classList.remove('anim');
+					held.forEach((a) => a.cancel());
+				}, ms);
+				return el;
+			}
+		}
+
+		const from = this.stripFrom;
+		const next = mode == 'one' ? (old == 'one' && el) || E('div', { 'class': 'u-dsep' }) : make();
+		this.stripFrom = null;
+		this.stripMode = mode;
+		this.stripEl = next;
+		if (from && from.mode != mode && mode != 'one') {
+			this.stripIn = true;
+			/* measured once it is on the page, before it is painted */
+			window.requestAnimationFrame(() => {
+				const ms = next.isConnected ? this.stripEnter(next, from, mode) : 0;
+				window.setTimeout(() => {
+					this.stripIn = false;
+					next.classList.remove('anim');
+					this.draw();
+				}, ms);
+			});
+		}
+		return next;
+	},
+
+	stripLeave(el, old, mode, tiles, held) {
+		const ease = 'cubic-bezier(.4, 0, .2, 1)';
+		const go = (n, to, duration, delay) => held.push(n.animate([ {}, to ], { duration, delay: delay || 0, easing: ease, fill: 'forwards' }));
+		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
+		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => go(c, { opacity: 0 }, 130, delay)));
+
+		el.classList.add('anim');
+		if (old == 'wan') {
+			const more = b.slice(2);
+			more.forEach((x) => go(x, gone, 200));
+			labels(b.slice(0, 2), more.length ? 110 : 0);
+			return more.length ? 250 : 140;
+		}
+		go(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 140);
+		go(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 260);
+		if (tiles > 1) {
+			labels(b, 120);
+			return 260;
+		}
+		go(b[1], gone, 260);
+		if (mode == 'wan') {
+			labels(b.slice(0, 1), 120);
+			return 260;
+		}
+		go(el, { ...(this.stripLine || { height: '1px' }), opacity: 0 }, 140, 260);
+		return 400;
+	},
+
+	stripEnter(el, from, mode) {
+		const ease = 'cubic-bezier(.4, 0, .2, 1)';
+		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration, delay: delay || 0, easing: ease, fill: 'backwards' });
+		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
+		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => come(c, { opacity: 0, transform: 'translateY(3px)' }, 200, delay)));
+
+		el.classList.add('anim');
+		if (mode == 'wan') {
+			labels(b.slice(0, from.tiles));
+			b.slice(from.tiles).forEach((x) => come(x, gone, 260));
+			return 270;
+		}
+		/* one tile: the row opens from the line, then the tile splits */
+		const open = from.line ? 140 : 0, split = from.tiles < 2;
+		if (open) come(el, { ...from.line, opacity: 0 }, open);
+		else labels(split ? b.slice(0, 1) : b);
+		come(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 320, open);
+		if (split) come(b[1], gone, 320, open);
+		come(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 220, open + 110);
+		return open + 340;
+	},
+
 	wanSwitch(wlAll, ui, act) {
 		this.wswAct = act?.interface;
 		/* numbered in the full list, so a hidden Internet 1 leaves "Internet 2" */
@@ -1373,7 +1488,7 @@ return view.extend({
 			this.wswEl = E('div', { 'class': 'u-dwsw', 'role': 'group', 'aria-label': _('Internet connection'), 'data-key': key }, wl.map((i) =>
 				/* UniFi: no box, the chosen one only turns blue */
 				E('button', { 'type': 'button', 'class': 'u-dwsw-b', 'data-iface': i.interface, 'click': (ev) => this.wanPick(i.interface, ev.currentTarget) },
-					[ E('i', { 'class': 'u-dwsw-d' }), data.wanLabel(i.interface) || _('Internet %d').format(num.get(i.interface)) ])));
+					[ E('i', { 'class': 'u-dwsw-d' }), E('span', { 'class': 'u-dvpn-n' }, [ data.wanLabel(i.interface) || _('Internet %d').format(num.get(i.interface)) ]) ])));
 		}
 		wl.forEach((i) => {
 			const btn = this.wswEl.querySelector(`[data-iface="${CSS.escape(i.interface)}"]`);
@@ -1781,8 +1896,9 @@ return view.extend({
 					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
 					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
-				vpnIf ? this.vpnSwitch(vr, vpnIf, via, vpnTitle) :
-				wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? this.wanSwitch(wl, ui, act) : E('div', { 'class': 'u-dsep' }),
+				this.strip(vpnIf ? 'vpn' : wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? 'wan' : 'one',
+					wl.filter((i) => !hiddenWans.has(i.interface)).length,
+					() => vpnIf ? this.vpnSwitch(vr, vpnIf, via, vpnTitle) : this.wanSwitch(wl, ui, act)),
 				E('div', { 'class': `u-dwan-kv${fadeIn ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
