@@ -2109,7 +2109,8 @@ return view.extend({
 					[ _('System Uptime'), this.uptimeEl ],
 					[ `NeoPhoenix ${u?.installed?.release || ''}`.trim(),
 						E('a', { 'class': `u-dfw${fwNew ? ' new' : ''}`, 'href': L.url('admin/settings/updates'), 'data-tip': fwTip }, [ fwState ]) ],
-					[ `${rel.distribution || 'OpenWrt'} ${rel.version || ''}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
+					/* (the exact build, a SNAPSHOT of the branch: at the end of Management) */
+					[ `${rel.distribution || 'OpenWrt'} ${(rel.version || '').replace(/-SNAPSHOT$/, '')}`.trim(), E('span', { 'data-tip': rel.revision || null }, [ owRev || '-' ]) ],
 					[ _('Linux kernel'), b.kernel || '-' ]
 				])),
 				this.strip(vpnIf ? 'vpn' : wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? 'wan' : 'one',

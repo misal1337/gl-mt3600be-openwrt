@@ -176,7 +176,7 @@ return view.extend({
 			type: _('Gateway'),
 			name: b.label || b.hostname || '?',
 			model: b.model,
-			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt',
+			app: b.release ? `${b.release.distribution} ${String(b.release.version || '').replace(/-SNAPSHOT$/, '')}` : 'OpenWrt',
 			version: b.release ? b.release.description : null,
 			ip: lan ? (lan['ipv4-address'] || [])[0]?.address : null,
 			uplink: gw ? [ gw.via, gw.tech ].filter(Boolean).join(' ') :

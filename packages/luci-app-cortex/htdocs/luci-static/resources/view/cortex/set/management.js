@@ -554,12 +554,18 @@ return view.extend({
 			]);
 		};
 
+		const rel = this.board.release || {};
+
 		return [
 			this.slot ? set.box(_('Firmware slots'), 'hard-drive', slot.card(this.slot, (s) => { this.slot = s; this.draw(); })) : '',
 			this.row(_('Firmware'), this.link(null, _('Updates') + ' ›', { href: L.url('admin/settings/updates') })),
 			this.row(_('Setup'), this.link('list-checks', _('Run setup again'), { href: L.url('admin/setup') })),
 			this.row(_('Restart'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reboot }, [ data.icon('power'), ' ', _('Restart') ])),
-			this.row(_('Factory Reset'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reset }, [ data.icon('rotate-ccw'), ' ', _('Factory Reset') ]))
+			this.row(_('Factory Reset'), E('button', { 'type': 'button', 'class': 'btn u-danger', 'click': reset }, [ data.icon('rotate-ccw'), ' ', _('Factory Reset') ])),
+			this.row(_('Built on'), E('div', { 'class': 'u-bk-col' }, [
+				E('span', {}, [ [ rel.distribution || 'OpenWrt', rel.version, rel.revision ? `(${rel.revision})` : '' ].filter(Boolean).join(' ') ]),
+				E('span', {}, [ `${_('Linux kernel')} ${this.board.kernel || '-'}` ])
+			]))
 		];
 	},
 

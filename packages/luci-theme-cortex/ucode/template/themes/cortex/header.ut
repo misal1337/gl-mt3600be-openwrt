@@ -524,7 +524,7 @@
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
 					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-log-out"/></svg>{{ _('Log out') }}
 				</a>
-				<div class="u-um-ver">NeoPhoenix {{ np_ver ?? '-' }} &middot; {{ version.distname }} {{ version.distversion }}</div>
+				<div class="u-um-ver">NeoPhoenix {{ np_ver ?? '-' }} &middot; {{ version.distname }} {{ replace(version.distversion ?? '', /-SNAPSHOT$/, '') }}</div>
 			</div>
 		</header>
 
@@ -542,7 +542,7 @@
 			<ul class="u-snav-list" id="u-snav-list"></ul>
 			<div class="u-snav-foot">
 				<a href="{{ url('admin/settings/updates') }}">NeoPhoenix {{ np_ver ?? '-' }}</a>
-				<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">{{ version.distname }} {{ version.distversion }} ({{ version.distrevision }})</a>
+				<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">{{ version.distname }} {{ replace(version.distversion ?? '', /-SNAPSHOT$/, '') }} ({{ version.distrevision }})</a>
 				<span title="{{ entityencode(`${version.luciname} (${version.luciversion})`, true) }}">{{ _('Linux kernel') }} {{ kernel_ver ?? '-' }}</span>
 				{% if (lua_active): %}<span>{{ _('Lua compatibility mode active') }}</span>{% endif %}
 			</div>
