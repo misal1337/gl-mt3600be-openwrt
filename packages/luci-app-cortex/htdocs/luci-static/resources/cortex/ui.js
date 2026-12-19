@@ -496,7 +496,7 @@ function copyText(text) {
 	return navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText(text).then(() => true, old) : Promise.resolve(old());
 }
 
-/* the one blue box over an address (addr, below): { el, box, text, said, timer } */
+/* the one box over an address (addr, below): { el, box, text, said, timer } */
 let tip = null;
 
 function tipClose() {
@@ -533,7 +533,7 @@ function tipShow(el, text, said) {
 return baseclass.extend({
 	/* an IP address (text, or an element that follows the router): a click or
 	   Enter copies it. One too long for its place fades out at the end, and the
-	   whole of it shows in a blue box while the mouse or the focus is on it */
+	   whole of it shows in a box while the mouse or the focus is on it */
 	addr(x) {
 		const inner = x instanceof Element ? x : E('span', {}, [ x ?? '-' ]);
 		const el = E('span', { 'class': 'u-v6' }, [ inner ]);

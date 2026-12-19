@@ -657,7 +657,7 @@ return view.extend({
 				const a = ifs.flatMap((i) => i['ipv6-address'] || []).filter((x) => !/^fe80:/i.test(x.address))[0];
 				const p = ifs.flatMap((i) => i['ipv6-prefix'] || [])[0];
 
-				/* (one longer than its place: cut, the whole of it in the blue box) */
+				/* (one longer than its place: cut, the whole of it in a box) */
 				return cui.addr(a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address);
 			}, 'u-it6' ],
 			[ _('Port'), (s) => {
