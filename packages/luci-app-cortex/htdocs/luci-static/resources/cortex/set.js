@@ -147,19 +147,19 @@ function pwStrength(pw) {
 	return Math.min(s, 4);
 }
 
-/* a strength bar (set.css .u-wiz-meter): { node, draw(pw) } */
+/* a strength bar (set.css .u-wiz-meter): { node, draw(pw, what an empty one says) } */
 function pwMeter() {
 	const node = E('div', { 'class': 'u-wiz-meter', 'data-s': '', 'aria-live': 'polite' }, [
 		E('span'), E('span'), E('span'), E('span'), E('em', {}, [ '' ]) ]);
 
 	return {
 		node,
-		draw(pw) {
+		draw(pw, none) {
 			const s = pwStrength(pw);
 
 			node.setAttribute('data-s', pw ? String(s) : 'none');
 			dom.content(node.lastChild, pw ? `${PW_LEVELS[s][0]}. ${PW_LEVELS[s][1]}`
-				: _('No password: anyone on your network can sign in and change this router.'));
+				: none ?? _('No password: anyone on your network can sign in and change this router.'));
 		}
 	};
 }

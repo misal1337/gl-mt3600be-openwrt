@@ -8,6 +8,8 @@ ip addr add 198.18.9.1/24 dev br-t8; ip -6 addr add 2001:db8:9::1/64 dev br-t8 n
 sysctl -qw net.ipv6.conf.all.forwarding=1
 N="ip netns exec t8"
 $N ip link set t8b up; $N ip addr add 198.18.9.2/24 dev t8b; $N ip -6 addr add 2001:db8:9::2/64 dev t8b nodad; $N ip -6 route add default via 2001:db8:9::1
+# br-t8 is in no firewall zone: the router's answer to a neighbour lookup never comes
+$N ip -6 neigh replace 2001:db8:9::1 lladdr "$(cat /sys/class/net/br-t8/address)" dev t8b
 cp /etc/config/neophoenix /tmp/np8.sav
 uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }
 uci set neophoenix.t8=route; uci set neophoenix.t8.name=T8; uci set neophoenix.t8.iface=wan; uci set neophoenix.t8.strict=1; uci add_list neophoenix.t8.src=ip:198.18.9.2; uci commit neophoenix

@@ -370,6 +370,7 @@ return view.extend({
 	/* password (applied at once through rpcd, like LuCI's own page), appearance, logo */
 	advanced() {
 		const nopw = !!document.querySelector('.u-setpw');
+		let has = !nopw;	/* a password is set now */
 		const pf = new set.Form();
 		const pmsg = E('div', { 'class': 'u-acts-msg', 'role': 'status' });
 
@@ -383,8 +384,14 @@ return view.extend({
 			help: _('A few unrelated words make a long password that is easy to remember. Leave blank for no password.') });
 		pf.text(_('Strength'), meter.node);
 		pf.input('pw2', _('Confirm Password'), '', { password: true, trim: false, validate: (v, a) => v == a.pw ? null : _('The passwords do not match.') });
-		pf.node.addEventListener('cortex-form-change', () => meter.draw(pf.values().pw));
-		meter.draw('');
+		/* with a password set, an empty new one says nothing until the current one
+		   is typed: the line is about the new password, and read as if none was set */
+		const strength = () => {
+			const v = pf.values();
+			meter.draw(v.pw, !has ? null : v.old ? _('Blank: this removes the password. Anyone on your network could then sign in and change this router.') : '');
+		};
+		pf.node.addEventListener('cortex-form-change', strength);
+		strength();
 
 		const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => {
 			if (!pf.validate()) return;
@@ -400,7 +407,8 @@ return view.extend({
 				pmsg.className = `u-acts-msg ${ok ? 'u-ok' : 'u-bad'}`;
 				if (ok) {
 					pf.node.querySelectorAll('.u-pw input').forEach((i) => { i.value = ''; });
-					meter.draw('');
+					has = !r.blank;
+					strength();
 				}
 				else if (r?.wrong_old)
 					pf.node.querySelector('input')?.focus();
