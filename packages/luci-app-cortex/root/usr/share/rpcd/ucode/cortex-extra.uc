@@ -189,6 +189,25 @@ const methods = {
 		}
 	},
 
+	/* the model of the modem in front, over SSH once (neophoenix-modem-model):
+	   -> { ok, model, id } | { ok: false, error: refused | nossh | silent | ... } */
+	modem_model: {
+		args: { iface: '', password: '' },
+		call: function(req) {
+			const a = req.args ?? {}, pw = '/var/run/neophoenix/modem-model.pw';
+			if (!match(a.iface ?? '', /^[A-Za-z0-9_]{1,32}$/)) return { ok: false, error: 'interface' };
+			writefile(pw, '');
+			chmod(pw, 0o600);
+			writefile(pw, a.password ?? '');
+			const p = popen(`/usr/libexec/neophoenix-modem-model '${a.iface}' 2>/dev/null`);
+			const out = p?.read('all') ?? '';
+			p?.close();
+			system(`rm -f ${pw}`);
+			const get = (k) => match(out, regexp(`(^|\n)${k}=([^\n]*)`))?.[2];
+			return get('model') ? { ok: true, model: get('model'), id: get('id') } : { ok: false, error: get('error') ?? 'silent' };
+		}
+	},
+
 	/* bring an ONU/ONT access interface (onu_<wan>) up again */
 	onu_up: {
 		args: { iface: '' },

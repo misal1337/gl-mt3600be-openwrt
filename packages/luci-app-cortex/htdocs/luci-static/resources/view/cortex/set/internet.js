@@ -47,6 +47,7 @@ const callWanPing = rpc.declare({ object: 'cortex.extra', method: 'wanping', exp
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
+const callModemModel = rpc.declare({ object: 'cortex.extra', method: 'modem_model', params: [ 'iface', 'password' ] });
 const callUpstream6 = rpc.declare({ object: 'cortex.extra', method: 'upstream6', params: [ 'action', 'host', 'user', 'password' ] });
 
 /* the USB trident, upright, for a USB tile in Gateway Ports */
@@ -1322,9 +1323,10 @@ return view.extend({
 		this.modemWas = modem.which(n);
 		/* (its own word counts) */
 		const fld = said || !this.modemWas ? f.text(_('Modem Model'), said || _('Not known')) : f.input('modem', _('Modem Model'), this.modemModel(this.modemWas), { placeholder: 'RM520N-GL',
-			help: _('This modem does not give its model without signing in. The model is kept for this one modem: another one on this connection does not get it.'),
+			help: _('This modem does not give its model without signing in: type it in, or read it below. The model is kept for this one modem: another one on this connection does not get it.'),
 			validate: (v) => !v || /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,23}$/.test(v) ? null : _('Use up to 24 letters, digits, spaces, dots and hyphens.') });
 		f.node.insertBefore(fld.row, f.node.children[2] || null);
+		if (!said && this.modemWas) f.node.insertBefore(this.modemAsk(f, n), fld.row.nextSibling);
 		/* a stick whose page needs a sign-in for its signal (QCMAP: VOS 5G) */
 		const si = modem.signin(n);
 		if (si) {
@@ -1333,6 +1335,37 @@ return view.extend({
 					_('The password of the modem\'s own web page, to read its band and signal. Empty: admin, its default.') });
 			f.node.insertBefore(pw.row, fld.row.nextSibling);
 		}
+	},
+
+	/* ask the modem for its model over SSH, as root, once: it goes into the
+	   field above. The password is not part of the form and not kept */
+	modemAsk(f, n) {
+		const WHY = { password: _('Enter the password.'), refused: _('The modem refused the password.'), nossh: _('SSH is off on the modem.'),
+			silent: _('The modem did not answer.'), gone: _('This modem is not connected any more.'), unknown: _('The modem did not give a model. Type it in above.') };
+		const pw = E('input', { 'type': 'password', 'class': 'cbi-input-text', 'autocomplete': 'new-password', 'aria-label': _('Modem Root Password'), 'placeholder': _('Root password') });
+		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Read Model') ]);
+		const msg = E('div', { 'class': 'u-fhelp', 'role': 'status' }, [ _('Signs in to the modem over SSH as root and asks for its model. The password is used once and never saved.') ]);
+		const say = (t, bad) => { dom.content(msg, [ t ]); msg.style.color = bad ? 'var(--u-red)' : ''; };
+		const go = () => {
+			if (btn.disabled) return;
+			if (!pw.value) return say(WHY.password, true);
+			btn.disabled = true;
+			say(_('Asking the modem…'));
+			L.resolveDefault(callModemModel(n, pw.value), null).then((r) => {
+				if (!r?.ok || r.id != this.modemWas) return say(WHY[r?.ok ? 'gone' : r?.error] || WHY.silent, true);
+				pw.value = '';
+				const el = [ ...f.node.querySelectorAll('input') ].find((i) => i.getAttribute('aria-label') == _('Modem Model'));
+				el.value = r.model;
+				f.changed();
+				say(_('This modem is a %s. Apply Changes to keep it.').format(r.model));
+			}).finally(() => { btn.disabled = false; });
+		};
+		btn.addEventListener('click', go);
+		/* (typed here: no change of the connection) */
+		[ 'input', 'change' ].forEach((t) => pw.addEventListener(t, (ev) => ev.stopPropagation()));
+		pw.addEventListener('keydown', (ev) => { if (ev.key == 'Enter') { ev.preventDefault(); go(); } });
+		return E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Read from Modem') ]),
+			E('div', { 'class': 'u-fctl' }, [ E('div', { 'class': 'u-mmask' }, [ pw, btn ]), msg ]) ]);
 	},
 
 	setModemPass(v) {

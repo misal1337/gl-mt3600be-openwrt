@@ -511,7 +511,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 			else if (last?.hop != h2.host) none[id2] = now;
 		}
 	}
-	if (m) wans[i.interface] = { ...m, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
+	if (m) wans[i.interface] = { ...m, at: m.hop ?? gw, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
 	/* a modem that misses one answer is asked again next time */
 	else { keep(); if (!was && none[id] == null) none[id] = now; }
 }

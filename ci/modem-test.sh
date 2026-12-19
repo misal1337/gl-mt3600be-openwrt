@@ -205,6 +205,32 @@ ok "an old typed model goes to the modem there" "$(uci -q get neophoenix-labels.
 ok "the next modem does not get it" "$(uci -q get neophoenix-labels.modem_names.$b)" ""
 rm -rf $T/bin/uci $T/uci $T/cert $T/qm
 
+# 14. the model asked over SSH (neophoenix-modem-model), with a made-up dbclient
+MM=${MM:-/usr/libexec/neophoenix-modem-model}; mkdir -p $T/run $T/rbin
+cat > $T/bin/dbclient <<'S'
+#!/bin/sh
+echo "$*" >> $T/ssh.args
+[ "$DROPBEAR_PASSWORD" = right ] || { printf "Host 'h' key accepted unconditionally.\n(ssh-ed25519 fingerprint SHA256:x)\ndbclient: Connection to root@h:22 exited: Remote closed the connection\n" >&2; exit 1; }
+[ -f $T/swap ] && cp $T/swap $T/run/modem.json
+for a; do :; done
+PATH=$T/rbin:/bin:/usr/bin sh -c "$a"
+S
+printf '#!/bin/sh\nprintf "RM551E-GL\\r\\n\\r\\nOK\\r\\n"\n' > $T/rbin/qcmd; chmod +x $T/bin/dbclient $T/rbin/qcmd
+mj() { printf '{"wans":{"wan":{"id":"%s","at":"192.168.225.1"}}}' "$1"; }
+ask() { printf %s "$1" > $T/run/modem-model.pw; NP_RUN=$T/run sh $MM wan | tr '\n' ' '; }
+mj c111 > $T/run/modem.json; rm -f $T/ssh.args
+ok "SSH: the modem's own answer" "$(ask right)" "model=RM551E-GL id=c111 "
+ok "SSH: a wrong password" "$(ask wrong)" "error=refused "
+ok "SSH: no password" "$(ask '')" "error=password "
+ok "SSH: password on no command line, not left behind" "$(grep -c right $T/ssh.args)|$(ls $T/run | grep -c modem-model)" "0|0"
+rm $T/rbin/qcmd
+ok "SSH: a modem that gives no model" "$(ask right)" "error=unknown "
+printf '#!/bin/sh\necho RM551E-GL\n' > $T/rbin/qcmd; chmod +x $T/rbin/qcmd; mj c222 > $T/swap
+ok "SSH: another modem came meanwhile" "$(ask right)" "error=gone "
+rm -rf $T/swap $T/rbin $T/bin/dbclient; echo '{"wans":{}}' > $T/run/modem.json
+ok "SSH: no modem there" "$(ask right)" "error=gone "
+ok "version file: the model in it" "$(echo 'Project Name: RM520NGL_VC' | sed -n "$(sed -n 's/.*sed -n "\(s.^Project[^"]*\)".*/\1/p' $MM)")" "RM520N-GL"
+
 # 12. ModemManager leaves a USB modem that is a router itself alone
 #    (neophoenix-mm-skip): an ECM modem yes, a QMI modem and a vendor-only one no
 SK=${SK:-/usr/libexec/neophoenix-mm-skip}

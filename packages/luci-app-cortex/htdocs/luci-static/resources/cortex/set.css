@@ -64,6 +64,9 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-modem-c .in { animation: cx-ipin .4s ease-out; }
 .u-modem-c .out { position: absolute; left: 0; top: 0; animation: u-modem-out .4s ease-in forwards; }
 .u-modem-c > span:last-child > span { transition: color .4s; }
+.u-mmask { display: flex; gap: 8px; }
+.u-mmask > input { flex: 1; min-width: 0; }
+.u-mmask > .btn { flex: none; }
 .u-modem-c[data-tone="ask"] > span:last-child { color: var(--u-blue); cursor: pointer; }
 .u-modem-c[data-tone="good"] > span:last-child { color: var(--u-green); }
 .u-modem-c[data-tone="fair"] > span:last-child { color: var(--u-orange); }
