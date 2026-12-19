@@ -2,7 +2,7 @@ diff --git a/src/server.c b/src/server.c
 index 524208e..d4f21ad 100644
 --- a/src/server.c
 +++ b/src/server.c
-@@ -301,6 +301,19 @@ static int calc_command_start(int argc, char **argv) {
+@@ -301,6 +301,23 @@ static int calc_command_start(int argc, char **argv) {
    return start;
  }
  
@@ -12,8 +12,12 @@ index 524208e..d4f21ad 100644
 + * terminal server has no use for it; answer "Internet OK" at once instead.
 + */
 +static int no_cpd(struct lws_context *cx) {
-+  /* once: libwebsockets logs a notice for every call (each address change) */
-+  if (lws_system_cpd_state_get(cx) != LWS_CPD_INTERNET_OK)
++  /*
++   * Only needed while starting: libwebsockets forgets the last answer before
++   * each call and logs a notice for every new one (each address change).
++   */
++  lws_state_manager_t *mgr = lws_system_get_state_manager(cx);
++  if (!mgr || mgr->state != LWS_SYSTATE_OPERATIONAL)
 +    lws_system_cpd_set(cx, LWS_CPD_INTERNET_OK);
 +  return 0;
 +}
@@ -22,7 +26,7 @@ index 524208e..d4f21ad 100644
  int main(int argc, char **argv) {
    if (argc == 1) {
      print_help();
-@@ -329,6 +340,7 @@ int main(int argc, char **argv) {
+@@ -329,6 +346,7 @@ int main(int argc, char **argv) {
    info.extensions = extensions;
  #endif
    info.max_http_header_data = 65535;
