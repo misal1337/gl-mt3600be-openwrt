@@ -49,6 +49,7 @@ const callIspServer = rpc.declare({ object: 'cortex.isp', method: 'server', para
 const SLOW = 1.9;
 /* a VPN switch is being applied (cortex.set vpnSwitch) */
 const switching = () => document.documentElement.classList.contains('u-switching');
+const callIfs = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callVpnOff = rpc.declare({ object: 'cortex.extra', method: 'vpn_off', params: [ 'kind', 'name' ], expect: { '': {} } });
 const callIspRefresh = rpc.declare({ object: 'cortex.isp', method: 'refresh', params: [ 'iface' ], expect: { '': {} } });
 /* Zapret Unblocking (/usr/sbin/neophoenix-zapret): the button in the router card */
@@ -464,6 +465,8 @@ return view.extend({
 		this.startLive();
 
 		data.poll(() => this.pinsNow().then(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? L.resolveDefault(callChanai(), this.chanai) : this.chanai ])).then(([ s, c ]) => {
+			/* a VPN is starting: the row waits for it (vpnRead) */
+			if (this.vpnWait) return;
 			this.snap = s;
 			this.snapAt = Date.now();
 			this.chanai = c;
@@ -476,28 +479,67 @@ return view.extend({
 		poll.add(() => this.history(), 60);
 		/* a VPN turned on or off (here, on the VPN page or by the guard): the switch follows */
 		this.vpnKey = JSON.stringify([ this.vpnSt?.running ?? null, !!this.vpnSt?.fallback, !!this.vpnSt?.dead ]);
-		const vpnNow = () => L.resolveDefault(callVpn(), this.vpnSt).then(async (v) => {
+		/* the running VPN's connection is in the snapshot (it has none yet
+		   while the tunnel starts: the router names the VPN a second or more
+		   before its interface is up) */
+		const there = (v, n) => !v?.running || v.running.kind == 'tailscale' || (n?.wans || []).some((i) => i.interface == v.running.name);
+		this.vpnMiss = !there(this.vpnSt, this.snap);
+		this.vpnSeq = 0;
+		const vpnRead = async () => {
+			const seq = this.vpnSeq;
+			const v = await L.resolveDefault(callVpn(), this.vpnSt);
+			/* turned off in the Internet card meanwhile: this answer is old */
+			const old = () => seq != this.vpnSeq || this.vpnBusy;
+			if (old()) return;
 			const k = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
-			const v6 = this.vpnSt?.v6_addr;
 			/* from one VPN to another: the moment without any is not shown */
 			if (switching() && this.vpnSt?.running && !v?.running && !this.pinOff) return;
-			this.vpnSt = v;
-			if (k == this.vpnKey && v6 != v?.v6_addr && !this.vpnBusy) this.draw();
-			if (k != this.vpnKey && !this.vpnBusy) {
-				this.vpnKey = k;
-				this.vswEl = null;
-				/* the tunnel's route is new too: without it the Internet card
-				   waited for the next 30 s reading to show the VPN */
-				await Promise.all([ this.pinLoad(), L.resolveDefault(data.load(true), null).then((n) => {
-					if (n) { this.snap = n; this.snapAt = Date.now(); }
-				}) ]);
-				/* another VPN or server: its address and ISP are asked anew */
-				const n = v?.running?.kind == 'tailscale' ? 'tailscale' : v?.running?.name;
-				if (n && this.isp?.wans) delete this.isp.wans[n];
-				this.ispAsked = 0;
-				this.draw();
+			if (k == this.vpnKey && !this.vpnMiss) {
+				const v6 = this.vpnSt?.v6_addr;
+				this.vpnSt = v;
+				this.vpnWait = null;
+				if (v6 != v?.v6_addr) this.draw();
+				return;
 			}
-		});
+			/* the tunnel's route is new too: without it the Internet card
+			   waited for the next 30 s reading to show the VPN */
+			const [ n ] = await Promise.all([ L.resolveDefault(data.load(true), null), this.pinLoad() ]);
+			if (old()) return;
+			const miss = !there(v, n || this.snap);
+			if (miss && k != this.vpnKey) {
+				/* the row stays as it is until the tunnel is up (15 s at most) */
+				if (this.vpnWait?.k != k) this.vpnWait = { k, till: Date.now() + 15000 };
+				this.vpnWait.st = v;
+				this.vpnLock();
+				if (Date.now() < this.vpnWait.till) {
+					window.clearTimeout(this.vpnTimer);
+					this.vpnTimer = window.setTimeout(vpnNow, 1000);
+					return;
+				}
+			}
+			const news = k != this.vpnKey || !miss;
+			this.vpnWait = null;
+			this.vpnMiss = miss;
+			this.vpnSt = v;
+			this.vpnKey = k;
+			if (n) { this.snap = n; this.snapAt = Date.now(); }
+			if (!news) return;
+			this.vswEl = null;
+			/* another VPN or server: its address and ISP are asked anew */
+			const name = v?.running?.kind == 'tailscale' ? 'tailscale' : v?.running?.name;
+			if (name && this.isp?.wans) delete this.isp.wans[name];
+			this.ispAsked = 0;
+			this.draw();
+		};
+		/* one reading at a time; asked for during one: once more after it */
+		let reading = null, again = false;
+		const vpnNow = () => {
+			if (reading) { again = true; return reading; }
+			reading = (async () => {
+				do { again = false; await vpnRead(); } while (again);
+			})().finally(() => { reading = null; });
+			return reading;
+		};
 		poll.add(vpnNow, 10);
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */
@@ -506,9 +548,14 @@ return view.extend({
 		   switch goes off with it, and the row changes as soon as the router
 		   has done it, not only after the settings are confirmed (from one VPN
 		   to another: after that, the moment without any is not shown) */
+		this.pinSettle = async (sid) => {
+			do { await new Promise((ok) => window.setTimeout(ok, 200)); } while (switching());
+			if (uci.get('network', sid, 'route_allowed_ips') == '0') this.vpnSettled(sid);
+		};
 		this.pinClicked = async (sid, on) => {
 			const run = this.vpnSt?.running;
 			this.pinOff = !on;
+			if (!on) this.pinSettle(sid);
 			if (on ? run : run?.name != sid) return;
 			const t = on ? null : this.vswEl?.querySelector('.u-toggle');
 			if (t) { t.checked = false; t.disabled = true; }
@@ -1417,6 +1464,7 @@ return view.extend({
 				/* (kept here: a row that is off the page does not list its own) */
 				const held = [], ms = this.stripLeave(el, old, mode, tiles, held);
 				this.stripOut = true;
+				this.vpnLock();
 				window.setTimeout(() => {
 					this.stripOut = false;
 					this.stripFrom = from;
@@ -1443,6 +1491,7 @@ return view.extend({
 		}
 		if (from && from.mode != mode && mode != 'one') {
 			this.stripIn = true;
+			this.vpnLock();
 			/* measured once it is on the page, before it is painted */
 			window.requestAnimationFrame(() => {
 				const ms = next.isConnected ? this.stripEnter(next, from, mode) : 0;
@@ -1582,7 +1631,7 @@ return view.extend({
 		if (this.vswEl?.dataset.key == key) {
 			/* still on (a change that was not saved): its switch too */
 			const t = this.vswEl.querySelector('.u-toggle');
-			if (!this.vpnBusy && !switching()) { t.checked = true; t.disabled = false; }
+			if (!this.vpnBusy && !switching()) { t.checked = true; t.disabled = this.vpnLocked(); }
 			return this.vswEl;
 		}
 
@@ -1591,7 +1640,7 @@ return view.extend({
 		const img = data.asnImg(viaIsp?.asn, { 'class': 'u-dvpn-logo', 'width': 18, 'height': 18 }, () => cui.icon('globe'));
 		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),
 			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
-		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': this.vpnBusy ? null : '', 'disabled': this.vpnBusy ? '' : null,
+		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': this.vpnBusy ? null : '', 'disabled': this.vpnLocked() ? '' : null,
 			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn Route All off'),
 			'change': (ev) => this.vpnOffAsk(ev.target, vr, title, viaName) });
 
@@ -1665,8 +1714,48 @@ return view.extend({
 		]);
 	},
 
+	/*
+	 * The VPN switches of the Dashboard wait while one change is on its way:
+	 * until it is applied, the row above has changed and the tunnel is up
+	 * again (it restarts when Route All goes off too). Each wait ends by itself.
+	 */
+	vpnLocked() {
+		return switching() || !!(this.vpnBusy || this.vpnWait || this.stripOut || this.stripIn || this.vpnSettle);
+	},
+
+	vpnLock() {
+		const show = () => {
+			const on = this.vpnLocked();
+			[ ...(this.vpinEl?.querySelectorAll('input.u-toggle') || []), this.vswEl?.querySelector('.u-toggle') ].forEach((t) => { if (t) t.disabled = on; });
+			return on;
+		};
+		if (!show() || this.lockTimer) return;
+		this.lockTimer = window.setInterval(() => {
+			if (show()) return;
+			window.clearInterval(this.lockTimer);
+			this.lockTimer = null;
+		}, 200);
+	},
+
+	/* sid's Route All went off: wait for its tunnel, 10 seconds at most (a
+	   server that does not answer does not keep the switches) */
+	async vpnSettled(sid) {
+		if (!uci.get('network', sid)) return;
+		const me = this.vpnSettle = {}, till = Date.now() + 10000;
+		this.vpnLock();
+		do {
+			await new Promise((ok) => window.setTimeout(ok, 1000));
+		} while (this.vpnSettle == me && Date.now() < till &&
+			!(await L.resolveDefault(callIfs(), [])).some((i) => i.interface == sid && i.up));
+		if (this.vpnSettle == me) this.vpnSettle = null;
+	},
+
 	vpnOff(vr, title) {
 		this.vpnBusy = true;
+		this.vpnLock();
+		this.vpnSeq++;
+		this.vpnWait = null;
+		this.vpnMiss = false;
 		/* off at once; the row changes when the router has done it */
 		const t = this.vswEl?.querySelector('.u-toggle');
 		if (t) { t.checked = false; t.disabled = true; }
@@ -1682,6 +1771,7 @@ return view.extend({
 			this.vpnSt = v;
 			this.vpnKey = JSON.stringify([ v?.running ?? null, !!v?.fallback, !!v?.dead ]);
 			this.vpnBusy = false;
+			if (vr.kind != 'tailscale') this.vpnSettled(vr.name);
 			this.vpnSel = 'vpn';
 			this.vswEl = null;
 			this.samples = [];
@@ -2192,7 +2282,7 @@ return view.extend({
 		const names = this.vpnSt?.names || {};
 		const up = (sid) => (this.snap?.ifaces || []).some((i) => i.interface == sid && i.up);
 		/* as on the VPN page: green carries all traffic, blue connected, grey not */
-		const all = (sid) => uci.get('network', sid, 'route_allowed_ips') != '0' || this.vpnSt?.running?.name == sid;
+		const all = (sid) => uci.get('network', sid, 'route_allowed_ips') != '0' || (this.vpnWait?.st || this.vpnSt)?.running?.name == sid;
 		const dot = (sid) => `u-dwsw-d${up(sid) ? all(sid) ? ' up' : ' part' : ''}`;
 		/* the VPN that carries all traffic is on here whatever waits in this
 		   browser's unsaved changes */
@@ -2241,9 +2331,12 @@ return view.extend({
 		]);
 		this.vpinEl.addEventListener('change', (ev) => {
 			const sid = ev.target.closest('.u-dvpin-r')?.dataset.sid;
-			if (sid) this.pinClicked?.(sid, ev.target.checked);
+			if (!sid) return;
+			this.vpnLock();
+			this.pinClicked?.(sid, ev.target.checked);
 		});
 		sync(this.vpinEl);
+		if (this.vpnLocked()) this.vpnLock();
 		return this.vpinEl;
 	},
 
