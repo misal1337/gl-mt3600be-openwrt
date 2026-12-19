@@ -705,8 +705,14 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-stbl td:has(> .u-vtest) { padding-right: 0; }
 .u-stbl .u-vip4 { min-width: 118px; }
 .u-stbl .u-vip6 { min-width: 186px; }
-/* a long one goes on on a second line */
-.u-stbl td.u-vip6 { max-width: 186px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
+/* a long one fades out at the end; the whole of it in a box (set.longIp) */
+.u-v6 { display: block; width: 170px; overflow: hidden; white-space: nowrap; }
+.u-v6 > * { display: inline-block; }
+.u-v6.cut { cursor: pointer; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
+.u-v6.cut:focus-visible { outline: 2px solid var(--u-blue); border-radius: 4px; -webkit-mask-image: none; mask-image: none; }
+.u-v6box { position: fixed; z-index: 1000; padding: 6px 10px; border: 1px solid rgba(var(--u-blue-rgb), .55); border-radius: 8px; background: linear-gradient(rgba(var(--u-blue-rgb), .2), rgba(var(--u-blue-rgb), .2)), var(--u-card); box-shadow: 0 4px 14px rgba(0, 0, 0, .25); color: #000; font-size: 13px; line-height: 18px; white-space: nowrap; pointer-events: none; animation: cx-ipin .14s ease-out; }
+.u-v6box.pin { pointer-events: auto; user-select: text; }
+:root[data-darkmode="true"] .u-v6box { background: linear-gradient(rgba(var(--u-blue-rgb), .5), rgba(var(--u-blue-rgb), .5)), var(--u-card); color: var(--u-t1); }
 .u-stbl .u-itu { min-width: 100px; }
 .u-stbl .u-itl, .u-stbl .u-itt { min-width: 72px; }
 /* addresses fade in with the page (--cx-ip, header.ut: once, not at every
