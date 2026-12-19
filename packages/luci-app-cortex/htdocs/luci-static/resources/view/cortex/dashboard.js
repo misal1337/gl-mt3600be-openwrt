@@ -164,6 +164,17 @@ let vpnPick = null;
 /* the dashboard opens on Internet 1 (the first in wanList), every time */
 const FIRST = '__first';
 
+/* the Internet connection carrying traffic. A reading taken just before a VPN
+   went off still has the default route on its tunnel: then the Primary that is
+   up, never the tunnel (the card showed the VPN's address and ISP, no tile lit) */
+function wanNow(s) {
+	const i = s?.uplink?.iface;
+
+	if (!i || !/^(wireguard|amneziawg|openvpn|tailscale)$/.test(i.proto || '')) return i;
+	const l = wanList(s).filter((x) => !hiddenWans.has(x.interface));
+	return l.filter((x) => x.up)[0] || l[0] || null;
+}
+
 /* the connection picked on the dashboard (null: the one carrying traffic
    now; FIRST: Internet 1) */
 function wanPicked(s, sel) {
@@ -180,7 +191,7 @@ function uplinkDev(s, sel) {
 	if (vpnPick) return vpnPick;
 	const u = s.uplink;
 	const p = wanPicked(s, sel);
-	const w = p || (u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0]);
+	const w = p || (u && u.kind != 'lan' ? wanNow(s) : s.wans.filter((i) => i.up)[0]);
 	const up = s.ports.filter((p) => p.up);
 
 	if (!p && u?.kind == 'fibre')
@@ -901,7 +912,7 @@ return view.extend({
 		if (!this.isp?.enabled || !iface) return null;
 		const own = this.isp.wans?.[iface];
 		if (own?.name) return { name: own.name, asn: +own.asn || 0 };
-		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
+		const cur = wanNow(this.snap)?.interface?.replace(/_?6$/, '');
 		return iface == cur && this.ispTop(iface) ? { name: this.isp.name, asn: +this.isp.asn || 0 } : null;
 	},
 
@@ -1378,7 +1389,7 @@ return view.extend({
 		for (let t = t0; t <= t1; t += 3600) if (Math.min(t + 3600, T1) > Math.max(t, T0)) hours.push(t);
 		const upNow = (w) => (this.snap?.wans || []).some((x) => x.interface.replace(/_?6$/, '') == w && x.up);
 		const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
+		const cur = wanNow(this.snap)?.interface?.replace(/_?6$/, '');
 		const isp = this.ispTop(cur) ? this.isp.name : null;
 
 		this.healthEl.hidden = false;
@@ -1685,7 +1696,7 @@ return view.extend({
 	testIface() {
 		if (this.testVia !== undefined)
 			return this.testVia;
-		return (wanPicked(this.snap, this.wanSel) || this.snap?.uplink?.iface)?.interface || null;
+		return (wanPicked(this.snap, this.wanSel) || wanNow(this.snap))?.interface || null;
 	},
 
 	vpnPickSel(id, btn) {
@@ -1808,7 +1819,7 @@ return view.extend({
 			this.latency?.pick();
 			/* the side panel, when open, follows to this connection (its contents fade) */
 			if (this.ipanel?.isOpen)
-				this.ispPanel(wanPicked(this.snap, this.wanSel) || this.snap.uplink?.iface);
+				this.ispPanel(wanPicked(this.snap, this.wanSel) || wanNow(this.snap));
 		};
 		if (!kv || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return swap();
 		this.wanFading = true;
@@ -1946,7 +1957,7 @@ return view.extend({
 		/* the connection shown: the one picked with the Internet 1 | 2 switch, else the one carrying traffic */
 		const wl = wanList(s);
 		hiddenWans = this.deadWans(s, wl);
-		const act = s.uplink?.iface;
+		const act = wanNow(s);
 		/* a VPN carrying all traffic: two buttons (the WAN under it, the VPN) and its off switch */
 		const vr = this.vpnSt?.running;
 		const vpnIf = !vr ? null : vr.kind == 'tailscale'
@@ -2120,7 +2131,7 @@ return view.extend({
 	 */
 	ispPanel(ui) {
 		const s = this.snap;
-		const act = s.uplink?.iface;
+		const act = wanNow(s);
 
 		ui ||= act;
 		if (!ui)
