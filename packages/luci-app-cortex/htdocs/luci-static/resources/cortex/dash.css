@@ -41,8 +41,8 @@ span.u-dpick-logo { display: none; }
 /* Internet 1 | 2: the connection's details fade out and in */
 /* Internet 1/2/3: the ISP row and the values fade; the labels stay */
 .u-dwan-kv .u-kv > span { transition: opacity .12s ease-out; }
-.u-dwan-kv.out .u-kv:first-child > span, .u-dwan-kv.out .u-kv > span:last-child { opacity: 0; }
-.u-dwan-kv.in .u-kv:first-child > span, .u-dwan-kv.in .u-kv > span:last-child { animation: u-fadein .18s ease-out; }
+.u-dwan-kv.out:not(.slide) .u-kv:first-child > span, .u-dwan-kv.out .u-kv > span:last-child { opacity: 0; }
+.u-dwan-kv.in .u-kv > span:last-child { animation: u-fadein .18s ease-out; }
 @keyframes u-fadein { from { opacity: 0; } to { opacity: 1; } }
 /* Zapret Unblocking: square button at the card's right, a dot while on */
 .u-dzap { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0 0 0 auto; padding: 0; border: 1px solid var(--u-div); border-radius: 8px; background: transparent; color: var(--u-t2); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
@@ -325,9 +325,7 @@ span.u-dpick-logo { display: none; }
 /* the ISP tag: cross-fade when it changes on the same connection (tagSwap) */
 .u-dglobe { display: inline-flex; align-items: center; gap: 4px; }
 .u-tagx { position: relative; display: inline-flex; align-items: center; min-width: 0; }
-.u-tagx-in { animation: u-fadein .35s ease-out; }
-.u-tagx-out { position: absolute; left: 0; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; animation: u-fadeout .35s ease-in forwards; }
-@keyframes u-fadeout { from { opacity: 1; } to { opacity: 0; } }
+.u-tagx-out { position: absolute; left: 0; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; }
 /* Internet chart, UniFi style: yellow latency, red packet loss, light connections;
    the metric menu with its two-colour mark, then check boxes for the three lines */
 .u-dash { --u-lat: #e5c246; --u-loss: #ef5f5f; --u-conn: #d5d8dc; }

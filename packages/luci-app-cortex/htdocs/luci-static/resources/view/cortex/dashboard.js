@@ -985,31 +985,49 @@ return view.extend({
 		return out.map((o) => o && [ o.na ? o.avg / o.na : null, o.na ? o.min : null, o.na ? o.max : null, o.loss / o.n ]);
 	},
 
-	/* the ISP tag of the shown connection, cross-faded when it changes on
-	   the same connection (the globe to the ISP, or a wrong ISP to the
-	   right one); a connection switch already fades the whole block (anim
-	   false). The old tag fades out on top of the new one fading in. */
-	tagSwap(key, make, anim) {
+	/* the ISP tag of the shown connection. A new one comes in from the left
+	   once its logo is there (0.7 s at most), the old one fades out under it
+	   (cross: only when the block around it does not fade itself). Kept as one
+	   element between redraws, with script animations: a redraw in the middle
+	   moves it, which would start a CSS animation again. */
+	tagSwap(key, make, cross) {
 		const prev = this.tagNow;
-		if (prev?.key == key) {
-			const el = key.startsWith('isp:') ? make() : prev.el;
-			this.tagNow = { key, el };
-			return E('span', { 'class': 'u-tagx' }, [ el ]);
-		}
-		const el = make();
-		this.tagNow = { key, el };
-		const box = E('span', { 'class': 'u-tagx' }, [ el ]);
-		if (anim && prev) {
+		this.tagLeave?.cancel?.();
+		this.tagLeave = null;
+		if (prev?.key == key) return prev.box;
+		const el = make(), box = E('span', { 'class': 'u-tagx' }, [ el ]);
+		this.tagNow = { key, el, box };
+		if (!prev || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return box;
+
+		if (cross) {
 			const old = prev.el.cloneNode(true);
 			old.classList.add('u-tagx-out');
 			old.setAttribute('aria-hidden', 'true');
-			old.addEventListener('animationend', () => old.remove());
-			el.classList.add('u-tagx-in');
-			/* by time, not animationend: a redraw during the fade would leave the class on */
-			window.setTimeout(() => el.classList.remove('u-tagx-in'), 400);
+			old.animate([ { opacity: 1 }, { opacity: 0 } ], { duration: 200, easing: 'ease-in', fill: 'forwards' }).onfinish = () => old.remove();
 			box.appendChild(old);
 		}
+		const till = Date.now() + 700, logo = !!el.querySelector('img');
+		const show = () => {
+			const img = el.querySelector('img');
+			if (logo && !(img?.complete && img.naturalWidth) && Date.now() < till) return window.setTimeout(show, 30);
+			el.style.opacity = '';
+			el.animate([ { opacity: 0, transform: 'translateX(-10px)' }, {} ], { duration: 320, easing: 'cubic-bezier(.2, 0, .2, 1)' });
+		};
+		el.style.opacity = '0';
+		show();
 		return box;
+	},
+
+	/* a connection just shown whose ISP is still being asked: its place stays
+	   empty (4 s at most), then comes the ISP, or the globe and the name. The
+	   globe first and the ISP a moment later read as a glitch. */
+	tagWait(iface) {
+		if (this.tagIf?.name != iface) {
+			/* (not on the first drawing: the page opens with what is known) */
+			this.tagIf = { name: iface, till: this.tagIf ? Date.now() + 4000 : 0 };
+			if (this.tagIf.till) window.setTimeout(() => { if (this.tagIf.name == iface) this.draw(); }, 4050);
+		}
+		return !!this.isp?.enabled && Date.now() < this.tagIf.till;
 	},
 
 	/* the ISP of the uplink: its logo (by AS number, from static.ui.com) and name */
@@ -1477,8 +1495,10 @@ return view.extend({
 	 * Between vpn and the others it changes with a short animation, in two
 	 * halves: stripLeave on the old row (its labels and a third and further
 	 * tiles go; the old row stays in place meanwhile), then stripEnter on the
-	 * new one (one tile splits into two, both make way for the switch, and
-	 * the labels come in when the tiles have their size).
+	 * new one (both tiles make way for the switch, and the labels come in
+	 * when the tiles have their size). With one connection there is no tile to
+	 * start from: the two drop down out of the line, the switch follows half a
+	 * second later, and going off they slide back up into it.
 	 */
 	strip(mode, tiles, make) {
 		const el = this.stripEl, old = this.stripMode;
@@ -1520,6 +1540,8 @@ return view.extend({
 		this.stripMode = mode;
 		this.stripEl = next;
 		if (from && from.mode != mode) this.kvIn = true;
+		/* out of the line: the details did not fade out before */
+		this.tagCross = !!from?.line;
 		/* another VPN in its tile: its label fades in */
 		if (mode == 'vpn' && old == 'vpn' && el && next != el && next.dataset.vpn != el.dataset.vpn && !document.hidden) {
 			this.kvIn = true;
@@ -1545,8 +1567,12 @@ return view.extend({
 	   with the new one */
 	kvHold(make) {
 		if (this.stripOut && this.kvEl) {
-			const el = this.kvEl;
-			window.requestAnimationFrame(() => el.classList.add('out'));
+			const el = this.kvEl, tag = this.tagNow?.el;
+			if (this.tagLeave) return el;
+			/* a VPN goes off: its ISP, name and logo, leaves to the right */
+			const right = this.stripMode == 'vpn' && tag;
+			this.tagLeave = right ? tag.animate([ {}, { opacity: 0, transform: 'translateX(10px)' } ], { duration: 260, easing: 'cubic-bezier(.4, 0, .8, 1)', fill: 'forwards' }) : true;
+			window.requestAnimationFrame(() => el.classList.add('out', ...(right ? [ 'slide' ] : [])));
 			return el;
 		}
 		this.kvEl = make();
@@ -1559,7 +1585,8 @@ return view.extend({
 		const go = (n, to, duration, delay) => held.push(n.animate([ {}, to ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'forwards' }));
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
-		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => go(c, { opacity: 0 }, 130, delay)));
+		/* (the VPN's row: to the right, as they came in from the left) */
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => go(c, old == 'vpn' ? { opacity: 0, transform: 'translateX(8px)' } : { opacity: 0 }, 130, delay)));
 
 		el.classList.add('anim');
 		if (old == 'wan') {
@@ -1571,11 +1598,25 @@ return view.extend({
 		go(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 140);
 		/* the labels first, then the empty tiles take the room back */
 		labels(b);
-		go(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 260, 110);
-		if (tiles < 2) go(b[1], gone, 260, 110);
-		if (mode == 'wan') return 370 * SLOW;
-		go(el, { ...(this.stripLine || { height: '1px' }), opacity: 0 }, 140, 370);
-		return 510 * SLOW;
+		const sw = el.querySelector('.u-dvpn-sw');
+		go(sw, { flex: `0 0 ${el.getBoundingClientRect().width}px` }, mode == 'one' ? 210 : 260, 110);
+		if (mode == 'wan') {
+			if (tiles < 2) go(b[1], gone, 260, 110);
+			return 370 * SLOW;
+		}
+		/* back up into the line */
+		const line = this.stripRule(el);
+		held.push(line.animate([ { opacity: 0 }, { opacity: 1 } ], { duration: 100 * SLOW, delay: 320 * SLOW, fill: 'both' }), { cancel: () => line.remove() });
+		go(sw, { transform: 'translateY(-34px)' }, 240, 320);
+		/* (in pixels: a height of "auto" does not slide, it jumps half way) */
+		held.push(el.animate([ { height: `${el.getBoundingClientRect().height}px` }, this.stripLine || { height: '1px', marginTop: '6px', marginBottom: '6px' } ],
+			{ duration: 240 * SLOW, delay: 320 * SLOW, easing: ease, fill: 'both' }));
+		return 560 * SLOW;
+	},
+
+	/* the line itself, at the top of the row while the tiles come out of it */
+	stripRule(el) {
+		return el.appendChild(E('i', { 'class': 'u-dvpn-line', 'aria-hidden': 'true' }));
 	},
 
 	stripEnter(el, from, mode) {
@@ -1583,7 +1624,7 @@ return view.extend({
 		const come = (n, at, duration, delay) => n.animate([ at, {} ], { duration: duration * SLOW, delay: (delay || 0) * SLOW, easing: ease, fill: 'backwards' });
 		const gone = { flexGrow: .001, paddingLeft: '0px', paddingRight: '0px', opacity: 0 };
 		const b = [ ...el.querySelectorAll('.u-dwsw-b') ];
-		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => come(c, { opacity: 0, transform: 'translateY(3px)' }, 200, delay)));
+		const labels = (l, delay) => l.forEach((x) => [ ...x.children ].forEach((c) => come(c, { opacity: 0, transform: 'translateX(-8px)' }, 200, delay)));
 
 		el.classList.add('anim');
 		if (mode == 'wan') {
@@ -1592,15 +1633,26 @@ return view.extend({
 			labels(b, more.length ? 250 : 0);
 			return (more.length ? 460 : 210) * SLOW;
 		}
-		/* one tile: the row opens from the line, then the tile splits */
-		const open = from.line ? 140 : 0, split = from.tiles < 2;
-		if (open) come(el, { ...from.line, opacity: 0 }, open);
-		come(el.querySelector('.u-dvpn-sw'), { flex: `0 0 ${el.getBoundingClientRect().width}px` }, 320, open);
-		if (split) come(b[1], gone, 320, open);
-		come(el.querySelector('.u-toggle'), { opacity: 0, transform: 'translateX(12px)' }, 220, open + 110);
+		const sw = el.querySelector('.u-dvpn-sw'), wide = `0 0 ${el.getBoundingClientRect().width}px`;
+		const tgl = el.querySelector('.u-toggle'), away = { opacity: 0, transform: 'translateX(12px)' };
+		if (from.line) {
+			/* both tiles drop down out of the line; the switch half a second later */
+			const late = 500 / SLOW, line = this.stripRule(el);
+			line.animate([ { opacity: 1 }, { opacity: 0 } ], { duration: 240 * SLOW, easing: 'ease-in', fill: 'forwards' }).onfinish = () => line.remove();
+			/* what is below slides down with them (in pixels: "auto" would jump) */
+			el.animate([ from.line, { height: `${el.getBoundingClientRect().height}px` } ], { duration: 240 * SLOW, easing: ease });
+			come(sw, { transform: 'translateY(-34px)' }, 240);
+			come(sw, { flex: wide }, 210, late);
+			come(tgl, away, 210, late);
+			labels(b, late + 200);
+			return (late + 410) * SLOW;
+		}
+		come(sw, { flex: wide }, 320);
+		if (from.tiles < 2) come(b[1], gone, 320);
+		come(tgl, away, 220, 110);
 		/* ISP and VPN: once the tiles have their size */
-		labels(b, open + 310);
-		return (open + 520) * SLOW;
+		labels(b, 310);
+		return 520 * SLOW;
 	},
 
 	wanSwitch(wlAll, ui, act) {
@@ -2032,6 +2084,9 @@ return view.extend({
 
 		const fadeIn = this.wanFadeIn;
 		this.wanFadeIn = false;
+		const tagWait = this.tagWait(ui?.interface);
+		/* (the class stays for the whole fade: a redraw meanwhile cut it short) */
+		if (fadeIn || this.kvIn) this.kvInTill = Date.now() + 250;
 		this.uiNow = ui;
 		this.mainCard ??= E('section', { 'class': 'u-box u-console' });
 		/* only what changed is replaced (cui.patch) */
@@ -2060,7 +2115,7 @@ return view.extend({
 				this.strip(vpnIf ? 'vpn' : wl.length > 1 && wl.some((i) => !hiddenWans.has(i.interface)) ? 'wan' : 'one',
 					wl.filter((i) => !hiddenWans.has(i.interface)).length,
 					() => vpnIf ? this.vpnSwitch(vr, vpnIf, via, vpnTitle) : this.wanSwitch(wl, ui, act)),
-				this.kvHold(() => E('div', { 'class': `u-dwan-kv${fadeIn || this.kvIn ? ' in' : ''}` }, cui.kv([
+				this.kvHold(() => E('div', { 'class': `u-dwan-kv${Date.now() < (this.kvInTill || 0) ? ' in' : ''}` }, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					/* the provider lookup and the availability are for the connection carrying the traffic */
 					/* not a link: the tip is the AS number only (the name is already shown) */
@@ -2069,9 +2124,9 @@ return view.extend({
 						/* the connection's side panel, as UniFi opens it from the ISP */
 						'click': () => this.ispPanel(this.uiNow),
 						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(this.uiNow); } } },
-						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : `globe:${ui?.interface}`,
-							() => wIsp ? this.ispTag(wIsp) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
-							!fadeIn && !this.kvIn) ]),
+						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : tagWait ? 'wait' : `globe:${ui?.interface}`,
+							() => wIsp ? this.ispTag(wIsp) : tagWait ? E('span', { 'class': 'u-disp-n' }, [ '\u00a0' ]) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
+							!fadeIn && (!this.kvIn || this.tagCross)) ]),
 						/* the connection carrying the traffic: how long it is up (the share of
 						   latency probes answered is no longer shown here) */
 						!isAct && onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : isAct || ui?.up ?

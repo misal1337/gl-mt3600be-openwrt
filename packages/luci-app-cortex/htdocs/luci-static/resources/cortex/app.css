@@ -421,6 +421,8 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 /* while it changes (dashboard.js strip): nothing sticks out, no clicks */
 .u-dvpn.anim, .u-dwsw.anim, .u-dvpn.anim .u-dwsw-b { overflow: hidden; }
 .u-dvpn.anim, .u-dwsw.anim { pointer-events: none; }
+.u-dvpn.anim { position: relative; }
+.u-dvpn-line { position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--u-div); }
 .u-dvpn-logo { flex: none; width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
 .u-dvpn-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* the VPN page: a server's network logo before its address */
