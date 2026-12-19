@@ -637,6 +637,40 @@ return baseclass.extend({
 		return E('div', { 'class': `u-card ${cls || ''}` }, children);
 	},
 
+	/*
+	 * Brings host's content up to date and leaves what is already right in
+	 * place: an element that looks the same as its new version stays (with
+	 * its hover, focus and tooltip), only what differs is replaced. The
+	 * details lists (kv) are compared row by row. Handlers of kept elements
+	 * stay too: they must look data up when used, not carry it along.
+	 */
+	patch(host, kids) {
+		const want = L.toArray(kids).flat().filter((k) => k != null && k !== '' && k !== false)
+			.map((k) => k instanceof Node ? k : document.createTextNode(String(k)));
+		const keep = new Set(want);
+		const rows = (a, b) => a.nodeType == 1 && b.nodeType == 1 && a.tagName == b.tagName && a.className === b.className &&
+			(a.classList.contains('u-dwan-kv') || (!a.className && [ a, b ].every((x) => x.firstElementChild?.classList.contains('u-kv'))));
+		let cur = host.firstChild;
+
+		want.forEach((k) => {
+			if (k === cur) { cur = cur.nextSibling; return; }
+			if (k.parentNode !== host && cur && !keep.has(cur)) {
+				const old = cur;
+				cur = cur.nextSibling;
+				if (old.isEqualNode(k)) return;
+				if (rows(old, k)) this.patch(old, Array.from(k.childNodes));
+				else old.replaceWith(k);
+				return;
+			}
+			host.insertBefore(k, cur);
+		});
+		while (cur) {
+			const next = cur.nextSibling;
+			cur.remove();
+			cur = next;
+		}
+	},
+
 	kv(rows) {
 		return rows.filter((r) => r && r[1] != null && r[1] !== '').map(([ k, v ]) =>
 			E('div', { 'class': 'u-kv' }, [ E('span', {}, [ k ]), E('span', {}, [ v ]) ]));

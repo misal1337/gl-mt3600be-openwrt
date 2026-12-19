@@ -910,7 +910,7 @@ const methods = {
 	   and kept here): delete the given ones; a USB modem's or Ethernet adapter's note is generated
 	   by the theme and only remembered as dismissed (for that device) */
 	/* VPN tunnels pinned to the Dashboard (its VPN Route All card), at most
-	   3, in order; /etc/cortex/vpn-pins.json, the same in every browser */
+	   6, in order; /etc/cortex/vpn-pins.json, the same in every browser */
 	vpn_pins: {
 		call: function() {
 			let p = null;
@@ -925,7 +925,7 @@ const methods = {
 			const c = cursor();
 			const pins = [];
 			for (let x in (type(req.args?.pins) == 'array' ? req.args.pins : []))
-				if (type(x) == 'string' && match(x, IFACE) && c.get('network', x) == 'interface' && index(pins, x) < 0 && length(pins) < 3)
+				if (type(x) == 'string' && match(x, IFACE) && c.get('network', x) == 'interface' && index(pins, x) < 0 && length(pins) < 6)
 					push(pins, x);
 			system('mkdir -p /etc/cortex');
 			writefile('/etc/cortex/vpn-pins.json', sprintf('%J\n', { pins }));

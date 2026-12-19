@@ -355,7 +355,7 @@ return view.extend({
 			E('option', { 'value': 'peak' }, [ _('Peak throughput') ])
 		]);
 		this.updateSources();
-		this.latency = latency.widget({ open: () => {
+		this.latency = latency.widget({ st: lat, open: () => {
 			this.wpanel?.close();
 			this.wolpanel?.close();
 			this.lpanel ??= new cui.Panel({});
@@ -857,6 +857,11 @@ return view.extend({
 		if (this.sources.has(preferred) || (many && (preferred == ALL || preferred == null)))
 			this.sourceMenu.value = preferred ?? ALL;
 		this.drawPick();
+		/* the chart is read again only when it shows something else now */
+		const v = this.sourceMenu.value, one = this.sources.get(v);
+		const shows = JSON.stringify([ this.chartView, v, v == ALL ? this.allSources().map((x) => [ x.name, x.isp?.name || x.label ]) : one && [ one.name, one.facing ] ]);
+		if (shows === this.chartShows) return false;
+		this.chartShows = shows;
 		return true;
 	},
 
@@ -898,9 +903,11 @@ return view.extend({
 	},
 
 	/* one entry of the source list: ISP logo and name, else the connection's name */
-	/* the Internet connections the All ISPs chart draws */
+	/* the Internet connections the All ISPs chart draws. Not the VPN: its
+	   traffic is in its ISP's line already, and the chart was made anew, with
+	   other colours, each time one went on or off (it is in the list by itself) */
 	allSources() {
-		return this.chartView == 'wifi' ? [] : Array.from(this.sources?.values() || []).filter((x) => x.facing === false);
+		return this.chartView == 'wifi' ? [] : Array.from(this.sources?.values() || []).filter((x) => x.facing === false && !x.vpn);
 	},
 
 	pickItem(src) {
@@ -1070,13 +1077,16 @@ return view.extend({
 		const el = this.usageNode ??= E('span', {}, [ '-' ]);
 
 		if (dev && host && (this.usageKey != key || Date.now() - (this.usageAt || 0) > 300000)) {
-			if (this.usageKey != key) dom.content(el, '…');
+			const known = (this.usageOf ??= {})[key];
+			if (this.usageKey != key) dom.content(el, known ?? '…');
 			this.usageKey = key;
 			this.usageAt = Date.now();
 			chart.rrdBytes(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, since).then((b) => {
 				if (this.usageKey != key) return;
 				const s = this.snap, nl = s.clients.some((c) => c.rx_bytes != null);
-				dom.content(el, b != null ? data.fmtBytes(b) : nl ? data.fmtBytes(s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0)) : '-');
+				const t = b != null ? data.fmtBytes(b) : nl ? data.fmtBytes(s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0)) : '-';
+				this.usageOf[key] = t;
+				if (el.textContent != t) dom.content(el, t);
 			});
 		}
 		return el;
@@ -1373,7 +1383,7 @@ return view.extend({
 		const rank = (n) => order.indexOf(n) >= 0 ? order.indexOf(n) :
 			100 + (/^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3);
 
-		dom.content(this.healthEl, wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
+		cui.patch(this.healthEl, wans.sort(([ x ], [ y ]) => rank(x) - rank(y) || x.localeCompare(y)).map(([ wan, list ]) => {
 			/* each hour: the first service picked on the dashboard (after the two
 			   verification servers in the log's SLA set), else Cloudflare (older
 			   hours); its latency colours the hour and names the tooltip */
@@ -1642,7 +1652,7 @@ return view.extend({
 			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
 		const tgl = E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'checked': this.vpnBusy ? null : '', 'disabled': this.vpnLocked() ? '' : null,
 			'aria-label': _('Turn %s off').format(title), 'data-tip': _('Turn Route All off'),
-			'change': (ev) => this.vpnOffAsk(ev.target, vr, title, viaName) });
+			'change': () => this.vpnOff(vr, title) });
 
 		this.vswEl = E('div', { 'class': 'u-dvpn', 'data-key': key, 'data-vpn': `${vr.kind}/${vr.name}` }, [
 			E('div', { 'class': 'u-dwsw u-dvpn-sw', 'role': 'group', 'aria-label': _('Internet connection') }, [
@@ -1697,21 +1707,6 @@ return view.extend({
 			if (r && (r.name != old?.name || r.asn != old?.asn || addr != old?.addr)) this.draw();
 			else if (r?.pending) this.serverIsp(addr);
 		}), tries > 1 ? 3000 : 0);
-	},
-
-	/* the off switch: it stays on until the warning is confirmed */
-	vpnOffAsk(input, vr, title, viaName) {
-		input.checked = true;
-		ui.showModal(_('Turn off %s?').format(title), [
-			E('p', {}, [ _('All Internet traffic of this router and the devices behind it will then go through %s directly, without the VPN.').format(viaName) ]),
-			E('p', { 'class': 'u-dvpn-warn' }, [ vr.kind == 'tailscale' ?
-				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The VPN stays set up: turn it on again in Settings › VPN.') :
-				_('Warning: websites and services will see your real address, and your Internet provider can see which sites you visit. The tunnel stays connected with Route All off: turn Route All on again in Settings › VPN.') ]),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
-				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); this.vpnOff(vr, title); } }, [ _('Turn Off') ])
-			])
-		]);
 	},
 
 	/*
@@ -1955,7 +1950,7 @@ return view.extend({
 		   named: the router's default route is the tunnel), the ISP's button the
 		   ISP itself; without one the connection shown, as before */
 		this.testVia = !vpnIf ? undefined : onVpn ? null : ui?.interface || null;
-		vpnPick = vpnIf && ui ? { name: ui.l3_device || ui.device, label: onVpn ? vpnTitle : data.connName(ui.interface), facing: false } : null;
+		vpnPick = vpnIf && ui ? { name: ui.l3_device || ui.device, label: onVpn ? vpnTitle : data.connName(ui.interface), facing: false, vpn: onVpn } : null;
 		{
 			const nd = uplinkDev(s, this.wanSel);
 			if (nd?.name != this.dev?.name) { this.dev = nd; this.samples = []; this.last = {}; }
@@ -2011,9 +2006,10 @@ return view.extend({
 
 		const fadeIn = this.wanFadeIn;
 		this.wanFadeIn = false;
-		dom.content(this.console, [
-			this.vpnAlert(),
-			E('section', { 'class': 'u-box u-console' }, [
+		this.uiNow = ui;
+		this.mainCard ??= E('section', { 'class': 'u-box u-console' });
+		/* only what changed is replaced (cui.patch) */
+		cui.patch(this.mainCard, [
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE|MT3000|MT6000|BE10000/.test(b.model || '')
 					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture) */
 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 62, 'height': 18 })
@@ -2045,14 +2041,16 @@ return view.extend({
 					[ E('span', { 'class': 'u-dwan', 'role': 'button', 'tabindex': '0', 'style': 'cursor:pointer',
 						'data-tip': +wIsp?.asn ? `ASN: ${+wIsp.asn}` : null,
 						/* the connection's side panel, as UniFi opens it from the ISP */
-						'click': () => this.ispPanel(ui),
-						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(ui); } } },
+						'click': () => this.ispPanel(this.uiNow),
+						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(this.uiNow); } } },
 						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : `globe:${ui?.interface}`,
 							() => wIsp ? this.ispTag(wIsp) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 							!fadeIn && !this.kvIn) ]),
 						/* the connection carrying the traffic: how long it is up (the share of
 						   latency probes answered is no longer shown here) */
-						!isAct && onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : isAct || ui?.up ? (ui?.uptime ? E('span', { 'data-tip': _('Connected for') }, [ data.fmtDuration(ui.uptime) ]) : '') :
+						!isAct && onVpn && this.vpnSt?.dead ? E('span', { 'class': 'u-bad' }, [ _('No answer') ]) : isAct || ui?.up ?
+							/* (never empty: a row without a value is left out, and the page moved while a tunnel was 0 s old) */
+							E('span', ui?.uptime != null ? { 'data-tip': _('Connected for') } : {}, [ ui?.uptime != null ? data.fmtDuration(ui.uptime) || '0s' : '' ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, false, ui?.interface) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true, ui?.interface) ],
@@ -2065,7 +2063,11 @@ return view.extend({
 				this.testing ? this.speed.info : '',
 				this.latency.bar,
 				this.speed.node
-			]),
+		]);
+		this.kvEl = this.mainCard.querySelector('.u-dwan-kv');
+		cui.patch(this.console, [
+			this.vpnAlert(),
+			this.mainCard,
 			s.radios.length ? E('section', { 'class': 'u-box u-console' }, [
 				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
 					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),
@@ -2266,7 +2268,7 @@ return view.extend({
 	},
 
 	/*
-	 * VPN Route All: the Route All switches of up to 3 tunnels pinned on the
+	 * VPN Route All: the Route All switches of up to 6 tunnels pinned on the
 	 * VPN page (cortex.extra vpn_pins), between Default WiFi Speeds and
 	 * Traffic Prioritization; shown or hidden in Dashboard Widgets. The same
 	 * switch and rules as the VPN page: one VPN carries all traffic; on for

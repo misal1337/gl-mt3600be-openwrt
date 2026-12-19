@@ -480,7 +480,7 @@ return view.extend({
 			[ _('Route All'), (s) => s.ts ? s.ts.all : s2s(s) ? '-' : s.cortex_provider ? vpnpro.routeAll(s) :
 				set.vpnRouteAll(s['.name'], () => mod(s) ? mod(s).switchTo(s) : this.switchTo(s['.name'])) ],
 			[ _('Kill Switch'), (s) => s.ts ? '-' : set.killSwitch(s['.name']) ],
-			/* its Route All on the Dashboard (the VPN Route All card), up to 3 */
+			/* its Route All on the Dashboard (the VPN Route All card), up to 6 */
 			[ _('Dashboard'), (s) => s.ts || s2s(s) ? '-' : this.pinBtn(s['.name']), 'u-vpin-c' ],
 			[ _('Delay and Speed'), (s) => s.zt || s2s(s) ? '-' : s.ts ? this.testCell('tailscale', () => !tailscale.exitAddr(), () => tailscale.exitAddr()) : this.testCell(s['.name'], () => uci.get('network', s['.name'], 'disabled') == '1') ]
 		], rows, null, _('No VPN is set up yet. Add one on its own tab above.'));
@@ -566,11 +566,11 @@ return view.extend({
 	   on the router (cortex.extra vpn_pins_set) */
 	pinBtn(sid) {
 		const draw = (b) => {
-			const on = (this.pins || []).indexOf(sid) >= 0, full = !on && (this.pins || []).length >= 3;
+			const on = (this.pins || []).indexOf(sid) >= 0, full = !on && (this.pins || []).length >= 6;
 			b.classList.toggle('on', on);
 			b.setAttribute('aria-pressed', String(on));
 			b.disabled = full;
-			b.dataset.tip = on ? _('On the Dashboard: click to remove') : full ? _('Up to 3 VPNs can be on the Dashboard') : _('Show its Route All switch on the Dashboard');
+			b.dataset.tip = on ? _('On the Dashboard: click to remove') : full ? _('Up to 6 VPNs can be on the Dashboard') : _('Show its Route All switch on the Dashboard');
 		};
 		const b = E('button', { 'type': 'button', 'class': 'u-vpin', 'data-pin': sid, 'aria-label': _('Pin to the Dashboard'),
 			'click': async (ev) => {

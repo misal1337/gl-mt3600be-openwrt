@@ -73,6 +73,7 @@ function ago(t) {
 /* ---- favicons: data: URIs, cached by modification time ---- */
 
 const icons = {};	/* id -> { uri, mtime, host } */
+const asked = {};	/* id -> true: the router was asked for its icon */
 
 function syncIcons(targets) {
 	const want = targets.filter((t) => t.icon?.state == 'ok' && (icons[t.id]?.mtime != t.icon.mtime || icons[t.id]?.host != t.host));
@@ -87,7 +88,7 @@ function syncIcons(targets) {
 			if (r?.[t.id]?.uri)
 				icons[t.id] = { uri: r[t.id].uri, mtime: r[t.id].mtime, host: t.host };
 		});
-	}).catch(() => {});
+	}).catch(() => {}).then(() => want.forEach((t) => { asked[t.id] = true; }));
 }
 
 function hue(s) {
@@ -164,6 +165,10 @@ function avatar(t) {
 
 	if (c?.uri && c.host == t.host)
 		return E('span', { 'class': `u-lat-ico${busy ? ' busy' : ''}` }, [ E('img', { 'src': c.uri, 'alt': '', 'width': '16', 'height': '16', 'decoding': 'async' }) ]);
+
+	/* its icon is on the way: an empty place, not a letter that changes */
+	if (t.icon?.state == 'ok' && !asked[t.id])
+		return E('span', { 'class': 'u-lat-ico', 'aria-hidden': 'true' });
 
 	const name = (t.name || t.host || '?').trim();
 
@@ -469,6 +474,13 @@ const Widget = baseclass.extend({
 			this.list
 		]);
 		this.drawCap();
+		/* o.st: the status the page has already: the row has its place and its
+		   icons from the first moment, the numbers follow */
+		if (Array.isArray(this.o.st?.targets)) {
+			this.st = this.o.st;
+			this.node.hidden = this.bar.hidden = false;
+			this.draw();
+		}
 	},
 
 	drawCap() {

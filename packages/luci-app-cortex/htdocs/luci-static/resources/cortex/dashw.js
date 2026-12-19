@@ -265,7 +265,7 @@ return baseclass.extend({
 			out.push(grp == TOP ? this.topCard(v, run, radios, N) : grp == RINGS ? this.ringsFold(run.map((k) => W[k]()), N, run) : this.wifiCard(v, run, wclients, N));
 		}
 
-		dom.content(v.widgets, out);
+		cui.patch(v.widgets, out);
 	},
 
 	/* Top APs | Top Clients | Top Apps in one card */
@@ -469,8 +469,8 @@ return baseclass.extend({
 					E('input', { 'type': 'checkbox', 'checked': cui.store('cortex.dash.vpncard') === false ? null : '',
 						'change': (ev) => { cui.store('cortex.dash.vpncard', ev.target.checked); v.vpinEl = null; v.draw(); } }),
 					E('span', {}, [ _('VPN Route All') ]) ]),
-					E('p', { 'class': 'u-muted u-wvpin' }, [ (v.vpnPins || []).length ? _('%d of 3 VPNs pinned. Pin or unpin them on the VPN page.').format(v.vpnPins.length) :
-						_('Pin up to 3 VPNs on the VPN page (Summary, Your VPNs) to show their Route All switches here.') ]) ]),
+					E('p', { 'class': 'u-muted u-wvpin' }, [ (v.vpnPins || []).length ? _('%d of 6 VPNs pinned. Pin or unpin them on the VPN page.').format(v.vpnPins.length) :
+						_('Pin up to 6 VPNs on the VPN page (Summary, Your VPNs) to show their Route All switches here.') ]) ]),
 				cui.note(_('The chart stays at the top. Choices are kept in this browser.')),
 				E('div', { 'class': 'u-wfoot' }, [ E('button', { 'type': 'button', 'class': 'u-link u-wrestore',
 					'disabled': JSON.stringify(on) == JSON.stringify(DEFAULT) ? '' : null,

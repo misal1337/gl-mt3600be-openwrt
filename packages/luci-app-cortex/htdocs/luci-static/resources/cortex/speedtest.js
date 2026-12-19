@@ -92,15 +92,19 @@ const Widget = baseclass.extend({
 		this.info = E('div', { 'class': 'u-st-line', 'aria-live': 'off' });
 		this.lastLine = E('span', { 'class': 'u-cx-sr', 'id': 'u-st-last' });
 		this.button = E('button', { 'type': 'button', 'class': 'btn u-st-btn', 'aria-describedby': 'u-st-last', 'click': () => this.press() });
-		this.node = E('div', { 'class': 'u-st', 'hidden': '' }, [ this.sr, this.button, this.lastLine ]);
+		/* in its place from the start (a button that came later moved the page) */
+		this.node = E('div', { 'class': 'u-st' }, [ this.sr, this.button, this.lastLine ]);
+		this.draw();
 	},
 
-	/* resolves once the object answered; the widget stays hidden without it */
+	/* resolves once the object answered; the widget is hidden without it */
 	load() {
 		return Promise.all([ callStatus().catch(() => null), callHistory(1).catch(() => null) ]).then(([ st, h ]) => {
+			/* pressed before the answer: that test goes on */
+			if (this.testing) return true;
+			this.node.hidden = !st;
 			if (!st) return false;
 
-			this.node.hidden = false;
 			this.last = (h || [])[0] || null;
 			this.st = st;
 
