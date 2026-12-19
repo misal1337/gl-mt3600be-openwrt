@@ -39,9 +39,9 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - **ZeroTier**: join a network with its ID and choose whether its devices may open the router and your LAN
 - **Address clashes** between your LAN and any VPN are shown, and your LAN always stays reachable
 - **AmneziaWG**: import from the Amnezia app; shows the country, server and last handshake
-- **PIA VPN**, **NordVPN** and **Proton VPN**: pick regions or import the provider's files; **OpenVPN** for everyone else
+- **PIA VPN**, **NordVPN** and **Proton VPN**: pick regions or import the provider's files; **Mullvad VPN** and any other WireGuard provider: import the files; **OpenVPN** for everyone else
 - **WireGuard** tunnels; **Route All** and **Kill Switch** switches on every VPN, one VPN carrying all traffic at a time
-- **Dynamic DNS** (Cloudflare and more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own; it follows the connection in use
+- **Dynamic DNS** (Cloudflare, No-IP, Duck DNS, Porkbun and about 60 more) with **SSL certificates** from Let's Encrypt, ZeroSSL or Google, or your own; it follows the connection in use
 - **WAN Access** to the web page, separately for IPv4 and IPv6
 - **Ping from the Internet** answered or ignored, separately for IPv4 and IPv6
 

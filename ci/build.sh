@@ -111,6 +111,8 @@ IMAGE_PACKAGES=(
 	collectd collectd-mod-conntrack collectd-mod-cpu collectd-mod-interface collectd-mod-iwinfo collectd-mod-load
 	collectd-mod-memory collectd-mod-network collectd-mod-rrdtool luci-app-statistics
 	miniupnpd-nftables luci-app-upnp ddns-scripts ddns-scripts-services ddns-scripts-cloudflare luci-app-ddns
+	# Dynamic DNS services with a script of their own
+	ddns-scripts-noip ddns-scripts-porkbun ddns-scripts-hetzner-cloud ddns-scripts-gandi-v2
 	acme-acmesh acme-acmesh-dnsapi iputils-ping
 	# IPv4 over IPv6 (Internet › WAN editor): DS-Lite, MAP-E and MAP-T
 	ds-lite map kmod-nat46

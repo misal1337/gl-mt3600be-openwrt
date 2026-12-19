@@ -69,7 +69,7 @@ function findSrc(path) {
 const FIND_ALIAS = {
 	ddns: 'dynamic dns', dyndns: 'dynamic dns', ssid: 'network name', ap: 'access point', 'ap mode': 'access point',
 	'port forward': 'port forwarding', pf: 'port forwarding', nat: 'port forwarding', fw: 'firewall', wg: 'wireguard',
-	ovpn: 'openvpn', awg: 'amneziawg', amnezia: 'amneziawg', zt: 'zerotier', ts: 'tailscale', pia: 'pia vpn',
+	ovpn: 'openvpn', awg: 'amneziawg', amnezia: 'amneziawg', zt: 'zerotier', ts: 'tailscale', pia: 'pia vpn', mullvad: 'vpn client',
 	proton: 'proton vpn', nord: 'nordvpn', ks: 'kill switch', dco: 'kernel acceleration', doh: 'encrypted dns',
 	dot: 'encrypted dns', 'wi-fi': 'wifi', wlan: 'wifi', 'wireless': 'wifi', wps: 'wps', '5g': 'modem', '4g': 'modem',
 	lte: 'modem', sim: 'modem', usb: 'usb', ipv6: 'ipv6', v6: 'ipv6', ssl: 'certificate', cert: 'certificate',

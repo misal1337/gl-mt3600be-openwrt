@@ -31,6 +31,16 @@ const REPEATER = '@repeater';
 /* Dynamic DNS: Cloudflare (ddns-scripts-cloudflare), and the providers whose
    API token also proves a domain to acme.sh: [ dnsapi hook, its variable ] */
 const CF = 'cloudflare.com-v4';
+/* as Cloudflare: a zone and an API token; the record's name in it is the
+   user name ('@': the zone itself) */
+const ZONED = [ 'hetzner.cloud', 'gandi.net-v2' ];
+const zoned = (s) => s == CF || ZONED.indexOf(s) >= 0;
+/* not offered for new entries: duiadns.net's update server only answers with
+   errors; dyndns.org is dyn.com again, and afraid.org's two old ways have a newer one */
+const DD_HIDE = [ 'duiadns.net', 'dyndns.org', 'afraid.org-basicauth', 'afraid.org-keyauth' ];
+const DD_NAME = { 'cloudflare.com-v4': 'Cloudflare', 'hetzner.cloud': 'Hetzner', 'gandi.net-v2': 'Gandi', 'porkbun.com-v3': 'Porkbun', 'no-ip.com': 'No-IP',
+	'duckdns.org': 'Duck DNS', 'afraid.org-v2-basic': _('FreeDNS (afraid.org), user name'), 'afraid.org-v2-token': _('FreeDNS (afraid.org), token'), 'dyn.com': 'Dyn (DynDNS)',
+	'apertodns.com-token': _('apertodns.com, token'), 'mythic-beasts.com-v2': 'mythic-beasts.com (v2)', 'netcup.com-v2': 'netcup.com' };
 const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': [ 'dns_duckdns', 'DuckDNS_Token' ], 'dynv6.com': [ 'dns_dynv6', 'DYNV6_TOKEN' ] };
 const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
@@ -243,11 +253,12 @@ return baseclass.extend({
 			const cf = d.service_name == CF;
 			const dom = String(d.domain || '');
 			const at = dom.indexOf('@');
-			const zone = cf && at >= 0 ? dom.slice(at + 1) : '';
-			const host = cf ? (d.lookup_host || (at > 0 ? `${dom.slice(0, at)}.${zone}` : zone)) : (d.domain || d.lookup_host || '');
+			const zone = zoned(d.service_name) && !cf ? dom : cf && at >= 0 ? dom.slice(at + 1) : '';
+			const zt = !cf && zoned(d.service_name);
+			const host = zt ? (d.username && d.username != '@' ? `${d.username}.${dom}` : dom) : cf ? (d.lookup_host || (at > 0 ? `${dom.slice(0, at)}.${zone}` : zone)) : (d.domain || d.lookup_host || '');
 			const c = certOf(host);
 			const it = { sid: d['.name'], iface: d.interface || n, service: d.service_name || '', host, zone,
-				token: cf ? (d.password || '') : '', user: cf ? '' : (d.username || ''), pass: cf ? '' : (d.password || ''),
+				token: cf || zt ? (d.password || '') : '', user: cf || zt ? '' : (d.username || ''), pass: cf || zt ? '' : (d.password || ''),
 				enabled: d.enabled == '1', url: d.update_url, ipv: d.use_ipv6 == '1' ? '6' : '4',
 				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, renew: c?.cortex_renew_before ?? '5', kid: '', hmac: '' };
 
@@ -265,7 +276,7 @@ return baseclass.extend({
 		const why6 = pub.v6 ? null : _('IPv6 DDNS is not available: this connection has no public IPv6 address.');
 		const wrap = E('div', { 'class': 'u-wddns' });
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
-		const label = (s) => s == CF ? 'Cloudflare' : s;
+		const label = (s) => DD_NAME[s] || s;
 		const draw = () => {
 			const shown = items.filter((i) => !i.del);
 
@@ -300,8 +311,9 @@ return baseclass.extend({
 		}
 		const edit = (it) => {
 			const m = new set.Form();
-			const provs = [ CF ].concat(this.providers.filter((p) => p != CF)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF ? [ it.service ] : []);
-			const cf = (v) => v.service == CF;
+			const name = (p) => label(p).toLowerCase();
+			const provs = [ CF ].concat(this.providers.filter((p) => p != CF && (DD_HIDE.indexOf(p) < 0 || p == it?.service)).sort((a, b) => name(a) < name(b) ? -1 : 1)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF ? [ it.service ] : []);
+			const cf = (v) => zoned(v.service);
 			const dnsOk = (v) => !!SSL_DNS[v.service];
 			const ssl = (v) => dnsOk(v) && v.ssl;
 			/* every family listed; one without a public address greyed out */
@@ -316,11 +328,13 @@ return baseclass.extend({
 				help: _('The full name to keep pointed at this connection.'),
 				validate: (v) => /^@?[A-Za-z0-9*_-]+([.@][A-Za-z0-9_-]+)*$/.test(v) ? null : _('Enter a host name, such as home.example.com.') });
 			m.input('zone', _('Zone Name'), it?.zone || '', { show: cf, placeholder: 'example.com', helpPopover: true,
-				help: _('The domain as it is named in Cloudflare (the zone the hostname is in).'),
+				help: _('The domain as it is named at the provider (the zone the hostname is in).'),
 				validate: (v, all) => !cf(all) || (/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(v) && (all.host == v || all.host.endsWith(`.${v}`))) ? null : _('Enter the zone the hostname belongs to, such as example.com.') });
 			m.input('token', _('API Token'), it?.token || '', { show: cf, password: true, trim: true, helpPopover: true,
-				help: _('A Cloudflare API token with Zone › DNS › Edit for this zone (My Profile › API Tokens). It also proves the domain for an SSL certificate.'),
+				help: _('Cloudflare: an API token with Zone › DNS › Edit for this zone (My Profile › API Tokens); it also proves the domain for an SSL certificate. Hetzner: an API token of the project in the Hetzner Console, with Read & Write. Gandi: a Personal Access Token that may manage the domain.'),
 				validate: (v, all) => !cf(all) || v ? null : _('Enter the API token.') });
+			m.text('', set.info(_('Porkbun: the API key is the user name and the secret key the password. API Access must be on for the domain.')), { show: (v) => v.service == 'porkbun.com-v3' });
+			m.text('', set.info(_('Only the token is needed: put it in the password, and leave the user name empty.')), { show: (v) => /^(duckdns\.org|freemyip\.com)$/.test(v.service) });
 			m.input('user', _('Username'), it?.user || '', { show: (v) => !cf(v) });
 			m.input('pass', _('Password'), it?.pass || '', { show: (v) => !cf(v), password: true, trim: false });
 			m.radios('ipv', _('Address'), it?.ipv || (ok4 ? '4' : '6'), ipvs, { help: ipHelp });
@@ -811,13 +825,19 @@ return baseclass.extend({
 				set.put('ddns', sid, 'username', 'Bearer');
 				set.put('ddns', sid, 'password', d.token);
 			}
+			else if (zoned(d.service)) {
+				set.put('ddns', sid, 'domain', d.zone);
+				set.put('ddns', sid, 'lookup_host', d.host);
+				set.put('ddns', sid, 'username', d.host == d.zone ? '@' : d.host.slice(0, -(d.zone.length + 1)));
+				set.put('ddns', sid, 'password', d.token);
+			}
 			else {
-				if (d.host !== was.host || was.service == CF) {
+				if (d.host !== was.host || zoned(was.service)) {
 					set.put('ddns', sid, 'domain', d.host);
 					set.put('ddns', sid, 'lookup_host', d.host.replace(/^@/, '').replace('@', '.'));
 				}
-				if (d.user !== was.user || was.service == CF) set.put('ddns', sid, 'username', d.user);
-				if (d.pass !== was.pass || was.service == CF) set.put('ddns', sid, 'password', d.pass);
+				if (d.user !== was.user || zoned(was.service)) set.put('ddns', sid, 'username', d.user);
+				if (d.pass !== was.pass || zoned(was.service)) set.put('ddns', sid, 'password', d.pass);
 			}
 			if (d.enabled !== was.enabled) set.put('ddns', sid, 'enabled', d.enabled ? '1' : '0');
 			/* off: neophoenix-wanfollow leaves it on this connection */

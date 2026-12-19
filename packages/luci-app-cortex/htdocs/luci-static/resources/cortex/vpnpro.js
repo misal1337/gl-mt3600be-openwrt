@@ -27,6 +27,8 @@
  *    click: the router makes a key and registers it at a server there. PIA
  *    drops keys that are not used: neophoenix-pia makes a new one then.
  *    Configuration files can be imported as well.
+ *  - Mullvad VPN and any other provider: their configuration files, imported
+ *    on the WireGuard tab (importFiles), where the tunnels are listed too.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -45,8 +47,12 @@ const NORD_DNS = [ '103.86.96.100', '103.86.99.100' ];
 const PRO = {
 	proton: { name: 'Proton VPN', prefix: 'proton' },
 	nord: { name: 'NordVPN', prefix: 'nord' },
-	pia: { name: 'PIA VPN', prefix: 'pia' }
+	pia: { name: 'PIA VPN', prefix: 'pia' },
+	/* imported on the WireGuard tab (cortex_provider mullvad, or file: any other) */
+	mullvad: { name: 'Mullvad VPN', prefix: 'mullvad' },
+	file: { name: 'WireGuard', prefix: 'wgc' }
 };
+const FILES = [ 'mullvad', 'file' ];
 
 const zoneOf = (n) => uci.sections('firewall', 'zone').filter((z) => L.toArray(z.network).indexOf(n) >= 0)[0];
 /* of each provider, all connected at the same time, one of them with Route All */
@@ -81,6 +87,7 @@ function parseConf(text) {
 		const list = () => v.split(',').map((x) => x.trim()).filter(Boolean);
 
 		if (sec == 'interface') {
+			if (/^(jc|jmin|jmax|[sh][1-4]|i[1-5])$/.test(k)) throw new Error(_('This is an AmneziaWG configuration: import it on the AmneziaWG tab.'));
 			if (k == 'privatekey') r.key = v;
 			else if (k == 'address') r.addresses.push(...list());
 			else if (k == 'dns') r.dns.push(...list());
@@ -89,7 +96,7 @@ function parseConf(text) {
 		else if (sec == 'peer') {
 			if (k == 'publickey') r.peer.key = v;
 			else if (k == 'presharedkey') r.peer.psk = v;
-			else if (k == 'allowedips') r.peer.ips.push(...list());
+			else if (k == 'allowedips') r.peer.ips.push(...list().map((x) => x == '::0/0' ? '::/0' : x));	/* (as Mullvad writes it) */
 			else if (k == 'endpoint') {
 				const m = /^\[?([^\]]+?)\]?:(\d+)$/.exec(v);
 				if (m) { r.peer.host = m[1]; r.peer.port = m[2]; }
@@ -105,6 +112,12 @@ function parseConf(text) {
 
 	return r;
 }
+
+/* Mullvad's files: named after the server (se-got-wg-001.conf), its DNS server
+   and the addresses it gives are its own */
+const mullvadOf = (file) => /(?:^|[^a-z])([a-z]{2})-([a-z]{3})(?:-(?:wg-)?\d{3})?(?:[ _(-].*)?(?:\.conf)?$/i.exec(file || '');
+const isMullvad = (c, file) => c.addresses.some((a) => /^fc00:bbbb:bbbb:bb01:/i.test(a)) || /(^|[^a-z])[a-z]{2}-[a-z]{3}-wg-\d{3}/i.test(file || '') ||
+	(c.dns.indexOf('10.64.0.1') >= 0 && c.addresses.some((a) => /^10\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a)));
 
 /* the country of a Proton server: "NL#14" -> Netherlands, "CH-NL#1" (Secure Core) -> Netherlands via Switzerland,
    "NL-FREE#1" -> Netherlands */
@@ -129,13 +142,19 @@ return baseclass.extend({
 	},
 
 	/* the country a server's name gives, before the router has looked it up */
-	cc: (s) => s.cortex_provider == 'pia' ? s.cortex_pia_cc || '' : serverCc(s.cortex_provider, s.cortex_server),
+	cc: (s) => s.cortex_provider == 'file' ? '' : s.cortex_provider == 'mullvad' ? (/^([a-z]{2})-/.exec(s.cortex_server || '')?.[1] || '').toUpperCase() : s.cortex_provider == 'pia' ? s.cortex_pia_cc || '' : serverCc(s.cortex_provider, s.cortex_server),
 
 	tunnels() {
-		return uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard' && s.cortex_provider == this.kind);
+		return uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard' && (this.kind == 'file' ? FILES.indexOf(s.cortex_provider) >= 0 : s.cortex_provider == this.kind));
 	},
 
+	/* the WireGuard tab (the VPN page's own): Import, and one row's Remove */
+	importFiles(host) { this.host = host; this.kind = 'file'; this.importConf(); },
+	removeFile(host, s) { this.host = host; this.kind = 'file'; this.remove(s); },
+	imported: (s) => FILES.indexOf(s.cortex_provider) >= 0,
+
 	draw() {
+		if (this.kind == 'file') return this.host.draw();
 		const p = PRO[this.kind], rows = this.tunnels();
 		const live = this.host.live || {};
 		/* (asked again by the page's poll: set.live) */
@@ -198,8 +217,8 @@ return baseclass.extend({
 		return set.vpnTake(s['.name'], this.host?.vpn?.running);
 	},
 
-	freeName() {
-		const p = PRO[this.kind].prefix;
+	freeName(kind) {
+		const p = PRO[kind].prefix;
 		for (let i = 0; ; i++)
 			if (!uci.get('network', `${p}${i}`)) return `${p}${i}`;
 	},
@@ -207,7 +226,7 @@ return baseclass.extend({
 	/* a new tunnel: interface, its peer, zone and LAN forwarding (staged);
 	   carrying all traffic unless another VPN already does */
 	async create(c, label, server, extra, next) {
-		const sid = this.freeName();
+		const kind = c.kind || this.kind, sid = this.freeName(kind);
 		const busy = next || await this.host?.vpnBusy?.('wireguard', sid);
 
 		uci.add('network', 'interface', sid);
@@ -220,7 +239,7 @@ return baseclass.extend({
 		/* the file's MTU is a ceiling: neophoenix-vpnmtu fits the tunnel to the
 		   connection below it (a set mtu would never be measured) */
 		if (c.mtu) uci.set('network', sid, 'cortex_mtu_max', String(c.mtu));
-		uci.set('network', sid, 'cortex_provider', this.kind);
+		uci.set('network', sid, 'cortex_provider', kind);
 		uci.set('network', sid, 'cortex_label', label || sid);
 		if (server) uci.set('network', sid, 'cortex_server', server);
 		Object.entries(extra || {}).forEach(([ k, v ]) => uci.set('network', sid, k, v));
@@ -262,7 +281,7 @@ return baseclass.extend({
 		const sid = s['.name'], what = s.cortex_label || sid;
 
 		ui.showModal(_('Remove %s').format(what), [
-			E('p', {}, [ _('Remove this %s server (%s)? Save & Apply removes it from the router.').format(PRO[this.kind].name, what) ]),
+			E('p', {}, [ _('Remove this %s server (%s)? Save & Apply removes it from the router.').format(PRO[s.cortex_provider]?.name || PRO[this.kind].name, what) ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': async () => {
@@ -285,7 +304,7 @@ return baseclass.extend({
 
 	/* Proton VPN, PIA: one or more .conf files, or a pasted configuration */
 	importConf() {
-		const f = new set.Form(), pia = this.kind == 'pia', pname = PRO[this.kind].name;
+		const f = new set.Form(), pia = this.kind == 'pia', any = this.kind == 'file', pname = PRO[this.kind].name;
 		let files = [];
 		const names = E('div', { 'class': 'u-muted' });
 		const file = E('input', { 'type': 'file', 'accept': '.conf,.txt', 'multiple': '', 'style': 'display:none', 'change': async (ev) => {
@@ -295,6 +314,11 @@ return baseclass.extend({
 		} });
 
 		if (pia) f.text(_('When to use this'), E('div', {}, [ _('For a WireGuard configuration you already have for your PIA account. Add Region is easier and lasts longer: PIA drops a key that is not used for a while, and the router can make a new one only for regions added there. For the .ovpn files of PIA use the OpenVPN tab.') ]));
+		else if (any) f.text(_('How to get them'), E('div', { 'style': 'display:grid;gap:6px' }, [
+			E('div', {}, [ E('strong', {}, [ 'Mullvad VPN' ]), ': ', _('sign in at '), E('a', { 'href': 'https://mullvad.net/account/wireguard-config', 'target': '_blank', 'rel': 'noopener' }, [ 'mullvad.net' ]),
+				_(', open WireGuard configuration, choose Linux, generate a key, pick a country, city and server, and download the file.') ]),
+			E('div', {}, [ _('Any other provider: download its WireGuard configuration (.conf). Proton VPN, NordVPN and PIA VPN have tabs of their own.') ])
+		]));
 		else f.text(_('How to get them'), E('ol', { 'style': 'margin:0;padding-left:18px;display:grid;gap:4px' }, [
 			E('li', {}, [ _('Sign in at '), E('a', { 'href': 'https://account.protonvpn.com/downloads', 'target': '_blank', 'rel': 'noopener' }, [ 'account.protonvpn.com' ]),
 				_(' and open Downloads, WireGuard configuration.') ]),
@@ -302,12 +326,12 @@ return baseclass.extend({
 			E('li', {}, [ _('Download the .conf file. Repeat for each country you want, then select all the files below.') ])
 		]));
 		f.add({ key: 'files', ctl: E('div', {}, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => file.click() }, [ _('Choose Files…') ]), file, names ]),
-			get: () => files.length, help: pia ? _('Each file is one server.') : _('Each file is one Proton VPN server. Proton shows its private key only once: keep the files if you need them again.') }, _('Configuration Files'));
+			get: () => files.length, help: any ? _('Each file is one server: up to %d of Mullvad VPN and %d of other providers.').format(MAX, MAX) : pia ? _('Each file is one server.') : _('Each file is one Proton VPN server. Proton shows its private key only once: keep the files if you need them again.') }, _('Configuration Files'));
 		const ta = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 8, 'spellcheck': 'false', 'style': 'width:100%;font-family:monospace',
 			'placeholder': '[Interface]\nPrivateKey = …\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n\n[Peer]\n# NL#14\nPublicKey = …\nAllowedIPs = 0.0.0.0/0\nEndpoint = …:51820', 'input': () => f.changed() });
 		f.add({ key: 'conf', ctl: ta, get: () => ta.value.trim(), help: _('Or paste the text of one configuration.') }, _('Configuration'));
-		f.input('label', _('Name'), '', { placeholder: pia ? _('The file\'s name') : _('The server\'s country'),
-			help: pia ? _('For a pasted configuration or a single file.') : _('For a pasted configuration or a single file. Empty: the country Proton names in the file.') });
+		f.input('label', _('Name'), '', { placeholder: any ? _('The server\'s country or the file\'s name') : pia ? _('The file\'s name') : _('The server\'s country'),
+			help: pia || any ? _('For a pasted configuration or a single file.') : _('For a pasted configuration or a single file. Empty: the country Proton names in the file.') });
 
 		const title = _('Import %s').format(pname);
 		cui.drawer(title, (close) => set.editor({
@@ -321,8 +345,24 @@ return baseclass.extend({
 					try { return { x, c: parseConf(x.text) }; }
 					catch (e) { throw new Error(x.name ? `${x.name}: ${e.message}` : e.message); }
 				});
-				if (this.tunnels().length + parsed.length > MAX)
-					throw new Error(_('%d tunnels are the most: %d more can be added.').format(MAX, MAX - this.tunnels().length));
+				if (any) for (const { x, c } of parsed) {
+					/* a tunnel to some subnets only needs no provider and no Route All */
+					if (!c.peer.ips.some((i) => i == '0.0.0.0/0' || i == '::/0'))
+						throw new Error(`${x.name ? `${x.name}: ` : ''}${_('This configuration is for some addresses only, not for all traffic. Create it in LuCI, under Network > Interfaces (Manage).')}`);
+					c.kind = isMullvad(c, x.name) ? 'mullvad' : 'file';
+					if (c.kind == 'mullvad') {
+						const m = mullvadOf(x.name);
+						c.server = m ? x.name.slice(m.index).replace(/^[^a-z]/i, '').replace(/\.conf$/i, '').toLowerCase() : null;
+						c.label = m ? country(m[1]) : '';
+					}
+				}
+				/* the WireGuard tab has Mullvad's and the others': each kind counts by itself */
+				for (const k of any ? FILES : [ this.kind ]) {
+					const have = this.tunnels().filter((s) => s.cortex_provider == k).length, more = parsed.filter(({ c }) => (c.kind || this.kind) == k).length;
+					if (more && have + more > MAX)
+						throw new Error(k == 'file' ? _('%d tunnels are the most: %d more can be added.').format(MAX, Math.max(0, MAX - have)) :
+							_('%d %s tunnels are the most: %d more can be added.').format(MAX, PRO[k].name, Math.max(0, MAX - have)));
+				}
 				/* the same key at the same server twice: they would cut each other off */
 				const slot = (key, host, port) => `${key} ${host}:${port || 51820}`;
 				const seen = {};
@@ -334,7 +374,7 @@ return baseclass.extend({
 				}
 				let busy = null;
 				for (const { x, c } of parsed) {
-					const label = (list.length == 1 && (v.label || '').trim()) || (pia ? '' : protonLabel(c.server, x.name)) || x.name.replace(/\.conf$/i, '') || pname;
+					const label = (list.length == 1 && (v.label || '').trim()) || (any ? c.label : pia ? '' : protonLabel(c.server, x.name)) || x.name.replace(/\.conf$/i, '') || PRO[c.kind || this.kind].name;
 					/* the first one carries all traffic (unless another VPN does), the rest connect next to it */
 					const first = c === parsed[0].c;
 					const r = await this.create(c, label, c.server, null, !first);

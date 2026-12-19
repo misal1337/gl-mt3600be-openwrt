@@ -30,7 +30,7 @@ export DROPBEAR_PASSWORD
 # so a modem moved from the WAN port to USB needs Set Up once more and
 # keeps both.
 DEV=$(ip route get "$HOST" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
-case "$DEV" in ""|lo|br-lan*|tailscale*|awg*|wg*|ovpn*|ztnp*|proton*)
+case "$DEV" in ""|lo|br-lan*|tailscale*|awg*|wg*|ovpn*|ztnp*|proton*|nord*|pia*|mullvad*)
 	DEV=$(ifstatus wan 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
 	[ -n "$DEV" ] || DEV=$(uci -q get network.wan.device) ;;
 esac

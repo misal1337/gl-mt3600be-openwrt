@@ -548,7 +548,7 @@ async function liveApply() {
 
 /* the VPN services' names; a WireGuard tunnel of a provider (cortex_provider) has its name */
 const VPN_NAME = { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN' };
-const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN' };
+const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN', mullvad: 'Mullvad VPN' };
 
 /* an IP address or subnet and nothing else */
 const IPTXT = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f]{0,4}:[0-9a-f:]*:[0-9a-f:]*)(\/\d+)?$/i;

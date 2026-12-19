@@ -1,0 +1,11 @@
+{
+	"name": "freemyip.com",
+	"ipv4": {
+		"url": "https://freemyip.com/update?token=[PASSWORD]&domain=[DOMAIN]&myip=[IP]",
+		"answer": "OK"
+	},
+	"ipv6": {
+		"url": "https://freemyip.com/update?token=[PASSWORD]&domain=[DOMAIN]&myip=[IP]",
+		"answer": "OK"
+	}
+}

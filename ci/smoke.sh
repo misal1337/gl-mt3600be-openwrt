@@ -944,6 +944,111 @@ S 'sed -n "/^wan4_back() {/,/^}/p" /usr/sbin/neophoenix-vpnguard > /tmp/w4.sh; .
 grep -q "^rules=3" "$W/w4.txt" && grep -q "^reply: .*via 198.51.100.1 dev w4up" "$W/w4.txt" && grep -q "^lan: .*dev w4vpn" "$W/w4.txt" &&
 	grep -q "^again: .*via 198.51.100.1 dev w4up" "$W/w4.txt" && grep -q "^left=0" "$W/w4.txt" || bad "a WAN's IPv4 answers do not leave by that WAN while a VPN runs"
 
+log "Mullvad VPN: the tunnels the page imports, against a WireGuard server of the test's own (routes, DNS, firewall, Tailscale's rule, Kill Switch)"
+S 'ubus call network get_proto_handlers 2>/dev/null | grep -q "\"wireguard\"" || { apk add kmod-wireguard wireguard-tools >/dev/null 2>&1; }; apk add iptables-nft ip-full kmod-veth >/dev/null 2>&1; true'
+S 'cat > /lib/netifd/proto/wireguard.sh; chmod 755 /lib/netifd/proto/wireguard.sh' < "$TOP/files/lib/netifd/proto/wireguard.sh"
+S 'ubus call network get_proto_handlers 2>/dev/null | grep -q "\"wireguard\"" || (/etc/init.d/network restart >/dev/null 2>&1 &)'; sleep 12
+for i in $(seq 1 20); do S true 2>/dev/null && break; sleep 3; done
+S 'sh -s' > "$W/mull.txt" 2>&1 <<'EOS'
+modprobe wireguard 2>/dev/null; modprobe veth 2>/dev/null
+ip link add mulsrv type wireguard 2>/dev/null && ip netns add mul && ip netns add cli || { echo SKIP; exit 0; }
+for f in network firewall; do cp /etc/config/$f /tmp/mull.$f; done
+/etc/init.d/cron stop
+sk=$(wg genkey); ck=$(wg genkey); psrv=$(echo "$sk" | wg pubkey); pcli=$(echo "$ck" | wg pubkey)
+me=$(ubus -S call network.interface.lan status | jsonfilter -e '@["ipv4-address"][0].address'); lan=$(ubus -S call network.interface.lan status | jsonfilter -e '@.l3_device')
+echo "$sk" > /tmp/mull.key; wg set mulsrv listen-port 51999 private-key /tmp/mull.key peer "$pcli" allowed-ips 10.71.2.3/32,fc00:bbbb:bbbb:bb01::8:203/128
+ip link set mulsrv netns mul
+n="ip netns exec mul"; $n ip link set lo up; $n ip link set mulsrv up
+for a in 10.64.0.1 100.64.0.7 1.1.1.1 8.8.8.8; do $n ip addr add $a/32 dev mulsrv; done
+$n ip route add default dev mulsrv
+$n dnsmasq -C /dev/null --no-resolv --no-hosts --user=root --bind-interfaces --listen-address=10.64.0.1 --address=/np.mull/192.0.2.9 --pid-file=/tmp/mull.pid
+# a device behind the router
+ip link add vmc0 type veth peer name vmc1 && ip link set vmc1 netns cli && ip link set vmc0 up && { ip link set vmc0 master "$lan" 2>/dev/null || echo NOBRIDGE; }
+c="ip netns exec cli"; $c ip link set lo up; $c ip link set vmc1 up; $c ip addr add "${me%.*}.77/24" dev vmc1; $c ip route add default via "$me"
+
+# as the page writes them (cortex/vpnpro.js, create)
+mk() { # name, provider, route all, endpoint's port
+	uci -q batch <<-EOB
+	set network.$1=interface
+	set network.$1.proto=wireguard
+	set network.$1.private_key=$ck
+	add_list network.$1.addresses=10.71.2.3/32
+	add_list network.$1.addresses=fc00:bbbb:bbbb:bb01::8:203/128
+	add_list network.$1.cortex_dns=10.64.0.1
+	set network.$1.cortex_provider=$2
+	set network.$1.cortex_label=Sweden
+	set network.p$1=wireguard_$1
+	set network.p$1.public_key=$psrv
+	add_list network.p$1.allowed_ips=0.0.0.0/0
+	add_list network.p$1.allowed_ips=::/0
+	set network.p$1.endpoint_host=$me
+	set network.p$1.endpoint_port=$4
+	set network.p$1.persistent_keepalive=25
+	set network.p$1.route_allowed_ips=$3
+	set firewall.z$1=zone
+	set firewall.z$1.name=$1
+	set firewall.z$1.input=REJECT
+	set firewall.z$1.output=ACCEPT
+	set firewall.z$1.forward=REJECT
+	set firewall.z$1.masq=1
+	set firewall.z$1.mtu_fix=1
+	add_list firewall.z$1.network=$1
+	set firewall.f$1=forwarding
+	set firewall.f$1.src=lan
+	set firewall.f$1.dest=$1
+	EOB
+	[ "$3" = 1 ] || uci set network.$1.route_allowed_ips=0
+}
+mk mullvad0 mullvad 1 51999
+for i in 1 2 3 4; do mk mullvad$i mullvad 0 5200$i; done
+mk wgc0 file 0 52009
+uci commit network; uci commit firewall
+# Tailscale's chain, as tailscaled makes it
+iptables -N ts-input 2>/dev/null && TS=1; iptables -I INPUT 1 -j ts-input; iptables -A ts-input ! -i tailscale0 -s 100.64.0.0/10 -j DROP && echo TSRULE
+ubus call network reload; sleep 6; /etc/init.d/firewall reload 2>&1 | grep -iE "warn|error|duplicate" | sed 's/^/FWMSG /'
+/usr/sbin/neophoenix-vpnguard; /usr/sbin/neophoenix-wanfollow >/dev/null 2>&1
+echo "up=$(for i in mullvad0 mullvad1 mullvad2 mullvad3 mullvad4 wgc0; do ubus -S call network.interface.$i status | jsonfilter -e '@.up'; done | grep -c true)"
+echo "run=$(cat /var/run/neophoenix/vpn.running)"
+echo "rules=$(ip rule show pref 990 | grep -c .)$(ip rule show pref 991 | grep -c .)"
+echo "default=$(ip route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)"
+ping -q -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 && echo ROUTER_OK
+$c ping -q -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 && echo DEVICE_OK
+ping -q -c 2 -W 3 -I mullvad0 100.64.0.7 >/dev/null 2>&1 && echo CGNAT_OK
+echo "tsret=$(iptables -S ts-input | grep -cE -- '-i (mullvad|wgc)[0-9] -j RETURN')"
+F=$(sed -n "s/^conf-dir=\([^,]*\).*/\1/p" /var/etc/dnsmasq.conf.* | head -n1)/neophoenix-vpndns.conf
+echo "dns=$(grep -c '^server=10.64.0.1@mullvad0$' "$F") other=$(grep '^server=[0-9]' "$F" | grep -vc '^server=10.64.0.1@mullvad0$')"; sleep 2
+nslookup np.mull 127.0.0.1 2>/dev/null | grep -q 192.0.2.9 && echo DNS_OK
+echo "masq=$(nft list ruleset | grep -cE 'srcnat_(mullvad|wgc)[0-9] *\{|chain srcnat_(mullvad|wgc)[0-9]')"
+# nothing new comes in from the tunnel
+$n ping -q -c 1 -W 2 10.71.2.3 >/dev/null 2>&1; nft list chain inet fw4 input_mullvad0 | grep -q reject && echo IN_REJECT
+uci set network.mullvad0.cortex_killswitch=1; uci commit network; /usr/sbin/neophoenix-killswitch apply
+nft list table inet neophoenix_ks | grep -q 'kill switch: mullvad0' && nft list set inet neophoenix_ks ok | grep -q '"mullvad0"' && echo KS_OK
+$c ping -q -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 && echo KS_DEVICE_OK
+# Route All of a second one with the same addresses: turned off, the first one keeps running
+uci set network.mullvad1.route_allowed_ips=1; uci set network.pmullvad1.route_allowed_ips=1; uci commit network; ubus call network reload; sleep 5; /usr/sbin/neophoenix-vpnguard
+echo "second=$(uci -q get network.mullvad1.route_allowed_ips)/$(uci -q get network.pmullvad1.route_allowed_ips) first=$(uci -q get network.pmullvad0.route_allowed_ips) run=$(cat /var/run/neophoenix/vpn.running)"; sleep 4
+$c ping -q -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 && echo STILL_OK
+# the dashboard's switch, off
+uci -q delete network.mullvad0.cortex_killswitch; uci commit network
+ubus call cortex.extra vpn_off '{"kind":"wireguard","name":"mullvad0"}' >/dev/null; sleep 6; /usr/sbin/neophoenix-vpnguard
+echo "off=$(ip rule show pref 991 | grep -c .)/$([ -f "$F" ] && echo left || echo gone)/$(ip route show default | grep -c mullvad)"
+ping -q -c 2 -W 3 -I mullvad0 1.1.1.1 >/dev/null 2>&1 && echo TUNNEL_STAYS
+# all gone again
+iptables -D INPUT -j ts-input; iptables -F ts-input; iptables -X ts-input
+kill "$(cat /tmp/mull.pid)" 2>/dev/null
+for f in network firewall; do mv /tmp/mull.$f /etc/config/$f; done
+ubus call network reload; sleep 3; /etc/init.d/firewall reload >/dev/null 2>&1; /usr/sbin/neophoenix-vpnguard; /usr/sbin/neophoenix-killswitch apply
+ip link del vmc0 2>/dev/null; ip netns del cli; ip netns del mul; rm -f /tmp/mull.key; /etc/init.d/cron start
+echo "left=$(ip -o link | grep -cE ': (mullvad|wgc)')"
+EOS
+cat "$W/mull.txt"
+if grep -q '^SKIP' "$W/mull.txt"; then echo "SKIPPED: no WireGuard in this kernel"
+else
+	for t in 'TSRULE' 'up=6' 'run=wireguard mullvad0' 'rules=11' 'default=mullvad0' ROUTER_OK DEVICE_OK CGNAT_OK 'tsret=6' 'dns=1 other=0' DNS_OK 'masq=[6-9]' IN_REJECT KS_OK KS_DEVICE_OK \
+		'second=0/0 first=1 run=wireguard mullvad0' STILL_OK 'off=0/gone/0' TUNNEL_STAYS 'left=0'; do grep -qE "^$t\$" "$W/mull.txt" || bad "Mullvad: no '$t'"; done
+	grep -q '^FWMSG' "$W/mull.txt" && bad "Mullvad: the firewall complains about the tunnels' zones"
+fi
+
 log "sign-in lock: 10 wrong passwords (last: it locks this host out, SSH too)"
 [ -n "${OVERLAY:-}" ] && S 'sh; /etc/init.d/rpcd restart; /etc/init.d/neophoenix-loginguard restart; sleep 10' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/90_neophoenix-loginguard"
 code=$(curl -s -m 5 -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":"wrong"}]}' "http://127.0.0.1:$HTTPP/ubus")

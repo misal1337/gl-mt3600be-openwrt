@@ -42,7 +42,7 @@ const callPinsSet = rpc.declare({ object: 'cortex.extra', method: 'vpn_pins_set'
 /* the tunnel's own name when it has one (AmneziaWG: "India · Navi Mumbai") */
 let vpnNames = {};
 const vpnName = (k, n) => k == 'tailscale' ? _('Tailscale exit node') :
-	`${{ proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[k] || k} "${uci.get('network', n, 'cortex_label') || vpnNames[n] || n}"`;
+	`${{ proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN', mullvad: 'Mullvad VPN' }[uci.get('network', n, 'cortex_provider')] || { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', openvpn: 'OpenVPN' }[k] || k} "${uci.get('network', n, 'cortex_label') || vpnNames[n] || n}"`;
 const full = (p) => L.toArray(p.allowed_ips).some((a) => a == '0.0.0.0/0' || a == '::/0');
 /*
  * Private IPv6 for a VPN server's clients (as GL.iNet routers do): a ULA
@@ -215,7 +215,7 @@ return view.extend({
 		const st = uci.sections('network', 'interface').filter((s) => s.disabled != '1' && s.auto != '0' && (
 			id == 'amnezia' ? s.proto == 'amneziawg' : id == 'openvpn' ? s.proto == 'openvpn' :
 			PRO.indexOf(id) >= 0 ? s.proto == 'wireguard' && s.cortex_provider == id :
-			id == 'wireguard' && s.proto == 'wireguard' && !s.cortex_provider)).map((s) => this.tunnelState(s));
+			id == 'wireguard' && s.proto == 'wireguard' && PRO.indexOf(s.cortex_provider) < 0)).map((s) => this.tunnelState(s));
 		const down = this.downFor(id, st.indexOf('down') >= 0);
 
 		return st.indexOf('all') >= 0 ? 'all' : down || (st.indexOf('up') >= 0 ? 'up' : '');
@@ -452,7 +452,7 @@ return view.extend({
 	vpnList() {
 		const rows = uci.sections('network', 'interface').filter((s) => s.proto == 'amneziawg' || s.proto == 'openvpn' || (s.proto == 'wireguard' && !s.listen_port));
 		/* in the order of the tabs */
-		const order = (s) => s.zt ? 3 : s.ts ? 2 : { proton: 5, nord: 6, pia: 7 }[s.cortex_provider] || { wireguard: 1, openvpn: 4, amneziawg: 8 }[s.proto];
+		const order = (s) => s.zt ? 3 : s.ts ? 2 : { mullvad: 1, proton: 5, nord: 6, pia: 7 }[s.cortex_provider] || { wireguard: 1, openvpn: 4, amneziawg: 8 }[s.proto];
 		/* a Site-to-Site tunnel takes only its subnets: no Route All */
 		const s2s = (s) => !s.ts && s.proto == 'wireguard' && !wg.peers(s['.name']).some(full);
 		const mod = (s) => s.proto == 'amneziawg' ? awg : s.proto == 'openvpn' ? ovpn : s.cortex_provider ? vpnpro : null;
@@ -508,8 +508,8 @@ return view.extend({
 				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another tunnel on the same tab, it moves there; for another kind of VPN, turn it off first.')),
 				note(_('Kill Switch'), _('While a VPN with the Kill Switch is enabled, the devices behind this router never use the plain Internet connection for what it carries: all traffic with Route All on, else only the subnets of the tunnel (OpenVPN: only with Route All on). If the tunnel drops, their Internet stops. The router itself and Tailscale are not blocked.')),
 				note(_('Same addresses'), _('Two networks must not use the same address range. If they do, this page says so, and your LAN always keeps its own: you can still open the router.')),
-				note(_('WireGuard'), _('VPN Client and Site-to-Site tunnels are created and edited in LuCI, under Network > Interfaces, with the WireGuard protocol (Manage on the WireGuard tab).')),
-				note(_('IPv6'), _('A VPN with Route All on carries IPv6 only if its provider does: Proton VPN does, NordVPN and Private Internet Access do not. Otherwise the devices use IPv4 only meanwhile, so that their real IPv6 addresses never show.')),
+				note(_('WireGuard'), _('Import on the WireGuard tab takes the configuration files of Mullvad VPN and any other provider. Site-to-Site tunnels are created and edited in LuCI, under Network > Interfaces, with the WireGuard protocol (Manage on the WireGuard tab).')),
+				note(_('IPv6'), _('A VPN with Route All on carries IPv6 only if its provider does: Proton VPN and Mullvad VPN do, NordVPN and Private Internet Access do not. Otherwise the devices use IPv4 only meanwhile, so that their real IPv6 addresses never show.')),
 				note(_('Proton VPN'), _('Proton counts every connected server as a device. If one does not connect, your plan may allow fewer at the same time.'))
 			])
 		];
@@ -688,27 +688,32 @@ return view.extend({
 	/* VPN Client: a tunnel whose peer takes all traffic; Site-to-Site: one routing remote subnets */
 	tunnelTab(client) {
 		/* the providers' tunnels are on their own tabs */
-		const rows = wg.tunnels().filter((s) => !s.cortex_provider && wg.peers(s['.name']).some(full) == client);
+		const rows = wg.tunnels().filter((s) => PRO.indexOf(s.cortex_provider) < 0 && wg.peers(s['.name']).some(full) == client);
 		const peer = (s) => wg.peers(s['.name'])[0] || {};
 		/* live: the peer as the kernel sees it (endpoint, handshake, bytes) */
 		const lp = (s) => (this.live[s['.name']]?.peers || []).filter((x) => x.public_key == peer(s).public_key)[0] || (this.live[s['.name']]?.peers || [])[0];
 
 		return [ set.box(client ? _('VPN Client') : _('Site-to-Site VPN'), client ? 'globe' : 'waypoints', [
-			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider.') : _('Exchange network access with a 3rd party gateway.') ]),
+			E('p', { 'class': 'u-muted' }, [ client ? _('Route traffic through an external provider, such as Mullvad VPN: import its WireGuard configuration files.') : _('Exchange network access with a 3rd party gateway.') ]),
 			set.table([
 				/* the same columns as AmneziaWG */
-				[ _('Name'), (s) => set.status(s.disabled != '1' && !!this.live[s['.name']], s['.name'], client && s.route_allowed_ips == '0', s['.name']) ],
+				[ _('Name'), (s) => {
+					const st = set.status(s.disabled != '1' && !!this.live[s['.name']], s.cortex_label || s['.name'], client && s.route_allowed_ips == '0', s['.name']), pro = set.vpnProvider(s);
+					return pro ? E('span', { 'class': 'u-vcell', 'data-tip': set.netLabel(s['.name'], this.vpn?.names) }, [ vpnlogos.logo(pro), st ]) : st;
+				} ],
 				[ _('Server'), (s) => set.vpnServer((lp(s)?.endpoint && lp(s).endpoint != '(none)' ? lp(s).endpoint : null) ||
-					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-'), () => this.where?.[s['.name']]) ],
+					(peer(s).endpoint_host ? `${peer(s).endpoint_host}:${peer(s).endpoint_port || 51820}` : '-'), () => this.where?.[s['.name']] || (s.cortex_provider ? vpnpro.cc(s) : null), () => s.cortex_server) ],
 				[ client ? _('Address') : _('Remote Subnets'), (s) => (client ? L.toArray(s.addresses) : L.toArray(peer(s).allowed_ips)).join(', ') || '-' ],
 				[ _('Last Handshake'), (s) => this.liveCell('hs', s['.name'], peer(s).public_key) ],
 				[ _('Traffic'), (s) => this.liveCell('tr', s['.name'], peer(s).public_key) ],
 				[ _('Enabled'), (s) => set.vpnEnabled(s['.name'], client ? () => this.vpnBusy('wireguard', s['.name']) : null) ],
 				/* a Site-to-Site tunnel routes only its subnets: no Route All */
 				client ? [ _('Route All'), (s) => set.vpnRouteAll(s['.name'], () => this.switchTo(s['.name'])) ] : null,
-				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ]
-			], rows, (s) => location.href = L.url('admin/network/network'), _('None configured.'))
-		], [ [ _('Manage'), L.url('admin/network/network') ] ]) ];
+				[ _('Kill Switch'), (s) => set.killSwitch(s['.name']) ],
+				client && rows.some((s) => vpnpro.imported(s)) ? [ '', (s) => vpnpro.imported(s) ? E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Remove %s').format(s.cortex_label || s['.name']),
+					'data-tip': _('Remove'), 'click': (ev) => { ev.stopPropagation(); vpnpro.removeFile(this, s); } }, [ cui.icon('trash-2') ]) : '' ] : null
+			], rows, (s) => location.href = L.url('admin/network/network'), client ? _('None yet. Import a configuration file to add one.') : _('None configured.'))
+		], [ ...(client ? [ [ _('Import'), () => vpnpro.importFiles(this) ] ] : []), [ _('Manage'), L.url('admin/network/network') ] ]) ];
 	},
 
 	rule: (n) => uci.sections('firewall', 'rule').filter((r) => r.name == RULE(n))[0],
