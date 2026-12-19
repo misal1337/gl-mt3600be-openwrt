@@ -1020,6 +1020,17 @@ F=$(sed -n "s/^conf-dir=\([^,]*\).*/\1/p" /var/etc/dnsmasq.conf.* | head -n1)/ne
 echo "dns=$(grep -c '^server=10.64.0.1@mullvad0$' "$F") other=$(grep '^server=[0-9]' "$F" | grep -vc '^server=10.64.0.1@mullvad0$')"; for i in 1 2 3 4 5; do sleep 2; nslookup -type=a np.mull 127.0.0.1 2>/dev/null | grep -q 9.9.9.77 && { echo DNS_OK; break; }; [ $i != 5 ] || { echo "direct: $(nslookup -type=a np.mull 10.64.0.1 2>&1 | tail -n 3 | tr '\n' ' ')"; pgrep -af dnsmasq; cat "$F"; logread | grep dnsmasq | tail -n 8; }; done
 $c nslookup -type=a np.mull "$me" 2>/dev/null | grep -q 9.9.9.77 && echo DNS_DEVICE_OK
 echo "masq=$(nft list ruleset | grep -cE 'srcnat_(mullvad|wgc)[0-9] *\{|chain srcnat_(mullvad|wgc)[0-9]')"
+# 2.13: a server that never answers is in the lights' list, the one that does is not
+d=$(ubus call cortex.extra vpn_lights); echo "$d" | grep -q '"mullvad2"' && ! echo "$d" | grep -q '"mullvad0"' && echo LIGHT_DEAD_OK
+# 2.13: a tunnel's public IPv6 address is not the sender by another connection, but is on the tunnel
+ip -6 addr add 2001:db8:5::1/64 dev "$lan" nodad; ip -6 addr add 2a07:b944::2:2/128 dev mullvad1 nodad
+ip -6 route add 2a07:b944:ffff::/48 dev "$lan"; ip -6 route add 2a07:b944:eeee::/48 dev mullvad1
+src() { ip -6 route get "$1" | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1; }
+b=$(src 2a07:b944:ffff::1); /usr/sbin/neophoenix-wanfollow vpnfw >/dev/null 2>&1
+echo "v6src=$b>$(src 2a07:b944:ffff::1)/$(src 2a07:b944:eeee::1)"
+ip -6 addr del 2001:db8:5::1/64 dev "$lan"; ip -6 route del 2a07:b944:ffff::/48 dev "$lan"; ip -6 route del 2a07:b944:eeee::/48 dev mullvad1; ip -6 addr del 2a07:b944::2:2/128 dev mullvad1
+# 2.13: pinned, for the end of this test
+ubus call cortex.extra vpn_pins_set '{"pins":["mullvad0","wgc0"]}' >/dev/null; echo "pins=$(ubus call cortex.extra vpn_pins | jsonfilter -e '@.pins[*]' | grep -c .)"
 # nothing new comes in from the tunnel
 $n ping -q -c 1 -W 2 10.71.2.3 >/dev/null 2>&1; nft list chain inet fw4 input_mullvad0 | grep -q reject && echo IN_REJECT
 uci set network.mullvad0.cortex_killswitch=1; uci commit network; /usr/sbin/neophoenix-killswitch apply
@@ -1041,11 +1052,13 @@ for f in network firewall; do mv /tmp/mull.$f /etc/config/$f; done
 ubus call network reload; sleep 3; /etc/init.d/firewall reload >/dev/null 2>&1; /usr/sbin/neophoenix-vpnguard; /usr/sbin/neophoenix-killswitch apply
 ip link del vmc0 2>/dev/null; ip netns del cli; ip netns del mul; rm -f /tmp/mull.key; /etc/init.d/cron start
 echo "left=$(ip -o link | grep -cE ': (mullvad|wgc)')"
+echo "pinsleft=$(ubus call cortex.extra vpn_pins | jsonfilter -e '@.pins[*]' | grep -c .)/$(grep -c mullvad /etc/cortex/vpn-pins.json)"
 EOS
 cat "$W/mull.txt"
 if grep -q '^SKIP' "$W/mull.txt"; then echo "SKIPPED: no WireGuard in this kernel"
 else
 	for t in 'TSRULE' 'up=6' 'run=wireguard mullvad0' 'rules=11' 'default=mullvad0' ROUTER_OK DEVICE_OK CGNAT_OK 'tsret=6' 'dns=1 other=0' DNS_OK DNS_DEVICE_OK 'masq=[6-9]' IN_REJECT KS_OK KS_DEVICE_OK \
+		LIGHT_DEAD_OK 'v6src=2a07:b944::2:2>2001:db8:5::1/2a07:b944::2:2' 'pins=2' 'pinsleft=0/0' \
 		'second=0/0 first=1 run=wireguard mullvad0' STILL_OK 'off=0/gone/0' TUNNEL_STAYS 'left=0'; do grep -qE "^$t\$" "$W/mull.txt" || bad "Mullvad: no '$t'"; done
 	grep -q '^FWMSG' "$W/mull.txt" && bad "Mullvad: the firewall complains about the tunnels' zones"
 fi

@@ -66,6 +66,7 @@ const callWifiAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', param
 const callSla = rpc.declare({ object: 'cortex.tools', method: 'sla', params: [ 'iface' ] });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const callVpnPins = rpc.declare({ object: 'cortex.extra', method: 'vpn_pins', expect: { pins: [] } });
+const callLights = rpc.declare({ object: 'cortex.extra', method: 'vpn_lights', expect: { dead: [] } });
 const PROTO = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 const LIVE = 500, STREAM = 250, SPAN = 20000;
 /* the dashboard chart: smallest and largest height, and the room left under the cards */
@@ -521,6 +522,7 @@ return view.extend({
 			return reading;
 		};
 		poll.add(vpnNow, 10);
+		poll.add(() => this.vpnPins?.length ? this.pinLights() : null, 10);
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */
 		document.addEventListener('cortex-switched', vpnNow);
@@ -2324,8 +2326,17 @@ return view.extend({
 			if (!Array.isArray(p) || switching() || this.vpnBusy || p.join() == (this.vpnPins || []).join()) return;
 			const first = !this.vpnPins;
 			const mod = p.length && !this.setMod ? L.require('cortex.set').then((m) => { this.setMod = m; }) : null;
-			return Promise.resolve(mod).then(() => !p.length ? null : first ? uci.load('network') : this.pinLoad()).then(() => { this.vpnPins = p; });
+			return Promise.resolve(mod).then(() => !p.length ? null : first ? Promise.all([ uci.load('network'), this.pinLights() ]) : this.pinLoad()).then(() => { this.vpnPins = p; });
 		}).catch(() => null);
+	},
+
+	/* the pinned tunnels whose server does not answer: a WireGuard interface
+	   is up all the same (the VPN page's lights use the same list) */
+	pinLights() {
+		return L.resolveDefault(callLights(), null).then((d) => {
+			if (Array.isArray(d)) this.vpnDead = d;
+			this.vpinSync?.();
+		});
 	},
 
 	/* the pinned VPNs' settings as the router has them now (turned off in the
@@ -2352,13 +2363,14 @@ return view.extend({
 			return '';
 
 		const names = this.vpnSt?.names || {};
-		const up = (sid) => (this.snap?.ifaces || []).some((i) => i.interface == sid && i.up);
-		/* as on the VPN page: green carries all traffic, blue connected, grey not */
+		const on = (sid) => (this.snap?.ifaces || []).some((i) => i.interface == sid && i.up);
+		const up = (sid) => on(sid) && (this.vpnDead || []).indexOf(sid) < 0;
+		/* as on the VPN page: green carries all traffic, blue connected, red not */
 		const all = (sid) => uci.get('network', sid, 'route_allowed_ips') != '0' || (this.vpnWait?.st || this.vpnSt)?.running?.name == sid;
 		const dot = (sid) => `u-dwsw-d${up(sid) ? all(sid) ? ' up' : ' part' : ''}`;
 		/* a disabled VPN (Enabled off on the VPN page) carries nothing: its
 		   switch is grey and off until it is enabled there */
-		const off = (sid) => uci.get('network', sid, 'disabled') == '1' && !up(sid);
+		const off = (sid) => uci.get('network', sid, 'disabled') == '1' && !on(sid);
 		/* the VPN that carries all traffic is on here whatever waits in this
 		   browser's unsaved changes */
 		const sync = (el) => el.querySelectorAll('.u-dvpin-r').forEach((r) => {
@@ -2417,6 +2429,7 @@ return view.extend({
 			this.vpnLock();
 			this.pinClicked?.(sid, ev.target.checked);
 		});
+		this.vpinSync = () => sync(this.vpinEl);
 		sync(this.vpinEl);
 		if (this.vpnLocked()) this.vpnLock();
 		return this.vpinEl;

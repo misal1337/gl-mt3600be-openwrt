@@ -98,6 +98,25 @@ vpn_fw() {
 	done
 }
 
+# A tunnel's own public IPv6 address (Proton VPN gives one) is never the
+# sender of what the router itself sends by another connection: the kernel
+# chose it for sites whose address begins alike, and they did not open.
+# Deprecated, it is used only where nothing else fits, and on the tunnel
+# itself only the tunnel's addresses count (set first, so that what goes
+# through the tunnel keeps its sender).
+vpn_v6src() {
+	local i t a
+	vpn_list | while read -r i t; do
+		[ -w "/proc/sys/net/ipv6/conf/$i/use_oif_addrs_only" ] || continue
+		is_server "$i" && continue
+		ip -6 -o addr show dev "$i" scope global 2>/dev/null | grep -v -e deprecated -e tentative |
+			sed -n 's/.* inet6 \([23][0-9a-f:]*\/[0-9]*\) .*/\1/p' | while read -r a; do
+			echo 1 > "/proc/sys/net/ipv6/conf/$i/use_oif_addrs_only" &&
+				ip -6 addr change "$a" dev "$i" valid_lft forever preferred_lft 0 2>/dev/null
+		done
+	done
+}
+
 dev_of() {
 	ubus -S call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null
 }
@@ -339,6 +358,7 @@ wg_mtu() {
 
 if [ "$1" = vpnfw ]; then
 	vpn_fw
+	vpn_v6src
 	# a tunnel came up: its MTU and its server's route through the Primary;
 	# a VPN server's clients' private IPv6 its route
 	p=$(primary)
@@ -349,6 +369,7 @@ fi
 (
 	flock -x 9
 	vpn_fw
+	vpn_v6src
 	p=$(primary)
 	[ -n "$p" ] || exit 0
 	# IPv6 Passthrough every time (it is cheap and checks its own state)

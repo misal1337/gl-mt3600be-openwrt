@@ -934,7 +934,17 @@ const methods = {
 		call: function() {
 			let p = null;
 			try { p = json(readfile('/etc/cortex/vpn-pins.json') ?? 'null'); } catch (e) { p = null; }
-			return { pins: filter(type(p?.pins) == 'array' ? p.pins : [], (x) => type(x) == 'string' && match(x, IFACE)) };
+			const pins = filter(type(p?.pins) == 'array' ? p.pins : [], (x) => type(x) == 'string' && match(x, IFACE));
+			/* a VPN removed while pinned: its pin goes too, or it used up a place
+			   and the next VPN of that name was pinned by itself (not when the
+			   settings cannot be read: lan is always there) */
+			const c = cursor();
+			const have = filter(pins, (x) => c.get('network', x) == 'interface');
+			if (length(have) < length(pins) && c.get('network', 'lan') == 'interface') {
+				writefile('/etc/cortex/vpn-pins.json', sprintf('%J\n', { pins: have }));
+				return { pins: have };
+			}
+			return { pins };
 		}
 	},
 

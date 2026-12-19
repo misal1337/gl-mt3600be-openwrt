@@ -505,7 +505,7 @@ return view.extend({
 			set.box(_('After a Restart'), 'power', [ this.keepEl = E('div', {}, [ this.keepRow(v) ]) ]),
 			set.box(_('Good to Know'), 'info', [
 				note(_('Lights'), this.legend()),
-				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another tunnel on the same tab, it moves there; for another kind of VPN, turn it off first.')),
+				note(_('Route All'), _('Several VPNs can be connected at the same time, but only one can have Route All on. Turned on for another VPN, whatever its kind, it moves there.')),
 				note(_('Kill Switch'), _('While a VPN with the Kill Switch is enabled, the devices behind this router never use the plain Internet connection for what it carries: all traffic with Route All on, else only the subnets of the tunnel (OpenVPN: only with Route All on). If the tunnel drops, their Internet stops. The router itself and Tailscale are not blocked.')),
 				note(_('Same addresses'), _('Two networks must not use the same address range. If they do, this page says so, and your LAN always keeps its own: you can still open the router.')),
 				note(_('WireGuard'), _('Import on the WireGuard tab takes the configuration files of Mullvad VPN and any other provider. Site-to-Site tunnels are created and edited in LuCI, under Network > Interfaces, with the WireGuard protocol (Manage on the WireGuard tab).')),
@@ -566,7 +566,7 @@ return view.extend({
 		]);
 	},
 
-	/* pin a tunnel's Route All to the Dashboard, or unpin it: at most 3, kept
+	/* pin a tunnel's Route All to the Dashboard, or unpin it: at most 6, kept
 	   on the router (cortex.extra vpn_pins_set) */
 	pinBtn(sid) {
 		const draw = (b) => {
