@@ -4,7 +4,8 @@
 # jffs2reset, mount_root and preinit are the same code. Boots it in QEMU
 # (reboots allowed) and runs, from this source tree:
 #   1. neophoenix-reset essentials: settings back to the defaults, the
-#      Tailscale login and the SSL certificates kept;
+#      Tailscale login, its program and the SSL certificates kept;
+#      again with a nearly full flash: the same without the program;
 #   2. neophoenix-reset all: nothing kept;
 #   3. sysupgrade -f with neophoenix-essentials' archive (the firmware
 #      file's "preserve Tailscale login and SSL certificates").
@@ -67,6 +68,7 @@ setup() {
 		mkdir -p /etc/tailscale /etc/ssl/acme /etc/acme/example.org_ecc
 		echo "state-'"$1"'" > /etc/tailscale/tailscaled.state
 		printf "config tailscale main\n\toption installed 1\n" > /etc/config/cortex-tailscale
+		for p in tailscale tailscaled; do dd if=/dev/urandom of=/usr/sbin/$p bs=1M count=4 2>/dev/null; chmod 755 /usr/sbin/$p; done
 		echo KEY > /etc/ssl/acme/example.org.key; echo CRT > /etc/ssl/acme/example.org.fullchain.crt
 		echo ACC > /etc/acme/example.org_ecc/example.org.conf
 		[ -f /etc/config/uhttpd ] || { touch /etc/config/uhttpd; uci set uhttpd.main=uhttpd; }
@@ -78,6 +80,7 @@ state() {
 		echo "key=$(cat /etc/ssl/acme/example.org.key 2>/dev/null) acme=$(cat /etc/acme/example.org_ecc/example.org.conf 2>/dev/null)"
 		echo "webcert=$(uci -q get uhttpd.main.cert) tgz=$([ -e /sysupgrade.tgz ] && echo left || echo gone)"
 		echo "modes=$(ls -ld /etc /etc/config /etc/uci-defaults | cut -c1-10 | tr "\n" " ")"
+		echo "program=$(cat /usr/sbin/tailscale /usr/sbin/tailscaled 2>/dev/null | sha256sum | cut -c1-64) $(ls -l /usr/sbin/tailscaled 2>/dev/null | cut -c1-10) usr=$(ls -ld /usr /usr/sbin | cut -c1-10 | tr "\n" " ")"
 		echo "romweb=$([ -f /rom/etc/config/uhttpd ] && echo yes || echo no)"'
 }
 
@@ -87,6 +90,7 @@ S 'mount | grep -E " /overlay | / "; cat /proc/mtd 2>/dev/null; df -h /overlay |
 log "1. Factory Reset (preserve Tailscale login and SSL certificates)"
 put; setup one
 S '/usr/libexec/neophoenix-essentials /tmp/e.tgz && tar -tzf /tmp/e.tgz | sort && echo "--- uci-defaults:" && tar -xzOf /tmp/e.tgz etc/uci-defaults/98-neophoenix-kept-certs'
+PROG=$(S 'cat /usr/sbin/tailscale /usr/sbin/tailscaled | sha256sum | cut -c1-64')
 # umask 077 as from the web page (rpcd): /etc must still not come back as 0700
 S 'umask 077; setsid /usr/libexec/neophoenix-reset essentials </dev/null >/dev/null 2>&1 &'
 cycle "reset essentials" && { state | tee "$W/r1.txt"
@@ -94,9 +98,20 @@ cycle "reset essentials" && { state | tee "$W/r1.txt"
 	grep -q "ts=state-one tsconf=1" "$W/r1.txt" || bad "reset essentials: the Tailscale login is gone"
 	grep -q "key=KEY acme=ACC" "$W/r1.txt" || bad "reset essentials: the certificates are gone"
 	grep -q "modes=drwxr-xr-x drwxr-xr-x drwxr-xr-x" "$W/r1.txt" || bad "reset essentials: /etc came back with the wrong mode"
+	grep -q "program=$PROG -rwxr-xr-x usr=drwxr-xr-x drwxr-xr-x" "$W/r1.txt" || bad "reset essentials: the Tailscale program is gone or damaged"
 	grep -q "tgz=gone" "$W/r1.txt" || bad "reset essentials: /sysupgrade.tgz was left behind"
 	! grep -q "romweb=yes" "$W/r1.txt" || grep -q "webcert=/etc/ssl/acme/example.org.fullchain.crt" "$W/r1.txt" ||
 		bad "reset essentials: the web server does not use the kept certificate"; }
+
+log "1b. The same without room for the Tailscale program"
+put; setup full
+S 'f=$(df -k /overlay | awk "NR==2 {print \$4}"); dd if=/dev/urandom of=/etc/fill bs=1M count=$((f / 1024 - 12)) 2>/dev/null; sync; df -h /overlay | tail -n1
+	umask 077; setsid /usr/libexec/neophoenix-reset essentials </dev/null >/dev/null 2>&1 &'
+cycle "reset essentials, full" && { state | tee "$W/r1b.txt"
+	grep -q "host=OpenWrt marker=no" "$W/r1b.txt" || bad "reset essentials, full: the settings were not reset"
+	grep -q "ts=state-full tsconf=1" "$W/r1b.txt" || bad "reset essentials, full: the Tailscale login is gone"
+	grep -q "key=KEY acme=ACC" "$W/r1b.txt" || bad "reset essentials, full: the certificates are gone"
+	[ "$(S 'ls /usr/sbin/tailscale /usr/sbin/tailscaled 2>/dev/null | wc -l')" = 0 ] || bad "reset essentials, full: half a Tailscale program was left"; }
 
 log "2. Factory Reset (clear all settings)"
 put; setup two
@@ -104,6 +119,7 @@ S 'umask 077; setsid /usr/libexec/neophoenix-reset all </dev/null >/dev/null 2>&
 cycle "reset all" && { state | tee "$W/r2.txt"
 	grep -q "host=OpenWrt marker=no" "$W/r2.txt" || bad "reset all: the settings were not reset"
 	grep -q "ts= " "$W/r2.txt" || bad "reset all: the Tailscale login was kept"
+	[ "$(S 'ls /usr/sbin/tailscale /usr/sbin/tailscaled 2>/dev/null | wc -l')" = 0 ] || bad "reset all: the Tailscale program was kept"
 	grep -q "key= acme=$" "$W/r2.txt" || bad "reset all: the certificates were kept"; }
 
 log "3. Upgrade (preserve Tailscale login and SSL certificates): sysupgrade -f"

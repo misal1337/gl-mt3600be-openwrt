@@ -3,8 +3,9 @@
 #
 #   all          every setting back to the defaults; the saved Tailscale
 #                copy in the "log" partition is erased too
-#   essentials   the same, but the Tailscale login and the SSL certificates
-#                stay (neophoenix-essentials): their archive is put at
+#   essentials   the same, but Tailscale (its login, and the program when
+#                there is room for it) and the SSL certificates stay
+#                (neophoenix-essentials): their archive is put at
 #                /sysupgrade.tgz, which jffs2reset -k and the next boot's
 #                cleanup keep, and preinit unpacks it before anything starts
 #
@@ -23,8 +24,26 @@ esac
 sleep 2
 
 if [ "$mode" = essentials ]; then
-	/usr/libexec/neophoenix-essentials /tmp/neophoenix-reset.tgz || { log "could not save the Tailscale login and certificates; nothing was reset"; exit 1; }
-	cp /tmp/neophoenix-reset.tgz /sysupgrade.tgz && sync || { rm -f /sysupgrade.tgz; log "could not store the archive; nothing was reset"; exit 1; }
+	A=/tmp/neophoenix-reset.tgz
+	kept=
+	rm -f "$A" /sysupgrade.tgz
+	# with the Tailscale program; the archive stays on the flash until the
+	# next boot has unpacked it, so 10 MB more than its size must be free
+	if /usr/libexec/neophoenix-essentials "$A" --program; then
+		size=$(( $(wc -c < "$A") / 1024 ))
+		free=$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')
+		if [ "${free:-0}" -ge $((size + 10240)) ] && cp "$A" /sysupgrade.tgz && sync && cmp -s "$A" /sysupgrade.tgz; then
+			kept=1
+		else
+			rm -f /sysupgrade.tgz
+		fi
+	fi
+	# without it: the service downloads the program once the router is online
+	if [ -z "$kept" ]; then
+		log "the Tailscale program is not kept; it is downloaded again if it was installed"
+		/usr/libexec/neophoenix-essentials "$A" || { log "could not save the Tailscale login and certificates; nothing was reset"; exit 1; }
+		cp "$A" /sysupgrade.tgz && sync || { rm -f /sysupgrade.tgz; log "could not store the archive; nothing was reset"; exit 1; }
+	fi
 	log "factory reset, keeping the Tailscale login and SSL certificates"
 	jffs2reset -y -k && reboot
 else

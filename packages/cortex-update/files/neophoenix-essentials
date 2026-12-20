@@ -1,11 +1,15 @@
 #!/bin/sh
-# neophoenix-essentials <out.tgz>: a sysupgrade-style archive of only the
+# neophoenix-essentials <out.tgz> [--program]: a sysupgrade-style archive of only the
 # Tailscale login and the SSL certificates, for a firmware upgrade or a
 # factory reset that keeps just these (sysupgrade -f, or /sysupgrade.tgz
 # kept by jffs2reset -k and unpacked at the next boot):
 #
 #   Tailscale   /etc/tailscale (the login), /etc/config/cortex-tailscale
 #               (with installed=1 the service reinstalls Tailscale itself)
+#               --program: /usr/sbin/tailscale and tailscaled too, for a
+#               factory reset: it works at once, without a download. Not for
+#               an upgrade, which installs the latest release. Exit status 3:
+#               no program here, or no room in /tmp for it
 #   SSL         /etc/acme (acme.sh: accounts, renewals), /etc/ssl/acme (the
 #               issued and uploaded certificates), /etc/config/acme,
 #               /etc/uhttpd.crt|key and /etc/ttyd.crt|key
@@ -16,7 +20,8 @@
 # Licensed under the GNU General Public License v2.0 only.
 
 out=$1
-[ -n "$out" ] || { echo "usage: $0 <out.tgz>" >&2; exit 2; }
+[ -n "$out" ] || { echo "usage: $0 <out.tgz> [--program]" >&2; exit 2; }
+program=0; [ "$2" = --program ] && program=1
 
 # started by rpcd, whose umask is 077: /etc itself would go into the archive
 # as 0700, and unpacked at the next boot no service that is not root could
@@ -31,6 +36,17 @@ for p in /etc/tailscale /etc/config/cortex-tailscale /etc/acme /etc/ssl/acme /et
 	mkdir -p "$T$(dirname "$p")" && cp -a "$p" "$T$(dirname "$p")/" || exit 1
 done
 
+# the program: the copy and the archive are both in /tmp for a moment
+if [ $program = 1 ]; then
+	[ "$(uci -q get cortex-tailscale.main.installed)" = 1 ] && [ -x /usr/sbin/tailscale ] && [ -x /usr/sbin/tailscaled ] || exit 3
+	raw=$(( ($(wc -c < /usr/sbin/tailscale) + $(wc -c < /usr/sbin/tailscaled)) / 1024 ))
+	free=$(df -k /tmp | awk 'NR==2 {print $4}')
+	[ "${free:-0}" -ge $((raw * 2 + 20480)) ] || exit 3
+	mkdir -p "$T/usr/sbin" && cp /usr/sbin/tailscale /usr/sbin/tailscaled "$T/usr/sbin/" &&
+		chmod 755 "$T/usr/sbin/tailscale" "$T/usr/sbin/tailscaled" || exit 3
+	sums=$(cd "$T" && sha256sum usr/sbin/tailscale usr/sbin/tailscaled) || exit 3
+fi
+
 # the certificate options of the web interface and the terminal, as now
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\''/g")"; }
 mkdir -p "$T/etc/uci-defaults"
@@ -44,10 +60,17 @@ mkdir -p "$T/etc/uci-defaults"
 		v=$(uci -q get "ttyd.@ttyd[0].$o") && [ -n "$v" ] && echo "uci -q get ttyd.@ttyd[0] >/dev/null && uci -q set ttyd.@ttyd[0].$o=$(q "$v")"
 	done
 	echo 'uci -q commit uhttpd; uci -q commit ttyd'
+	if [ $program = 1 ]; then
+		# a damaged program would never be replaced: without one, the service downloads it
+		echo "(cd / && sha256sum -c >/dev/null 2>&1) <<'EOF' || rm -f /usr/sbin/tailscale /usr/sbin/tailscaled"
+		echo "$sums"
+		echo EOF
+	fi
 	echo 'exit 0'
 } > "$T/etc/uci-defaults/98-neophoenix-kept-certs"
 chmod 755 "$T/etc/uci-defaults/98-neophoenix-kept-certs"
 
 # the archive holds the login and the keys: for root only
 umask 077
-tar -czf "$out.tmp" -C "$T" etc && mv "$out.tmp" "$out"
+d=etc; [ $program = 1 ] && d="etc usr"
+tar -czf "$out.tmp" -C "$T" $d && mv "$out.tmp" "$out" || { rm -f "$out.tmp"; exit 1; }

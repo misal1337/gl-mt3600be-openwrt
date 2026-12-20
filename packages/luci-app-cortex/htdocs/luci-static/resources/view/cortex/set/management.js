@@ -548,7 +548,8 @@ return view.extend({
 								E('p', { 'class': 'u-muted' }, [ mode == 'essentials' ? _('The Tailscale login and SSL certificates are kept. Connect to the router again and open https://192.168.8.1.') :
 									_('Connect to the router again and open https://192.168.8.1.') ])
 							]);
-							window.setTimeout(() => ui.awaitReconnect(window.location.host, '192.168.8.1'), 15000);
+							/* essentials: up to half a minute to pack the Tailscale program, with the router still answering */
+							window.setTimeout(() => ui.awaitReconnect(window.location.host, '192.168.8.1'), mode == 'essentials' ? 60000 : 15000);
 						}).catch((e) => { ui.hideModal(); ui.addNotification(null, E('p', {}, [ e.message ])); });
 					} }, [ _('Reset') ]) ])
 			]);
