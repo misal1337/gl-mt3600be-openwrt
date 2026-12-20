@@ -196,6 +196,30 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="darkreader-lock">
 		<meta name="theme-color" content="#f4f5f6">
+		{#- After a factory reset this is another router to the browser: what it
+		    kept from before (page code, the last look of the pages, lists and
+		    choices of connections that are gone) goes, before anything reads it.
+		    Firefox stayed at "Loading view" after one (Edge did not); Ctrl+F5 does not clear
+		    it. The setup's number comes with the first start after a reset
+		    (uci-defaults 98_neophoenix-setupid) and stays through an upgrade. The
+		    first time a browser sees a number it keeps its choices: only copies
+		    of pages go. -#}
+		{% const setupid = replace(fs.readfile('/etc/neophoenix/setup-id') ?? '', /[^0-9a-f]/g, ''); %}
+		{% if (setupid): %}
+		<script>
+			(function(ID) {
+				try {
+					var ls = window.localStorage, was = ls.getItem('cx.setup');
+					if (was == ID) return;
+					if (was) ls.clear();
+					else for (var i = ls.length - 1; i >= 0; i--) { var k = ls.key(i); if (k && k.slice(0, 4) == 'cxm:') ls.removeItem(k); }
+					window.sessionStorage.clear();
+					if (was) document.cookie = 'cx_mode=; path=/; max-age=0';
+					ls.setItem('cx.setup', ID);
+				} catch (e) {}
+			})('{{ setupid }}');
+		</script>
+		{% endif %}
 		<script>
 			(function() {
 				var root = document.documentElement, pref = null;

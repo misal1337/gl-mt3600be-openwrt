@@ -1,0 +1,10 @@
+#!/bin/sh
+# This setup's own number, for the web interface: a browser that remembers
+# another one talked to this router before a factory reset, and drops all it
+# kept from then (header.ut). /etc/neophoenix/ is kept by an upgrade and
+# gone after a reset. Random, says nothing about the router.
+F=/etc/neophoenix/setup-id
+[ -s "$F" ] && exit 0
+mkdir -p "${F%/*}"
+head -c 8 /dev/urandom | hexdump -v -e '1/1 "%02x"' > "$F"
+exit 0
