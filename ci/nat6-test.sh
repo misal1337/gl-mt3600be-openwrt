@@ -118,6 +118,26 @@ $N6 apply n6up1; ip -6 rule show pref 999 | grep -q 'iif tailscale0' && echo TAI
 # a VPN that carries all traffic: its IPv6 block holds
 ( RUN=/var/run/neophoenix; . /lib/functions/neophoenix.sh; . /usr/lib/neophoenix/vpnguard-v6.sh; v6_load "n6up1 n6up2" "" "" )
 echo "vpnblock: $(ask)"; nft delete table inet np_vpn6 2>/dev/null
+# a VPN that carries IPv6: the devices' goes through it, not by the Primary
+# (its server is at the second provider, the Primary is the first)
+if modprobe wireguard 2>/dev/null && command -v wg >/dev/null; then
+	umask 077; wg genkey > /tmp/n6t/k1; wg genkey > /tmp/n6t/k2
+	ip link add n6vpn type wireguard; ip -6 addr add fd55::2/64 dev n6vpn nodad
+	wg set n6vpn private-key /tmp/n6t/k1 peer $(wg pubkey < /tmp/n6t/k2) endpoint 198.18.2.1:51999 allowed-ips ::/0
+	ip netns exec n6isp2 ip link add n6srv type wireguard
+	ip netns exec n6isp2 sh -c "ip -6 addr add fd55::1/64 dev n6srv nodad; wg set n6srv listen-port 51999 private-key /tmp/n6t/k2 peer $(wg pubkey < /tmp/n6t/k1) allowed-ips fd55::2/128; ip link set n6srv up"
+	ip link set n6vpn up
+	z=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='wan'$/\1/p" | head -n1)
+	uci add_list firewall.$z.device=n6vpn; uci commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1
+	( RUN=/var/run/neophoenix; . /lib/functions/neophoenix.sh; . /usr/lib/neophoenix/vpnguard-v6.sh; V6_TABLE=97; V6_BACK=96
+	v6_load "n6up1 n6up2" "" n6vpn; v6_rules n6vpn; ip -6 rule add pref 997 fwmark 0x0/0x1000 lookup 97 )
+	$N6 apply n6up1; echo "vpn6: $(ask) $(wg show n6vpn latest-handshakes | awk '{ print ($2 > 0 ? "tunnel" : "no-handshake") }')"
+	# the tunnel gone: blocked, not by the Primary
+	ip link del n6vpn; echo "vpn6down: $(ask)"
+	( RUN=/var/run/neophoenix; . /lib/functions/neophoenix.sh; . /usr/lib/neophoenix/vpnguard-v6.sh; V6_TABLE=97; V6_BACK=96; v6_rules "" )
+	while ip -6 rule del pref 997 2>/dev/null; do :; done
+	nft delete table inet np_vpn6; echo "vpn6off: $(ask)"; umask 022
+fi
 # Passthrough: nothing of ours is left
 uci set dhcp.n6lan.ra=relay; o=$(uci show dhcp | sed -n "s/^\(dhcp\.[^.]*\.ra\)='server'$/\1/p"); for x in $o; do uci set $x=disabled; done
 $N6 apply n6up1; ip -6 rule show pref 999 | grep -q . || { nft list table inet np_nat6 >/dev/null 2>&1 || echo PASSTHROUGH_OFF; }
