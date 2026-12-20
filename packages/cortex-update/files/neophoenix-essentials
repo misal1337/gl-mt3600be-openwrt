@@ -1,6 +1,6 @@
 #!/bin/sh
 # neophoenix-essentials <out.tgz> [--program]: a sysupgrade-style archive of only the
-# Tailscale login and the SSL certificates, for a firmware upgrade or a
+# Tailscale login, ZeroTier and the SSL certificates, for a firmware upgrade or a
 # factory reset that keeps just these (sysupgrade -f, or /sysupgrade.tgz
 # kept by jffs2reset -k and unpacked at the next boot):
 #
@@ -10,6 +10,9 @@
 #               factory reset: it works at once, without a download. Not for
 #               an upgrade, which installs the latest release. Exit status 3:
 #               no program here, or no room in /tmp for it
+#   ZeroTier    /etc/neophoenix-zerotier (its identity: the same device, so
+#               no new approval) and its settings (neophoenix.zerotier);
+#               its service makes the firewall zone again
 #   SSL         /etc/acme (acme.sh: accounts, renewals), /etc/ssl/acme (the
 #               issued and uploaded certificates), /etc/config/acme,
 #               /etc/uhttpd.crt|key and /etc/ttyd.crt|key
@@ -30,7 +33,7 @@ umask 022
 T=$(mktemp -d /tmp/neophoenix-essentials.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
 
-for p in /etc/tailscale /etc/config/cortex-tailscale /etc/acme /etc/ssl/acme /etc/config/acme \
+for p in /etc/tailscale /etc/config/cortex-tailscale /etc/neophoenix-zerotier /etc/acme /etc/ssl/acme /etc/config/acme \
 	/etc/uhttpd.crt /etc/uhttpd.key /etc/ttyd.crt /etc/ttyd.key; do
 	[ -e "$p" ] || continue
 	mkdir -p "$T$(dirname "$p")" && cp -a "$p" "$T$(dirname "$p")/" || exit 1
@@ -60,6 +63,14 @@ mkdir -p "$T/etc/uci-defaults"
 		v=$(uci -q get "ttyd.@ttyd[0].$o") && [ -n "$v" ] && echo "uci -q get ttyd.@ttyd[0] >/dev/null && uci -q set ttyd.@ttyd[0].$o=$(q "$v")"
 	done
 	echo 'uci -q commit uhttpd; uci -q commit ttyd'
+	if uci -q get neophoenix.zerotier.network >/dev/null; then
+		echo '[ -e /etc/config/neophoenix ] || touch /etc/config/neophoenix'
+		echo 'uci -q set neophoenix.zerotier=zerotier'
+		for o in network enabled lan allowed; do
+			v=$(uci -q get "neophoenix.zerotier.$o") && [ -n "$v" ] && echo "uci -q set neophoenix.zerotier.$o=$(q "$v")"
+		done
+		echo 'uci -q commit neophoenix'
+	fi
 	if [ $program = 1 ]; then
 		# a damaged program would never be replaced: without one, the service downloads it
 		echo "(cd / && sha256sum -c >/dev/null 2>&1) <<'EOF' || rm -f /usr/sbin/tailscale /usr/sbin/tailscaled"

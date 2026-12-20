@@ -149,12 +149,12 @@ return view.extend({
 		const v = r?.version;
 		const ver = v ? [ v.dist, v.version, v.revision ].filter(Boolean).join(' ') : _('Unknown');
 		const kv = (k, val) => E('div', { 'class': 'u-kv' }, [ E('span', {}, [ k ]), E('span', { 'class': 'u-mono' }, [ val ]) ]);
-		/* what stays: all settings, only the Tailscale login and SSL certificates, or nothing */
+		/* what stays: all settings, only the Tailscale, ZeroTier and SSL certificates, or nothing */
 		const f = new set.Form();
 
 		f.radios('mode', _('Settings'), 'all', [
 			[ 'all', _('Upgrade (preserve all settings)') ],
-			[ 'essentials', _('Upgrade (preserve Tailscale login and SSL certificates)') ],
+			[ 'essentials', _('Upgrade (preserve Tailscale, ZeroTier and SSL certificates)') ],
 			[ 'none', _('Factory Reset (clear all settings)') ]
 		], { help: _('Without all settings the router starts at its defaults (https://192.168.8.1); choose Factory Reset for a clean start or when going back to GL.iNet firmware.') });
 
@@ -197,7 +197,7 @@ return view.extend({
 			ui.showModal(_('Installing firmware'), [
 				E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
 				E('p', { 'class': 'u-muted' }, [ keep ? _('This page reloads when the router answers again.') :
-					mode == 'essentials' ? _('The settings are reset, except the Tailscale login and SSL certificates: connect to the router again and open https://192.168.8.1.') :
+					mode == 'essentials' ? _('The settings are reset, except Tailscale, ZeroTier and the SSL certificates: connect to the router again and open https://192.168.8.1.') :
 					_('The settings are reset: connect to the router again and open https://192.168.8.1.') ])
 			]);
 		};

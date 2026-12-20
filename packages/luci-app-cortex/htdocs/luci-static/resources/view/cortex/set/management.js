@@ -522,14 +522,14 @@ return view.extend({
 			}));
 		};
 
-		/* factory reset: everything, or everything but the Tailscale login and SSL certificates */
+		/* factory reset: everything, or everything but the Tailscale, ZeroTier and SSL certificates */
 		const reset = (ev) => {
 			const opener = ev.currentTarget;
 			const close = () => { ui.hideModal(); opener.focus(); };
 			const f = new set.Form();
 
 			f.radios('mode', _('Reset'), 'essentials', [
-				[ 'essentials', _('Reset (preserve Tailscale login and SSL certificates)') ],
+				[ 'essentials', _('Reset (preserve Tailscale, ZeroTier and SSL certificates)') ],
 				[ 'all', _('Factory Reset (clear all settings)') ]
 			], { help: _('Wi-Fi, passwords, networks and every other setting return to the defaults. The router restarts at https://192.168.8.1 with its default Wi-Fi.') });
 
@@ -545,7 +545,7 @@ return view.extend({
 
 							ui.showModal(_('Resetting…'), [
 								E('p', { 'class': 'spinning' }, [ _('Restoring the defaults, then restarting. This takes a few minutes.') ]),
-								E('p', { 'class': 'u-muted' }, [ mode == 'essentials' ? _('The Tailscale login and SSL certificates are kept. Connect to the router again and open https://192.168.8.1.') :
+								E('p', { 'class': 'u-muted' }, [ mode == 'essentials' ? _('Tailscale, ZeroTier and the SSL certificates are kept. Connect to the router again and open https://192.168.8.1.') :
 									_('Connect to the router again and open https://192.168.8.1.') ])
 							]);
 							/* essentials: up to half a minute to pack the Tailscale program, with the router still answering */

@@ -4,7 +4,7 @@
 #   all          every setting back to the defaults; the saved Tailscale
 #                copy in the "log" partition is erased too
 #   essentials   the same, but Tailscale (its login, and the program when
-#                there is room for it) and the SSL certificates stay
+#                there is room for it), ZeroTier and the SSL certificates stay
 #                (neophoenix-essentials): their archive is put at
 #                /sysupgrade.tgz, which jffs2reset -k and the next boot's
 #                cleanup keep, and preinit unpacks it before anything starts
@@ -44,7 +44,7 @@ if [ "$mode" = essentials ]; then
 		/usr/libexec/neophoenix-essentials "$A" || { log "could not save the Tailscale login and certificates; nothing was reset"; exit 1; }
 		cp "$A" /sysupgrade.tgz && sync || { rm -f /sysupgrade.tgz; log "could not store the archive; nothing was reset"; exit 1; }
 	fi
-	log "factory reset, keeping the Tailscale login and SSL certificates"
+	log "factory reset, keeping Tailscale, ZeroTier and SSL certificates"
 	jffs2reset -y -k && reboot
 else
 	[ -x /usr/libexec/cortex-tailscale-keep ] && /usr/libexec/cortex-tailscale-keep erase

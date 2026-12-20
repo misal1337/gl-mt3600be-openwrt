@@ -17,7 +17,7 @@
 //                                for /tmp/firmware.bin (LuCI's upload path)
 //   file_install { sha256, keep, mode }
 //                           mode: all (keep, the default), essentials (only
-//                           the Tailscale login and SSL certificates) or none
+//                           the Tailscale, ZeroTier and SSL certificates) or none
 //                           -> { ok, started } | { ok: false, error }
 //   factory_reset { mode }  all | essentials (keeps the Tailscale login and
 //                           SSL certificates); restarts the router

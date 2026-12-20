@@ -22,7 +22,7 @@
 //   cortex-update file install --sha256 H [--keep 1|essentials|0] [--wait]
 //       check that file again (the same SHA-256 as when it was checked)
 //       and start sysupgrade: --keep 1 (default) keeps all settings,
-//       essentials only the Tailscale login and the SSL certificates
+//       essentials only the Tailscale, ZeroTier and the SSL certificates
 //       (neophoenix-essentials), 0 none (the saved Tailscale copy in the
 //       "log" partition is erased too); progress as for install (tag "file")
 //   cortex-update auto         the daily cron run: check, and install
@@ -47,7 +47,7 @@ import * as up from 'cortex.update';
 
 const CONF = 'cortex-update';
 const UA = 'cortex-update/1.0 (OpenWrt)';
-/* the Tailscale login and SSL certificates for an upgrade that keeps only them */
+/* the Tailscale, ZeroTier and SSL certificates for an upgrade that keeps only them */
 const ESS_TGZ = '/tmp/neophoenix-essentials.tgz';
 
 let RUN = '/var/run/cortex-update';
@@ -687,7 +687,7 @@ function cmd_file(o) {
 	P.flavour = i.flavour;
 	P.install_started = time();
 	progress(P);
-	log(`installing an uploaded image (SHA-256 ${o.sha256}) over ${i.release ?? 'unknown'}; settings ${{ all: 'kept', essentials: 'reset, Tailscale login and SSL certificates kept', none: 'reset' }[mode]}`);
+	log(`installing an uploaded image (SHA-256 ${o.sha256}) over ${i.release ?? 'unknown'}; settings ${{ all: 'kept', essentials: 'reset, Tailscale, ZeroTier and SSL certificates kept', none: 'reset' }[mode]}`);
 
 	/* essentials: sysupgrade restores only this archive (-f) instead of the
 	   settings; none: the saved Tailscale copy goes too, so nothing comes back */

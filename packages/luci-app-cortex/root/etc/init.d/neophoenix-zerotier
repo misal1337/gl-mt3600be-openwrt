@@ -9,6 +9,8 @@ USE_PROCD=1
 start_service() {
 	[ "$(uci -q get neophoenix.zerotier.enabled)" = 1 ] && [ -x /usr/bin/zerotier-one ] || return 0
 	/usr/sbin/neophoenix-zerotier prepare || return 0
+	# missing after a reset that kept ZeroTier; changes nothing otherwise
+	/usr/sbin/neophoenix-zerotier firewall
 
 	procd_open_instance zerotier
 	procd_set_param command /usr/bin/zerotier-one /var/lib/zerotier-one
