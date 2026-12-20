@@ -40,7 +40,9 @@ dev() {
 # header of the saved copy: "<length> <sha256>", or nothing
 header() {
 	local m=$1 h
-	h=$(dd if="/dev/$m" bs=128 count=1 2>/dev/null | head -n1)
+	# the line is about 143 bytes: 128 cut it, and every restore found a
+	# "damaged" copy and every hourly check a "changed" login
+	h=$(dd if="/dev/$m" bs=256 count=1 2>/dev/null | head -n1)
 	case "$h" in "$MAGIC "*) echo "${h#"$MAGIC "}" ;; esac
 }
 

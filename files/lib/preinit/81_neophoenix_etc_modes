@@ -1,0 +1,12 @@
+# An archive made by NeoPhoenix 2.13 or older (factory reset or upgrade that
+# keeps only the Tailscale login and the certificates) holds /etc as 0700.
+# Unpacked by 80_mount_root just before this, it kept ubusd (its own user)
+# from starting, and the boot stopped there for good.
+neophoenix_etc_modes() {
+	local d
+	for d in /etc /etc/config /etc/uci-defaults /etc/ssl; do
+		[ -d "$d" ] && chmod 755 "$d"
+	done
+}
+
+[ "$INITRAMFS" = "1" ] || boot_hook_add preinit_main neophoenix_etc_modes

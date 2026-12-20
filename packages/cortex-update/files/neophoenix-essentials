@@ -18,6 +18,10 @@
 out=$1
 [ -n "$out" ] || { echo "usage: $0 <out.tgz>" >&2; exit 2; }
 
+# started by rpcd, whose umask is 077: /etc itself would go into the archive
+# as 0700, and unpacked at the next boot no service that is not root could
+# read anything in it any more: ubusd did not start and the boot stopped there
+umask 022
 T=$(mktemp -d /tmp/neophoenix-essentials.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
 
@@ -44,4 +48,6 @@ mkdir -p "$T/etc/uci-defaults"
 } > "$T/etc/uci-defaults/98-neophoenix-kept-certs"
 chmod 755 "$T/etc/uci-defaults/98-neophoenix-kept-certs"
 
+# the archive holds the login and the keys: for root only
+umask 077
 tar -czf "$out.tmp" -C "$T" etc && mv "$out.tmp" "$out"

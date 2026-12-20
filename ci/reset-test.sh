@@ -77,6 +77,7 @@ state() {
 		echo "ts=$(cat /etc/tailscale/tailscaled.state 2>/dev/null) tsconf=$(uci -q get cortex-tailscale.main.installed)"
 		echo "key=$(cat /etc/ssl/acme/example.org.key 2>/dev/null) acme=$(cat /etc/acme/example.org_ecc/example.org.conf 2>/dev/null)"
 		echo "webcert=$(uci -q get uhttpd.main.cert) tgz=$([ -e /sysupgrade.tgz ] && echo left || echo gone)"
+		echo "modes=$(ls -ld /etc /etc/config /etc/uci-defaults | cut -c1-10 | tr "\n" " ")"
 		echo "romweb=$([ -f /rom/etc/config/uhttpd ] && echo yes || echo no)"'
 }
 
@@ -86,18 +87,20 @@ S 'mount | grep -E " /overlay | / "; cat /proc/mtd 2>/dev/null; df -h /overlay |
 log "1. Factory Reset (preserve Tailscale login and SSL certificates)"
 put; setup one
 S '/usr/libexec/neophoenix-essentials /tmp/e.tgz && tar -tzf /tmp/e.tgz | sort && echo "--- uci-defaults:" && tar -xzOf /tmp/e.tgz etc/uci-defaults/98-neophoenix-kept-certs'
-S 'setsid /usr/libexec/neophoenix-reset essentials </dev/null >/dev/null 2>&1 &'
+# umask 077 as from the web page (rpcd): /etc must still not come back as 0700
+S 'umask 077; setsid /usr/libexec/neophoenix-reset essentials </dev/null >/dev/null 2>&1 &'
 cycle "reset essentials" && { state | tee "$W/r1.txt"
 	grep -q "host=OpenWrt marker=no" "$W/r1.txt" || bad "reset essentials: the settings were not reset"
 	grep -q "ts=state-one tsconf=1" "$W/r1.txt" || bad "reset essentials: the Tailscale login is gone"
 	grep -q "key=KEY acme=ACC" "$W/r1.txt" || bad "reset essentials: the certificates are gone"
+	grep -q "modes=drwxr-xr-x drwxr-xr-x drwxr-xr-x" "$W/r1.txt" || bad "reset essentials: /etc came back with the wrong mode"
 	grep -q "tgz=gone" "$W/r1.txt" || bad "reset essentials: /sysupgrade.tgz was left behind"
 	! grep -q "romweb=yes" "$W/r1.txt" || grep -q "webcert=/etc/ssl/acme/example.org.fullchain.crt" "$W/r1.txt" ||
 		bad "reset essentials: the web server does not use the kept certificate"; }
 
 log "2. Factory Reset (clear all settings)"
 put; setup two
-S 'setsid /usr/libexec/neophoenix-reset all </dev/null >/dev/null 2>&1 &'
+S 'umask 077; setsid /usr/libexec/neophoenix-reset all </dev/null >/dev/null 2>&1 &'
 cycle "reset all" && { state | tee "$W/r2.txt"
 	grep -q "host=OpenWrt marker=no" "$W/r2.txt" || bad "reset all: the settings were not reset"
 	grep -q "ts= " "$W/r2.txt" || bad "reset all: the Tailscale login was kept"
@@ -106,10 +109,11 @@ cycle "reset all" && { state | tee "$W/r2.txt"
 log "3. Upgrade (preserve Tailscale login and SSL certificates): sysupgrade -f"
 put; setup three
 S 'cat > /tmp/fw.img.gz' < "$W/$f"
-S '/usr/libexec/neophoenix-essentials /tmp/e.tgz && sysupgrade -T /tmp/fw.img.gz && (setsid sysupgrade -v -f /tmp/e.tgz /tmp/fw.img.gz </dev/null >/dev/null 2>&1 &)'
+S 'umask 077; /usr/libexec/neophoenix-essentials /tmp/e.tgz && sysupgrade -T /tmp/fw.img.gz && (setsid sysupgrade -v -f /tmp/e.tgz /tmp/fw.img.gz </dev/null >/dev/null 2>&1 &)'
 cycle "upgrade essentials" && { state | tee "$W/r3.txt"
 	grep -q "host=OpenWrt marker=no" "$W/r3.txt" || bad "upgrade essentials: the settings were kept"
 	grep -q "ts=state-three tsconf=1" "$W/r3.txt" || bad "upgrade essentials: the Tailscale login is gone"
+	grep -q "modes=drwxr-xr-x drwxr-xr-x drwxr-xr-x" "$W/r3.txt" || bad "upgrade essentials: /etc came back with the wrong mode"
 	grep -q "key=KEY acme=ACC" "$W/r3.txt" || bad "upgrade essentials: the certificates are gone"; }
 
 log "result"
