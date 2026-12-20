@@ -63,12 +63,15 @@ for t in $(seq 30); do sleep 1; $D ip -6 route 2>/dev/null | grep -q ^default &&
 	ip -6 route | grep -q 'default from 2001:db8:1' && ip -6 route | grep -q 'default from 2001:db8:2' && break; done
 echo "device: $($D ip -6 -o addr show dev e0 scope global | awk '{ print $4 }' | tr '\n' ' ')after ${t}s"
 $D ip -6 addr show dev e0 scope global | grep -q 'inet6 [23]' || echo ONLY_PRIVATE
-echos() { ip netns exec n6isp$1 awk '$1 == "Icmp6InEchos" { print $2 }' /proc/net/snmp6; }
+# (only the device's questions, 147 bytes: the router's own checks, ip6check
+# and the status for the pages, ask the same address at any moment)
+for i in 1 2; do ip netns exec n6isp$i nft 'table inet c { chain i { type filter hook prerouting priority 0; icmpv6 type echo-request meta length 147 counter; }; }'; done
+echos() { ip netns exec n6isp$1 nft list table inet c | sed -n 's/.*packets \([0-9]*\).*/\1/p'; }
 # asks from the device; prints which provider was asked and whether it answered
 ask() {
 	local a b r
 	a=$(echos 1); b=$(echos 2)
-	$D ping -6 -c 2 -W 1 ${1:-$A} >/dev/null 2>&1 && r=ok || r=none
+	$D ping -6 -s 99 -c 2 -W 1 ${1:-$A} >/dev/null 2>&1 && r=ok || r=none
 	[ "$(echos 1)" = "$a" ] || r="$r isp1"; [ "$(echos 2)" = "$b" ] || r="$r isp2"
 	echo $r
 }
