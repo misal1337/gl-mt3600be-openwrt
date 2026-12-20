@@ -344,6 +344,8 @@ mw_restart() {
 	# default route into the table of the connection that had its number: the
 	# failover then sent everything back to the dead connection (2.15 test)
 	/etc/init.d/mwan3 stop >/dev/null 2>&1
+	# from here IPv4 follows the new order: the devices' IPv6 with it, not seconds later
+	[ ! -x /usr/sbin/neophoenix-wanfollow ] || /usr/sbin/neophoenix-wanfollow ip6 </dev/null >/dev/null 2>&1 9>&- &
 	for r in 1 2 3 4 5 6; do
 		pgrep -f /usr/sbin/mwan3rtmon >/dev/null || break
 		[ "$r" -lt 5 ] || pkill -9 -f /usr/sbin/mwan3rtmon

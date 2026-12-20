@@ -29,7 +29,7 @@ run; ls $R/v6bad-* >/dev/null 2>&1 || echo BOTH
 rm -f $R/v6bad-*; ip netns exec np6b ip -6 addr del 2606:4700:4700::1111/128 dev lo
 run; [ "$(echo $R/v6bad-*)" = "$R/v6bad-np6b" ] && echo DEADB
 ip netns exec np6b ip -6 addr add 2606:4700:4700::1111/128 dev lo nodad
-run; run; [ -e $R/v6bad-np6b ] && { run; run; run; [ -e $R/v6bad-np6b ] || echo BACK; }
+run; [ -e $R/v6bad-np6b ] && { run; [ -e $R/v6bad-np6b ] || echo BACK; }
 rm -f $R/v6bad-* $R/v6good-*; mv /tmp/np6save/* $R/ 2>/dev/null
 for n in 1 2; do ip -6 rule del from 2001:db8:$n::2 lookup 99$n pref 890; done
 ip netns del np6a; ip netns del np6b; ip link del np6a 2>/dev/null; ip link del np6b 2>/dev/null; rm -rf /tmp/np6*

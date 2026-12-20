@@ -153,7 +153,7 @@ off() {
 }
 
 apply() {
-	local list ways= n=0 d c w t want key nat lost= old lines
+	local list ways= n=0 d c w t want key nat lost= old lines devs old2
 	P=$1
 	DUMP=$(ubus -S call network.interface dump 2>/dev/null)
 	[ -n "$DUMP" ] || return 0
@@ -174,9 +174,22 @@ apply() {
 	done
 	[ -n "$ways" ] || ways="- $T0 none -
 "
+	# (without the last newline, as it is read back: else nothing ever was the
+	# same, and every minute cut the devices' connections)
 	key="$list
-$ways"
+${ways%?}"
 	nat=$(nat_rules)
+	# a device with a public address that is not from its network (left from
+	# Passthrough or an older prefix) gets no answers, whatever it asks, not even
+	# a refusal: the address is withdrawn below (neophoenix-relay6 stale)
+	devs=$(echo "$list" | sed 's/ .*//' | grep -v '^tailscale0$' | sort -u)
+	# an exit node that carries no IPv6 (exit6): refused at once, so that the
+	# devices take IPv4 instead of waiting for an answer
+	[ ! -e "$RUN/exit6none" ] || nat="$nat
+			}
+			chain exit6 {
+				type filter hook forward priority -5; policy accept;
+				iifname != \"tailscale0\" oifname \"tailscale0\" ip6 daddr 2000::/3 reject with icmpv6 type admin-prohibited"
 	old=$(cat "$RUN/nat6.key" 2>/dev/null)
 	if [ "$key" = "$old" ]; then
 		[ "$(ip -6 rule show pref $PREF | wc -l)" = $(( $(echo "$list" | wc -l) * 3 )) ] || lost=1
@@ -204,6 +217,12 @@ $ways"
 		NFT
 		echo "$nat" > "$RUN/nat6.nft"
 	fi
+	# once a minute while there is one
+	if [ -n "$devs" ]; then
+		old2=$(/usr/libexec/neophoenix-relay6 stale $devs 2>/dev/null)
+		[ -z "$old2" ] || [ "$old2" = "$(cat "$RUN/nat6.stale" 2>/dev/null)" ] || log "addresses devices still had from another network, withdrawn: $(echo "$old2" | tr '\n' ' ')"
+		echo "$old2" > "$RUN/nat6.stale"
+	fi
 	[ -n "$lost" ] || return 0
 
 	echo "$ways" | while read -r c t d w; do
@@ -223,7 +242,9 @@ $ways"
 		rules_off
 		echo "$list" | while read -r d c; do
 			t=$(echo "$ways" | awk -v c="${c:--}" '$1 == c { print $2; exit }')
-			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup 52 suppress_prefixlength 0
+			# (table 52 has a default only while an exit node is chosen: the devices
+			# take it from the first packet; the tailnet's own through here do not)
+			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup 52 $([ "$d" = tailscale0 ] && echo suppress_prefixlength 0)
 			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup main suppress_prefixlength 0
 			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup "${t:-$T0}"
 		done
@@ -233,6 +254,25 @@ $ways"
 	# they start again at once instead of waiting
 	[ -z "$old" ] || [ "$key" = "$old" ] || conntrack -D -f ipv6 --src-nat >/dev/null 2>&1
 	log "$(echo "$list" | while read -r d c; do echo "$d by $(echo "$ways" | awk -v c="${c:--}" '$1 == c { print ($3 == "none" ? c " (no IPv6)" : c); exit }')"; done | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+}
+
+# a Tailscale exit node takes the devices' IPv6 whether it has any or not (one
+# on a NAS had none): asked here, for neophoenix-nat6's refusal above
+exit6() {
+	local a ok= had=
+	[ -e "$RUN/exit6none" ] && had=1
+	if ip -6 route show default table 52 2>/dev/null | grep -q tailscale0; then
+		for a in 2606:4700:4700::1111 2001:4860:4860::8888 2606:4700:4700::1111; do
+			ping -6 -c 1 -W 3 -I tailscale0 "$a" >/dev/null 2>&1 && { ok=1; break; }
+		done
+	else
+		ok=1
+	fi
+	[ -n "$ok" ] && rm -f "$RUN/exit6none" || : > "$RUN/exit6none"
+	[ "$ok$had" = 1 ] && return 0
+	[ -n "$ok" ] && log "exit node: IPv6 goes through it" || log "exit node: it carries no IPv6, the devices use IPv4"
+	flock 9
+	apply ""
 }
 
 js() { printf '%s' "$1" | tr -d '"\\\000-\037'; }
@@ -270,7 +310,7 @@ check() {
 		done
 	done
 	rm -f $ct
-	printf '{"time":%s,"mode":"%s","via":"%s","router":%s,"vpn":%s,"devices":[%s]}\n' "$(date +%s)" $mode "$(js "$p")" $ok "$([ -s "$RUN/vpn.v6block" ] && echo true || echo false)" "$out" > "$RUN/ip6.json.n" &&
+	printf '{"time":%s,"mode":"%s","via":"%s","router":%s,"vpn":%s,"devices":[%s]}\n' "$(date +%s)" $mode "$(js "$p")" $ok "$({ [ -s "$RUN/vpn.v6block" ] || ip -6 route show default table 52 2>/dev/null | grep -q tailscale0; } && echo true || echo false)" "$out" > "$RUN/ip6.json.n" &&
 		mv "$RUN/ip6.json.n" "$RUN/ip6.json"
 }
 
@@ -278,6 +318,9 @@ case "$1" in
 check)
 	exec 8>/var/lock/neophoenix-nat6-check.lock
 	flock -n 8 || exit 0
+	exec 9>/var/lock/neophoenix-nat6.lock
+	exit6
+	exec 9>&-
 	check ;;
 apply)
 	exec 8>/var/lock/neophoenix-nat6.lock

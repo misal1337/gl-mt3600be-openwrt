@@ -13,5 +13,11 @@ case "$(uci -q get "network.$INTERFACE.proto")" in
 		exit 0 ;;
 esac
 [ -x /usr/sbin/neophoenix-wanfollow ] || exit 0
+# the connection is back: its IPv6 counts as back with it (neophoenix-ip6check
+# looks again within a minute)
+case "$ACTION" in ifup|connected) for c in "$INTERFACE" "${INTERFACE}6" "${INTERFACE}_6"; do rm -f "/var/run/neophoenix/v6bad-$c" "/var/run/neophoenix/v6good-$c"; done ;; esac
+# the devices' IPv6 at once, so that it never stays behind with one provider
+# while IPv4 is already with the other
+/usr/sbin/neophoenix-wanfollow ip6 </dev/null >/dev/null 2>&1 &
 # after netifd (and mwan3) have settled the routes
 ( sleep 3; /usr/sbin/neophoenix-wanfollow ) >/dev/null 2>&1 &

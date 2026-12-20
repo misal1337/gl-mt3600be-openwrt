@@ -13,6 +13,10 @@
 //   deprecate IFACE   withdraw IFACE's remembered /64s on every network that
 //                     takes the relay (ra=relay, not a master), 3 times 1 s
 //                     apart; /64s the current master also has are kept
+//   stale DEVICE...   a network that hands out its own addresses: withdraw
+//                     every public /64 devices there still use that is not
+//                     the network's (left from Passthrough, or from a prefix
+//                     the provider has changed): no answer ever reaches them
 
 import * as fs from 'fs';
 import * as socket from 'socket';
@@ -21,7 +25,7 @@ import { cursor } from 'uci';
 
 const RUN = '/var/run/neophoenix';
 const cmd = ARGV[0], ifc = ARGV[1];
-if (!(cmd in [ 'note', 'deprecate' ]) || !match(ifc ?? '', /^[A-Za-z0-9_]+$/)) {
+if (!(cmd in [ 'note', 'deprecate', 'stale' ]) || !match(ifc ?? '', cmd == 'stale' ? /^[A-Za-z0-9_.-]+$/ : /^[A-Za-z0-9_]+$/)) {
 	warn('usage: neophoenix-relay6 note|deprecate IFACE\n');
 	exit(1);
 }
@@ -52,6 +56,64 @@ if (cmd == 'note') {
 	exit(0);
 }
 
+function u32(v) { return chr((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
+
+/* type 134 code 0, checksum (kernel), hop limit unset, no flags, router
+ * lifetime 1800 s (a 0 would drop this router as the devices' default:
+ * the relayed RAs come from the same link-local address), reachable and
+ * retrans unset; then source link-layer address and one PIO per /64 */
+function ra(mac, gone, valid) {
+	let m = '';
+	for (let h in split(mac, ':')) m += chr(hex(h));
+	let pkt = chr(134, 0, 0, 0, 0, 0, 0x07, 0x08) + u32(0) + u32(0) + chr(1, 1) + m;
+	for (let p in gone) {
+		const b = iptoarr(p + '::');
+		let pfx = '';
+		for (let x in b) pfx += chr(x);
+		pkt += chr(3, 4, 64, 0xc0) + u32(valid) + u32(0) + u32(0) + pfx;
+	}
+	return pkt;
+}
+
+function opened(dev, gone, valid) {
+	const mac = trim(fs.readfile(`/sys/class/net/${dev}/address`) ?? '');
+	const idx = +trim(fs.readfile(`/sys/class/net/${dev}/ifindex`) ?? '0');
+	if (!dev || !mac || !idx) return null;
+	const s = socket.create(socket.AF_INET6, socket.SOCK_RAW, 58);
+	if (!s) return null;
+	s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev);
+	s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255);
+	s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, idx);
+	return { s, dev, pkt: ra(mac, gone, valid) };
+}
+
+if (cmd == 'stale') {
+	const hexs = (b) => join('', map(slice(b, 0, 8), (x) => sprintf('%02x', x)));
+	for (let dev in slice(ARGV, 1)) {
+		if (!match(dev, /^[A-Za-z0-9_.-]+$/)) continue;
+		const own = {}, gone = [];
+		for (let l in split(fs.readfile('/proc/net/if_inet6') ?? '', '\n')) {
+			const f = split(trim(l), /[ ]+/);
+			if (f[5] == dev) own[substr(f[0], 0, 16)] = true;
+		}
+		const p = fs.popen(`ip -6 neigh show dev ${dev}`, 'r');
+		for (let l in split(p?.read('all') ?? '', '\n')) {
+			const b = match(l, /lladdr/) ? iptoarr(split(l, ' ')[0]) : null;
+			if (length(b) != 16 || (b[0] & 0xe0) != 0x20 || own[hexs(b)]) continue;
+			const n = join(':', map([ 0, 2, 4, 6 ], (k) => sprintf('%02x%02x', b[k], b[k + 1])));
+			if (!(n in gone) && length(gone) < 8) push(gone, n);
+		}
+		p?.close();
+		/* valid 0: never makes an address live longer (a host keeps it, unused, 2 hours at most) */
+		const x = length(gone) ? opened(dev, gone, 0) : null;
+		if (!x) continue;
+		x.s.send(x.pkt, 0, { family: socket.AF_INET6, address: 'ff02::1', port: 0 });
+		x.s.close();
+		print(`${dev} ${join(' ', gone)}\n`);
+	}
+	exit(0);
+}
+
 const noted = filter(split(trim(fs.readfile(`${RUN}/relay6-${ifc}`) ?? ''), '\n'), length);
 const uci = cursor();
 let keep = [], nets = [];
@@ -63,37 +125,10 @@ uci.foreach('dhcp', 'dhcp', (s) => {
 const gone = filter(noted, (p) => !(p in keep));
 if (!length(gone) || !length(nets)) exit(0);
 
-function u32(v) { return chr((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
-
-/* type 134 code 0, checksum (kernel), hop limit unset, no flags, router
- * lifetime 1800 s (a 0 would drop this router as the devices' default:
- * the relayed RAs come from the same link-local address), reachable and
- * retrans unset; then source link-layer address and one PIO per /64 */
-function ra(mac) {
-	let m = '';
-	for (let h in split(mac, ':')) m += chr(hex(h));
-	let pkt = chr(134, 0, 0, 0, 0, 0, 0x07, 0x08) + u32(0) + u32(0) + chr(1, 1) + m;
-	for (let p in gone) {
-		const b = iptoarr(p + '::');
-		let pfx = '';
-		for (let x in b) pfx += chr(x);
-		pkt += chr(3, 4, 64, 0xc0) + u32(7200) + u32(0) + u32(0) + pfx;
-	}
-	return pkt;
-}
-
 let sent = [];
 for (let n in nets) {
-	const dev = status(n).l3_device;
-	const mac = trim(fs.readfile(`/sys/class/net/${dev}/address`) ?? '');
-	const idx = +trim(fs.readfile(`/sys/class/net/${dev}/ifindex`) ?? '0');
-	if (!dev || !mac || !idx) continue;
-	const s = socket.create(socket.AF_INET6, socket.SOCK_RAW, 58);
-	if (!s) continue;
-	s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev);
-	s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255);
-	s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, idx);
-	push(sent, { s, dev, pkt: ra(mac) });
+	const x = opened(status(n).l3_device, gone, 7200);
+	if (x) push(sent, x);
 }
 if (!length(sent)) exit(0);
 

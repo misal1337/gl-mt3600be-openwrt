@@ -357,6 +357,13 @@ wg_mtu() {
 	( /usr/sbin/neophoenix-vpnmtu $1 </dev/null >/dev/null 2>&1 9>&- & )
 }
 
+# only the devices' IPv6, by the connection IPv4 uses now
+if [ "$1" = ip6 ]; then
+	p=$(primary)
+	[ -n "$p" ] && [ -x /usr/sbin/neophoenix-nat6 ] && /usr/sbin/neophoenix-nat6 apply "$p"
+	exit 0
+fi
+
 if [ "$1" = vpnfw ]; then
 	vpn_fw
 	vpn_v6src

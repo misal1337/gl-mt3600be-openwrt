@@ -85,6 +85,20 @@ $N6 apply n6up1; echo "back: $(ask)"
 k=$(ip -6 rule show pref 999; nft -s list table inet np_nat6; ip -6 route show table 80); $N6 apply n6up1
 [ "$k" = "$(ip -6 rule show pref 999; nft -s list table inet np_nat6; ip -6 route show table 80)" ] && echo STEADY
 ip -6 route flush table 80; $N6 apply n6up1; echo "healed: $(ask)"
+# nothing has changed: nothing is set again, and no connection is cut
+$N6 apply n6up1; $D ping -6 -c 1 -W 2 $A >/dev/null 2>&1
+c0=$(conntrack -L -f ipv6 --src-nat 2>/dev/null | grep -c .); m0=$(ls -l --full-time /var/run/neophoenix/nat6.key 2>/dev/null || date -r /var/run/neophoenix/nat6.key +%s); l0=$(logread | grep -c "IPv6: .*n6lan by"); sleep 2
+$N6 apply n6up1; $N6 apply n6up1
+c1=$(conntrack -L -f ipv6 --src-nat 2>/dev/null | grep -c .); m1=$(ls -l --full-time /var/run/neophoenix/nat6.key 2>/dev/null || date -r /var/run/neophoenix/nat6.key +%s); l1=$(logread | grep -c "IPv6: .*n6lan by")
+[ "$c0" -gt 0 ] && [ "$c1" -ge "$c0" ] && [ "$m0" = "$m1" ] && [ "$l0" = "$l1" ] && echo UNTOUCHED || echo "touched: $c0/$c1 $l0/$l1"
+# a device that still has a public address of the provider's own network (from
+# Passthrough): withdrawn, and it goes on with its private one
+S1=2001:db8:1:0:$($D ip -6 -o addr show dev e0 scope global | sed -n 's/.* inet6 fd[^/]*:\([0-9a-f]*:[0-9a-f]*:[0-9a-f]*:[0-9a-f]*\)\/64.*/\1/p' | head -n1)
+$D ip -6 addr add $S1/64 dev e0 valid_lft 9000 preferred_lft 9000 nodad noprefixroute; $D ip -6 route del 2001:db8:1::/64 dev e0 2>/dev/null
+echo "stale: $($D ip -6 route get $A | grep -o 'src 2001' ) $(ask)"
+ip -6 neigh replace $S1 lladdr $($D cat /sys/class/net/e0/address) dev n6lan; $N6 apply n6up1; sleep 1
+echo "withdrawn: $($D ip -6 addr show dev e0 | grep -A1 "$S1" | grep -o 'preferred_lft 0sec') $(ask)"
+$D ip -6 addr del $S1/64 dev e0; ip -6 neigh del $S1 dev n6lan
 # a connection chosen on the Networks page
 uci add_list network.n6lan.ip6class=n6up26; uci add_list network.n6lan.ip6class=local; uci commit network
 $N6 apply n6up1; echo "chosen2: $(ask)"
@@ -118,11 +132,16 @@ ip link add tailscale0 type dummy 2>/dev/null && ts=1; ip link set tailscale0 up
 ip -6 route add fd7a:115c:a1e0::/48 dev tailscale0 table 52
 via() { ip -6 route get "$1" from $($D ip -6 -o addr show dev e0 scope global | awk '{ sub(/\/.*/, "", $4); print $4; exit }') iif n6lan 2>&1 | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1; }
 echo "tailnet: $(via fd7a:115c:a1e0::9)"
-ip -6 route add default dev tailscale0 table 52; ip -6 rule add pref 992 fwmark 0x0/0xff0000 lookup 52
+ip -6 route add default dev tailscale0 table 52; echo "exitnow: $(via $A)"; ip -6 rule add pref 992 fwmark 0x0/0xff0000 lookup 52
 echo "exitnode: $(via $A)"
-ip -6 rule del pref 992; ip -6 route del default dev tailscale0 table 52
+U=$($D ip -6 -o addr show dev e0 scope global | sed -n 's/.* inet6 \(fd[^/]*\).*/\1/p' | head -n1)
+# (as tailscaled does with "allow LAN access": the router's networks stay out of it)
+ip -6 route add throw $(uci -q get network.globals.ula_prefix) table 52
+$D curl -6 -s -m 3 --interface "$U" -o /dev/null "http://[$A]/"; echo "exit6 unchecked: $?"
+$N6 check; $D curl -6 -s -m 3 --interface "$U" -o /dev/null "http://[$A]/"; [ $? = 7 ] && echo "exit6: refused"
+ip -6 rule del pref 992; ip -6 route del default dev tailscale0 table 52; ip -6 route del throw $(uci -q get network.globals.ula_prefix) table 52
 ip -6 route add fdaa:bbbb::/64 dev tailscale0; ip -6 rule add pref 985 to fdaa:bbbb::/64 lookup main; echo "zerotier: $(via fdaa:bbbb::5)"; ip -6 rule del pref 985; ip -6 route del fdaa:bbbb::/64 dev tailscale0
-echo "plain: $(via $A)"
+$N6 check; echo "plain: $(via $A)"; echo "exit6off: $(ask)"
 # tailnet devices that use this router as their exit node
 $N6 apply n6up1; ip -6 rule show pref 999 | grep -q 'iif tailscale0' && echo TAILNET_EXIT
 [ "$ts" = 1 ] && ip link del tailscale0; $N6 apply n6up1

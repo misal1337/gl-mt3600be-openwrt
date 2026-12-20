@@ -5,9 +5,10 @@
 # connection's IPv6 worked. While the LAN gets its IPv6 by Passthrough and
 # several uplinks have IPv6, each is asked; one that fails while another
 # answers is marked in /var/run/neophoenix/v6bad-<network>, and
-# beryl7-ip6mode relays from the next. IPv4 stays where it is. The mark goes
-# after five good minutes in a row, so a shaky line does not swap addresses
-# back and forth. Without Passthrough (neophoenix-nat6) the devices then use
+# it is not used for IPv6 (nor is any other instead). IPv4 stays where it is. The mark goes
+# after two good checks in a row (nothing moves to another connection any
+# more, so there is no swapping back and forth to guard against), or at once
+# when the whole connection comes back (hotplug 42-neophoenix-wanfollow). Without Passthrough (neophoenix-nat6) the devices then use
 # IPv4 until it is back: IPv6 never leaves by another connection than IPv4.
 # Nothing is marked when none answers (then it is not the
 # connection: a VPN, a block, or everything is down).
@@ -72,7 +73,7 @@ for e in $good; do
 	c=${e%%:*}
 	[ -e "$RUN/v6bad-$c" ] || continue
 	n=$(( $(cat "$RUN/v6good-$c" 2>/dev/null || echo 0) + 1 ))
-	if [ "$n" -ge 5 ]; then
+	if [ "$n" -ge 2 ]; then
 		rm -f "$RUN/v6bad-$c" "$RUN/v6good-$c"
 		changed=1
 		logger -t neophoenix "IPv6 on $c works again"
