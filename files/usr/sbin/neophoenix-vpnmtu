@@ -266,8 +266,17 @@ for i in $(np_vpns | grep -xF "${run:--}") $(np_vpns | grep -vxF "${run:--}"); d
 			# a margin below the largest clean size, on a 4-byte step
 			[ "$w" -lt "$max" ] && w=$(( (w - 16) / 4 * 4 ))
 			[ $w -lt 1000 ] && w=1000
-			echo "$p $w $now" > "$RUN/vpnmtu-$i"
-			echo "$w" > "$RUN/vpnlast-$i-$p"
+			# far below what should fit: the line may have been disturbed just
+			# then (an exit node switched on: 1000 instead of 1312), so once
+			# more in 10 minutes before it is believed
+			if [ "$w" -lt $((max - 150)) ] && [ "$(cat "$RUN/vpnlow-$i" 2>/dev/null)" != "$p" ]; then
+				echo "$p" > "$RUN/vpnlow-$i"
+				echo "$p $w $((now - AGE + 600))" > "$RUN/vpnmtu-$i"
+			else
+				[ "$w" -lt $((max - 150)) ] || rm -f "$RUN/vpnlow-$i"
+				echo "$p $w $now" > "$RUN/vpnmtu-$i"
+				echo "$w" > "$RUN/vpnlast-$i-$p"
+			fi
 			ip link set dev "$i" mtu "$old" 2>/dev/null
 			apply "$i" "$w" "measured through the tunnel on $p ($dev), path $pm"
 		else

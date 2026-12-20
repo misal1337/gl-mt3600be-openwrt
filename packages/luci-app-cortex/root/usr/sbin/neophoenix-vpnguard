@@ -415,6 +415,11 @@ check() {
 	wireguard\ *|amneziawg\ *|openvpn\ *) vpn_zone "${run#* }" ;;
 	tailscale\ *) ts_lan ;;
 	esac
+	# does the exit node carry IPv6? Refused at once when not (neophoenix-nat6)
+	case "$run" in
+	tailscale\ *) /usr/sbin/neophoenix-nat6 exit6 </dev/null >/dev/null 2>&1 8>&- 9>&- & ;;
+	*) [ ! -e "$RUN/exit6none" ] || /usr/sbin/neophoenix-nat6 exit6 </dev/null >/dev/null 2>&1 8>&- 9>&- & ;;
+	esac
 	vpn_rules "$eff"
 	exit_rules "$eff"
 	ts_wan "$run"

@@ -326,6 +326,10 @@ apply)
 	exec 8>/var/lock/neophoenix-nat6.lock
 	flock 8
 	apply "$2" ;;
+exit6)
+	exec 7>/var/lock/neophoenix-nat6-exit6.lock 9>/var/lock/neophoenix-nat6.lock
+	flock -n 7 || exit 0
+	exit6 ;;
 off) off ;;
 status)
 	cat "$RUN/nat6.key" 2>/dev/null

@@ -91,7 +91,7 @@ if (cmd == 'stale') {
 	const hexs = (b) => join('', map(slice(b, 0, 8), (x) => sprintf('%02x', x)));
 	for (let dev in slice(ARGV, 1)) {
 		if (!match(dev, /^[A-Za-z0-9_.-]+$/)) continue;
-		const own = {}, gone = [];
+		const own = {}, left = [];
 		for (let l in split(fs.readfile('/proc/net/if_inet6') ?? '', '\n')) {
 			const f = split(trim(l), /[ ]+/);
 			if (f[5] == dev) own[substr(f[0], 0, 16)] = true;
@@ -101,15 +101,15 @@ if (cmd == 'stale') {
 			const b = match(l, /lladdr/) ? iptoarr(split(l, ' ')[0]) : null;
 			if (length(b) != 16 || (b[0] & 0xe0) != 0x20 || own[hexs(b)]) continue;
 			const n = join(':', map([ 0, 2, 4, 6 ], (k) => sprintf('%02x%02x', b[k], b[k + 1])));
-			if (!(n in gone) && length(gone) < 8) push(gone, n);
+			if (!(n in left) && length(left) < 8) push(left, n);
 		}
 		p?.close();
 		/* valid 0: never makes an address live longer (a host keeps it, unused, 2 hours at most) */
-		const x = length(gone) ? opened(dev, gone, 0) : null;
+		const x = length(left) ? opened(dev, left, 0) : null;
 		if (!x) continue;
 		x.s.send(x.pkt, 0, { family: socket.AF_INET6, address: 'ff02::1', port: 0 });
 		x.s.close();
-		print(`${dev} ${join(' ', gone)}\n`);
+		print(`${dev} ${join(' ', left)}\n`);
 	}
 	exit(0);
 }
