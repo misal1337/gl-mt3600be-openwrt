@@ -331,6 +331,42 @@ return baseclass.extend({
 			window.setTimeout(() => b.remove(), 250);
 		};
 
+		/* the wheel scrolls what the pointer is on: over a rail, a side panel,
+		   a menu or a dialog the page behind it never moves, not even when the
+		   layer is at its end or has nothing to scroll (overscroll-behavior
+		   does not cover that). Over a panel's title its contents scroll. Set
+		   on a layer when the pointer first enters it, so the wheel over the
+		   page itself stays as smooth as without it. */
+		const LAYERS = '#u-rail, #u-side, #u-scrim, #u-bellmenu, #u-usermenu, #modal_overlay, .u-pnl, .u-colpick, .u-pick-list, .u-tl-scroll, .u-v6box, .u-wiz-side, .cbi-dropdown[open] > ul.dropdown';
+		const layers = new WeakSet();
+		const wheel = (ev) => {
+			if (ev.ctrlKey || ev.defaultPrevented)
+				return;
+
+			const layer = ev.currentTarget, x = ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY), d = x ? ev.deltaX || ev.deltaY : ev.deltaY;
+
+			for (let el = ev.target; el; el = el == layer ? null : el.parentElement) {
+				const room = x ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight, at = x ? el.scrollLeft : el.scrollTop;
+
+				if (room > 0 && (d > 0 ? at < room - 1 : at > 0) && /auto|scroll/.test(getComputedStyle(el)[x ? 'overflowX' : 'overflowY']))
+					return;
+			}
+
+			ev.preventDefault();
+
+			const body = x ? null : layer.querySelector(':scope > .u-pnl-body');
+
+			if (body && !body.contains(ev.target))
+				body.scrollTop += d * (ev.deltaMode == 1 ? 16 : ev.deltaMode == 2 ? body.clientHeight : 1);
+		};
+		document.addEventListener('pointerover', (ev) => {
+			for (let el = ev.target.closest?.(LAYERS); el; el = el.parentElement?.closest(LAYERS))
+				if (!layers.has(el)) {
+					layers.add(el);
+					el.addEventListener('wheel', wheel, { passive: false });
+				}
+		}, { passive: true });
+
 		/* LuCI reloads the page after a save: back to where it was scrolled to */
 		const KEY = 'u-scroll';
 		document.addEventListener('uci-applied', () => {

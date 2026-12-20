@@ -527,6 +527,8 @@ span.u-logo, span.u-login-logo {
 }
 #u-bellmenu[hidden] { display: none; }
 #u-bellmenu { max-height: calc(100vh - 64px); overflow-y: auto; }
+/* touch: a layer at its end does not move the page (the wheel: menu-cortex.js) */
+#u-side, #u-bellmenu, #modal_overlay, .u-colpick-l, .u-pick-list, .u-wiz-side, .cbi-dropdown[open] > ul.dropdown { overscroll-behavior-y: contain; }
 .u-bell-head { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
 .u-bell-clear { border: 0; background: none; color: var(--u-blue, #4797ff); font-size: 12px; cursor: pointer; padding: 4px; }
 .u-bell-clear[hidden], .u-bell-empty[hidden] { display: none; }

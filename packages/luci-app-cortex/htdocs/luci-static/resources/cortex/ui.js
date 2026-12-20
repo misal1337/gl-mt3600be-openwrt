@@ -294,6 +294,49 @@ const Table = baseclass.extend({
 	}
 });
 
+/*
+ * Every area has its scrollbar at its own right edge. The page scrolls in
+ * the window, whose bar is at the window's edge: in one line with an open
+ * panel's. While a panel is open that bar is hidden (app.css) and this one,
+ * beside the panel, shows and moves the page instead.
+ */
+const pageBar = {
+	on() {
+		if (!this.node) {
+			this.size = E('div');
+			this.node = E('div', { 'class': 'u-pagebar', 'aria-hidden': 'true', 'tabindex': '-1' }, [ this.size ]);
+			this.node.addEventListener('scroll', () => {
+				/* not the echo of our own follow(): that would stop a smooth scroll */
+				if (Math.abs(this.node.scrollTop - this.at) >= 2)
+					window.scrollTo(0, this.at = this.node.scrollTop);
+			}, { passive: true });
+			this.follow = () => {
+				const room = document.documentElement.scrollHeight - window.innerHeight;
+
+				this.node.hidden = room < 1;
+				this.size.style.height = `${this.node.clientHeight + room}px`;
+				this.node.scrollTop = window.scrollY;
+				this.at = this.node.scrollTop;
+			};
+			this.watch = new ResizeObserver(() => this.follow());
+			document.body.appendChild(this.node);
+		}
+
+		this.node.classList.add('on');
+		window.addEventListener('scroll', this.follow, { passive: true });
+		window.addEventListener('resize', this.follow);
+		this.watch.observe(document.getElementById('u-main') || document.body);
+		this.follow();
+	},
+
+	off() {
+		this.node?.classList.remove('on');
+		window.removeEventListener('scroll', this.follow);
+		window.removeEventListener('resize', this.follow);
+		this.watch?.disconnect();
+	}
+};
+
 const Panel = baseclass.extend({
 	/* tabs: [{ id, icon, label, render() -> node(s) }] */
 	__init__(opts) {
@@ -339,7 +382,12 @@ const Panel = baseclass.extend({
 		void this.node.offsetWidth;
 		this.isOpen = true;
 		this.node.setAttribute('aria-hidden', 'false');
+		/* the window's scrollbar goes while the panel is open (pageBar): its
+		   width stays free, so the page does not jump */
+		if (!document.body.classList.contains('u-pnl-open'))
+			document.body.style.setProperty('--u-sbw', `${window.innerWidth - document.documentElement.clientWidth}px`);
 		document.body.classList.add('u-pnl-open');
+		pageBar.on();
 	},
 
 	draw() {
@@ -365,6 +413,7 @@ const Panel = baseclass.extend({
 		this.isOpen = false;
 		this.node.setAttribute('aria-hidden', 'true');
 		document.body.classList.remove('u-pnl-open');
+		pageBar.off();
 
 		if (this.opts.onclose)
 			this.opts.onclose();
