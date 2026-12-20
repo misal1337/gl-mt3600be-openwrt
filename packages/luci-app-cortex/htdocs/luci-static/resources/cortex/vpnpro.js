@@ -224,10 +224,9 @@ return baseclass.extend({
 	},
 
 	/* a new tunnel: interface, its peer, zone and LAN forwarding (staged);
-	   carrying all traffic unless another VPN already does */
-	async create(c, label, server, extra, next) {
+	   enabled, never with Route All: that is the switch in the table */
+	async create(c, label, server, extra) {
 		const kind = c.kind || this.kind, sid = this.freeName(kind);
-		const busy = next || await this.host?.vpnBusy?.('wireguard', sid);
 
 		uci.add('network', 'interface', sid);
 		uci.set('network', sid, 'proto', 'wireguard');
@@ -243,7 +242,7 @@ return baseclass.extend({
 		uci.set('network', sid, 'cortex_label', label || sid);
 		if (server) uci.set('network', sid, 'cortex_server', server);
 		Object.entries(extra || {}).forEach(([ k, v ]) => uci.set('network', sid, k, v));
-		if (busy) uci.set('network', sid, 'route_allowed_ips', '0');
+		uci.set('network', sid, 'route_allowed_ips', '0');
 
 		const pe = uci.add('network', `wireguard_${sid}`);
 		uci.set('network', pe, 'description', label || sid);
@@ -253,7 +252,7 @@ return baseclass.extend({
 		uci.set('network', pe, 'endpoint_host', c.peer.host);
 		uci.set('network', pe, 'endpoint_port', c.peer.port || '51820');
 		uci.set('network', pe, 'persistent_keepalive', '25');
-		uci.set('network', pe, 'route_allowed_ips', busy ? '0' : '1');
+		uci.set('network', pe, 'route_allowed_ips', '0');
 
 		const z = uci.add('firewall', 'zone');
 		[ [ 'name', sid ], [ 'input', 'REJECT' ], [ 'output', 'ACCEPT' ], [ 'forward', 'REJECT' ], [ 'masq', '1' ], [ 'mtu_fix', '1' ] ]
@@ -263,7 +262,7 @@ return baseclass.extend({
 		uci.set('firewall', fw, 'src', 'lan');
 		uci.set('firewall', fw, 'dest', sid);
 
-		return { sid, busy };
+		return sid;
 	},
 
 	drop(sid) {
@@ -372,16 +371,12 @@ return baseclass.extend({
 					if (seen[k]) throw new Error(_('This configuration is already imported (%s).').format(seen[k]));
 					seen[k] = x.name || c.server || c.peer.host;
 				}
-				let busy = null;
 				for (const { x, c } of parsed) {
 					const label = (list.length == 1 && (v.label || '').trim()) || (any ? c.label : pia ? '' : protonLabel(c.server, x.name)) || x.name.replace(/\.conf$/i, '') || PRO[c.kind || this.kind].name;
-					/* the first one carries all traffic (unless another VPN does), the rest connect next to it */
-					const first = c === parsed[0].c;
-					const r = await this.create(c, label, c.server, null, !first);
-					if (first) busy = r.busy;
+					await this.create(c, label, c.server);
 				}
-				if (busy) ui.addNotification(null, E('p', {}, [ _('Imported with Route All off: %s').format(busy) ]), 'info');
-				else if (parsed.length > 1) ui.addNotification(null, E('p', {}, [ _('%d servers imported: the first has Route All, the others are connected next to it.').format(parsed.length) ]), 'info');
+				ui.addNotification(null, E('p', {}, [ parsed.length > 1 ? _('%d servers imported and enabled. Route All is off: turn it on in the table for the one that should carry all traffic.').format(parsed.length) :
+					_('Imported and enabled. Route All is off: turn it on in the table to send all traffic through this VPN.') ]), 'info');
 			}
 		}));
 	},
@@ -425,10 +420,10 @@ return baseclass.extend({
 				const srv = await callNordServer(+v.country);
 				if (!srv?.ok) throw new Error(srv?.error || _('NordVPN could not be reached.'));
 				const label = +v.country ? srv.country || choices.filter((c) => c[0] == v.country)[0]?.[1] : _('Recommended');
-				const { busy } = await this.create({ key, addresses: [ '10.5.0.2/32' ], dns: NORD_DNS,
+				await this.create({ key, addresses: [ '10.5.0.2/32' ], dns: NORD_DNS,
 					peer: { key: srv.key, host: srv.ip, port: '51820', ips: [ '0.0.0.0/0' ] } }, label, srv.host,
 					{ cortex_nord_country: String(+v.country) });
-				if (busy) ui.addNotification(null, E('p', {}, [ _('Added with Route All off: %s').format(busy) ]), 'info');
+				ui.addNotification(null, E('p', {}, [ _('Added and enabled. Route All is off: turn it on in the table to send all traffic through this VPN.') ]), 'info');
 			}
 		}));
 	},
@@ -498,10 +493,10 @@ return baseclass.extend({
 				}
 				const r = await callPiaConnect(v.region);
 				if (!r?.ok) throw new Error(r?.error || _('Private Internet Access could not be reached.'));
-				const { busy } = await this.create({ key: r.key, addresses: [ `${r.address}/32` ], dns: r.dns || [],
+				await this.create({ key: r.key, addresses: [ `${r.address}/32` ], dns: r.dns || [],
 					peer: { key: r.server_key, host: r.ip, port: String(r.port), ips: [ '0.0.0.0/0' ] } }, r.name, r.host,
 					{ cortex_pia_region: r.region, cortex_pia_cc: r.code });
-				if (busy) ui.addNotification(null, E('p', {}, [ _('Added with Route All off: %s').format(busy) ]), 'info');
+				ui.addNotification(null, E('p', {}, [ _('Added and enabled. Route All is off: turn it on in the table to send all traffic through this VPN.') ]), 'info');
 			}
 		}));
 	},

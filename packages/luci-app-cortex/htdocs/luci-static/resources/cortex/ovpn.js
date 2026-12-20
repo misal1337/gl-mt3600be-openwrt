@@ -174,7 +174,6 @@ return baseclass.extend({
 			saved: done(close),
 			save: async (v) => {
 				const sid = name || this.freeName();
-				const busy = !s ? await this.host?.vpnBusy?.('openvpn', sid) : null;
 				let p = null;
 
 				if (v.conf) {
@@ -199,10 +198,9 @@ return baseclass.extend({
 						const fw = uci.add('firewall', 'forwarding');
 						uci.set('firewall', fw, 'src', 'lan');
 						uci.set('firewall', fw, 'dest', sid);
-						/* carrying all traffic when the configuration asks for it and no other VPN does */
-						set.put('network', sid, 'route_allowed_ips', p.all && !busy ? null : '0');
-						if (busy)
-							ui.addNotification(null, E('p', {}, [ _('Imported with Route All off: %s').format(busy) ]), 'info');
+						/* imported enabled, never with Route All: that is the switch in the table */
+						set.put('network', sid, 'route_allowed_ips', '0');
+						ui.addNotification(null, E('p', {}, [ _('Imported and enabled. Route All is off: turn it on in the table to send all traffic through this VPN.') ]), 'info');
 					}
 					if (p.dropped?.length)
 						ui.addNotification(null, E('p', {}, [ _('Left out of the configuration, as the router handles them itself or they would run programs on it: %s').format(p.dropped.join(', ')) ]), 'info');

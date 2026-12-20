@@ -191,12 +191,7 @@ return baseclass.extend({
 				const sid = name || this.freeName();
 				let text = v.conf;
 
-				/* one VPN at a time: a tunnel that carries all traffic may not start next to another VPN */
-				/* imported enabled, carrying all traffic, unless another VPN
-				   already does (then only its own networks; Route All in the
-				   table switches over later) */
-				const busy = !s ? await this.host?.vpnBusy?.('amneziawg', sid) : null;
-
+				/* imported enabled, never with Route All: that is the switch in the table */
 				let keyName = '';
 				if (/^vpn:\/\//.test(text)) { const k = await fromVpnKey(text); text = k.text; keyName = k.name; }
 
@@ -232,9 +227,8 @@ return baseclass.extend({
 
 				set.put('network', sid, 'cortex_label', (v.label || '').trim() || (!s && keyName) || null);
 				if (!s) {
-					set.put('network', sid, 'route_allowed_ips', busy ? '0' : null);
-					if (busy)
-						ui.addNotification(null, E('p', {}, [ _('Imported with Route All off: %s').format(busy) ]), 'info');
+					set.put('network', sid, 'route_allowed_ips', '0');
+					ui.addNotification(null, E('p', {}, [ _('Imported and enabled. Route All is off: turn it on in the table to send all traffic through this VPN.') ]), 'info');
 				}
 			},
 			remove: s ? async () => {
