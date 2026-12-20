@@ -889,6 +889,13 @@ const methods = {
 	   connection with a default route that is up, all at once (2 s at most),
 	   kept 20 s. (mwan3 times its pings only with check_quality, which
 	   would change how failover decides.) */
+	/* does IPv6 work, router and devices: the last check (neophoenix-nat6 check, every minute) */
+	ip6: {
+		call: function() {
+			try { return json(readfile('/var/run/neophoenix/ip6.json')); } catch (e) { return {}; }
+		}
+	},
+
 	wanping: {
 		call: function() {
 			const f = '/tmp/neophoenix-wanping.json';

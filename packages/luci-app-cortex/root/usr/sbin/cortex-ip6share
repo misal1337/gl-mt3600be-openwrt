@@ -33,13 +33,17 @@ LANIF=lan
 
 log() { logger -t cortex-ip6share "$*"; }
 
-# the LAN's global /64 as "2001:db8:1:2", or nothing (ULA fd00::/8 skipped)
+# the LAN's global /64 as "2001:db8:1:2", or nothing; a private one only without it
 lan_prefix() {
 	local dev a
 	dev=$(ifstatus "$LANIF" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
 	[ -n "$dev" ] || dev=br-lan
 	a=$(ip -6 addr show dev "$dev" scope global 2>/dev/null |
 		sed -n 's|.*inet6 \([0-9a-f:]*\)/64 .*|\1|p' | grep -v -i '^f[cd]' | head -1)
+	# no public one (the connection delegates nothing): the router's private
+	# range; its traffic leaves as the router's address (neophoenix-nat6)
+	[ -n "$a" ] || a=$(ip -6 addr show dev "$dev" scope global 2>/dev/null |
+		sed -n 's|.*inet6 \(f[cd][0-9a-f:]*\)/[0-9]* .*|\1|p' | head -1)
 	[ -n "$a" ] || return 0
 	echo "$a" | awk '{
 		n = split($0, g, ":"); out = ""; k = 0
@@ -116,6 +120,8 @@ apply() {
 	config_load network
 	config_foreach collect interface
 	PFX=$(lan_prefix)
+	# (a VPN server's clients have the address in their configuration: only public ones)
+	case "$PFX" in f[cd]*) WGS= ;; esac
 	echo "${PFX:+$PFX::/64}" > "$STATE/prefix"
 	echo "$SHARED $WGS" > "$STATE/networks"
 	[ -n "$PFX" ] && [ -n "$SHARED$WGS" ] || return 0

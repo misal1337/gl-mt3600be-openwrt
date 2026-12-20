@@ -710,6 +710,8 @@ tick() {
 	[ -x /usr/sbin/neophoenix-routes ] && /usr/sbin/neophoenix-routes apply
 	# an outage of IPv6 alone on the connection in use
 	[ -x /usr/sbin/neophoenix-ip6check ] && ( /usr/sbin/neophoenix-ip6check </dev/null >/dev/null 2>&1 & )
+	# does IPv6 work, for the router and the devices (Internet and Networks pages)
+	[ -x /usr/sbin/neophoenix-nat6 ] && ( /usr/sbin/neophoenix-nat6 check </dev/null >/dev/null 2>&1 & )
 	# one VPN at a time (a Tailscale exit node set elsewhere is caught here)
 	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard
 	# a Private Internet Access tunnel whose key was dropped there: a new one

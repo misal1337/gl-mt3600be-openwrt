@@ -1,0 +1,129 @@
+# The devices' IPv6 leaves by the Primary (neophoenix-nat6). On a test router
+# (smoke.sh): two providers (network namespaces) that advertise their network
+# by RA and delegate nothing, and a device that sets itself up by RA. Neither
+# provider knows a way back to the device's private address, so an answer
+# proves the address was changed. Both hold the same "Internet" address; which
+# one was asked is read from its own counters.
+A=2606:4700:4700::1111
+N6=${N6:-/usr/sbin/neophoenix-nat6}
+modprobe veth 2>/dev/null; modprobe dummy 2>/dev/null
+mkdir -p /tmp/n6t; for f in network dhcp firewall; do cp /etc/config/$f /tmp/n6t/; done
+cp /var/run/neophoenix/primary /tmp/n6t/primary 2>/dev/null
+cat > /tmp/n6t/ra.uc <<'U'
+// router advertisements for one /64, every second: ra.uc <device> <prefix bytes, hex>
+import * as socket from 'socket';
+const s = socket.create(socket.AF_INET6, socket.SOCK_RAW, 58);
+s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ARGV[0]);
+s.setopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255);
+const p = hexdec('860000004000012c0000000000000000' + '030440c000000e1000000e1000000000' + ARGV[1] + '0000000000000000');
+while (true) { s.send(p, 0, { address: 'ff02::1', port: 0, interface: ARGV[0] }); sleep(1000); }
+U
+for i in 1 2; do
+	ip netns add n6isp$i 2>/dev/null || { echo SKIP; exit 0; }
+	ip link add n6up$i type veth peer name e0 netns n6isp$i
+	ip netns exec n6isp$i sh -c "sysctl -qw net.ipv6.conf.all.forwarding=1; ip link set lo up; ip link set e0 up; ip -6 addr add 2001:db8:$i::1/64 dev e0 nodad; ip -6 addr add $A/128 dev lo nodad; ip addr add 198.18.$i.1/24 dev e0"
+	ip netns exec n6isp$i ucode /tmp/n6t/ra.uc e0 20010db8000${i}0000 >/tmp/n6t/ra$i.log 2>&1 &
+	uci batch <<-U
+		set network.n6up$i=interface
+		set network.n6up$i.proto=static
+		set network.n6up$i.device=n6up$i
+		set network.n6up$i.ipaddr=198.18.$i.2/24
+		set network.n6up$i.gateway=198.18.$i.1
+		set network.n6up$i.metric=${i}00
+		set network.n6up${i}6=interface
+		set network.n6up${i}6.proto=dhcpv6
+		set network.n6up${i}6.device=@n6up$i
+	U
+	z=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='wan'$/\1/p" | head -n1)
+	uci add_list firewall.$z.network=n6up$i; uci add_list firewall.$z.network=n6up${i}6
+done
+ip netns add n6dev; ip link add n6lan type veth peer name e0 netns n6dev
+ip netns exec n6dev sh -c 'ip link set lo up; sysctl -qw net.ipv6.conf.e0.accept_ra=2; ip link set e0 up'
+z=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='lan'$/\1/p" | head -n1)
+uci batch <<U
+set network.n6lan=interface
+set network.n6lan.proto=static
+set network.n6lan.device=n6lan
+set network.n6lan.ipaddr=198.18.9.1/24
+set network.n6lan.ip6assign=64
+add_list firewall.$z.network=n6lan
+set dhcp.n6lan=dhcp
+set dhcp.n6lan.interface=n6lan
+set dhcp.n6lan.ignore=1
+set dhcp.n6lan.ra=server
+set dhcp.n6lan.dhcpv6=server
+set dhcp.n6lan.ra_default=1
+commit
+U
+[ -n "$(uci -q get network.globals.ula_prefix)" ] || { uci set network.globals=globals; uci set network.globals.ula_prefix=fd66:6666:6666::/48; uci commit network; }
+/etc/init.d/network reload; /etc/init.d/firewall reload >/dev/null 2>&1; /etc/init.d/odhcpd restart
+D="ip netns exec n6dev"
+sleep 3; rm -f /var/run/neophoenix/nat6-asked-n6lan; $N6 apply n6up1
+for t in $(seq 30); do sleep 1; $D ip -6 route 2>/dev/null | grep -q ^default && $D ip -6 addr show dev e0 scope global | grep -q 'inet6 fd.*' && ! $D ip -6 addr show dev e0 | grep -q tentative &&
+	ip -6 route | grep -q 'default from 2001:db8:1' && ip -6 route | grep -q 'default from 2001:db8:2' && break; done
+echo "device: $($D ip -6 -o addr show dev e0 scope global | awk '{ print $4 }' | tr '\n' ' ')after ${t}s"
+$D ip -6 addr show dev e0 scope global | grep -q 'inet6 [23]' || echo ONLY_PRIVATE
+echos() { ip netns exec n6isp$1 awk '$1 == "Icmp6InEchos" { print $2 }' /proc/net/snmp6; }
+# asks from the device; prints which provider was asked and whether it answered
+ask() {
+	local a b r
+	a=$(echos 1); b=$(echos 2)
+	$D ping -6 -c 2 -W 1 ${1:-$A} >/dev/null 2>&1 && r=ok || r=none
+	[ "$(echos 1)" = "$a" ] || r="$r isp1"; [ "$(echos 2)" = "$b" ] || r="$r isp2"
+	echo $r
+}
+back1() { local t; for t in $(seq 20); do sleep 1; ip -6 route show dev n6up1 | grep -q 'default from 2001:db8:1' && [ -n "$(ifstatus n6up16 | jsonfilter -e '@["ipv6-address"][0].address')" ] && break; done; sleep 1; }
+$N6 off; echo "before: $(ask)"
+$N6 apply n6up1; echo "primary1: $(ask)"
+$N6 apply n6up2; echo "failover: $(ask)"
+$N6 apply n6up1; echo "back: $(ask)"
+k=$(ip -6 rule show pref 999; nft -s list table inet np_nat6; ip -6 route show table 80); $N6 apply n6up1
+[ "$k" = "$(ip -6 rule show pref 999; nft -s list table inet np_nat6; ip -6 route show table 80)" ] && echo STEADY
+ip -6 route flush table 80; $N6 apply n6up1; echo "healed: $(ask)"
+# a connection chosen on the Networks page
+uci add_list network.n6lan.ip6class=n6up26; uci add_list network.n6lan.ip6class=local; uci commit network
+$N6 apply n6up1; echo "chosen2: $(ask)"
+uci delete network.n6lan.ip6class; uci commit network; $N6 apply n6up1
+# the Primary without IPv6: refused, not by the other one
+: > /var/run/neophoenix/v6bad-n6up16; $N6 apply n6up1; echo "bad1: $(ask)"
+$D curl -6 -s -m 3 -o /dev/null "http://[$A]/"; [ $? = 7 ] && echo REFUSED_AT_ONCE
+rm -f /var/run/neophoenix/v6bad-n6up16; $N6 apply n6up1
+# what the pages show
+cp /var/run/neophoenix/primary /tmp/n6t/p2 2>/dev/null; echo n6up1 > /var/run/neophoenix/primary
+ip neigh replace 198.18.9.77 lladdr $($D cat /sys/class/net/e0/address) dev n6lan
+ask >/dev/null; $N6 check; echo "check: $(cat /var/run/neophoenix/ip6.json)"
+# a delegated prefix leaves unchanged, by its own connection only; by another
+# one as the router's address; a question from outside is answered the way it came
+uci set network.n6up1.ip6prefix=2001:db8:100::/56; uci commit network; ubus call network reload; sleep 2; back1
+G=$($D ip -6 -o addr show dev e0 scope global | awk '{ sub(/\/.*/, "", $4); if ($4 ~ /^2001:db8:100/) { print $4; exit } }'); echo "delegated: ${G:-none}"
+ip netns exec n6isp1 ip -6 route add 2001:db8:100::/56 via $(ip -6 addr show dev n6up1 scope link | sed -n 's/.*inet6 \([^/]*\).*/\1/p' | head -n1) dev e0
+$N6 apply n6up1; nft reset counters >/dev/null 2>&1; echo "pd1: $(ask "-I $G $A") nat=$(nft list chain inet np_nat6 out | sed -n 's/.*"n6up1".*packets \([0-9]*\).*/\1/p')"
+$N6 apply n6up2; echo "pd2: $(ask "-I $G $A")"
+ip netns exec n6isp1 ping -6 -c 2 -W 1 $G >/dev/null 2>&1 && echo INBOUND
+uci delete network.n6up1.ip6prefix; uci commit network; ubus call network reload; sleep 2; back1; $N6 apply n6up1
+echo "own: $(nft list table inet np_nat6 | grep 'oifname "n6up1"')"
+# ZeroTier, the tailnet, an exit node and a VPN's IPv6 come first
+ip link add tailscale0 type dummy 2>/dev/null && ts=1; ip link set tailscale0 up
+ip -6 route add fd7a:115c:a1e0::/48 dev tailscale0 table 52
+via() { ip -6 route get "$1" from $($D ip -6 -o addr show dev e0 scope global | awk '{ sub(/\/.*/, "", $4); print $4; exit }') iif n6lan 2>&1 | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1; }
+echo "tailnet: $(via fd7a:115c:a1e0::9)"
+ip -6 route add default dev tailscale0 table 52; ip -6 rule add pref 992 fwmark 0x0/0xff0000 lookup 52
+echo "exitnode: $(via $A)"
+ip -6 rule del pref 992; ip -6 route del default dev tailscale0 table 52
+ip -6 route add fdaa:bbbb::/64 dev tailscale0; ip -6 rule add pref 985 to fdaa:bbbb::/64 lookup main; echo "zerotier: $(via fdaa:bbbb::5)"; ip -6 rule del pref 985; ip -6 route del fdaa:bbbb::/64 dev tailscale0
+echo "plain: $(via $A)"
+# tailnet devices that use this router as their exit node
+$N6 apply n6up1; ip -6 rule show pref 999 | grep -q 'iif tailscale0' && echo TAILNET_EXIT
+[ "$ts" = 1 ] && ip link del tailscale0; $N6 apply n6up1
+# a VPN that carries all traffic: its IPv6 block holds
+( RUN=/var/run/neophoenix; . /lib/functions/neophoenix.sh; . /usr/lib/neophoenix/vpnguard-v6.sh; v6_load "n6up1 n6up2" "" "" )
+echo "vpnblock: $(ask)"; nft delete table inet np_vpn6 2>/dev/null
+# Passthrough: nothing of ours is left
+uci set dhcp.n6lan.ra=relay; o=$(uci show dhcp | sed -n "s/^\(dhcp\.[^.]*\.ra\)='server'$/\1/p"); for x in $o; do uci set $x=disabled; done
+$N6 apply n6up1; ip -6 rule show pref 999 | grep -q . || { nft list table inet np_nat6 >/dev/null 2>&1 || echo PASSTHROUGH_OFF; }
+uci revert dhcp
+kill $(pgrep -f /tmp/n6t/ra.uc) 2>/dev/null
+for f in network dhcp firewall; do cp /tmp/n6t/$f /etc/config/$f; done
+for x in n6isp1 n6isp2 n6dev; do ip netns del $x; done; ip link del n6up1 2>/dev/null; ip link del n6up2 2>/dev/null; ip link del n6lan 2>/dev/null
+/etc/init.d/network reload; /etc/init.d/firewall reload >/dev/null 2>&1; /etc/init.d/odhcpd restart
+$N6 off; cat /tmp/n6t/ra*.log; rm -rf /tmp/n6t; logread | grep 'neophoenix: IPv6' | tail -n 12

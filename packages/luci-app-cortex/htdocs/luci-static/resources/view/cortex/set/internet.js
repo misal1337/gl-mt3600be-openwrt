@@ -1511,8 +1511,9 @@ return view.extend({
 
 		f.head(_('IPv6 Configuration'));
 		f.radios('v6mode', _('Connection'), r.v6mode, [ [ 'off', _('Disabled') ], [ 'slaac', 'SLAAC' ], [ 'dhcpv6', 'DHCPv6' ], [ 'static', _('Static') ], [ 'passthrough', _('Passthrough') ] ], {
-			help: _('Passthrough: LAN devices get IPv6 addresses straight from the Wi-Fi network (the router relays RA, DHCPv6 and neighbour discovery). Use it when the network gives no prefix delegation, as most hotel and phone hotspots do.'),
+			help: _('DHCPv6 works with most networks. Passthrough: devices get their addresses straight from the Wi-Fi network. Try it if DHCPv6 gives your devices no IPv6; not every router or device works with it.'),
 			validate: (v) => v != 'off' && comp && !comp.ours ? _('Another interface already uses this connection’s IPv6 companion name.') : null });
+		set.ip6Check(f, (v) => v.v6mode != 'off');
 		f.check('pdauto', _('Prefix Delegation Size'), r.pdauto, _('Auto'), { show: v6('dhcpv6') });
 		f.input('pdsize', '', r.pdsize, { show: (v) => v6('dhcpv6')(v) && !v.pdauto, placeholder: '56',
 			validate: (v) => /^\d+$/.test(v) && +v >= 48 && +v <= 64 ? null : _('Enter a number from %d to %d.').format(48, 64) })

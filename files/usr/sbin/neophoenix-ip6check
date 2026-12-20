@@ -7,11 +7,13 @@
 # answers is marked in /var/run/neophoenix/v6bad-<network>, and
 # beryl7-ip6mode relays from the next. IPv4 stays where it is. The mark goes
 # after five good minutes in a row, so a shaky line does not swap addresses
-# back and forth. Nothing is marked when none answers (then it is not the
+# back and forth. Without Passthrough (neophoenix-nat6) the devices then use
+# IPv4 until it is back: IPv6 never leaves by another connection than IPv4.
+# Nothing is marked when none answers (then it is not the
 # connection: a VPN, a block, or everything is down).
 RUN=/var/run/neophoenix
 mkdir -p "$RUN"
-[ "$(uci -q get dhcp.lan.ra)" = relay ] || { rm -f "$RUN"/v6bad-* "$RUN"/v6good-*; exit 0; }
+[ "$(uci -q get dhcp.lan.ra)" = relay ] || [ -e "$RUN/nat6.key" ] || { rm -f "$RUN"/v6bad-* "$RUN"/v6good-*; exit 0; }
 
 exec 9>/tmp/neophoenix-ip6check.lock
 flock -n 9 || exit 0
@@ -79,4 +81,5 @@ for e in $good; do
 	fi
 done
 [ "$changed" = 1 ] && /usr/sbin/beryl7-ip6mode sync
+[ "$changed" = 1 ] && [ -x /usr/sbin/neophoenix-nat6 ] && /usr/sbin/neophoenix-nat6 apply
 exit 0

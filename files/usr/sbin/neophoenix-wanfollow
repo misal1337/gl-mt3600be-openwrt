@@ -12,7 +12,8 @@
 #     network) on one of the uplinks are pointed at the Primary (its IPv6
 #     companion for IPv6 services) and updated at once; never at a Wi-Fi
 #     repeater uplink (DDNS then stays on the last wired one).
-#   - IPv6 Passthrough: beryl7-ip6mode relays from the Primary.
+#   - the devices' IPv6: by the Primary too (neophoenix-nat6), or with IPv6
+#     Passthrough relayed from it (beryl7-ip6mode).
 #   - VPN Server clients' private IPv6: their /64's own default route
 #     through the Primary (nat6_follow).
 #   - WireGuard / AmneziaWG MTU: measured (neophoenix-vpnmtu).
@@ -278,7 +279,8 @@ ddns_follow() {
 # client's packet found no route at all (Network unreachable) before the NAT
 # could change its address, so the clients had IPv4 Internet only (1.9 on a
 # Beryl AX). Each such /64 gets a default route of its own through the
-# Primary's IPv6 gateway (else any IPv6 connection's); none without IPv6.
+# Primary's IPv6 gateway; none while the Primary has no IPv6 (IPv4 and IPv6
+# always leave by the same connection).
 nat6_follow() {
 	local p=$1 v6 d line gw dev i a u want have cur
 	v6=$(v6of "$p")
@@ -288,10 +290,6 @@ nat6_follow() {
 		# (shown for one device, the lines leave "dev" out)
 		[ -n "$line" ] && { dev=$d; break; }
 	done
-	if [ -z "$line" ]; then
-		line=$(ip -6 route show default 2>/dev/null | grep '^default from ' | grep -v ' from f[cd]' | head -n1)
-		dev=$(echo "$line" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
-	fi
 	gw=$(echo "$line" | sed -n 's/.* via \([^ ]*\).*/\1/p')
 	# the servers now, and those routed before (one deleted: its route goes)
 	for i in $( { uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='wireguard'$/\1/p"
@@ -365,6 +363,7 @@ if [ "$1" = vpnfw ]; then
 	# a tunnel came up: its MTU and its server's route through the Primary;
 	# a VPN server's clients' private IPv6 its route
 	p=$(primary)
+	[ -x /usr/sbin/neophoenix-nat6 ] && /usr/sbin/neophoenix-nat6 apply "$p"
 	[ -n "$p" ] && { nat6_follow "$p"; vpn_follow "$p" 0; wg_mtu; }
 	exit 0
 fi
@@ -377,6 +376,7 @@ fi
 	[ -n "$p" ] || exit 0
 	# IPv6 Passthrough every time (it is cheap and checks its own state)
 	[ -x /usr/sbin/beryl7-ip6mode ] && /usr/sbin/beryl7-ip6mode sync
+	[ -x /usr/sbin/neophoenix-nat6 ] && /usr/sbin/neophoenix-nat6 apply "$p"
 	# DDNS every time too: an IPv6 address often arrives seconds after the
 	# switch (it changes nothing when the service is already right)
 	ddns_follow "$p"

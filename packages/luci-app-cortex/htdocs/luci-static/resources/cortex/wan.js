@@ -544,6 +544,9 @@ return baseclass.extend({
 	relay6(six, on) {
 		if (!uci.sections('dhcp').length) return;
 		const lan = uci.sections('dhcp', 'dhcp').filter((s) => s.interface == 'lan')[0];
+
+		/* turned off on one connection while another one still has it: stays */
+		if (!on && uci.sections('network', 'interface').some((s) => s['.name'] != six && s.cortex_v6pass == '1')) return;
 		let w = uci.sections('dhcp', 'dhcp').filter((s) => s.interface == six)[0]?.['.name'];
 
 		if (on && !w) {
@@ -573,6 +576,7 @@ return baseclass.extend({
 			set.put('dhcp', lan['.name'], 'cortex_v6auto', null);
 			set.put('dhcp', lan['.name'], 'ra', on ? 'relay' : 'server');
 			set.put('dhcp', lan['.name'], 'dhcpv6', on ? 'relay' : 'server');
+			if (!on) set.put('dhcp', lan['.name'], 'ra_default', lan.ra_default ?? '1');
 			/* the NDP relay stays on while a network shares the LAN's /64 */
 			set.put('dhcp', lan['.name'], 'ndp', on || shared.length ? 'relay' : null);
 		}

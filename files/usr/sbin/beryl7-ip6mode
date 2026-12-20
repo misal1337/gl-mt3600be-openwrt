@@ -5,7 +5,12 @@
 # the LAN, so devices get addresses from the upstream's own /64 (works where
 # no prefix is delegated: hotels, phones, many ISPs).
 #
-#   default   first boot: WAN IPv6 Passthrough, once (dhcp.lan.cortex_v6default)
+# Not the default since 2.16: the LAN hands out addresses itself and their
+# traffic leaves by the Primary (neophoenix-nat6). Passthrough is there to try
+# where that does not work; some devices and networks do not work with it.
+#
+#   default   once (dhcp.lan.cortex_v6default=2): DHCPv6 on the WAN, the LAN
+#             serves; also for routers where 1.x-2.15 had turned Passthrough on
 #   sync      while the LAN relays: relay from ONE uplink, the one whose IPv4
 #             carries the traffic (lowest-metric default route) among wan6,
 #             usb6, the repeater (trm_wwan6) and any other DHCPv6 uplink.
@@ -147,16 +152,26 @@ lan_mode() {
 
 case "$1" in
 default)
-	[ -n "$(uci -q get dhcp.lan.cortex_v6default)" ] && exit 0
-	uci set dhcp.lan.cortex_v6default=1
-	if [ "$(uci -q get network.wan6.proto)" = dhcpv6 ]; then
-		uci set network.wan6.cortex_v6pass=1
+	have=$(uci -q get dhcp.lan.cortex_v6default)
+	[ "$have" = 2 ] && exit 0
+	uci set dhcp.lan.cortex_v6default=2
+	# a new router, or one that relays (2.15 and older did not note whether the
+	# owner chose that). IPv6 switched off or set up by the owner stays
+	if [ -z "$have" ] || [ "$(uci -q get dhcp.lan.ra)" = relay ] || [ "$(uci -q get dhcp.lan.cortex_v6auto)" = 1 ]; then
+		for c in $CANDS; do
+			uci -q delete "network.$c.cortex_v6pass"
+			unmaster "$c"
+		done
 		uci commit network
-		master wan6
-		uci set dhcp.lan.ra=relay
-		uci set dhcp.lan.dhcpv6=relay
-		uci set dhcp.lan.ndp=relay
+		delv dhcp.lan.cortex_v6auto
+		lan_mode server
+		[ -z "$have" ] || logger -t neophoenix "IPv6: the LAN hands out addresses itself now (DHCPv6); Passthrough can be chosen again on the Internet page"
 	fi
+	# advertise the router for IPv6 without a public prefix too
+	[ "$(uci -q get dhcp.lan.ra)" != server ] || [ -n "$(uci -q get dhcp.lan.ra_default)" ] || uci set dhcp.lan.ra_default=1
+	share_follow
+	uci commit dhcp
+	exit 0
 	;;
 sync)
 	;;

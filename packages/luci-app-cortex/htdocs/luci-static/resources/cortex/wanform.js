@@ -726,9 +726,10 @@ return baseclass.extend({
 
 		f.head(_('IPv6 Configuration'));
 		f.radios('v6mode', _('Connection'), r.v6mode, [ [ 'off', _('Disabled') ], [ 'slaac', 'SLAAC' ], [ 'dhcpv6', 'DHCPv6' ], [ 'static', _('Static') ], [ 'passthrough', _('Passthrough') ] ], {
-			help: _('Passthrough: LAN devices get IPv6 addresses straight from the ISP’s network (the router relays RA, DHCPv6 and neighbour discovery). Use it when the ISP gives no prefix delegation, or when devices need to be reachable as if connected to the modem.'),
+			help: _('DHCPv6 works with most connections. Passthrough: devices get their addresses straight from the provider’s network. Try it if DHCPv6 gives your devices no IPv6; not every router or device works with it.'),
 			validate: (v, all) => tun(all) && v == 'off' ? _('IPv4 over IPv6 needs IPv6 on this connection.') :
 				n && needs6(all) && comp && !comp.ours ? _('Another interface already uses this connection’s IPv6 companion name.') : null });
+		set.ip6Check(f, (v) => v.v6mode != 'off');
 		this.list(f, 'v6opts', _('DHCPv6 Client Options'), r.v6opts, { show: (v) => v6('dhcpv6')(v) && !ppp(v), code: CODES6, placeholder: _('Value'),
 			item: (v) => OPT6.test(v) ? null : _('Enter an option code and a value without spaces.') });
 		f.text(_('DHCPv6 Client Options'), E('span', { 'class': 'u-muted' }, [ _('Not available over PPPoE: the PPP session starts its DHCPv6 client itself.') ]),

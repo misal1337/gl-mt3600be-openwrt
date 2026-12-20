@@ -27,6 +27,7 @@ const callPorts = () => callPortsRaw().then((l) => (Array.isArray(l) ? l : []).s
 	String(a?.device ?? "").localeCompare(String(b?.device ?? ""), undefined, { numeric: true })));
 const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { 'changes': {} } });
 /* the network (logo by AS number) of a VPN server's address */
+const callIp6 = rpc.declare({ object: 'cortex.extra', method: 'ip6', expect: { '': {} } });
 const callIspServer = rpc.declare({ object: 'cortex.isp', method: 'server', params: [ 'addr' ], expect: { '': {} } });
 const srvCache = {};
 /* cortex.isp server, once per address and page load (asked again while the router looks it up) */
@@ -922,6 +923,30 @@ return baseclass.extend({
 		const rank = (n) => /^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3;
 
 		return o.concat(all.filter((n) => o.indexOf(n) < 0).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1)));
+	},
+
+	/*
+	 * Does IPv6 work now, for the router and for each device behind it
+	 * (cortex.extra ip6, seen by neophoenix-nat6 every minute)? A device works
+	 * when something on the Internet answered it, not when it has an address.
+	 */
+	ip6Check(f, show) {
+		const box = E('div', { 'class': 'u-ip6chk' }, [ E('span', { 'class': 'u-muted' }, [ _('Checking…') ]) ]);
+		const line = (name, st, txt) => E('div', {}, [ E('span', { 'class': 'u-dot ' + ({ ok: 'ok', bad: 'bad' }[st] || 'off') }), ' ', E('b', {}, [ name ]), `: ${txt}` ]);
+
+		f.text(_('IPv6 Now'), box, { show });
+		L.resolveDefault(callIp6(), null).then((r) => {
+			if (!r?.time) { dom.content(box, E('span', { 'class': 'u-muted' }, [ _('Not checked yet: this takes up to a minute.') ])); return; }
+			const dev = r.devices || [], yes = dev.filter((d) => d.state == 'ok'), no = dev.filter((d) => d.state == 'bad');
+			const via = r.via ? data.connName(r.via) : '';
+
+			dom.content(box, [
+				r.vpn ? line(_('Router'), '', _('a VPN carries all traffic')) : line(_('Router'), r.router ? 'ok' : 'bad', r.router ? _('IPv6 works, through %s').format(via) : _('no IPv6 on %s').format(via || _('the Primary'))),
+				...dev.map((d) => line(d.name || d.mac, d.state, { ok: _('IPv6 works'), bad: _('gets no answers over IPv6'), idle: _('has IPv6, not used yet'), none: _('no IPv6 address') }[d.state] || '')),
+				dev.length ? '' : E('div', { 'class': 'u-muted' }, [ _('No connected devices seen.') ]),
+				r.router && !r.vpn && no.length && !yes.length ? E('div', { 'class': 'u-muted' }, [ r.mode == 'passthrough' ? _('The devices get no answers with Passthrough: choose DHCPv6.') : _('The router has IPv6 but the devices get no answers: try Passthrough.') ]) : ''
+			]);
+		});
 	},
 
 	/* the connection an IPv6 half belongs to: wan6 / wan_6 (DHCPv6 on the WAN), the repeater's trm_wwan6 */

@@ -1,0 +1,278 @@
+#!/bin/sh
+# neophoenix-nat6 apply [PRIMARY] | off | status: the devices' IPv6 leaves by
+# the same connection as their IPv4.
+#
+# A connection that only gives the router an address (DHCPv6 or SLAAC without
+# a delegated prefix: behind another router, a hotel, most mobile modems) left
+# the devices without IPv6, and OpenWrt's IPv6 default routes ("default from
+# <prefix>") take only that connection's own addresses. So here, for every
+# network that hands out IPv6 itself (RA "server"; not Passthrough):
+#   - its way out is the Primary, or the connection chosen on the Networks
+#     page ("Prefix Delegation Interface", option ip6class). One without
+#     working IPv6: refused at once, programs use IPv4. Never another one.
+#   - an address the connection itself delegated leaves unchanged; every
+#     other one leaves as the router's own address there (masquerade), as
+#     IPv4 does.
+#
+#   999   from <network>: Tailscale's routes, the router's networks (never a
+#         default), then table 80-89: that connection's default
+# After ZeroTier (985), an exit node (992) and a VPN's IPv6 (993-998), so they
+# win; the VPN's IPv6 block, the Kill Switch and the firewall look at the
+# device a packet leaves by, as before. Before Multi-WAN (1000), whose restart
+# clears its own range only. Devices of the tailnet that use this router as
+# their exit node get the same.
+# Answers to connections from the Internet to a delegated address go back by
+# the connection they came from (mark 0x1000: rules 898, 899, then main).
+#
+# Run by neophoenix-wanfollow on every change and every minute; does nothing
+# when all is in place.
+. /lib/functions/neophoenix.sh
+
+RUN=/var/run/neophoenix
+PREF=999
+T0=80
+NT=np_nat6
+mkdir -p "$RUN"
+log() { logger -t neophoenix "IPv6: $*"; }
+
+DUMP=
+st() { echo "$DUMP" | jsonfilter -e "@.interface[@.interface='$1']" 2>/dev/null; }
+dev_of() { st "$1" | jsonfilter -e '@.l3_device' 2>/dev/null; }
+
+# the firewall zone "wan": the networks in it are the Internet connections
+wan_nets() {
+	local z
+	z=$(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p" | head -n1)
+	[ -z "$z" ] || uci -q get "firewall.$z.network"
+}
+
+# "dev gateway" of a connection's IPv6 (gateway "-": point to point), nothing
+# without. $1: wan or its IPv6 half (wan6, wan_6)
+way6() {
+	local c d l
+	for c in "${1}6" "${1}_6" "$1"; do
+		d=$(dev_of "$c")
+		[ -n "$d" ] || continue
+		[ -e "$RUN/v6bad-$c" ] && return 0
+		l=$(ip -6 route show default dev "$d" table main 2>/dev/null | grep -v -e unreachable -e ' from f[cd]' | head -n1)
+		[ -n "$l" ] || continue
+		l=$(echo "$l" | sed -n 's/.* via \([^ ]*\).*/\1/p')
+		echo "$d ${l:--}"
+		return 0
+	done
+}
+
+# the networks that hand out IPv6 themselves: "device connection"
+lans() {
+	local s n d c w
+	w=" $(wan_nets | tr '\n' ' ') "
+	for s in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.]*\)\.ra='server'$/\1/p"); do
+		n=$(uci -q get "dhcp.$s.interface"); n=${n:-$s}
+		case "$w" in *" $n "*) continue ;; esac
+		[ "$(uci -q get "network.$n.proto")" = static ] || continue
+		d=$(dev_of "$n")
+		[ -n "$d" ] || continue
+		c=
+		for c in $(uci -q get "network.$n.ip6class") ""; do [ "$c" = local ] || break; done
+		echo "$d ${c:-$P}"
+	done
+	# the tailnet's devices through this router
+	[ -d /sys/class/net/tailscale0 ] && echo "tailscale0 $P"
+}
+
+# netifd gives a network made while it runs no part of the router's private
+# range (or of a delegated one) until its settings change: the devices there had
+# no IPv6 until a restart. Asked for again, once per network and boot.
+assign() {
+	local s n a todo= T=/tmp/neophoenix-nat6-uci
+	for s in $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.]*\)\.ra='server'$/\1/p"); do
+		n=$(uci -q get "dhcp.$s.interface"); n=${n:-$s}
+		a=$(uci -q get "network.$n.ip6assign")
+		case "$a" in ''|*[!0-9]*) continue ;; esac
+		[ ! -e "$RUN/nat6-asked-$n" ] && [ "$(st "$n" | jsonfilter -e '@.up' 2>/dev/null)" = true ] || continue
+		[ -z "$(st "$n" | jsonfilter -e '@["ipv6-prefix-assignment"][0].address' 2>/dev/null)" ] || continue
+		: > "$RUN/nat6-asked-$n"
+		todo="$todo $n:$a"
+	done
+	[ -n "$todo" ] || return 0
+	# (from a directory of its own: changes waiting in the web page stay there)
+	rm -rf "$T"; mkdir -p "$T"
+	for s in $todo; do a=${s#*:}; uci -t "$T" set "network.${s%:*}.ip6assign=$([ "$a" = 64 ] && echo 63 || echo 64)"; done
+	uci -t "$T" commit network; ubus call network reload; sleep 1
+	for s in $todo; do uci -t "$T" set "network.${s%:*}.ip6assign=${s#*:}"; done
+	uci -t "$T" commit network; ubus call network reload; sleep 1
+	rm -rf "$T"
+	log "an address range for$(echo "$todo" | sed 's/:[0-9]*//g')"
+	DUMP=$(ubus -S call network.interface dump 2>/dev/null)
+}
+
+# nft rules, one per Internet device: what is not that connection's own
+nat_rules() {
+	local n d p own devs=" "
+	for n in $(wan_nets) $(for n in $(wan_nets); do echo "${n}_6"; done); do
+		d=$(dev_of "$n")
+		[ -n "$d" ] || continue
+		case "$devs" in *" $d "*) continue ;; esac
+		devs="$devs$d "
+		own=
+		for n in $(echo "$DUMP" | jsonfilter -e "@.interface[@.l3_device='$d'].interface" 2>/dev/null); do
+			for p in $(st "$n" | jsonfilter -e '@["ipv6-prefix"][*]' 2>/dev/null | while read -r x; do
+					echo "$(echo "$x" | jsonfilter -e '@.address')/$(echo "$x" | jsonfilter -e '@.mask')"; done); do
+				own="$own, $p"
+			done
+		done
+		# and the networks on the link itself
+		for p in $(ip -6 route show dev "$d" table main 2>/dev/null | sed -n 's/^\([23][0-9a-f:]*\/[0-9]*\) .*/\1/p' | sort -u); do own="$own, $p"; done
+		own=${own#, }
+		echo "		oifname \"$d\" ip6 saddr { 2000::/3, fc00::/7 }${own:+ ip6 saddr != { $own \}} counter masquerade"
+	done
+}
+
+rules_off() { while ip -6 rule del pref $PREF 2>/dev/null; do :; done; }
+
+off() {
+	local t
+	rules_off
+	for t in 0 1 2 3 4 5 6 7 8 9; do ip -6 route flush table $((T0 + t)) 2>/dev/null; done
+	nft delete table inet $NT 2>/dev/null
+	rm -f "$RUN/nat6.key" "$RUN/nat6.nft"
+}
+
+apply() {
+	local list ways= n=0 d c w t want key nat lost= old lines
+	P=$1
+	DUMP=$(ubus -S call network.interface dump 2>/dev/null)
+	[ -n "$DUMP" ] || return 0
+	[ -n "$P" ] || P=$(cat "$RUN/primary" 2>/dev/null)
+	assign
+	list=$(lans | sort -u)
+	# only the tailnet or nothing at all (Passthrough, IPv6 off everywhere)
+	echo "$list" | grep -v '^tailscale0 ' | grep -q . || { [ ! -f "$RUN/nat6.key" ] || { off; log "the networks hand out no IPv6 of their own"; }; return 0; }
+
+	# a table per connection
+	want=
+	for c in $(echo "$list" | awk '{ print $2 }' | sort -u); do
+		[ $n -lt 10 ] || break
+		w=$(way6 "$c")
+		ways="$ways$c $((T0 + n)) ${w:-none -}
+"
+		n=$((n + 1))
+	done
+	[ -n "$ways" ] || ways="- $T0 none -
+"
+	key="$list
+$ways"
+	nat=$(nat_rules)
+	old=$(cat "$RUN/nat6.key" 2>/dev/null)
+	if [ "$key" = "$old" ]; then
+		[ "$(ip -6 rule show pref $PREF | wc -l)" = $(( $(echo "$list" | wc -l) * 3 )) ] || lost=1
+		echo "$ways" | while read -r c t d w; do
+			[ -n "$t" ] || continue
+			ip -6 route show table "$t" 2>/dev/null | grep -q " dev ${d%none}" || echo lost
+		done | grep -q . && lost=1
+	else
+		lost=1
+	fi
+	if [ "$nat" != "$(cat "$RUN/nat6.nft" 2>/dev/null)" ] || ! nft list table inet $NT >/dev/null 2>&1; then
+		nft -f - <<-NFT || { log "the rules could not be loaded"; return 1; }
+		table inet $NT
+		delete table inet $NT
+		table inet $NT {
+			chain back {
+				type filter hook prerouting priority mangle + 6; policy accept;
+				iifname { $(echo "$list" | sed 's/ .*//; s/.*/"&"/' | sort -u | tr '\n' ',' | sed 's/,$//') } ip6 saddr 2000::/3 ip6 daddr 2000::/3 ct direction reply meta mark set meta mark or 0x1000
+			}
+			chain out {
+				type nat hook postrouting priority srcnat - 1; policy accept;
+		$nat
+			}
+		}
+		NFT
+		echo "$nat" > "$RUN/nat6.nft"
+	fi
+	[ -n "$lost" ] || return 0
+
+	echo "$ways" | while read -r c t d w; do
+		[ -n "$t" ] || continue
+		# (the new default first, then what was there: never a moment without)
+		ip -6 route replace unreachable default metric 65000 table "$t"
+		ip -6 route show table "$t" default 2>/dev/null | grep -v unreachable | while read -r _ lines; do
+			[ "$d" != none ] && echo "$lines " | grep -q "dev $d " && { [ "$w" = - ] || echo "$lines " | grep -q "via $w "; } && continue
+			ip -6 route del default $(echo "$lines" | sed 's/ proto.*//; s/ metric.*//') table "$t" 2>/dev/null
+		done
+		[ "$d" = none ] && continue
+		[ "$w" = - ] && w=
+		ip -6 route replace default ${w:+via "$w"} dev "$d" metric 1 table "$t"
+	done
+	if [ "$(echo "$key" | awk 'NF == 2 || NF == 4 { print $1, $2 }')" != "$(echo "$old" | awk 'NF == 2 || NF == 4 { print $1, $2 }')" ] ||
+		[ "$(ip -6 rule show pref $PREF | wc -l)" != $(( $(echo "$list" | wc -l) * 3 )) ]; then
+		rules_off
+		echo "$list" | while read -r d c; do
+			t=$(echo "$ways" | awk -v c="${c:--}" '$1 == c { print $2; exit }')
+			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup 52 suppress_prefixlength 0
+			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup main suppress_prefixlength 0
+			ip -6 rule add pref $PREF iif "$d" fwmark 0x0/0x1000 lookup "${t:-$T0}"
+		done
+	fi
+	echo "$key" > "$RUN/nat6.key"
+	# connections that left under another connection's address cannot go on:
+	# they start again at once instead of waiting
+	[ -z "$old" ] || [ "$key" = "$old" ] || conntrack -D -f ipv6 --src-nat >/dev/null 2>&1
+	log "$(echo "$list" | while read -r d c; do echo "$d by $(echo "$ways" | awk -v c="${c:--}" '$1 == c { print ($3 == "none" ? c " (no IPv6)" : c); exit }')"; done | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+}
+
+js() { printf '%s' "$1" | tr -d '"\\\000-\037'; }
+
+# does IPv6 work: the router through the Primary, and each device seen in the
+# last minutes by what the connection table says: ok (something outside
+# answered it), bad (it asks, nothing answers), idle (an address, unused), none
+check() {
+	local p d w src ok=false mode=dhcpv6 ct lan m v4 name a st all sep= out
+	DUMP=$(ubus -S call network.interface dump 2>/dev/null)
+	p=$(cat "$RUN/primary" 2>/dev/null)
+	[ "$(uci -q get dhcp.lan.ra)" = relay ] && mode=passthrough
+	w=$(way6 "$p"); d=${w%% *}
+	if [ -n "$d" ]; then
+		src=$(ip -6 addr show dev "$d" scope global 2>/dev/null | sed -n '/deprecated\|tentative/d; s/.*inet6 \([23][0-9a-f:]*\)\/.*/\1/p' | head -n1)
+		for a in 2606:4700:4700::1111 2001:4860:4860::8888; do
+			ping -6 -c 1 -W 2 -I "${src:-$d}" "$a" >/dev/null 2>&1 && { ok=true; break; }
+		done
+	fi
+	ct=/tmp/neophoenix-ip6.ct
+	# (addresses as the neighbour table writes them, "!" without an answer)
+	conntrack -L -f ipv6 2>/dev/null | awk '{ s = ""; q = ""; for (i = 1; i <= NF; i++) { if ($i ~ /^src=/ && s == "") s = substr($i, 5); if ($i ~ /^dst=/ && q == "") q = substr($i, 5) }
+		if (q ~ /^[23]/) print s, ($0 ~ /UNREPLIED/ ? "!" : "+") }' | sort -u > $ct
+	out=
+	for lan in $(lans | grep -v '^tailscale0' | cut -d' ' -f1 | sort -u) $([ $mode = passthrough ] && dev_of lan); do
+		all=$(ip -6 neigh show dev "$lan" 2>/dev/null | grep lladdr)
+		for m in $( { ip -4 neigh show dev "$lan" | grep lladdr | grep -v -e FAILED; echo "$all" | grep -v FAILED; } | sed -n 's/.*lladdr \([0-9a-f:]*\).*/\1/p' | sort -u); do
+			name=$(awk -v m="$m" 'tolower($2) == m && $4 != "*" { print $4; exit }' /tmp/dhcp.leases 2>/dev/null)
+			st=none
+			for a in $(echo "$all" | awk -v m="$m" '$0 ~ m && $1 !~ /^fe80/ { print $1 }'); do
+				if grep -qxF "$a +" $ct; then st=ok; break; fi
+				if grep -qxF "$a !" $ct; then st=bad; elif [ $st = none ]; then st=idle; fi
+			done
+			out="$out$sep{\"mac\":\"$m\",\"name\":\"$(js "$name")\",\"state\":\"$st\"}"; sep=,
+		done
+	done
+	rm -f $ct
+	printf '{"time":%s,"mode":"%s","via":"%s","router":%s,"vpn":%s,"devices":[%s]}\n' "$(date +%s)" $mode "$(js "$p")" $ok "$([ -s "$RUN/vpn.v6block" ] && echo true || echo false)" "$out" > "$RUN/ip6.json.n" &&
+		mv "$RUN/ip6.json.n" "$RUN/ip6.json"
+}
+
+case "$1" in
+check)
+	exec 8>/var/lock/neophoenix-nat6-check.lock
+	flock -n 8 || exit 0
+	check ;;
+apply)
+	exec 8>/var/lock/neophoenix-nat6.lock
+	flock 8
+	apply "$2" ;;
+off) off ;;
+status)
+	cat "$RUN/nat6.key" 2>/dev/null
+	ip -6 rule show pref $PREF
+	nft list table inet $NT 2>/dev/null ;;
+*) echo "usage: $0 apply [PRIMARY]|check|off|status" >&2; exit 1 ;;
+esac

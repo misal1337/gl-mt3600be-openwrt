@@ -25,7 +25,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 - **Internet over USB**: Android and iPhone tethering, 4G/5G modems and sticks of any maker, with their model, band, signal and USB link speed shown
 - **USB Ethernet adapters** (1G to 10G: Realtek, ASIX, Aquantia and more) become extra LAN ports when plugged in
 - **Gateway Ports**: each port coloured by its link speed, with its chipset and a speed setting (Auto, or a maximum)
-- **IPv6 Passthrough** on by default, hardware NAT (PPPoE included), Detect MTU, Smart Queues
+- **IPv6 for every device** by the same connection as IPv4, also where the provider gives the router a single address; IPv6 Passthrough to try otherwise, hardware NAT (PPPoE included), Detect MTU, Smart Queues
 - **Router Mode**: Access Point or DMZ
 - **Zapret Unblocking**: opens sites a provider blocks by name, with no VPN and at full speed
 

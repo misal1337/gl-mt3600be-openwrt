@@ -12,6 +12,7 @@
 #   990, 991   neophoenix-vpnguard: vpn_rules, a tunnel carries all traffic
 #   992        neophoenix-vpnguard: exit_rules, beside a Tailscale exit node
 #   993-998    neophoenix-vpnguard: v6_back, v6_rules, v6_block: devices' IPv6
+#   999        neophoenix-nat6: the devices' IPv6 by the Primary, as their IPv4
 #   1000-3999  mwan3 (its stop deletes all of them); 2001: wan4_back's way out
 #   5210-5270  Tailscale
 # (smoke.sh compares this list with the scripts)

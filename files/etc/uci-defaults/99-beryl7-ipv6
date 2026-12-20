@@ -1,6 +1,7 @@
 #!/bin/sh
-# IPv6 on by default, as WAN IPv6 Passthrough (beryl7-ip6mode): once, after
-# the repeater's interfaces exist (61-cortex-repeater); the owner's later
-# choice in the WAN editor is kept across upgrades.
+# IPv6 on by default: DHCPv6 on the WAN, the LAN hands out addresses and their
+# traffic leaves by the Primary (neophoenix-nat6). Once, after the repeater's
+# interfaces exist (61-cortex-repeater); the owner's later choice in the WAN
+# editor is kept across upgrades.
 /usr/sbin/beryl7-ip6mode default
 exit 0
