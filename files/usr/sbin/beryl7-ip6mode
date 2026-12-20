@@ -166,6 +166,14 @@ default)
 		delv dhcp.lan.cortex_v6auto
 		lan_mode server
 		[ -z "$have" ] || logger -t neophoenix "IPv6: the LAN hands out addresses itself now (DHCPv6); Passthrough can be chosen again on the Internet page"
+	# half on: the LAN serves, a connection still relays (2.15 left this when
+	# Passthrough was turned off on one connection and on for another)
+	elif [ "$(uci -q get dhcp.lan.ra)" = server ]; then
+		for c in $CANDS; do
+			delv "network.$c.cortex_v6pass"
+			unmaster "$c"
+		done
+		uci commit network
 	fi
 	# advertise the router for IPv6 without a public prefix too
 	[ "$(uci -q get dhcp.lan.ra)" != server ] || [ -n "$(uci -q get dhcp.lan.ra_default)" ] || uci set dhcp.lan.ra_default=1
