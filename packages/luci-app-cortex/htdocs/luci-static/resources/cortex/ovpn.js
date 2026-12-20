@@ -100,14 +100,13 @@ return baseclass.extend({
 		const name = s['.name'], what = label(s);
 
 		ui.showModal(_('Remove %s').format(what), [
-			E('p', {}, [ _('Remove this OpenVPN tunnel (%s)? Save & Apply removes it from the router.').format(what) ]),
+			E('p', {}, [ _('Remove this OpenVPN tunnel (%s) from the router?').format(what) ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': async () => {
 					ui.hideModal();
 					this.unstage(name);
-					await uci.save();
-					ui.changes.init();
+					await set.commit().catch(() => null);
 					this.draw();
 				} }, [ _('Remove') ])
 			])

@@ -13,7 +13,7 @@
  * Channel AI sees now (channel, width, score, outside airtime), "Optimize
  * Now", a proposed move with Apply / Keep Current, the nearby networks
  * from the last scan and the channels it may use; then its settings
- * (staged UCI, applied with Save & Apply) and the history of changes and
+ * (applied at once) and the history of changes and
  * waits.
  *
  * Channel AI changes the channel only, by a channel switch announcement:
@@ -463,10 +463,8 @@ return view.extend({
 					throw new Error(res.fields ? _('Check the values: %s').format(Object.keys(res.fields).join(', ')) : chanai.error(res.error, res.message));
 
 				init = v;
-				dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
-				msg.className = 'u-ebar-msg u-ok';
 
-				return ui.changes.init();
+				return set.saveNow(msg, btn);
 			}).catch((e) => {
 				dom.content(msg, e.message);
 				msg.className = 'u-ebar-msg u-bad';

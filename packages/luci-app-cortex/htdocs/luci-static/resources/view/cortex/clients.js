@@ -8,6 +8,7 @@
 'require rpc';
 'require fs';
 'require cortex.chart as chart';
+'require cortex.set as cset';
 
 /*
  * Cortex client list: one row per MAC address the router knows about
@@ -602,9 +603,8 @@ return view.extend({
 	/*
 	 * Settings (CL05), the 10.6 hierarchy: Name (Alias) / Vendor / Model / Note,
 	 * IP Settings, Quick Actions, then Block and Remove. Fixed IP, its DNS
-	 * record and Block are staged as ordinary UCI changes (dhcp host /
-	 * firewall rule) and take effect through LuCI's Unsaved Changes ->
-	 * Save & Apply, with its rollback; Disconnect is immediate.
+	 * record and Block are ordinary UCI changes (dhcp host / firewall
+	 * rule), applied at once with the router's rollback.
 	 */
 	settings(c) {
 		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
@@ -677,9 +677,9 @@ return view.extend({
 
 		this.actMsg = null;
 
-		/* Redraw the tab so it reflects the staged state, keeping the message. */
-		const stage = (what) => uci.save().then(() => ui.changes.init()).then(() => {
-			this.actMsg = [ `${what} ${_('Review and apply it under Unsaved Changes.')}`, 'u-ok' ];
+		/* Redraw the tab so it shows the new state, keeping the message. */
+		const stage = (what) => cset.commit().then((ok) => {
+			this.actMsg = [ ok ? what : '', 'u-ok' ];
 			this.panel.draw();
 		}, (e) => { dom.content(status, e.message); status.className = 'u-acts-msg u-bad'; });
 
@@ -708,7 +708,7 @@ return view.extend({
 			uci.set('dhcp', sid, 'name', dns || null);
 			uci.set('dhcp', sid, 'ip', ip);
 
-			return stage(_('Fixed IP %s staged.').format(ip));
+			return stage(_('Fixed IP %s saved.').format(ip));
 		};
 
 		/* CL05: Local DNS Record is listed from the start, disabled until
@@ -724,7 +724,7 @@ return view.extend({
 			dnsIn.hidden = !(ev.target.checked && dnsOn.checked);
 			if (!ev.target.checked && host) {
 				uci.remove('dhcp', host['.name']);
-				stage(_('Reservation removal staged.'));
+				stage(_('Reservation removed.'));
 			}
 		} });
 		const editor = E('div', { 'class': 'u-pfix', 'hidden': host ? null : '' }, [ ipIn ]);
@@ -749,7 +749,7 @@ return view.extend({
 					uci.set('firewall', sid, 'target', 'REJECT');
 					ui.hideModal();
 
-					return stage(_('Block rule staged.'));
+					return stage(_('Blocked.'));
 				} }, [ _('Block') ])
 			])
 		]);
@@ -815,8 +815,8 @@ return view.extend({
 				this.snap = s;
 				this.panel.close();
 				this.draw();
-				if (host) return stage(_('Reservation removal staged.'));
-			}) : host ? stage(_('Reservation removal staged.')) : this.panel.draw(), (e) => bad(e.message));
+				if (host) return stage(_('Reservation removed.'));
+			}) : host ? stage(_('Reservation removed.')) : this.panel.draw(), (e) => bad(e.message));
 		};
 
 		return [
@@ -835,7 +835,7 @@ return view.extend({
 				wol
 			]) ], { id: 'client.quick' }),
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
-				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
+				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblocked.')); } }, [ _('Unblock') ]) ]) ]) : '',
 			cui.danger([
 				rule ? null : [ _('Block'), block, !!protectedWhy, protectedWhy ],
 				[ _('Remove'), forget, !(host || !c.online || c.ident?.name_source == 'alias'), _('Nothing is stored for this client, and it is connected. It can be removed when it is offline.') ]

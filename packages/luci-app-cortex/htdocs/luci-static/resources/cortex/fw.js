@@ -325,7 +325,7 @@ return baseclass.extend({
 	},
 
 	stage() {
-		return uci.save().then(() => ui.changes.init());
+		return set.commit();
 	},
 
 	zoneChip(m, n) {

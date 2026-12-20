@@ -280,14 +280,13 @@ return baseclass.extend({
 		const sid = s['.name'], what = s.cortex_label || sid;
 
 		ui.showModal(_('Remove %s').format(what), [
-			E('p', {}, [ _('Remove this %s server (%s)? Save & Apply removes it from the router.').format(PRO[s.cortex_provider]?.name || PRO[this.kind].name, what) ]),
+			E('p', {}, [ _('Remove this %s server (%s) from the router?').format(PRO[s.cortex_provider]?.name || PRO[this.kind].name, what) ]),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': async () => {
 					ui.hideModal();
 					this.drop(sid);
-					await uci.save();
-					ui.changes.init();
+					await set.commit().catch(() => null);
 					this.draw();
 				} }, [ _('Remove') ])
 			])
@@ -295,9 +294,8 @@ return baseclass.extend({
 	},
 
 	saved: async function(note) {
-		await uci.save();
-		ui.changes.init();
-		if (note) ui.addNotification(null, E('p', {}, [ note ]), 'info');
+		const ok = await set.commit().catch(() => null);
+		if (ok && note) ui.addNotification(null, E('p', {}, [ note ]), 'info');
 		this.draw();
 	},
 
@@ -441,7 +439,7 @@ return baseclass.extend({
 		set.put('network', pe['.name'], 'public_key', srv.key);
 		set.put('network', pe['.name'], 'endpoint_host', srv.ip);
 		set.put('network', s['.name'], 'cortex_server', srv.host);
-		await this.saved(_('New server %s (load %d%%): Save & Apply to connect to it.').format(srv.host, srv.load ?? 0));
+		await this.saved(_('New server: %s (load %d%%).').format(srv.host, srv.load ?? 0));
 	},
 
 	/* Private Internet Access: who is signed in, and the way out */
@@ -514,6 +512,6 @@ return baseclass.extend({
 		set.put('network', pe['.name'], 'public_key', r.server_key);
 		set.put('network', pe['.name'], 'endpoint_host', r.ip);
 		set.put('network', pe['.name'], 'endpoint_port', String(r.port));
-		await this.saved(_('New key at %s: Save & Apply to connect to it.').format(r.host));
+		await this.saved(_('New key at %s.').format(r.host));
 	}
 });

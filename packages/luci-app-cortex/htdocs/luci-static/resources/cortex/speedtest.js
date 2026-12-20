@@ -259,16 +259,16 @@ return baseclass.extend({
 	historyDelete: (id) => callDelete(id).catch(() => null),
 	historyClear: () => callClear().catch(() => null),
 	schedule: () => callGetSchedule().catch(() => null),
-	/* stage a schedule in this session (Save & Apply applies it); the setup wizard uses it too */
+	/* stage a schedule in this session (set.commit applies it); the setup wizard uses it too */
 	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday),
 	DAYS: DAYS,
 	fmt: { mbps, ago, when, server, path, engine },
 
 	/*
 	 * Settings › Internet: schedule form and history table.
-	 * set: the cortex.set module (Form, box, table); onStaged() after a change was staged.
+	 * set: the cortex.set module (Form, box, table, saveNow).
 	 */
-	settings(set, sched, hist, onStaged) {
+	settings(set, sched, hist) {
 		const f = new set.Form();
 		const time = sched.time;
 		const msg = E('span', { 'class': 'u-ebar-msg' });
@@ -288,7 +288,7 @@ return baseclass.extend({
 			{ show: (v) => v.enabled && v.interval == 'hours',
 				help: sched.minute != null && sched.interval == 'hours' ? _('At %s minutes past the hour.').format(sched.minute) : null });
 
-		const init = JSON.stringify(f.values());
+		let init = JSON.stringify(f.values());
 
 		btn.addEventListener('click', () => {
 			msg.className = 'u-ebar-msg';
@@ -297,7 +297,9 @@ return baseclass.extend({
 
 			const v = f.values();
 
-			if (JSON.stringify(v) == init) {
+			const now = JSON.stringify(v);
+
+			if (now == init) {
 				dom.content(msg, _('Nothing changed.'));
 				return;
 			}
@@ -306,9 +308,7 @@ return baseclass.extend({
 			callSetSchedule(!!v.enabled, v.interval, +v.hours, v.time, +v.weekday).then((r) => {
 				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
 
-				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
-				msg.className = 'u-ebar-msg u-ok';
-				onStaged?.();
+				return set.saveNow(msg, btn, () => { init = now; });
 			}).catch((e) => {
 				dom.content(msg, e.message);
 				msg.className = 'u-ebar-msg u-bad';

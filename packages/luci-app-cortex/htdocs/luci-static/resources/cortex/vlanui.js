@@ -171,7 +171,7 @@ return baseclass.extend({
 			validate: (v, all) => v.some((x) => x == all.native) ? _('The native network cannot also be tagged.') : null });
 		f.check('override', '', false, _('I have another way in; save anyway'), {
 			show: (v) => !!risk(v),
-			help: _('LuCI rolls the change back if the browser cannot reach the router within 90 s after Apply, but only for Apply Changes here, not for a later Save & Apply from another browser.') });
+			help: _('LuCI rolls the change back if the browser cannot reach the router within 90 s after Apply, but only in this browser.') });
 
 		const draw = () => dom.content(root, set.editor({
 			flat: true,
@@ -187,7 +187,7 @@ return baseclass.extend({
 				vlan.write(io, m, { profiles: { [o.port]: pr } });
 			},
 			/* redraw from the staged state, so a second save starts from it */
-			saved: () => { this.drawPort(root, o, _('Saved. Apply it with Apply Changes, or Save & Apply under Unsaved Changes.')); o.saved?.(); }
+			saved: () => { this.drawPort(root, o, _('Saved.')); o.saved?.(); }
 		}));
 
 		draw();

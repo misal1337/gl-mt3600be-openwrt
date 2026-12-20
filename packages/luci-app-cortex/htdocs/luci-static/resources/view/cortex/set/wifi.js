@@ -382,8 +382,8 @@ return view.extend({
 	 * regulatory country of every radio (wireless.<radio>.country), which
 	 * sets the channels, widths, power and DFS rules. Radios that disagree
 	 * show "Different on each radio" until a country is picked, which then
-	 * goes to all. Staged like the plan; the channel list follows after
-	 * Save & Apply and a reload.
+	 * goes to all. Applied at once; the channel list follows after a
+	 * reload.
 	 */
 	countryRow(devs) {
 		const ccs = [ ...new Set(devs.map((d) => String(d.country || '').toUpperCase())) ];
@@ -423,10 +423,10 @@ return view.extend({
 
 		devs.forEach((d) => set.put('wireless', d['.name'], 'country', v || null));
 
-		return uci.save().then(() => ui.changes.init()).then(() => {
+		return set.commit().then(() => {
 			const c = this.countries.filter((x) => x.iso3166 == v)[0];
 
-			this.cpMsg = [ _('Country/Region: %s. Apply it with Save & Apply under Unsaved Changes; WiFi restarts for a few seconds. Reload this page afterwards for the channels of the new rules.')
+			this.cpMsg = [ _('Country/Region: %s. WiFi restarts for a few seconds. Reload this page afterwards for the channels of the new rules.')
 				.format(c ? c.country : (v || _('world rules'))), 'u-ok' ];
 			this.list();
 		}).catch((e) => {
@@ -466,15 +466,15 @@ return view.extend({
 		return chanai.setSettings({ dfs: on_ }).then(() => {
 			devs5.forEach((d) => set.put('wireless', d['.name'], 'acs_exclude_dfs', on_ ? null : '1'));
 
-			return uci.save();
-		}).then(() => ui.changes.init()).then(() => {
+			return set.commit();
+		}).then(() => {
 			this.aiSet = Object.assign({}, this.aiSet, { dfs: on_ });
 			(this.ai?.radios || []).forEach((r) => {
 				if (r.dfs?.capable || r.dfs?.available)
 					r.dfs = Object.assign({}, r.dfs, { available: on_, capable: true, reason: on_ ? null : 'off' });
 			});
-			this.cpMsg = [ on_ ? _('Extended 5 GHz Spectrum on. Apply it with Save & Apply under Unsaved Changes.') :
-				_('Extended 5 GHz Spectrum off. Apply it with Save & Apply under Unsaved Changes.'), 'u-ok' ];
+			this.cpMsg = [ on_ ? _('Extended 5 GHz Spectrum is on.') :
+				_('Extended 5 GHz Spectrum is off.'), 'u-ok' ];
 			this.list();
 		}).catch((e) => {
 			ui.addNotification(null, E('p', {}, [ e?.message || String(e) ]), 'error');
@@ -533,9 +533,9 @@ return view.extend({
 			set.put('wireless', name, 'chanlist', keep.length ? keep.map(String) : null);
 		});
 
-		return uci.save().then(() => ui.changes.init()).then(() => {
+		return set.commit().then(() => {
 			this.cpEdit = {};
-			this.cpMsg = [ _('Saved. Apply it with Save & Apply under Unsaved Changes; WiFi on the changed radios restarts for a few seconds.'), 'u-ok' ];
+			this.cpMsg = [ _('Saved. WiFi on the changed radios restarts for a few seconds.'), 'u-ok' ];
 			this.list();
 		}).catch((e) => {
 			this.cpMsg = [ e?.message || String(e), 'u-bad' ];
@@ -605,7 +605,7 @@ return view.extend({
 	 * Power: Auto (the driver's maximum for the country), High (the highest
 	 * level), Medium (about 6 dB lower, a quarter of the power), Low (about
 	 * 12 dB lower), Custom (a level picked in the radio editor), Disabled
-	 * (the radio off). Changes are staged (Apply Changes).
+	 * (the radio off). Changes are applied at once, several clicks together.
 	 */
 	radiosBox(devs) {
 		const box = E('div', { 'class': 'u-form u-wf-radios' });
@@ -671,8 +671,13 @@ return view.extend({
 		return set.box(_('Radios'), 'wifi', [ box ], [ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ], 'wifi-radios');
 	},
 
+	/* shown at once, applied once no further click follows: every apply
+	   restarts WiFi */
 	stage() {
-		return uci.save().then(() => ui.changes.init()).then(() => this.list());
+		const p = set.commit({ wait: 2500 });
+
+		this.list();
+		return p.catch(() => null).then(() => this.list());
 	},
 
 	globals(devs) {

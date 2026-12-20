@@ -5,6 +5,7 @@
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
+'require cortex.set as cset';
 'require uci';
 'require ui';
 'require rpc';
@@ -350,7 +351,7 @@ return view.extend({
 						if (!s) { s = uci.add('network', 'device'); uci.set('network', s, 'name', dev); }
 						uci.set('network', s, 'cortex_speed', String(v));
 					}
-					return uci.save().then(() => ui.changes.init()).then(draw);
+					return cset.commit().catch(() => null).then(draw);
 				};
 				const box = E('input', { 'type': 'checkbox', 'checked': auto ? '' : null, 'change': (ev) => stage(ev.target.checked ? null : (speeds.find((n) => n < best) || best)) });
 				const sel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Link Speed'), 'change': (ev) => stage(+ev.target.value) },

@@ -11,7 +11,7 @@
  * Building blocks for the Cortex settings pages (WiFi, Networks, Internet,
  * Security, System): bordered boxes, list tables, a two-column form with
  * validation and dependent rows, and the editor page with its action bar.
- * Editors only stage UCI changes; applying goes through LuCI's own
+ * Save always applies: editors stage their UCI changes and go through LuCI's own
  * ui.changes.apply() (Save & Apply with rollback). Licensed to the public
  * under the Apache License 2.0.
  */
@@ -488,8 +488,9 @@ async function undoStaged() {
 	const left = Object.keys(await uci.changes());
 	if (left.length)
 		await request.request(L.url('admin/uci', 'revert'), { method: 'post', query: { sid: L.env.sessionid, token: L.env.token } });
-	uci.unload('network');
-	await uci.load('network');
+	const all = [ ...new Set(left.concat('network')) ];
+	uci.unload(all);
+	await uci.load(all);
 	await ui.changes.init();
 }
 
@@ -544,6 +545,71 @@ async function liveApply() {
 	}
 	await ui.changes.init();
 	return false;
+}
+
+/*
+ * Save and apply what the page has changed (uci), without a page reload: what
+ * every Save button, list and switch outside the editors does. Resolves true
+ * (active) or null (LuCI's own dialog took over: the change touches the
+ * connection this page is open through); throws when the router put the old
+ * settings back. One at a time, and after a VPN switch that is being applied.
+ * o.wait: ms to wait for more clicks (Wi-Fi radios: one restart for all of
+ * them); o.quiet: no notices, the caller shows the result.
+ */
+let batch = null;
+
+function commit(o) {
+	const until = Date.now() + (o?.wait || 0);
+
+	if (batch) {
+		batch.until = Math.max(batch.until, until);
+		batch.quiet = batch.quiet && !!o?.quiet;
+		return batch.done;
+	}
+
+	const b = batch = { until, quiet: !!o?.quiet };
+	const say = (...a) => { if (!b.quiet) toast(...a); };
+
+	b.done = (async () => {
+		while (vpnApplying || Date.now() < b.until) await pause(Math.min(300, Math.max(20, b.until - Date.now())));
+		batch = null;	/* later changes: the next round */
+		vpnApplying = true;
+		document.documentElement.classList.add('u-switching');
+		let clean = false, ok = false;
+		try {
+			say('busy', _('Saving…'));
+			clean = !Object.keys(await uci.changes()).length;
+			ok = await liveApply();
+			if (ok === false) throw new Error(_('The router could not be reached after this change, so your old settings are back.'));
+			if (ok) say('ok', _('Saved. Your changes are active.'), 5000);
+			else say(null);
+			return ok;
+		}
+		catch (e) {
+			if (ok !== false || e?.name != 'Error') console.warn('commit', e);
+			if (clean) await undoStaged().catch(() => {});
+			say('warn', e?.message || String(e), 15000);
+			throw e;
+		}
+		finally {
+			vpnApplying = false;
+			document.documentElement.classList.remove('u-switching');
+		}
+	})();
+
+	return b.done;
+}
+
+/* commit() for a Save button with a message beside it; done(): after it is active */
+function saveNow(msg, btn, done) {
+	const say = (t, c) => { dom.content(msg, t); msg.className = `u-ebar-msg${c ? ` ${c}` : ''}`; };
+
+	if (btn) btn.disabled = true;
+	say(_('Saving…'));
+	return commit({ quiet: true }).then((ok) => {
+		say(ok ? _('Saved. Your changes are active.') : '', 'u-ok');
+		done?.();
+	}, (e) => say(e?.message || String(e), 'u-bad')).finally(() => { if (btn) btn.disabled = false; });
 }
 
 /* the VPN services' names; a WireGuard tunnel of a provider (cortex_provider) has its name */
@@ -801,8 +867,12 @@ return baseclass.extend({
 						ui.hideModal();
 						return stage(async () => {
 							await o.remove();
-							await uci.save();
-							await refreshChanges(true);
+							if (o.setup || o.ownApply) {
+								await uci.save();
+								await refreshChanges(true);
+							}
+							else
+								await commit();
 							o.back();
 						});
 					} }, [ o.removeLabel || _('Remove') ])
@@ -1050,6 +1120,8 @@ return baseclass.extend({
 	},
 
 	liveApply: liveApply,
+	commit: commit,
+	saveNow: saveNow,
 	toast: toast,
 
 	/* a switch in a VPN table row (Enabled, Route All, Kill Switch, Active):

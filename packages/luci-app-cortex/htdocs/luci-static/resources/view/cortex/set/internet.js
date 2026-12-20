@@ -193,7 +193,7 @@ return view.extend({
 	 * Gateway Ports (UniFi's): every Ethernet port of the router, 1 to n in
 	 * the board's order, coloured by its link speed, and which WAN uses it.
 	 * Picking a WAN for a port moves that connection there (wan.movePort);
-	 * staged like every other change (Save & Apply).
+	 * applied at once like every other change.
 	 */
 	portsBox() {
 		/* a USB modem or phone in use for the Internet (cortex.extra usbtether):
@@ -261,7 +261,7 @@ return view.extend({
 							wan.save(null, Object.assign(wan.read(null), { port: p.device, name: wan.freeName() }), this.ports);
 						else
 							this.remove(cur);
-						uci.save().then(() => ui.changes.init()).then(() => this.list());
+						set.commit().catch(() => null).then(() => this.list());
 					};
 					/* the LAN's only built-in port: the LAN is Wi-Fi (and USB adapters) after that */
 					const last = !cur && wan.lastLan(p.device);
@@ -340,7 +340,7 @@ return view.extend({
 	/*
 	 * A port's speed (WAN, LAN or a USB Ethernet adapter): the link now, and
 	 * Auto or "Up to" a speed the port supports (network device option
-	 * cortex_speed, set by neophoenix-portspeed on Save & Apply; the same
+	 * cortex_speed, set by neophoenix-portspeed when it is saved; the same
 	 * setting as the Ports page). A USB adapter's USB link caps its
 	 * throughput: USB 2 is shown, since it holds any adapter to ~300 Mbps.
 	 */
@@ -384,7 +384,7 @@ return view.extend({
 				if (!s) { s = uci.add('network', 'device'); uci.set('network', s, 'name', dev); }
 				uci.set('network', s, 'cortex_speed', String(v));
 			}
-			uci.save().then(() => ui.changes.init()).then(() => this.list());
+			set.commit().catch(() => null).then(() => this.list());
 		};
 		const usb2 = p.usb_speed && p.usb_speed < 5000;
 		const sel = speeds.length ? E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('Link speed of port %s').format(dev), 'data-tip': _('Auto: the best speed both ends support. ≤: at most that speed.'),
@@ -683,8 +683,8 @@ return view.extend({
 			this.gpon?.ri?.partition ? this.ponIdentity() : '',
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
-				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
-			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
+				speedtest.settings(set, this.sched, this.hist), null, 'internet-speedtest')) : '',
+			/* internet latency targets (package cortex-latency): applied at once, not a setting */
 			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
 				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : '',
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
@@ -907,14 +907,7 @@ return view.extend({
 			msg.className = 'u-ebar-msg';
 			if (!diff.length) { dom.content(msg, _('Nothing changed.')); return; }
 			diff.forEach((n) => set.setPing(n, !!v[`v${n}`]));
-			btn.disabled = true;
-			uci.save().then(() => ui.changes.init()).then(() => {
-				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
-				msg.className = 'u-ebar-msg u-ok';
-			}, (e) => {
-				dom.content(msg, e.message);
-				msg.className = 'u-ebar-msg u-bad';
-			}).finally(() => { btn.disabled = false; });
+			set.saveNow(msg, btn);
 		});
 		f.refresh();
 
@@ -965,14 +958,7 @@ return view.extend({
 				set.put('firewall', sid, 'enabled', null);
 			});
 
-			btn.disabled = true;
-			uci.save().then(() => ui.changes.init()).then(() => {
-				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
-				msg.className = 'u-ebar-msg u-ok';
-			}, (e) => {
-				dom.content(msg, e.message);
-				msg.className = 'u-ebar-msg u-bad';
-			}).finally(() => { btn.disabled = false; });
+			set.saveNow(msg, btn);
 		});
 		f.refresh();
 
@@ -1040,20 +1026,13 @@ return view.extend({
 			set.put('firewall', sid, 'flow_offloading_hw', v.mode == 'hardware' ? '1' : null);
 
 			/* an explicit choice: 96-g2425g-ppe must not override it later. This
-			 * stages a change to 'system' as well, so Save & Apply also reloads what
+			 * stages a change to 'system' as well, so saving also reloads what
 			 * watches it (system, log, sysntpd), which is harmless. */
 			const sys = uci.sections('system', 'system')[0]?.['.name'];
 			if (sys)
 				set.put('system', sys, 'g2425g_ppe_default', '1');
 
-			btn.disabled = true;
-			uci.save().then(() => ui.changes.init()).then(() => {
-				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
-				msg.className = 'u-ebar-msg u-ok';
-			}, (e) => {
-				dom.content(msg, e.message);
-				msg.className = 'u-ebar-msg u-bad';
-			}).finally(() => { btn.disabled = false; });
+			set.saveNow(msg, btn);
 		});
 		f.refresh();
 
@@ -1329,14 +1308,7 @@ return view.extend({
 			if (on == (uci.get('neophoenix-labels', 'modem_scan', 'hop2') == '1')) { dom.content(msg, _('Nothing changed.')); return; }
 			if (!uci.get('neophoenix-labels', 'modem_scan')) uci.add('neophoenix-labels', 'labels', 'modem_scan');
 			if (on) uci.set('neophoenix-labels', 'modem_scan', 'hop2', '1'); else uci.unset('neophoenix-labels', 'modem_scan', 'hop2');
-			btn.disabled = true;
-			uci.save().then(() => ui.changes.init()).then(() => {
-				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
-				msg.className = 'u-ebar-msg u-ok';
-			}, (e) => {
-				dom.content(msg, e.message);
-				msg.className = 'u-ebar-msg u-bad';
-			}).finally(() => { btn.disabled = false; });
+			set.saveNow(msg, btn);
 		});
 		f.refresh();
 

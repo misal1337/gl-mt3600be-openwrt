@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require poll';
+'require cortex.set as set';
 
 /*
  * Firmware updates, UniFi style: an "update available" toast (once per
@@ -555,7 +556,7 @@ return baseclass.extend({
 				.finally(() => { b.disabled = false; });
 		};
 
-		/* settings: staged like every Settings page, applied with Save & Apply */
+		/* settings: saved and applied at once */
 		const sv = st.settings || {};
 		const enabled = E('input', { 'type': 'checkbox', 'checked': sv.enabled ? '' : null });
 		const auto = E('input', { 'type': 'checkbox', 'checked': sv.auto_install && !dev ? '' : null, 'disabled': dev ? '' : null });
@@ -571,8 +572,7 @@ return baseclass.extend({
 
 			callSetSettings(enabled.checked, !dev && auto.checked, time.value.trim()).then((r) => {
 				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
-				dom.content(smsg, [ _('Staged. Use Save & Apply to apply it.') ]);
-				smsg.className = 'u-acts-msg u-ok';
+				return set.saveNow(smsg, save);
 			}).catch((e) => { dom.content(smsg, [ e.message ]); smsg.className = 'u-acts-msg u-bad'; });
 		} }, [ _('Save') ]);
 		const cron = st.cron?.hour != null ? _('Runs at %02d:%02d, a few minutes after the chosen time, so routers do not all ask GitHub at once.').format(st.cron.hour, st.cron.minute) : '';

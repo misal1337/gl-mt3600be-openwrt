@@ -213,7 +213,7 @@ return view.extend({
 	/*
 	 * NW02: the page-wide switch settings under the list. Spanning Tree is
 	 * the LAN bridge's stp option (the Linux bridge does STP; RSTP needs
-	 * mstpd, not installed), staged for Save & Apply. Jumbo frames and port
+	 * mstpd, not installed), applied at once. Jumbo frames and port
 	 * profiles are left out for now (v1.0), like UniFi's rows this router
 	 * has no service for (security posture, mDNS proxy, IGMP snooping,
 	 * RADIUS, rogue DHCP detection, 802.1X).
@@ -225,14 +225,7 @@ return view.extend({
 		const msg = E('span', { 'class': 'u-ebar-msg' });
 		const pick = (on) => {
 			set.put('network', br['.name'], 'stp', on ? '1' : null);
-			uci.save().then(() => ui.changes.init()).then(() => {
-				dom.content(msg, _('Staged. Use Save & Apply to apply it.'));
-				msg.className = 'u-ebar-msg u-ok';
-			}, (e) => {
-				console.warn('stp', e);
-				dom.content(msg, _('The router did not answer. Reload this page to try again.'));
-				msg.className = 'u-ebar-msg u-bad';
-			});
+			set.saveNow(msg);
 		};
 		const cur = uci.get('network', br['.name'], 'stp') == '1';
 		const radios = E('div', { 'class': 'u-fradios' }, [ [ true, _('STP') ], [ false, _('Disabled') ] ].map(([ v, t ]) =>

@@ -216,7 +216,7 @@ return baseclass.extend({
 			const msg = E('span', { 'class': 'u-ebar-msg' });
 			const status = E('div', { 'role': 'status' });
 			const say = (t, cls) => { dom.content(msg, t); msg.className = `u-ebar-msg${cls ? ` ${cls}` : ''}`; };
-			const staged = (t) => uci.save().then(() => ui.changes.init()).then(() => say(t, 'u-ok'), (e) => say(e.message, 'u-bad'));
+			const saved = (t) => { say(_('Saving…')); return set.commit({ quiet: true }).then((ok) => say(ok ? t : '', 'u-ok'), (e) => say(e.message, 'u-bad')); };
 
 			if (names.length > 1)
 				f.select('wan', _('Connection'), cur, names.map((w) => [ w, data.connName(w) ]));
@@ -264,7 +264,7 @@ return baseclass.extend({
 
 				if (typeof r == 'string') return say(r, 'u-bad');
 				this.write(cur, r.onu, r.bits, r.own);
-				staged(_('Staged. Use Save & Apply, then open http://%s.').format(r.onu)).then(draw2);
+				saved(_('Saved. Open http://%s.').format(r.onu)).then(draw2);
 			});
 			const repair = btn(_('Repair'), null, () => {
 				const s = this.stored(cur);
@@ -272,12 +272,12 @@ return baseclass.extend({
 				if (!isIp(s.onu)) return say(_('Enter the ONU/ONT\'s address and press Save.'), 'u-bad');
 				const own = isIp(s.own) && netN(set.ip2n(s.own), s.bits) == netN(set.ip2n(s.onu), s.bits) && s.own != s.onu ? s.own : pickOwn(s.onu, s.bits);
 				this.write(cur, s.onu, s.bits, own);
-				staged(_('Rebuilt and staged. Use Save & Apply.')).then(draw2);
+				saved(_('Rebuilt. Your changes are active.')).then(draw2);
 			});
 			const remove = btn(_('Remove'), 'cbi-button-negative', () => {
 				if (!confirm(_('Remove access to the ONU/ONT (its address, route and firewall entry)?'))) return;
 				this.remove(cur);
-				staged(_('Removed. Use Save & Apply.')).then(draw2);
+				saved(_('Removed.')).then(draw2);
 			});
 
 			/* redraw after staging, keeping the message */
@@ -299,7 +299,7 @@ return baseclass.extend({
 					});
 
 					if (!li?.up) {
-						rows.push(warn(_('Not active. If you have just set it up, use Save & Apply. Otherwise press Restart.')), up);
+						rows.push(warn(_('Not active. Press Restart.')), up);
 					}
 					else if (r?.ok && dev && r.dev && r.dev != dev) {
 						rows.push(warn(_('Traffic to %s leaves by %s, not by %s. A VPN or a policy route catches it first.').format(s.onu, r.dev, dev)));

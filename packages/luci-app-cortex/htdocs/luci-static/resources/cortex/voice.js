@@ -247,7 +247,7 @@ return baseclass.extend({
 
 		const init = f.values();
 
-		dom.content(root, set.editor({
+		dom.content(root, set.editor({ ownApply: true,
 			title: a ? (a.display_name || a.user || _('Account %s').format(a.instance || a.id)) : _('Add SIP Account'),
 			creating: !a,
 			note: a?.source == 'tr069' ? _('Provisioned by your provider over TR-069 (account %s). Fields owned by TR-069 are read-only.').format(a.id) : null,
