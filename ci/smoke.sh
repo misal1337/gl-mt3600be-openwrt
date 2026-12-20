@@ -577,7 +577,7 @@ P=$(pgrep dnsmasq | head -n1); sleep 2; P=$(pgrep dnsmasq | head -n1); vpn_dns "
 VD=; uci set network.wgt.cortex_provider=proton; uci add_list network.wgt.cortex_dns=10.2.0.1; uci add_list network.wgt.cortex_dns=2a07:b944::2:1; vpn_dns "wireguard wgt"; echo "pro=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
 tailscale() { echo "{\"CorpDNS\":$TD}"; }; TD=true; vpn_dns "tailscale exit-node"; echo "tson=$(grep -c "^server=100.100.100.100@tailscale0" "$F") other=$(grep "^server=" "$F" | grep -vc 100.100.100.100)"
 TD=false; vpn_dns "tailscale exit-node"; echo "tsoff=$(grep -c "^server=1.1.1.1@tailscale0" "$F") magic=$(grep -c 100.100.100.100 "$F")"
-rm -f "$F"; mkdir -p /tmp/vdc; mv /var/etc/dnsmasq.conf.* /tmp/vdc/; (sleep 3; mv /tmp/vdc/* /var/etc/) & vpn_dns "wireguard wgt"; echo "restarting=$(grep -c "^server=1.1.1.1@wgt" "$F")"
+rm -f "$F"; mkdir -p /tmp/vdc; mv /var/etc/dnsmasq.conf.* /tmp/vdc/; (sleep 3; mv /tmp/vdc/* /var/etc/) & vpn_dns "wireguard wgt"; echo "restarting=$(grep -c "^server=10.2.0.1@wgt" "$F")"
 vpn_dns ""; sleep 3; [ -f "$F" ] && echo LEFT; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo RESOLVES
 uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d/cron start' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
 for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'pro=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' 'restarting=1' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
