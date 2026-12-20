@@ -153,7 +153,7 @@ off() {
 }
 
 apply() {
-	local list ways= n=0 d c w t want key nat lost= old lines devs old2
+	local list ways= n=0 d c w t want key nat lost= old lines devs old2 nets
 	P=$1
 	DUMP=$(ubus -S call network.interface dump 2>/dev/null)
 	[ -n "$DUMP" ] || return 0
@@ -200,14 +200,17 @@ ${ways%?}"
 	else
 		lost=1
 	fi
-	if [ "$nat" != "$(cat "$RUN/nat6.nft" 2>/dev/null)" ] || ! nft list table inet $NT >/dev/null 2>&1; then
+	# (with the networks it is for: one that came later was missing in "back")
+	nets=$(echo "$list" | sed 's/ .*//; s/.*/"&"/' | sort -u | tr '\n' ',' | sed 's/,$//')
+	if [ "$nets
+$nat" != "$(cat "$RUN/nat6.nft" 2>/dev/null)" ] || ! nft list table inet $NT >/dev/null 2>&1; then
 		nft -f - <<-NFT || { log "the rules could not be loaded"; return 1; }
 		table inet $NT
 		delete table inet $NT
 		table inet $NT {
 			chain back {
 				type filter hook prerouting priority mangle + 6; policy accept;
-				iifname { $(echo "$list" | sed 's/ .*//; s/.*/"&"/' | sort -u | tr '\n' ',' | sed 's/,$//') } ip6 saddr 2000::/3 ip6 daddr 2000::/3 ct direction reply meta mark set meta mark or 0x1000
+				iifname { $nets } ip6 saddr 2000::/3 ip6 daddr 2000::/3 ct direction reply meta mark set meta mark or 0x1000
 			}
 			chain out {
 				type nat hook postrouting priority srcnat - 1; policy accept;
@@ -215,7 +218,8 @@ ${ways%?}"
 			}
 		}
 		NFT
-		echo "$nat" > "$RUN/nat6.nft"
+		echo "$nets
+$nat" > "$RUN/nat6.nft"
 	fi
 	# once a minute while there is one
 	if [ -n "$devs" ]; then

@@ -144,7 +144,10 @@ ip -6 route add fdaa:bbbb::/64 dev tailscale0; ip -6 rule add pref 985 to fdaa:b
 $N6 check; echo "plain: $(via $A)"; echo "exit6off: $(ask)"
 # tailnet devices that use this router as their exit node
 $N6 apply n6up1; ip -6 rule show pref 999 | grep -q 'iif tailscale0' && echo TAILNET_EXIT
+nft list chain inet np_nat6 back | grep -q tailscale0 && ts0=1
 [ "$ts" = 1 ] && ip link del tailscale0; $N6 apply n6up1
+# (the networks in the rules follow too)
+[ "$ts0$ts" != 11 ] || nft list chain inet np_nat6 back | grep -q tailscale0 || echo BACKNETS
 # a VPN that carries all traffic: its IPv6 block holds
 ( RUN=/var/run/neophoenix; . /lib/functions/neophoenix.sh; . /usr/lib/neophoenix/vpnguard-v6.sh; v6_load "n6up1 n6up2" "" "" )
 echo "vpnblock: $(ask)"; nft delete table inet np_vpn6 2>/dev/null

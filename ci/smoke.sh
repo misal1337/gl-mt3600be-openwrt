@@ -876,7 +876,7 @@ log "the IPv6 check with two IPv6 connections"
 log "the devices' IPv6 leaves by the Primary, without a delegated prefix too (neophoenix-nat6)"
 S 'apk add ip-full kmod-veth kmod-dummy conntrack curl ucode-mod-socket kmod-wireguard wireguard-tools >/dev/null 2>&1; sh -s' < "$TOP/ci/nat6-test.sh" > "$W/nat6.txt" 2>&1; cat "$W/nat6.txt"
 for x in ONLY_PRIVATE "primary1: ok isp1" "failover: ok isp2" "back: ok isp1" STEADY "healed: ok isp1" UNTOUCHED "withdrawn: preferred_lft 0sec ok isp1" "chosen2: ok isp2" "bad1: none" REFUSED_AT_ONCE "none: private refused none" "enabled: ok isp1" \
-	"tailnet: tailscale0" "exitnow: tailscale0" "exitnode: tailscale0" "zerotier: tailscale0" "plain: n6up1" "exit6: refused" "exit6off: ok isp1" TAILNET_EXIT "vpnblock: none" "vpn6: ok isp2 tunnel" "vpn6down: none" "vpn6off: ok isp1" PASSTHROUGH_OFF "pd1: ok isp1 nat=0" "pd2: ok isp2" INBOUND; do
+	"tailnet: tailscale0" "exitnow: tailscale0" "exitnode: tailscale0" "zerotier: tailscale0" "plain: n6up1" "exit6: refused" "exit6off: ok isp1" TAILNET_EXIT BACKNETS "vpnblock: none" "vpn6: ok isp2 tunnel" "vpn6down: none" "vpn6off: ok isp1" PASSTHROUGH_OFF "pd1: ok isp1 nat=0" "pd2: ok isp2" INBOUND; do
 	grep -qx "$x" "$W/nat6.txt" || bad "IPv6 by the Primary: $x"
 done
 grep -q '"router":true.*"state":"ok"' "$W/nat6.txt" || bad "IPv6 check: router and device not seen as working"
