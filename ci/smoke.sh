@@ -731,6 +731,13 @@ S 'nft insert rule ip mangle PREROUTING ct state established,related ct mark \& 
 grep -q "after=readable" "$W/tsm.txt" || bad "Multi-WAN: mwan3's mangle table still unreadable after tsmark (Tailscale rules)"
 grep -q "moved=2 left=0" "$W/tsm.txt" || bad "Multi-WAN: Tailscale's conntrack-mark rules were not moved"
 S 'nft delete table ip neophoenix_tsmark 2>/dev/null; true'
+# a new WAN order: the old route watcher put the Primary's default route into the
+# other connection's table, and failover went back to the dead one (2.15 test)
+S 'ip link add npa type bridge; ip link add npb type bridge; ip link set npa up; ip link set npb up
+	ip rule add pref 1011 iif npa lookup 11; ip route add default dev npa metric 2 table 11; ip route add default dev npb metric 1 table 11
+	/usr/sbin/neophoenix-tools tick >/dev/null 2>&1; echo "own=$(ip route show table 11 | grep -c "^default dev npa") other=$(ip route show table 11 | grep -c "dev npb")"
+	ip rule del pref 1011; ip route flush table 11; ip link del npa; ip link del npb' > "$W/mwt.txt" 2>&1; cat "$W/mwt.txt"
+grep -q "own=1 other=0" "$W/mwt.txt" || bad "Multi-WAN: another connection's default route stayed in a connection's table"
 # Multi-WAN is always on (like UniFi): the old enabled=0 must not turn it off
 S 'uci set neophoenix.multiwan.enabled=0; uci commit neophoenix; /usr/sbin/neophoenix-tools apply; /etc/init.d/mwan3 enabled && echo STILL' | grep -q STILL || bad "Multi-WAN: enabled=0 turned mwan3 off (it is always on)"
 log "time parsing: 08:xx and 09:xx are not octal"

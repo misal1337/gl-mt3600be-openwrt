@@ -338,12 +338,39 @@ mw_restart() {
 	for f in -4 -6; do
 		ip $f rule 2>/dev/null | grep -E '^[123][0-9]{3}:.*(fwmark 0x80000/0xff0000|from all lookup 52 *$)' > "$RUN/tsrules$f"
 	done
-	/etc/init.d/mwan3 restart >/dev/null 2>&1
+	# not "restart": its route watchers (mwan3rtmon) outlive the flush of the
+	# tables for a moment, with the old order's numbers. A new order changes the
+	# route metrics at that very time, and the old watcher wrote the Primary's
+	# default route into the table of the connection that had its number: the
+	# failover then sent everything back to the dead connection (2.15 test)
+	/etc/init.d/mwan3 stop >/dev/null 2>&1
+	for r in 1 2 3 4 5 6; do
+		pgrep -f /usr/sbin/mwan3rtmon >/dev/null || break
+		[ "$r" -lt 5 ] || pkill -9 -f /usr/sbin/mwan3rtmon
+		sleep 1
+	done
+	for p in 1 2 3 4 5 6 7 8 9 10 11 12; do
+		for f in -4 -6; do ip $f route flush table "$p" 2>/dev/null; done
+	done
+	/etc/init.d/mwan3 start >/dev/null 2>&1
 	for f in -4 -6; do
 		while IFS=':' read -r p r; do
 			ip $f rule show pref "$p" 2>/dev/null | grep -q . || ip $f rule add pref "$p" $r
 		done < "$RUN/tsrules$f"
 		rm -f "$RUN/tsrules$f"
+	done
+}
+
+# a connection's table (mwan3's rule "100N: iif DEV lookup N") may only have
+# a default route through that connection: any other one is removed
+mw_tables() {
+	local t dev r
+	ip rule 2>/dev/null | sed -n 's/^1[0-9]*:.* iif \([^ ]*\) lookup \([0-9]*\) *$/\2 \1/p' | while read -r t dev; do
+		[ "$t" -le 12 ] || continue
+		ip route show table "$t" 2>/dev/null | grep '^default ' | while read -r r; do
+			case " $r " in *" dev $dev "*) continue ;; esac
+			ip route del $r table "$t" 2>/dev/null && log "Multi-WAN: removed another connection's default route from $dev's table ($r)"
+		done
 	done
 }
 
@@ -492,7 +519,7 @@ mwan_apply() {
 		log "Multi-WAN: $order ($nw weighted)"
 	fi
 	tsmark
-	sleep 2; ts_heal; wan_follow
+	sleep 2; mw_tables; ts_heal; wan_follow
 }
 
 # tailscaled (nftables mode) adds two conntrack-mark rules (mask 0x00ff0000)
@@ -676,6 +703,7 @@ tick() {
 	leds_tick
 	pc_tick
 	tsmark
+	mw_tables
 	ts_heal
 	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow vpnfw
 	# devices by a chosen connection or VPN (changes nothing while all is there)

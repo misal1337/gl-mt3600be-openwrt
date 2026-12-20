@@ -85,6 +85,9 @@ return view.extend({
 		else if (s.portal) text = _('Connected to %s, login needed').format(s.station.ssid);
 		else if (linked && s.internet) { text = _('Connected to %s').format(s.station.ssid); on = true; }
 		else if (linked) text = _('Connected to %s, checking Internet').format(s.station.ssid);
+		/* joined, but travelmate has not written down which network yet (it took
+		   up to a minute after a first join; the page still said Searching) */
+		else if (w.up && w.ipv4) text = _('Connected, checking Internet');
 		else if ((s.uplinks || []).length) text = _('Searching for a saved network…');
 		else text = _('No saved networks yet');
 
