@@ -583,6 +583,15 @@ uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d
 for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'pro=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' 'restarting=1' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
 grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
 
+log "Dynamic DNS samples: one on a fresh router, none next to a real entry"
+S 'cat > /tmp/ds.sh' < "$TOP/files/etc/uci-defaults/31-neophoenix-ddns-samples"
+S 'cp -p /etc/config/ddns /tmp/ddns.sm 2>/dev/null; e() { printf "config service $1\n\toption lookup_host $2\n\toption domain $2\n\toption enabled $3\n"; }
+n() { uci show ddns | grep -c =service; }
+{ e a yourhost.example.com 0; e b yourhost.example.com 0; } > /etc/config/ddns; sh /tmp/ds.sh; echo "fresh=$(n)"; sh /tmp/ds.sh; echo "again=$(n)"
+{ e a yourhost.example.com 0; e b r.example.org 1; e c r2.example.org 0; } > /etc/config/ddns; sh /tmp/ds.sh; echo "real=$(n) $(uci -q get ddns.a)"
+rm -f /etc/config/ddns /tmp/ds.sh; [ -f /tmp/ddns.sm ] && mv /tmp/ddns.sm /etc/config/ddns; true' > "$W/ddsamples.txt" 2>&1; cat "$W/ddsamples.txt"
+for t in 'fresh=1' 'again=1' 'real=2 *'; do grep -qx "$t" "$W/ddsamples.txt" || bad "Dynamic DNS samples: no '$t'"; done
+
 log "setup wizard: opens on a fresh NeoPhoenix, not on one that was set up"
 S 'cat > /tmp/su.sh' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/82_luci-cortex-setup"
 S 'R=/tmp/su; U=$(command -v uci)

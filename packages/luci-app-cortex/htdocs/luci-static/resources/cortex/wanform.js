@@ -264,12 +264,15 @@ return baseclass.extend({
 				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, renew: c?.cortex_renew_before ?? '5', kid: '', hmac: '' };
 
 			it.follow = d.cortex_fixed != '1';
+			/* OpenWrt's sample entry, untouched: IPv6 where IPv4 cannot work */
+			it.sample = host == 'yourhost.example.com' && !it.enabled;
+			if (it.sample && !pub.v4 && pub.v6) it.ipv = '6';
 			it.was = Object.assign({}, it);
 			return it;
 		};
 		const items = uci.sections('ddns', 'service').filter(mine).map(toItem);
 		/* entries of other connections, to use here (with their certificate) */
-		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem);
+		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem).filter((i) => !i.sample);
 		/* why an address family is not offered: a private IPv4 (another
 		   router or CGNAT in front), or no public IPv6 */
 		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 DDNS is not available: this connection has %s, a private address (behind another router or the provider\'s CGNAT), so Dynamic DNS and SSL certificates cannot use IPv4.').format(pub.addr) :
@@ -279,7 +282,9 @@ return baseclass.extend({
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
 		const label = (s) => DD_NAME[s] || s;
 		const draw = () => {
-			const shown = items.filter((i) => !i.del);
+			/* the sample only while there is nothing else */
+			const live = items.filter((i) => !i.del), own = live.filter((i) => !i.sample || i.host != 'yourhost.example.com');
+			const shown = own.length ? own : live.slice(0, 1);
 
 			dom.content(wrap, [
 				shown.length ? set.table([
