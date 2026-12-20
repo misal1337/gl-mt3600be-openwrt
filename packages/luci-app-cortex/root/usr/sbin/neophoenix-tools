@@ -504,7 +504,7 @@ mwan_apply() {
 # to our own table, then let mwan3 rebuild its rules. Run after mwan3 starts,
 # after tailscaled starts and every minute while Multi-WAN is on.
 tsmark() {
-	local fam ch hook h r moved=0
+	local fam ch hook h r moved=0 wrong=0
 	for fam in ip ip6; do
 		nft list table $fam mangle >/dev/null 2>&1 || continue
 		for ch in PREROUTING OUTPUT; do
@@ -521,8 +521,17 @@ tsmark() {
 			done
 		done
 	done
-	[ $moved = 1 ] || return 0
-	log "moved Tailscale's conntrack-mark rules out of mwan3's mangle table"
+	# a tailscaled that started before mwan3 (first boot after a factory reset
+	# that keeps Tailscale) made the table, with OUTPUT of type filter; iptables
+	# needs type route there ("CHAIN_ADD failed (File exists): chain OUTPUT"),
+	# so mwan3 could never make its chains and failover did nothing
+	for fam in ip ip6; do
+		nft list chain $fam mangle OUTPUT 2>/dev/null | grep -q 'type filter hook output' || continue
+		nft flush chain $fam mangle OUTPUT && nft delete chain $fam mangle OUTPUT && wrong=1
+	done
+	[ $wrong = 0 ] || log "removed Tailscale's OUTPUT chain from mwan3's mangle table: mwan3 can make its own now"
+	[ $moved = 1 ] || [ $wrong = 1 ] || return 0
+	[ $moved = 0 ] || log "moved Tailscale's conntrack-mark rules out of mwan3's mangle table"
 	pgrep -f mwan3track >/dev/null && mw_restart
 	return 0
 }
