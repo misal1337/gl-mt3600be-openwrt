@@ -12,7 +12,9 @@
 #              already applied on an earlier boot (g2425g_defaults, set by
 #              99-g2425g-slotb-test, which runs after this script), a host
 #              name other than OpenWrt, a WiFi network switched on, a LAN address
-#              other than the stock ones, or SSH keys added.
+#              other than the stock ones, or SSH keys added. NeoPhoenix's own
+#              first-boot settings (10-beryl7-defaults, default-ssids.sh: its host
+#              names and its open Wi-Fi names), set before this, do not count.
 #
 # When it runs: uci-defaults run on the first boot of an image and again on
 # the first boot after every sysupgrade, after the kept configuration is
@@ -54,7 +56,7 @@ if [ -z "$reason" ]; then
 
 	if [ "$(uci -q get system.@system[0].g2425g_defaults)" = 1 ]; then
 		reason=customised
-	elif [ -n "$host" ] && [ "$host" != OpenWrt ]; then
+	elif case "$host" in ''|OpenWrt|Beryl7|BerylAX|Flint2|Slate7Pro) false ;; esac; then
 		reason=customised
 	elif [ -s "$R/etc/dropbear/authorized_keys" ]; then
 		reason=customised
@@ -72,6 +74,10 @@ if [ -z "$reason" ]; then
 			[ "$(uci -q get "wireless.$wif.disabled")" = 1 ] && continue
 			radio=$(uci -q get "wireless.$wif.device")
 			[ -n "$radio" ] && [ "$(uci -q get "wireless.$radio.disabled")" = 1 ] && continue
+			# the names this firmware starts with, still open
+			case "$(uci -q get "wireless.$wif.ssid")/$(uci -q get "wireless.$wif.encryption")" in
+				"Beryl 2.4G/none"|"Beryl 5.0G/none"|"Flint 2.4G/none"|"Flint 5.0G/none"|"Slate 2.4G/none"|"Slate 5.0G/none"|"Slate 6G/owe") continue ;;
+			esac
 			reason=customised
 			break
 		done

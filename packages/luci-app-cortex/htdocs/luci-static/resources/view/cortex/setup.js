@@ -538,7 +538,7 @@ return view.extend({
 		const ok80 = (d) => {
 			const modes = this.rinfo[d['.name']]?.iwinfo?.htmodes || [];
 			const caps = chanai.caps(chanai.radio(this.ai, d['.name']), this.rinfo[d['.name']]?.iwinfo, d.band, !!this.ai);
-			const widths = modes.map((m) => +(/(\d+)$/.exec(m) || [])[1]).filter((x) => x && (x <= 80 || caps?.w160.available));
+			const widths = modes.map((m) => +(/(\d+)$/.exec(m) || [])[1]).filter((x) => x && (d.band != '2g' || x <= 40) && (x <= 80 || caps?.w160.available));
 
 			return { max: widths.length ? Math.max(...widths) : null, caps };
 		};

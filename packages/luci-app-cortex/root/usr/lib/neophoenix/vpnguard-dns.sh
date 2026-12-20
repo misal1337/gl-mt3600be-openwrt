@@ -62,9 +62,16 @@ dns_move() {
 # never find its server again) and Tailscale's, which always uses the WAN
 # (remote access must survive a dead VPN with the Kill Switch on).
 vpn_dns() { # $1: the running VPN ("kind name") or empty
-	local n=${1#* } c f dev srv="" want="" names h a up net d
-	c=$(grep -l '^conf-dir=' /var/etc/dnsmasq.conf.* 2>/dev/null | head -n1)
-	[ -n "$c" ] || return 0
+	local n=${1#* } c f dev srv="" want="" names h a up net d i
+	# its config is gone for a moment while dnsmasq restarts: given up at once,
+	# names went to the ISP until the next check, up to a minute
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		c=$(grep -l '^conf-dir=' /var/etc/dnsmasq.conf.* 2>/dev/null | head -n1)
+		[ -n "$c" ] && break
+		/etc/init.d/dnsmasq enabled 2>/dev/null || return 0
+		sleep 1
+	done
+	[ -n "$c" ] || { log "VPN: DNS not checked: dnsmasq has no config"; return 0; }
 	f=$(sed -n 's/^conf-dir=\([^,]*\).*/\1/p' "$c" | head -n1)/neophoenix-vpndns.conf
 	case "$1" in
 	wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *)

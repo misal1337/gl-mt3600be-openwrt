@@ -577,10 +577,22 @@ P=$(pgrep dnsmasq | head -n1); sleep 2; P=$(pgrep dnsmasq | head -n1); vpn_dns "
 VD=; uci set network.wgt.cortex_provider=proton; uci add_list network.wgt.cortex_dns=10.2.0.1; uci add_list network.wgt.cortex_dns=2a07:b944::2:1; vpn_dns "wireguard wgt"; echo "pro=$(grep -c "^server=10.2.0.1@wgt" "$F") pub=$(grep -c "^server=1.1.1.1" "$F")"
 tailscale() { echo "{\"CorpDNS\":$TD}"; }; TD=true; vpn_dns "tailscale exit-node"; echo "tson=$(grep -c "^server=100.100.100.100@tailscale0" "$F") other=$(grep "^server=" "$F" | grep -vc 100.100.100.100)"
 TD=false; vpn_dns "tailscale exit-node"; echo "tsoff=$(grep -c "^server=1.1.1.1@tailscale0" "$F") magic=$(grep -c 100.100.100.100 "$F")"
+rm -f "$F"; mkdir -p /tmp/vdc; mv /var/etc/dnsmasq.conf.* /tmp/vdc/; (sleep 3; mv /tmp/vdc/* /var/etc/) & vpn_dns "wireguard wgt"; echo "restarting=$(grep -c "^server=1.1.1.1@wgt" "$F")"
 vpn_dns ""; sleep 3; [ -f "$F" ] && echo LEFT; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo RESOLVES
 uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d/cron start' > "$W/vpndns.txt" 2>&1; cat "$W/vpndns.txt"
-for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'pro=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
+for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'pro=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' 'restarting=1' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
 grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
+
+log "setup wizard: opens on a fresh NeoPhoenix, not on one that was set up"
+S 'cat > /tmp/su.sh' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/82_luci-cortex-setup"
+S 'R=/tmp/su; U=$(command -v uci)
+t() { rm -rf $R; mkdir -p $R/bin $R/etc/config $R/etc/dropbear $R/s; printf "#!/bin/sh\nexec $U -c $R/etc/config -t $R/s \"\$@\"\n" > $R/bin/uci; chmod 755 $R/bin/uci
+	echo "root:$2:1:0:99999:7:::" > $R/etc/shadow
+	printf "config system\n\toption hostname $3\n" > $R/etc/config/system; printf "config interface lan\n\tlist ipaddr 192.168.8.1/24\n" > $R/etc/config/network
+	printf "config wifi-device radio0\nconfig wifi-iface w0\n\toption device radio0\n\toption ssid \"$4\"\n\toption encryption $5\n\toption disabled 0\n" > $R/etc/config/wireless
+	PATH=$R/bin:$PATH CORTEX_SETUP_ROOT=$R sh /tmp/su.sh; echo "$1=$($R/bin/uci -q get cortex.setup.done)"; }
+t fresh "" Beryl7 "Beryl 2.4G" none; t freshax "" BerylAX "Beryl 5.0G" none; t pass x Beryl7 "Beryl 2.4G" none; t name "" mine "Beryl 2.4G" none; t wifi "" Beryl7 Home none; t key "" Beryl7 "Beryl 2.4G" psk2; rm -rf $R /tmp/su.sh' > "$W/wizard.txt" 2>&1; cat "$W/wizard.txt"
+for t in 'fresh=' 'freshax=' 'pass=1' 'name=1' 'wifi=1' 'key=1'; do grep -qx "$t" "$W/wizard.txt" || bad "setup wizard: no '$t'"; done
 
 log "Tailscale comes back after an update: a first failed try is repeated"
 # the current installer (the overlay does not carry this package's files)

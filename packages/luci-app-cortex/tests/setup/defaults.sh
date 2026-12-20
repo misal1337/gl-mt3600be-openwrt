@@ -46,6 +46,7 @@ FRESH='{"system":{"cfg01":{".type":"system","hostname":"OpenWrt"}},"network":{"l
 case_ fresh-release release '' "$FRESH" ':' '0/'
 case_ fresh-other-board none '' "$FRESH" ':' '0/'
 case_ fresh-254 release '' '{"system":{"cfg01":{".type":"system","hostname":"OpenWrt"}},"network":{"lan":{".type":"interface","ipaddr":"192.168.1.254"}}}' ':' '0/'
+case_ neophoenix-fresh none '' '{"system":{"cfg01":{".type":"system","hostname":"Beryl7"}},"network":{"lan":{".type":"interface","ipaddr":"192.168.8.1/24"}},"wireless":{"radio0":{".type":"wifi-device"},"w0":{".type":"wifi-iface","device":"radio0","ssid":"Beryl 2.4G","encryption":"none","disabled":"0"}}}' ':' '0/'
 case_ dev-flavour dev '' "$FRESH" ':' '1/dev'
 case_ password release '$5$salt$hash' "$FRESH" ':' '1/password'
 case_ locked-root release '*' "$FRESH" ':' '1/password'
