@@ -805,7 +805,11 @@ return view.extend({
 		const there = (w) => (w.up || w.available === true) && !unplugged(this.snap, w);
 		const on = (w) => w.up && (w['ipv4-address'] || []).length + (w['ipv6-address'] || []).length > 0;
 		const isUp = (dev) => this.snap.wans.some((w) => (w.device == dev || w.l3_device == dev) && there(w));
-		const up = this.dev && !this.dev.facing && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
+		/* a VPN carrying the traffic is no source: it goes out over an ISP's
+		   line, which has its traffic already, and most tunnels (AmneziaWG,
+		   OpenVPN, ...) have no history, so the chart stayed empty while one
+		   Internet connection's own was there to show */
+		const up = this.dev && !this.dev.facing && !this.dev.vpn && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
 		/* the IPv6 companions (wan6, usb6) share their device: listed once */
 		const wired = wanList(this.snap).filter((w) => !this.activeOnly || there(w)).map((w) => ({ name: w.device || w.l3_device || w.interface,
 			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${there(w) ? _('not connected') : _('gone')})`, facing: false,
@@ -887,7 +891,7 @@ return view.extend({
 	/* one entry of the source list: ISP logo and name, else the connection's name */
 	/* the Internet connections the All ISPs chart draws. Not the VPN: its
 	   traffic is in its ISP's line already, and the chart was made anew, with
-	   other colours, each time one went on or off (it is in the list by itself) */
+	   other colours, each time one went on or off (updateSources leaves it out) */
 	allSources() {
 		return this.chartView == 'wifi' ? [] : Array.from(this.sources?.values() || []).filter((x) => x.facing === false && !x.vpn);
 	},
