@@ -17,10 +17,12 @@
 //                                for /tmp/firmware.bin (LuCI's upload path)
 //   file_install { sha256, keep, mode }
 //                           mode: all (keep, the default), essentials (only
-//                           the Tailscale, ZeroTier and SSL certificates) or none
+//                           Tailscale, ZeroTier, SSL and Dynamic DNS) or none
 //                           -> { ok, started } | { ok: false, error }
-//   factory_reset { mode }  all | essentials (keeps the Tailscale login and
-//                           SSL certificates); restarts the router
+//   factory_reset { mode, keep }
+//                           all | essentials (keeps what is in keep: a list of
+//                           tailscale, ssl (with Dynamic DNS) and zerotier;
+//                           none given: all three); restarts the router
 //                           -> { ok } | { ok: false, error }
 //   resume_pass             -> { ok, token }: a one-time pass, saved through
 //                                the update, to be signed in again after it
@@ -320,17 +322,19 @@ const methods = {
 	},
 
 	factory_reset: {
-		args: { mode: '' },
+		args: { mode: '', keep: [] },
 		call: function(req) {
-			const m = req.args?.mode ?? '';
+			const m = req.args?.mode ?? '', k = req.args?.keep ?? [];
 
 			if (!(m in [ 'all', 'essentials' ]))
 				return { ok: false, error: 'mode must be all or essentials' };
+			if (type(k) != 'array' || length(filter(k, (x) => !(x in [ 'tailscale', 'ssl', 'zerotier' ]))))
+				return { ok: false, error: 'keep takes tailscale, ssl and zerotier' };
 			if (!access('/usr/libexec/neophoenix-reset', 'x'))
 				return { ok: false, error: 'neophoenix-reset is missing' };
 
 			/* detached: the answer reaches the page before the router goes down */
-			system(`setsid /usr/libexec/neophoenix-reset ${m} </dev/null >/dev/null 2>&1 &`);
+			system(`setsid /usr/libexec/neophoenix-reset ${m}${m == 'essentials' && length(k) ? ` ${join(',', k)}` : ''} </dev/null >/dev/null 2>&1 &`);
 
 			return { ok: true };
 		}

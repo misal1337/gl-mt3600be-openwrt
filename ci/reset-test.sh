@@ -72,6 +72,7 @@ setup() {
 		mkdir -p -m 700 /etc/neophoenix-zerotier; echo "zt-'"$1"'" > /etc/neophoenix-zerotier/identity.secret
 		[ -f /etc/config/neophoenix ] || touch /etc/config/neophoenix
 		uci set neophoenix.zerotier=zerotier; uci set neophoenix.zerotier.network=0123456789abcdef; uci set neophoenix.zerotier.lan=1; uci set neophoenix.zerotier.allowed="10.9.0.0/16 10.8.0.0/16"; uci commit neophoenix
+		printf "config service myname\n\toption lookup_host r.example.org\n" > /etc/config/ddns
 		echo KEY > /etc/ssl/acme/example.org.key; echo CRT > /etc/ssl/acme/example.org.fullchain.crt
 		echo ACC > /etc/acme/example.org_ecc/example.org.conf
 		[ -f /etc/config/uhttpd ] || { touch /etc/config/uhttpd; uci set uhttpd.main=uhttpd; }
@@ -81,6 +82,7 @@ state() {
 	S 'echo "host=$(uci -q get system.@system[0].hostname) marker=$([ -e /etc/smoke-marker ] && echo yes || echo no)"
 		echo "ts=$(cat /etc/tailscale/tailscaled.state 2>/dev/null) tsconf=$(uci -q get cortex-tailscale.main.installed)"
 		echo "zt=$(cat /etc/neophoenix-zerotier/identity.secret 2>/dev/null) ztconf=$(uci -q get neophoenix.zerotier.network)/$(uci -q get neophoenix.zerotier.lan)/$(uci -q get neophoenix.zerotier.allowed)"
+		echo "ddns=$(uci -q get ddns.myname.lookup_host)"
 		echo "key=$(cat /etc/ssl/acme/example.org.key 2>/dev/null) acme=$(cat /etc/acme/example.org_ecc/example.org.conf 2>/dev/null)"
 		echo "webcert=$(uci -q get uhttpd.main.cert) tgz=$([ -e /sysupgrade.tgz ] && echo left || echo gone)"
 		echo "modes=$(ls -ld /etc /etc/config /etc/uci-defaults | cut -c1-10 | tr "\n" " ")"
@@ -101,6 +103,7 @@ cycle "reset essentials" && { state | tee "$W/r1.txt"
 	grep -q "host=OpenWrt marker=no" "$W/r1.txt" || bad "reset essentials: the settings were not reset"
 	grep -q "zt=zt-one ztconf=0123456789abcdef/1/10.9.0.0/16 10.8.0.0/16" "$W/r1.txt" || bad "reset essentials: ZeroTier is gone"
 	grep -q "ts=state-one tsconf=1" "$W/r1.txt" || bad "reset essentials: the Tailscale login is gone"
+	grep -q "ddns=r.example.org" "$W/r1.txt" || bad "reset essentials: Dynamic DNS is gone"
 	grep -q "key=KEY acme=ACC" "$W/r1.txt" || bad "reset essentials: the certificates are gone"
 	grep -q "modes=drwxr-xr-x drwxr-xr-x drwxr-xr-x" "$W/r1.txt" || bad "reset essentials: /etc came back with the wrong mode"
 	grep -q "program=$PROG -rwxr-xr-x usr=drwxr-xr-x drwxr-xr-x" "$W/r1.txt" || bad "reset essentials: the Tailscale program is gone or damaged"
@@ -116,8 +119,19 @@ cycle "reset essentials, full" && { state | tee "$W/r1b.txt"
 	grep -q "host=OpenWrt marker=no" "$W/r1b.txt" || bad "reset essentials, full: the settings were not reset"
 	grep -q "zt=zt-full ztconf=0123456789abcdef/1/10.9.0.0/16 10.8.0.0/16" "$W/r1b.txt" || bad "reset essentials, full: ZeroTier is gone"
 	grep -q "ts=state-full tsconf=1" "$W/r1b.txt" || bad "reset essentials, full: the Tailscale login is gone"
+	grep -q "ddns=r.example.org" "$W/r1b.txt" || bad "reset essentials, full: Dynamic DNS is gone"
 	grep -q "key=KEY acme=ACC" "$W/r1b.txt" || bad "reset essentials, full: the certificates are gone"
 	[ "$(S 'ls /usr/sbin/tailscale /usr/sbin/tailscaled 2>/dev/null | wc -l')" = 0 ] || bad "reset essentials, full: half a Tailscale program was left"; }
+
+log "1c. Only ZeroTier ticked"
+put; setup zt
+S 'umask 077; setsid /usr/libexec/neophoenix-reset essentials zerotier </dev/null >/dev/null 2>&1 &'
+cycle "reset, only ZeroTier" && { state | tee "$W/r1c.txt"
+	grep -q "host=OpenWrt marker=no" "$W/r1c.txt" || bad "reset, only ZeroTier: the settings were not reset"
+	grep -q "zt=zt-zt ztconf=0123456789abcdef/1/10.9.0.0/16 10.8.0.0/16" "$W/r1c.txt" || bad "reset, only ZeroTier: ZeroTier is gone"
+	grep -q "ts= " "$W/r1c.txt" || bad "reset, only ZeroTier: the Tailscale login was kept"
+	! grep -q "ddns=r.example.org" "$W/r1c.txt" || bad "reset, only ZeroTier: Dynamic DNS was kept"
+	grep -q "key= acme=$" "$W/r1c.txt" || bad "reset, only ZeroTier: the certificates were kept"; }
 
 log "2. Factory Reset (clear all settings)"
 put; setup two
@@ -138,6 +152,7 @@ cycle "upgrade essentials" && { state | tee "$W/r3.txt"
 	grep -q "zt=zt-three ztconf=0123456789abcdef/1/10.9.0.0/16 10.8.0.0/16" "$W/r3.txt" || bad "upgrade essentials: ZeroTier is gone"
 	grep -q "ts=state-three tsconf=1" "$W/r3.txt" || bad "upgrade essentials: the Tailscale login is gone"
 	grep -q "modes=drwxr-xr-x drwxr-xr-x drwxr-xr-x" "$W/r3.txt" || bad "upgrade essentials: /etc came back with the wrong mode"
+	grep -q "ddns=r.example.org" "$W/r3.txt" || bad "upgrade essentials: Dynamic DNS is gone"
 	grep -q "key=KEY acme=ACC" "$W/r3.txt" || bad "upgrade essentials: the certificates are gone"; }
 
 log "result"

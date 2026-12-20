@@ -1,10 +1,11 @@
 #!/bin/sh
-# neophoenix-reset all|essentials: factory reset, then restart.
+# neophoenix-reset all | essentials [tailscale,ssl,zerotier]: factory reset, then restart.
 #
 #   all          every setting back to the defaults; the saved Tailscale
 #                copy in the "log" partition is erased too
 #   essentials   the same, but Tailscale (its login, and the program when
-#                there is room for it), ZeroTier and the SSL certificates stay
+#                there is room for it), ZeroTier, the SSL certificates and
+#                Dynamic DNS stay, or only those in the list
 #                (neophoenix-essentials): their archive is put at
 #                /sysupgrade.tgz, which jffs2reset -k and the next boot's
 #                cleanup keep, and preinit unpacks it before anything starts
@@ -14,12 +15,16 @@
 # Licensed under the GNU General Public License v2.0 only.
 
 mode=$1
+keep=${2:-tailscale,ssl,zerotier}
 log() { logger -t neophoenix-reset "$*"; }
 
 case "$mode" in
 	all|essentials) ;;
-	*) echo "usage: $0 all|essentials" >&2; exit 2 ;;
+	*) echo "usage: $0 all | essentials [tailscale,ssl,zerotier]" >&2; exit 2 ;;
 esac
+
+case "$keep" in *[!a-z,]*) echo "bad list" >&2; exit 2 ;; esac
+ts=; case ",$keep," in *,tailscale,*) ts=1 ;; esac
 
 sleep 2
 
@@ -29,7 +34,7 @@ if [ "$mode" = essentials ]; then
 	rm -f "$A" /sysupgrade.tgz
 	# with the Tailscale program; the archive stays on the flash until the
 	# next boot has unpacked it, so 10 MB more than its size must be free
-	if /usr/libexec/neophoenix-essentials "$A" --program; then
+	if [ -n "$ts" ] && /usr/libexec/neophoenix-essentials "$A" --program --keep "$keep"; then
 		size=$(( $(wc -c < "$A") / 1024 ))
 		free=$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')
 		if [ "${free:-0}" -ge $((size + 10240)) ] && cp "$A" /sysupgrade.tgz && sync && cmp -s "$A" /sysupgrade.tgz; then
@@ -40,11 +45,13 @@ if [ "$mode" = essentials ]; then
 	fi
 	# without it: the service downloads the program once the router is online
 	if [ -z "$kept" ]; then
-		log "the Tailscale program is not kept; it is downloaded again if it was installed"
-		/usr/libexec/neophoenix-essentials "$A" || { log "could not save the Tailscale login and certificates; nothing was reset"; exit 1; }
+		[ -n "$ts" ] && log "the Tailscale program is not kept; it is downloaded again if it was installed"
+		/usr/libexec/neophoenix-essentials "$A" --keep "$keep" || { log "could not save what to keep ($keep); nothing was reset"; exit 1; }
 		cp "$A" /sysupgrade.tgz && sync || { rm -f /sysupgrade.tgz; log "could not store the archive; nothing was reset"; exit 1; }
 	fi
-	log "factory reset, keeping Tailscale, ZeroTier and SSL certificates"
+	# not ticked: its saved copy would bring the login back
+	[ -n "$ts" ] || { [ -x /usr/libexec/cortex-tailscale-keep ] && /usr/libexec/cortex-tailscale-keep erase; }
+	log "factory reset, keeping $keep"
 	jffs2reset -y -k && reboot
 else
 	[ -x /usr/libexec/cortex-tailscale-keep ] && /usr/libexec/cortex-tailscale-keep erase

@@ -1,6 +1,7 @@
 #!/bin/sh
-# neophoenix-essentials <out.tgz> [--program]: a sysupgrade-style archive of only the
-# Tailscale login, ZeroTier and the SSL certificates, for a firmware upgrade or a
+# neophoenix-essentials <out.tgz> [--program] [--keep tailscale,ssl,zerotier]: a
+# sysupgrade-style archive of only Tailscale's login, the SSL certificates with
+# Dynamic DNS, and ZeroTier (or those of them in --keep), for a firmware upgrade or a
 # factory reset that keeps just these (sysupgrade -f, or /sysupgrade.tgz
 # kept by jffs2reset -k and unpacked at the next boot):
 #
@@ -15,7 +16,9 @@
 #               its service makes the firewall zone again
 #   SSL         /etc/acme (acme.sh: accounts, renewals), /etc/ssl/acme (the
 #               issued and uploaded certificates), /etc/config/acme,
-#               /etc/uhttpd.crt|key and /etc/ttyd.crt|key
+#               /etc/uhttpd.crt|key and /etc/ttyd.crt|key; /etc/config/ddns
+#               (its names; the LAN's own answer for the certificate's name
+#               comes back by itself: neophoenix-sni)
 #
 # The web interface and the terminal use these certificates again: a
 # uci-defaults script in the archive puts their certificate options back
@@ -23,8 +26,19 @@
 # Licensed under the GNU General Public License v2.0 only.
 
 out=$1
-[ -n "$out" ] || { echo "usage: $0 <out.tgz> [--program]" >&2; exit 2; }
-program=0; [ "$2" = --program ] && program=1
+[ -n "$out" ] || { echo "usage: $0 <out.tgz> [--program] [--keep tailscale,ssl,zerotier]" >&2; exit 2; }
+shift
+program=0
+keep=tailscale,ssl,zerotier
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--program) program=1 ;;
+		--keep) keep=$2; shift ;;
+		*) echo "unknown option $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+has() { case ",$keep," in *",$1,"*) return 0 ;; esac; return 1; }
 
 # started by rpcd, whose umask is 077: /etc itself would go into the archive
 # as 0700, and unpacked at the next boot no service that is not root could
@@ -33,15 +47,19 @@ umask 022
 T=$(mktemp -d /tmp/neophoenix-essentials.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
 
-for p in /etc/tailscale /etc/config/cortex-tailscale /etc/neophoenix-zerotier /etc/acme /etc/ssl/acme /etc/config/acme \
-	/etc/uhttpd.crt /etc/uhttpd.key /etc/ttyd.crt /etc/ttyd.key; do
+paths=
+has tailscale && paths="/etc/tailscale /etc/config/cortex-tailscale"
+has zerotier && paths="$paths /etc/neophoenix-zerotier"
+has ssl && paths="$paths /etc/acme /etc/ssl/acme /etc/config/acme /etc/config/ddns
+	/etc/uhttpd.crt /etc/uhttpd.key /etc/ttyd.crt /etc/ttyd.key"
+for p in $paths; do
 	[ -e "$p" ] || continue
 	mkdir -p "$T$(dirname "$p")" && cp -a "$p" "$T$(dirname "$p")/" || exit 1
 done
 
 # the program: the copy and the archive are both in /tmp for a moment
 if [ $program = 1 ]; then
-	[ "$(uci -q get cortex-tailscale.main.installed)" = 1 ] && [ -x /usr/sbin/tailscale ] && [ -x /usr/sbin/tailscaled ] || exit 3
+	has tailscale && [ "$(uci -q get cortex-tailscale.main.installed)" = 1 ] && [ -x /usr/sbin/tailscale ] && [ -x /usr/sbin/tailscaled ] || exit 3
 	raw=$(( ($(wc -c < /usr/sbin/tailscale) + $(wc -c < /usr/sbin/tailscaled)) / 1024 ))
 	free=$(df -k /tmp | awk 'NR==2 {print $4}')
 	[ "${free:-0}" -ge $((raw * 2 + 20480)) ] || exit 3
@@ -56,6 +74,7 @@ mkdir -p "$T/etc/uci-defaults"
 {
 	echo '#!/bin/sh'
 	echo '# put back the certificates of the web interface and the terminal (neophoenix-essentials)'
+	if has ssl; then
 	for o in cert key; do
 		v=$(uci -q get "uhttpd.main.$o") && [ -n "$v" ] && echo "uci -q set uhttpd.main.$o=$(q "$v")"
 	done
@@ -63,7 +82,8 @@ mkdir -p "$T/etc/uci-defaults"
 		v=$(uci -q get "ttyd.@ttyd[0].$o") && [ -n "$v" ] && echo "uci -q get ttyd.@ttyd[0] >/dev/null && uci -q set ttyd.@ttyd[0].$o=$(q "$v")"
 	done
 	echo 'uci -q commit uhttpd; uci -q commit ttyd'
-	if uci -q get neophoenix.zerotier.network >/dev/null; then
+	fi
+	if has zerotier && uci -q get neophoenix.zerotier.network >/dev/null; then
 		echo '[ -e /etc/config/neophoenix ] || touch /etc/config/neophoenix'
 		echo 'uci -q set neophoenix.zerotier=zerotier'
 		for o in network enabled lan allowed; do
