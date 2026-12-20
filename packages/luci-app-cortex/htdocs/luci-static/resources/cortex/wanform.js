@@ -36,8 +36,9 @@ const CF = 'cloudflare.com-v4';
 const ZONED = [ 'hetzner.cloud', 'gandi.net-v2' ];
 const zoned = (s) => s == CF || ZONED.indexOf(s) >= 0;
 /* not offered for new entries: duiadns.net's update server only answers with
-   errors; dyndns.org is dyn.com again, and afraid.org's two old ways have a newer one */
-const DD_HIDE = [ 'duiadns.net', 'dyndns.org', 'afraid.org-basicauth', 'afraid.org-keyauth' ];
+   errors; dnsomatic.com closed in November 2026; dyndns.org is dyn.com again, and
+   afraid.org's two old ways have a newer one */
+const DD_HIDE = [ 'duiadns.net', 'dnsomatic.com', 'dyndns.org', 'afraid.org-basicauth', 'afraid.org-keyauth' ];
 const DD_NAME = { 'cloudflare.com-v4': 'Cloudflare', 'hetzner.cloud': 'Hetzner', 'gandi.net-v2': 'Gandi', 'porkbun.com-v3': 'Porkbun', 'no-ip.com': 'No-IP',
 	'duckdns.org': 'Duck DNS', 'afraid.org-v2-basic': _('FreeDNS (afraid.org), user name'), 'afraid.org-v2-token': _('FreeDNS (afraid.org), token'), 'dyn.com': 'Dyn (DynDNS)',
 	'apertodns.com-token': _('apertodns.com, token'), 'mythic-beasts.com-v2': 'mythic-beasts.com (v2)', 'netcup.com-v2': 'netcup.com' };
