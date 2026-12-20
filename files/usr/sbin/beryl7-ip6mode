@@ -112,14 +112,22 @@ up6() {
 
 # the uplink to relay from: the up one whose IPv4 carries the traffic; else
 # the first up one; else the configured WAN (wan6), so a cold boot relays it
-# (one whose IPv6 alone is down, neophoenix-ip6check, only when there is no other)
+# Never another connection's than the Primary's when that is known: IPv4 and
+# IPv6 leave by the same one, and without IPv6 there the devices have none
 pick() {
 	local c m best="" bm=""
+	if [ -n "$P" ]; then
+		for c in "${P}6" "${P}_6"; do
+			[ "$(uci -q get "network.$c.proto")" = dhcpv6 ] || continue
+			[ -e "/var/run/neophoenix/v6bad-$c" ] || echo "$c"
+			return
+		done
+		return
+	fi
 	for c in $CANDS; do
 		[ "$(uci -q get "network.$c.proto")" = dhcpv6 ] || continue
 		m=$(v4metric "$(v4of "$c")")
 		[ -n "$m" ] || continue
-		[ -e "/var/run/neophoenix/v6bad-$c" ] && m=$((m + 1000000))
 		if [ -z "$bm" ] || [ "$m" -lt "$bm" ]; then best=$c; bm=$m; fi
 	done
 	[ -n "$best" ] && { echo "$best"; return; }
@@ -189,6 +197,7 @@ sync)
 	;;
 esac
 
+P=${2:-$(cat /var/run/neophoenix/primary 2>/dev/null)}
 old="" want=""
 if [ "$(uci -q get dhcp.lan.ra)" = relay ] || [ "$(uci -q get dhcp.lan.cortex_v6auto)" = 1 ]; then
 	for c in $CANDS; do
@@ -221,8 +230,8 @@ fi
 # devices drop the old uplink's /64 at once (neophoenix-relay6), and the new
 # one's /64s are remembered for its own turn
 R6=/usr/libexec/neophoenix-relay6
-if [ -x "$R6" ] && [ -n "$want" ]; then
-	$R6 note "$want"
+if [ -x "$R6" ]; then
+	[ -z "$want" ] || $R6 note "$want"
 	[ -n "$old" ] && [ "$old" != "$want" ] && ( $R6 deprecate "$old" >/dev/null 2>&1 & )
 fi
 exit 0

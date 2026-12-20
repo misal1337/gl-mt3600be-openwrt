@@ -7,6 +7,8 @@
 A=2606:4700:4700::1111
 N6=${N6:-/usr/sbin/neophoenix-nat6}
 modprobe veth 2>/dev/null; modprobe dummy 2>/dev/null
+# (the Primary is this test's: the router's own follower would name its real one)
+/etc/init.d/cron stop 2>/dev/null; chmod -x /usr/sbin/neophoenix-wanfollow
 mkdir -p /tmp/n6t; for f in network dhcp firewall; do cp /etc/config/$f /tmp/n6t/; done
 cp /var/run/neophoenix/primary /tmp/n6t/primary 2>/dev/null
 cat > /tmp/n6t/ra.uc <<'U'
@@ -19,7 +21,7 @@ const p = hexdec('860000004000012c0000000000000000' + '030440c000000e1000000e100
 while (true) { s.send(p, 0, { address: 'ff02::1', port: 0, interface: ARGV[0] }); sleep(1000); }
 U
 for i in 1 2; do
-	ip netns add n6isp$i 2>/dev/null || { echo SKIP; exit 0; }
+	ip netns add n6isp$i 2>/dev/null || { echo SKIP; chmod +x /usr/sbin/neophoenix-wanfollow; exit 0; }
 	ip link add n6up$i type veth peer name e0 netns n6isp$i
 	ip netns exec n6isp$i sh -c "sysctl -qw net.ipv6.conf.all.forwarding=1; ip link set lo up; ip link set e0 up; ip -6 addr add 2001:db8:$i::1/64 dev e0 nodad; ip -6 addr add $A/128 dev lo nodad; ip addr add 198.18.$i.1/24 dev e0"
 	ip netns exec n6isp$i ucode /tmp/n6t/ra.uc e0 20010db8000${i}0000 >/tmp/n6t/ra$i.log 2>&1 &
@@ -91,6 +93,12 @@ uci delete network.n6lan.ip6class; uci commit network; $N6 apply n6up1
 : > /var/run/neophoenix/v6bad-n6up16; $N6 apply n6up1; echo "bad1: $(ask)"
 $D curl -6 -s -m 3 -o /dev/null "http://[$A]/"; [ $? = 7 ] && echo REFUSED_AT_ONCE
 rm -f /var/run/neophoenix/v6bad-n6up16; $N6 apply n6up1
+# a Primary with no IPv6 at all: the devices keep their private addresses, are
+# refused at once (IPv4 then), never sent by the other provider; works by itself
+# as soon as the provider gives IPv6
+uci set network.n6up16.disabled=1; uci commit network; ubus call network reload; ifdown n6up16; sleep 2; $N6 apply n6up1
+$D curl -6 -s -m 3 -o /dev/null "http://[$A]/"; c=$?; echo "none: $($D ip -6 -o addr show dev e0 scope global | grep -q 'inet6 fd' && echo private) $([ $c = 7 ] && echo refused) $(ask)"
+uci delete network.n6up16.disabled; uci commit network; ubus call network reload; ifup n6up16; back1; $N6 apply n6up1; echo "enabled: $(ask)"
 # what the pages show
 cp /var/run/neophoenix/primary /tmp/n6t/p2 2>/dev/null; echo n6up1 > /var/run/neophoenix/primary
 ip neigh replace 198.18.9.77 lladdr $($D cat /sys/class/net/e0/address) dev n6lan
@@ -149,4 +157,5 @@ kill $(pgrep -f /tmp/n6t/ra.uc) 2>/dev/null
 for f in network dhcp firewall; do cp /tmp/n6t/$f /etc/config/$f; done
 for x in n6isp1 n6isp2 n6dev; do ip netns del $x; done; ip link del n6up1 2>/dev/null; ip link del n6up2 2>/dev/null; ip link del n6lan 2>/dev/null
 /etc/init.d/network reload; /etc/init.d/firewall reload >/dev/null 2>&1; /etc/init.d/odhcpd restart
+chmod +x /usr/sbin/neophoenix-wanfollow; /etc/init.d/cron start 2>/dev/null
 $N6 off; cat /tmp/n6t/ra*.log; rm -rf /tmp/n6t; logread | grep 'neophoenix: IPv6' | tail -n 12

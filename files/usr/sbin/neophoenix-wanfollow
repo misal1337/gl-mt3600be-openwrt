@@ -375,7 +375,7 @@ fi
 	p=$(primary)
 	[ -n "$p" ] || exit 0
 	# IPv6 Passthrough every time (it is cheap and checks its own state)
-	[ -x /usr/sbin/beryl7-ip6mode ] && /usr/sbin/beryl7-ip6mode sync
+	[ -x /usr/sbin/beryl7-ip6mode ] && /usr/sbin/beryl7-ip6mode sync "$p"
 	[ -x /usr/sbin/neophoenix-nat6 ] && /usr/sbin/neophoenix-nat6 apply "$p"
 	# DDNS every time too: an IPv6 address often arrives seconds after the
 	# switch (it changes nothing when the service is already right)

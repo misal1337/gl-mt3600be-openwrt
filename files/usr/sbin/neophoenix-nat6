@@ -48,6 +48,19 @@ wan_nets() {
 
 # "dev gateway" of a connection's IPv6 (gateway "-": point to point), nothing
 # without. $1: wan or its IPv6 half (wan6, wan_6)
+# an address that just came is not usable until the kernel has checked that
+# nobody else has it (1-2 s): connections that start then leave with a wrong
+# source, get no answer, and keep it. (none at all: only a delegated prefix)
+ready() {
+	local a n
+	for n in 1 2 3 4; do
+		a=$(ip -6 -o addr show dev "$1" scope global 2>/dev/null | grep -v deprecated)
+		[ -n "$a" ] && ! echo "$a" | grep -qv tentative || return 0
+		[ $n = 4 ] || sleep 1
+	done
+	return 1
+}
+
 way6() {
 	local c d l
 	for c in "${1}6" "${1}_6" "$1"; do
@@ -56,6 +69,7 @@ way6() {
 		[ -e "$RUN/v6bad-$c" ] && return 0
 		l=$(ip -6 route show default dev "$d" table main 2>/dev/null | grep -v -e unreachable -e ' from f[cd]' | head -n1)
 		[ -n "$l" ] || continue
+		ready "$d" || return 0
 		l=$(echo "$l" | sed -n 's/.* via \([^ ]*\).*/\1/p')
 		echo "$d ${l:--}"
 		return 0
