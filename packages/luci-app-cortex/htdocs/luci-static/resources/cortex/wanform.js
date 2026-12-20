@@ -311,14 +311,17 @@ return baseclass.extend({
 			L.resolveDefault(callCerts(), []).then((c) => { this.certs = c || []; draw(); });
 		}
 		const edit = (it) => {
-			const m = new set.Form();
+			const m = new set.Form(() => lock());
 			const name = (p) => label(p).toLowerCase();
 			const provs = [ CF ].concat(this.providers.filter((p) => p != CF && (DD_HIDE.indexOf(p) < 0 || p == it?.service)).sort((a, b) => name(a) < name(b) ? -1 : 1)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF ? [ it.service ] : []);
 			const cf = (v) => zoned(v.service);
 			const dnsOk = (v) => !!SSL_DNS[v.service];
 			const ssl = (v) => dnsOk(v) && v.ssl;
 			/* every family listed; one without a public address greyed out */
-			const ok4 = !!pub.v4 || it?.ipv == '4';
+			/* an entry there already stays as it is while the connection is down,
+			   but behind CGNAT IPv4 is not offered to it either */
+			const nat4 = !pub.v4 && !!pub.addr;
+			const ok4 = !!pub.v4 || it?.ipv == '4' && !nat4;
 			const ok6 = !!pub.v6 || it?.ipv == '6';
 			const ipvs = [ [ '4', 'IPv4', !ok4 ], [ '6', 'IPv6', !ok6 ], it ? null : [ 'both', _('IPv4 + IPv6'), !(ok4 && ok6) ] ].filter(Boolean);
 			const ipHelp = [ _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).'), ok4 ? null : why4, ok6 ? null : why6 ].filter(Boolean).join(' ');
@@ -339,12 +342,12 @@ return baseclass.extend({
 			m.input('user', _('Username'), it?.user || '', { show: (v) => !cf(v) });
 			m.input('pass', _('Password'), it?.pass || '', { show: (v) => !cf(v), password: true, trim: false });
 			m.radios('ipv', _('Address'), it?.ipv || (ok4 ? '4' : '6'), ipvs, { help: ipHelp });
-			m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
+			const fEn = m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
 			m.check('follow', '', it ? it.follow : true, _('Follow the active Internet connection'),
 				{ help: _('When the connection in use changes (another port, USB, failover), the record moves to it. Off: it stays on this connection.') });
 
 			m.head(_('SSL Certificate'), { show: dnsOk });
-			m.check('ssl', '', it ? it.ssl : false, _('Get an SSL certificate for this hostname'), { show: dnsOk,
+			const fSsl = m.check('ssl', '', it ? it.ssl : false, _('Get an SSL certificate for this hostname'), { show: dnsOk,
 				help: _('Proven through the DNS provider above, so no port is opened. Renewed by itself.') });
 			m.select('ca', _('Certificate Authority'), it?.ca || 'letsencrypt', [ [ 'letsencrypt', "Let's Encrypt" ], [ 'zerossl', 'ZeroSSL' ], [ 'google', 'Google Trust Services' ] ], { show: ssl });
 			m.input('email', _('E-mail'), it?.email || email0, { show: ssl, placeholder: 'you@example.com',
@@ -375,6 +378,19 @@ return baseclass.extend({
 				help: _('The b64MacKey the command printed.') });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
 				help: _('Once issued, https://<hostname> and its web terminal show no certificate warning. Every Dynamic DNS name can have its own: the router answers each name with its own certificate. Until then the page keeps its own certificate.') });
+			/* IPv4 behind CGNAT: no turning on, no certificate (turning off what is
+			   on still works); choosing IPv6 gives them all back */
+			const own = [];
+			const lock = () => {
+				const no = nat4 && m.values().ipv == '4';
+
+				[ fEn, fSsl ].forEach((r) => {
+					const c = r.ctl.querySelector('input');
+					c.disabled = no && !c.checked;
+					r.ctl.classList.toggle('u-fdis', c.disabled);
+				});
+				own.forEach((c) => { c.disabled = no; c.closest('label')?.classList.toggle('u-fdis', no); });
+			};
 			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
 			   name, when no automatic certificate is requested */
 			if (it?.host) {
@@ -408,6 +424,7 @@ return baseclass.extend({
 					dom.content(um, [ r?.ok ? _('Certificate installed. The padlock shows on the Dashboard; automatic renewal is off for this name, so upload the next one before it expires.') : (r?.error || _('Upload failed.')) ]);
 				} }, [ _('Upload') ]);
 
+				own.push(fc, fk, webU, up);
 				m.text(_('Own Certificate'), E('div', { 'style': 'display:grid;gap:6px' }, [
 					E('label', {}, [ _('Certificate (fullchain.pem)'), E('br'), fc ]),
 					E('label', {}, [ _('Private key (privkey.pem)'), E('br'), fk ]),
@@ -431,6 +448,7 @@ return baseclass.extend({
 					help: _('Saves %s.crt (the full chain) and %s.key to your browser\'s download folder, to use on another server. Keep the key private.').format(n, n) });
 			}
 			m.refresh();
+			lock();
 
 			const ok = async () => {
 				if (!m.validate()) return;
