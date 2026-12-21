@@ -738,6 +738,10 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 
 .u-snav-sub a:hover { background: var(--u-tint); color: var(--u-t1); }
 .u-snav-sub a.active { color: var(--u-blue); }
+/* the highlight under the mouse fades in, and out a little slower, as in the menus of Windows
+   (also with reduced motion, as a remote desktop asks for: nothing moves) */
+.u-snav-i, .u-snav-i.u-snav-par, .u-snav-sub a { transition: background-color .2s ease-out !important; }
+.u-snav-i:hover, .u-snav-i.u-snav-par:hover, .u-snav-sub a:hover { transition-duration: .1s !important; }
 .u-snav-sep { height: 1px; margin: 8px 0; background: var(--u-div); }
 /* Search Settings: a matching setting, its page beneath */
 .u-snav-hit { flex-direction: column; align-items: flex-start !important; gap: 0 !important; height: auto !important; padding-top: 5px !important; padding-bottom: 5px !important; }
