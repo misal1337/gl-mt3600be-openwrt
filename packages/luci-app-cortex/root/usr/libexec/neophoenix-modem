@@ -352,14 +352,22 @@ function atports(usb) {
 const adbport = (usb) => length(filter(fs.glob(`${usb}/*:*`) ?? [], (d) => join('', map([ 'bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol' ],
 	(f) => trim(fs.readfile(`${d}/${f}`) ?? ''))) == 'ff4201')) > 0;
 
-/* the maker of the Android phone or tablet on this USB port, null: something
-   else. By its debug port, its own name or a maker that builds no USB modems */
-const PHONES = { '04e8': 'Samsung', '18d1': 'Google', '2717': 'Xiaomi', '22d9': 'OPPO', '2a70': 'OnePlus', '2d95': 'vivo', '22b8': 'Motorola',
+/* makers of Android phones and tablets as they write themselves; not those
+   that build USB modems too (Huawei, ZTE, TCL): theirs count with USB
+   debugging on, or when they call themselves Android */
+const BRANDS = [ 'Samsung', 'Google', 'Xiaomi', 'Redmi', 'POCO', 'OPPO', 'OnePlus', 'realme', 'vivo', 'iQOO', 'Nothing', 'Lava', 'Motorola', 'Sony',
+	'Nokia', 'HMD', 'Infinix', 'TECNO', 'itel', 'HONOR', 'Lenovo', 'ASUS', 'LG', 'LGE', 'HTC', 'Fairphone', 'Micromax', 'Ai+', 'CMF', 'Sharp', 'Blackview',
+	'DOOGEE', 'OUKITEL', 'Ulefone', 'Teclast', 'BLU', 'Wiko', 'meizu' ];
+const brandof = (s) => { const w = split(lc(s ?? ''), /[ _,]+/); return filter(BRANDS, (b) => lc(b) in w)[0]; };
+/* the USB vendor IDs of makers without a modem of their own */
+const PHONES = { '04e8': 'Samsung', '18d1': 'Android', '2717': 'Xiaomi', '22d9': 'OPPO', '2a70': 'OnePlus', '2d95': 'vivo', '22b8': 'Motorola',
 	'0fce': 'Sony', '0bb4': 'HTC', '2ae5': 'Fairphone' };
+
+/* the maker of the Android phone or tablet on this USB port, null: something
+   else. By the name it gives over USB, its vendor ID or its debug port */
 function android(usb) {
-	const rd = (f) => trim(fs.readfile(`${usb}/${f}`) ?? ''), m = PHONES[rd('idVendor')];
-	if (!m && !adbport(usb) && !match(rd('product'), /android/i)) return null;
-	return m ?? (match(rd('manufacturer'), /^[A-Za-z0-9 ._-]{2,24}$/) ? rd('manufacturer') : 'Android');
+	const rd = (f) => trim(fs.readfile(`${usb}/${f}`) ?? ''), b = brandof(rd('manufacturer')) ?? brandof(rd('product')), m = PHONES[rd('idVendor')];
+	return b ?? m ?? (adbport(usb) || match(rd('product'), /android/i) ? 'Android' : null);
 }
 
 /* a stick with vendor-specific interfaces no driver took and no serial port
@@ -514,7 +522,7 @@ function telephony(t) {
    ("2602BPC18G"), Google's public list of all certified devices, asked once
    per model. code: only the code is known so far */
 const CERTIFIED = getenv('NP_DEVICES') ?? 'https://storage.googleapis.com/play_public/supported_devices.csv'; // (NP_DEVICES: tests)
-const plain = (v) => v != null && v != 'null' && match(v, /^[A-Za-z0-9][A-Za-z0-9 .,_+()\/-]{0,47}$/) ? v : null;
+const plain = (v) => (v = replace(v ?? '', /™|®/g, '')) != 'null' && match(v, /^[A-Za-z0-9][A-Za-z0-9 .,_+()\/-]{0,47}$/) ? v : null;
 
 function certified(code, device) {
 	if (!match(code, /^[A-Za-z0-9 ._+-]{2,40}$/)) return null;
@@ -525,7 +533,7 @@ function certified(code, device) {
 	const hits = [];
 	for (let l in split(sh(`curl -s --compressed -m 25 '${CERTIFIED}' 2>/dev/null | tr -d '\\000\\r' | grep -F '"${code}"'`), '\n')) {
 		const m = match(l, /^"([^"]*)","([^"]*)","([^"]*)","([^"]*)"$/);
-		if (m && m[4] == code && plain(m[2])) push(hits, { brand: plain(m[1]), name: m[2], device: m[3] });
+		if (m && m[4] == code && plain(m[2])) push(hits, { brand: plain(m[1]), name: plain(m[2]), device: m[3] });
 	}
 	const same = filter(hits, (h) => h.device == device), h = same[0] ?? (length(uniq(map(hits, (x) => x.name))) == 1 ? hits[0] : null);
 	if (!h) return null;
@@ -544,9 +552,8 @@ function naming(v, maker) {
 		const c = certified(code, v['ro.product.device'] ?? '');
 		if (c) { name = c.name; brand = c.brand ?? brand; }
 	}
-	/* "samsung" -> Samsung; vivo, iQOO and the like write themselves so */
-	if (lc(brand) == lc(maker)) brand = maker;
-	else if (brand == lc(brand) && brand != 'vivo') brand = uc(substr(brand, 0, 1)) + substr(brand, 1);
+	/* "samsung" -> Samsung, "Realme" -> realme: as the maker writes itself */
+	brand = brandof(brand) ?? (brand == lc(brand) ? uc(substr(brand, 0, 1)) + substr(brand, 1) : brand);
 	const r = { maker: brand, model: name ?? code, code: !name, phone: match(v['ro.build.characteristics'] ?? '', /tablet/) ? 'tablet' : 'phone' };
 	/* "POCO" + "POCO X8 Pro Max": once */
 	if (index(lc(r.model), `${lc(brand)} `) == 0) r.model = substr(r.model, length(brand) + 1);
