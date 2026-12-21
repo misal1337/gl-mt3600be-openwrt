@@ -329,6 +329,8 @@ for b in POCO vivo OPPO OnePlus Nothing samsung LAVA Xiaomi realme Redmi Sony mo
 	droid no; echo 0e8d > $U/idVendor; echo $b > $U/manufacturer; echo Phone > $U/product; prun 0
 	ok "phone: $b found, debugging off" "$(J '@.wans.wwan.adb') $(J '@.wans.wwan.maker' | tr A-Z a-z)" "off $(echo $b | tr A-Z a-z)"
 done
+droid no; echo abcd > $U/idVendor; echo Zed > $U/manufacturer; echo ZX-900_Android > $U/product; prun 0; ok "phone: a brand not known here, by its USB name" "$(J '@.wans.wwan.adb') $(J '@.wans.wwan.usb')" "off Zed ZX-900 Android"
+droid; echo abcd > $U/idVendor; echo Zed > $U/manufacturer; props Zed ZX-900 zx null; prun 1; ok "phone: a brand not known here, its model number" "$(name) $(J '@.wans.wwan.usb')" "Zed|ZX-900|phone "
 droid no; echo 0e8d > $U/idVendor; echo MediaTek > $U/manufacturer; echo 'LTE Modem' > $U/product; prun 1; ok "a stick with the same vendor ID is no phone" "$(J '@.wans.wwan.source')" ""
 stick; prun 1; ok "a modem is still no phone" "$(J '@.wans.wwan.source')" ""
 rm -rf $T

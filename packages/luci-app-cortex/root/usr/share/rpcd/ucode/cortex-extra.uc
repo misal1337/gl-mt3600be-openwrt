@@ -1028,7 +1028,7 @@ const methods = {
 				   counts each arrival) counts as a drop too */
 				const back = +trim(readfile(`/var/run/neophoenix/usbwan-${replace(u, /^.*\//, '')}`) ?? '0') || 0;
 				const ph = wans[iface ?? '']?.phone ? wans[iface] : null;
-				push(out, { name: n, iface, phone: ph?.model ? `${ph.maker} ${ph.model}` : ph ? `${ph.maker} (Android)` : null, usb_speed: +rd('speed') || null, usb_version: rd('version') || null,
+				push(out, { name: n, iface, phone: ph?.model ? `${ph.maker} ${ph.model}` : ph && ph.maker != 'Android' ? `${ph.maker} (Android)` : ph?.usb ?? null, usb_speed: +rd('speed') || null, usb_version: rd('version') || null,
 					maker: rd('manufacturer') || null, product: rd('product') || null, vid: rd('idVendor'), pid: rd('idProduct'),
 					driver: drv || null, up: trim(readfile(`/sys/class/net/${n}/carrier`) ?? '') == '1',
 					drops: (length(dc) ? +dc : 0) + (back > 1 ? back - 1 : 0) });
