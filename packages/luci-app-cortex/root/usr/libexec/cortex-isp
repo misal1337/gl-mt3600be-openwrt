@@ -613,9 +613,9 @@ if (ARGV[0] == 'logo') {
 				for (let k, w in c?.wans ?? c ?? {})
 					if (+(w?.asn ?? 0) == asn && length(w.name)) shown ??= w.name;
 			} catch (e) {}
-		const r = logo_site(asn, shown), old = all[`${asn}`];
+		const r = logo_site(asn, shown), had = all[`${asn}`];
 		/* no answer: a site found before stays */
-		if (r.error && old?.site) { r.site = old.site; r.from = old.from; }
+		if (r.error && had?.site) { r.site = had.site; r.from = had.from; }
 		all[`${asn}`] = { ...r, time: time() };
 		const ks = sort(keys(all), (x, y) => (all[y].time ?? 0) - (all[x].time ?? 0));
 		for (let i = 32; i < length(ks); i++) delete all[ks[i]];

@@ -257,4 +257,58 @@ usbdev 2-3 "ff ff 30 option" "ff 00 00 option"
 $SK $T/sk/2-3/2-3:1.0/ttyUSB0 </dev/null >/dev/null 2>&1; ok "ModemManager keeps a modem with serial ports only" "$?" 1
 usbdev 2-4 "e0 01 03 rndis_host" "0a 00 00" "ff 00 00 option"
 $SK $T/sk/2-4/2-4:1.2 </dev/null >/dev/null 2>&1; ok "ModemManager skips an RNDIS stick" "$?" 0
+# 13. "Signal via ADB": a tethered Android phone (answers in the format of a
+#     Galaxy S26 Ultra, Android 17), with a made-up adb
+mkdir -p $T/bin
+cat > $T/bin/adb <<'S'
+#!/bin/sh
+echo "$*" >> $T/adblog
+case "$*" in
+devices) printf 'List of devices attached\nSER123\t%s\n\n' "$(cat $T/adbst)" ;;
+*getprop*) printf '=samsung\r\n=phone\r\n=\r\n=\r\n=\r\n=SM-S948B\r\n=Galaxy S26 Ultra\r\n' ;;
+*telephony*) cat $T/tel ;;
+esac
+S
+chmod +x $T/bin/adb
+droid() { # the phone's debug port: yes / no
+	stick; echo 04e8 > $U/idVendor; echo 6864 > $U/idProduct; echo SER123 > $U/serial; echo SAMSUNG_Android > $U/product
+	for i in 0 1 2 3; do echo 0a > $U/1-1:1.$i/bInterfaceClass; done
+	[ "$1" = no ] || { echo ff > $U/1-1:1.2/bInterfaceClass; echo 42 > $U/1-1:1.2/bInterfaceSubClass; echo 01 > $U/1-1:1.2/bInterfaceProtocol; }
+	rm -f $T/adblog; echo device > $T/adbst
+}
+prun() { NP_ADB=$1 NP_ADBHOME=$T/adbhome run; }
+NRSIG='mNr=CellSignalStrengthNr:{ csiRsrp = 2147483647 csiRsrq = 2147483647 csiCqiReport = [] ssRsrp = -87 ssRsrq = -11 ssSinr = 5 level = 2 }'
+IDLE='  Phone Id=1
+    mServiceState={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), mOperatorAlphaShort=, getRilDataRadioTechnology=0(Unknown)}
+    mSignalStrength=SignalStrength:{mLte=Invalid,mNr=Invalid,primary=CellSignalStrengthLte}
+    mPhysicalChannelConfigs=[]'
+droid; prun 0
+ok "phone: off, nothing is asked" "$(J '@.wans.wwan.adb') $(J '@.wans.wwan.maker') $(cat $T/adblog 2>/dev/null)" "off Samsung "
+ok "phone: its debug port is not given to the modem driver" "$(cat $T/sys/bus/usb-serial/drivers/option1/new_id)" ""
+droid no; prun 1; ok "phone: USB debugging off" "$(J '@.wans.wwan.adb')" "nodebug"
+droid; echo unauthorized > $T/adbst; prun 1; ok "phone: not allowed yet" "$(J '@.wans.wwan.adb')" "ask"
+droid; cat > $T/tel <<S
+  Phone Id=0
+    mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mOperatorAlphaShort=Jio True5G, getRilDataRadioTechnology=20(NR_SA), mNetworkRegistrationInfos=[{ cellIdentity=CellIdentityNr:{ mPci = [****] mNrArfcn = [****] mBands = [78] mMcc = 405 } }]}
+    mSignalStrength=SignalStrength:{mCdma=Invalid,mLte=Invalid,$NRSIG,SignalBarInfo{ nrLevel=4 },primary=CellSignalStrengthNr}
+    mPhysicalChannelConfigs=[{mConnectionStatus=PrimaryServing,mCellBandwidthDownlinkKhz=0,mNetworkType=NR,mBand=28,mDownlinkFrequency=0}]
+$IDLE
+S
+prun 1
+ok "phone: model, kind, carrier" "$(J '@.wans.wwan.maker') $(J '@.wans.wwan.model')|$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')" "Samsung Galaxy S26 Ultra|5G-SA|Jio True5G"
+ok "phone: 5G band and signal" "$(J '@.wans.wwan.bands[*].band') $(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.sinr')" "N78 -87 5"
+prun 1; ok "phone: its model is asked once" "$(grep -c getprop $T/adblog)" 1
+# LTE with 5G beside it, on the second SIM; a further LTE channel
+cat > $T/tel <<S
+$(echo "$IDLE" | sed 's/Id=1/Id=0/')
+  Phone Id=1
+    mServiceState={mDataRegState=0(IN_SERVICE), mOperatorAlphaShort=Vi India, getRilDataRadioTechnology=14(LTE), cellIdentity=CellIdentityLte:{ mCi=1 mBandwidth=20000 mBands=[3] mMcc=404 }}
+    mSignalStrength=SignalStrength:{mLte=CellSignalStrengthLte: rssi=-71 rsrp=-101 rsrq=-12 rssnr=7 cqi=2147483647 level=3,$NRSIG,primary=CellSignalStrengthLte}
+    mPhysicalChannelConfigs=[{mConnectionStatus=PrimaryServing,mCellBandwidthDownlinkKhz=20000,mNetworkType=LTE,mBand=3},{mConnectionStatus=SecondaryServing,mCellBandwidthDownlinkKhz=10000,mNetworkType=LTE,mBand=1},{mConnectionStatus=SecondaryServing,mCellBandwidthDownlinkKhz=100000,mNetworkType=NR,mBand=78}]
+S
+prun 1
+ok "phone: LTE with 5G, second SIM" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')|$(J '@.wans.wwan.rsrp')|$(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')" "5G-NSA|Vi India|-101|B3 N78 B1 "
+ok "phone: channel widths" "$(J '@.wans.wwan.bands[*].mhz' | tr '\n' ' ')" "20 100 10 "
+echo "$IDLE" > $T/tel; prun 1; ok "phone: no service" "$(J '@.wans.wwan.adb') $(J '@.wans.wwan.connected')" "ok false"
+stick; prun 1; ok "a modem is still no phone" "$(J '@.wans.wwan.source')" ""
 rm -rf $T

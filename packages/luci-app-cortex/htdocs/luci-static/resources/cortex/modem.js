@@ -16,6 +16,10 @@
 
 const callModem = rpc.declare({ object: 'cortex.extra', method: 'modem', expect: { wans: {} } });
 
+const callAdb = rpc.declare({ object: 'cortex.extra', method: 'phone_adb', params: [ 'on' ] });
+
+/* what a tethered Android phone or tablet still needs */
+const ADB = { nodebug: _('Turn on USB debugging on it'), ask: _('Unlock it and tap Allow'), wait: _('Waiting for it…') };
 const GEN = { '5G-SA': '5G SA', '5G-NSA': '5G NSA' };
 const bandName = (b) => String(b.band || '').replace(/^N/, 'n');
 /* by the signal's strength (RSRP), as phones show it */
@@ -51,6 +55,8 @@ return baseclass.extend({
 	which(n) { return this.ids?.[n] || null; },
 	/* it says its model itself */
 	knows(n) { return this.said?.[n]; },
+	/* a tethered phone or tablet, not a modem */
+	phone(n) { return !!this.kind?.[n]?.phone; },
 	/* its own page needs a sign-in (a QCMAP stick such as the VOS 5G): the
 	   password asked for, or 'password' when the one tried was refused */
 	signin(n) { return this.kind?.[n]?.source == 'qcmap' ? (this.kind[n].login || 'ok') : null; },
@@ -73,12 +79,35 @@ return baseclass.extend({
 		v.appendChild(E('span', { 'class': 'in' }, [ text ]));
 	},
 
+	/* "Signal via ADB", on the line of an Android phone or tablet: works at once */
+	adbBox(row, m) {
+		let c = row.querySelector('.adb');
+
+		if (!m.phone || m.adb == 'none') { c?.remove(); return; }
+		if (!c) {
+			const box = E('input', { 'type': 'checkbox' });
+
+			box.addEventListener('change', () => {
+				this.busy = Date.now() + 4000;
+				L.resolveDefault(callAdb(box.checked), null).then((r) => {
+					if (!r?.ok) box.checked = !box.checked;
+					[ 1500, 4500 ].forEach((ms) => window.setTimeout(() => this.read(), ms));
+				});
+			});
+			c = row.appendChild(E('div', { 'class': 'u-modem-c adb', 'data-tip': _('Reads the model, band and signal over the USB cable. USB debugging must be on in its developer options, and it asks once to allow this router. USB debugging gives this router full access to the device, so turn it on only for your own.') }, [
+				E('span', {}), E('label', {}, [ box, _('Signal via ADB') ]) ]));
+		}
+		const box = c.querySelector('input');
+		if (!(this.busy > Date.now())) box.checked = m.adb != 'off';
+		c.firstElementChild.textContent = ADB[m.adb] || '';
+	},
+
 	draw(wans) {
 		const ifs = Object.keys(wans).sort();
 
 		this.said = Object.fromEntries(ifs.map((n) => [ n, wans[n].model || '' ]));
 		this.ids = Object.fromEntries(ifs.map((n) => [ n, /^[a-z0-9]+$/i.test(wans[n].id || '') ? wans[n].id : null ]));
-		this.kind = Object.fromEntries(ifs.map((n) => [ n, { source: wans[n].source, login: wans[n].login } ]));
+		this.kind = Object.fromEntries(ifs.map((n) => [ n, { source: wans[n].source, login: wans[n].login, phone: wans[n].phone } ]));
 
 		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
 		ifs.forEach((n) => {
@@ -92,9 +121,12 @@ return baseclass.extend({
 			const label = this.name?.(n) || data.connName(n);
 
 			if (net.firstElementChild.textContent != label) net.firstElementChild.textContent = label;
+			mod.firstElementChild.textContent = m.phone == 'tablet' ? _('Tablet') : m.phone ? _('Phone') : _('Modem');
+			[ band, sig, sn ].forEach((c) => { c.hidden = !!m.phone && m.adb != 'ok'; });
+			this.adbBox(row, m);
 			this.put(net, [ m.carrier, GEN[m.type] || m.type ].filter(Boolean).join(' · ') || '-');
-			const model = m.model || this.model?.(this.ids[n]) || '';
-			const ask = !model && this.ids[n] && this.edit;
+			const model = m.phone ? [ m.maker, m.model || (m.maker == 'Android' ? '' : '(Android)') ].filter(Boolean).join(' ') : m.model || this.model?.(this.ids[n]) || '';
+			const ask = !m.phone && !model && this.ids[n] && this.edit;
 			this.put(mod, model || (ask ? _('Set model') : _('Not known')), ask ? 'ask' : '');
 			mod.onclick = ask ? () => this.edit(n) : null;
 			this.put(band, m.login == 'password' ? _('Password needed') : !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));
