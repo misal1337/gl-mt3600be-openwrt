@@ -564,6 +564,11 @@ function phone(usb, maker, last) {
 	const id = usbid(usb), known = last?.phone && last.id == id ? last : null;
 	let base = { source: 'android', phone: known?.phone ?? 'phone', maker: known?.maker ?? maker, model: known?.model ?? '', code: known?.code ?? false, named: known?.named ?? null, id, connected: false, type: '', carrier: '', bands: [] };
 
+	/* a make not known here, until its model is read: the name it gives over USB */
+	if (base.maker == 'Android' && !base.model) {
+		const rd = (f) => plain(replace(trim(fs.readfile(`${usb}/${f}`) ?? ''), /_/g, ' ')), mk = rd('manufacturer') ?? '', pr = rd('product') ?? '';
+		base.usb = trim(index(lc(pr), lc(mk)) == 0 ? pr : `${mk} ${pr}`) || null;
+	}
 	if (!fs.access('/usr/bin/adb') && !getenv('NP_ADBHOME')) return { ...base, adb: 'none' };
 	if (!ADB) return { ...base, adb: 'off' };
 	if (!adbport(usb)) return { ...base, adb: 'nodebug' };
@@ -583,7 +588,7 @@ function phone(usb, maker, last) {
 			const m = match(l, /^\[([^]]+)\]: \[([^]]*)\]/);
 			if (m) v[m[1]] = trim(m[2]);
 		}
-		if (length(v['ro.product.model'])) base = { ...base, ...naming(v, maker), named: now };
+		if (length(v['ro.product.model'])) base = { ...base, ...naming(v, maker), named: now, usb: null };
 	}
 	const t = adb(`-s '${sn}' shell 'dumpsys telephony.registry | grep -E "Phone Id=|^ *(mServiceState|mSignalStrength|mPhysicalChannelConfigs|mDataConnectionState)="'`);
 	if (index(t, 'Phone Id=') < 0) return { ...base, adb: 'ok' };

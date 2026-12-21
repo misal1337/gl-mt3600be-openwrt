@@ -125,7 +125,7 @@ return baseclass.extend({
 			[ band, sig, sn ].forEach((c) => { c.hidden = !!m.phone && m.adb != 'ok'; });
 			this.adbBox(row, m);
 			this.put(net, [ m.carrier, GEN[m.type] || m.type ].filter(Boolean).join(' · ') || '-');
-			const model = m.phone ? [ m.maker, m.model || (m.maker == 'Android' ? '' : '(Android)') ].filter(Boolean).join(' ') : m.model || this.model?.(this.ids[n]) || '';
+			const model = m.phone && m.usb && !m.model ? m.usb : m.phone ? [ m.maker, m.model || (m.maker == 'Android' ? '' : '(Android)') ].filter(Boolean).join(' ') : m.model || this.model?.(this.ids[n]) || '';
 			const ask = !m.phone && !model && this.ids[n] && this.edit;
 			this.put(mod, model || (ask ? _('Set model') : _('Not known')), ask ? 'ask' : '');
 			mod.onclick = ask ? () => this.edit(n) : null;
