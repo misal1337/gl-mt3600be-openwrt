@@ -13,7 +13,7 @@
 # Usage: ci/reset-test.sh
 set -uo pipefail
 
-VER=${OPENWRT:-25.12-SNAPSHOT}
+VER=${OPENWRT:-25.12.7}
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 W=${RESET_WORK:-$(pwd)/reset}
 IMG=$W/openwrt.img

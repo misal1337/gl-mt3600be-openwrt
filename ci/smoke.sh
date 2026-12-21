@@ -12,7 +12,7 @@
 # Usage: ci/smoke.sh <dir with our .apk files>
 set -uo pipefail
 
-VER=${OPENWRT:-25.12-SNAPSHOT}
+VER=${OPENWRT:-25.12.7}
 PKGS=$(cd "$1" && pwd)
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 W=${SMOKE_WORK:-$(pwd)/smoke}

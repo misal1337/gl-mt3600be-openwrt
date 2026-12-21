@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Beryl 7 (or, DEVICE=berylax, flint2 or slate7pro, the Beryl AX, Flint 2 or Slate 7 Pro) firmware on Linux x86_64 (GitHub Actions):
-# OPENWRT=25.12-SNAPSHOT (default, the 25.12 branch), 25.12.6 (a release) or OPENWRT=snapshot (OpenWrt main as
+# OPENWRT=25.12.7 (default, a release), 25.12-SNAPSHOT (the 25.12 branch) or OPENWRT=snapshot (OpenWrt main as
 # built today: kernel 6.18 and the newest mt76 Wi-Fi driver, packages-snapshot/).
 #   1. OpenWrt's SDK (mediatek/filogic) compiles packages/* (Cortex UI,
 #      Tailscale, AmneziaWG module + tools) against the release kernel;
@@ -14,10 +14,10 @@
 # Output: out/ (sysupgrade .bin, its SHA-256, our .apk packages, manifest).
 set -euo pipefail
 
-# Default 25.12-SNAPSHOT, OpenWrt's nightly of the 25.12 branch, since 2.10:
-# its kernel has the fix for CVE-2026-139281 (6.12.119+), which the 25.12.6
-# release (6.12.112, 0.4 to 2.9) does not. Back to a release with 25.12.7.
-VER=${OPENWRT:-25.12-SNAPSHOT}
+# Default 25.12.7 since 2.18 (2.10 to 2.17: 25.12-SNAPSHOT, the 25.12 branch,
+# whose kernel had the fix for CVE-2026-139281, 6.12.119+, before any release;
+# 25.12.6 (0.4 to 2.9) has 6.12.112). A release keeps its kernel modules installable.
+VER=${OPENWRT:-25.12.7}
 WIFI=${WIFI:-backport}
 # OpenWrt main as of 2026-12-14 (bce80a4): its mac80211 and mt76 (2026-12-09)
 OWRT_MAIN=bce80a4b28e4d5cbf42b99433bf2d1563764ee4f
@@ -207,6 +207,12 @@ case $VER in snapshot|*-SNAPSHOT)
 	echo "$KERNEL" | grep -q '"vermagic":"[0-9a-f]\{32\}"' || { echo "no kernel in $BASE/profiles.json"; exit 1; }
 	echo "kernel of the snapshot: $KERNEL" ;;
 esac
+# a release after 25.12.6: its kernel too (a newer 6.12, the Wi-Fi stack is keyed on it)
+case $VER in snapshot|*-SNAPSHOT|25.12.[0-6]) ;; *)
+	KERNEL=$(get "$BASE/profiles.json" | grep -o '"linux_kernel":{[^}]*}') || true
+	echo "$KERNEL" | grep -q '"vermagic":"[0-9a-f]\{32\}"' || { echo "no kernel in $BASE/profiles.json"; exit 1; }
+	echo "kernel of the release: $KERNEL" ;;
+esac
 if [ "$VER" = snapshot ]; then
 	# the newest Wi-Fi driver (see packages-snapshot/README)
 	OURS+=(mt76)
@@ -259,9 +265,9 @@ backport)
 	# make for every kernel below 6.15/6.16 (the 25.12 branch's own fixes):
 	#  6.12.114+ renamed net_device netns_local to netns_immutable
 	#  6.12.119+ has sk_requests_wifi_status() (packages-snapshot/mac80211-612-patches)
-	# Only the branch build's kernel needs them: on the 25.12.6 release the
+	# Every kernel after 25.12.6 needs them: on the 25.12.6 release the
 	# Wi-Fi stack stays exactly as in v0.2.
-	case $VER in *-SNAPSHOT)
+	case $VER in 25.12.[0-6]) ;; *)
 		P=package/beryl7-backport/mac80211/patches/build/210-wireless_netns_local_backport.patch
 		sed -i 's/^+#if LINUX_VERSION_IS_GEQ(6,15,0)$/+#if LINUX_VERSION_IS_GEQ(6,15,0) || (LINUX_VERSION_IS_GEQ(6,12,114) \&\& !LINUX_VERSION_IS_GEQ(6,13,0))/' "$P"
 		grep -q '6,12,114' "$P" || { echo "main's netns_local patch changed: check $P"; exit 1; }
@@ -338,7 +344,7 @@ if [ "$WIFI" = backport ]; then
 		# the branch's SDK has the same name every day: its kernel (version and
 		# configuration) instead. An OpenWrt update that leaves the kernel alone
 		# keeps the store; one with a new kernel compiles the stack again.
-		case $VER in *-SNAPSHOT)
+		case $VER in 25.12.[0-6]) ;; *)
 			echo "$KERNEL"
 			(cd "$TOP/packages-snapshot" && find mac80211-612-patches -type f | LC_ALL=C sort | xargs sha256sum) ;;
 		esac
@@ -532,7 +538,7 @@ du -sh "$WORK"/*/ 2>/dev/null || true
 # firewall; 6.12.119). A release without it builds only when asked for by name.
 KV=$(sed -n 's/^kernel - \([0-9.]*\).*/\1/p' "$OUT"/*.manifest | head -n 1)
 echo "kernel $KV"
-case $VER in *-SNAPSHOT)
+case $VER in 25.12.[0-6]) ;; *)
 	[ -n "$KV" ] && [ "$(printf '%s\n' 6.12.119 "$KV" | sort -V | head -n 1)" = 6.12.119 ] || {
 		echo "kernel ${KV:-unknown} is older than 6.12.119: CVE-2026-139281 is not fixed"; exit 1; } ;;
 esac

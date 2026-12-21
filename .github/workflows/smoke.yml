@@ -18,8 +18,8 @@ on:
         description: take the README dashboard screenshot (1) or not (empty)
         default: ""
       openwrt:
-        description: "OpenWrt base of that build: 25.12-SNAPSHOT, 25.12.6 or snapshot"
-        default: "25.12-SNAPSHOT"
+        description: "OpenWrt base of that build: 25.12.7, 25.12-SNAPSHOT or snapshot"
+        default: "25.12.7"
 jobs:
   smoke:
     runs-on: ubuntu-24.04
@@ -57,7 +57,7 @@ jobs:
       - name: Smoke test
         env:
           OVERLAY: ${{ github.event_name == 'push' && '1' || inputs.overlay }}
-          OPENWRT: ${{ inputs.openwrt || '25.12-SNAPSHOT' }}
+          OPENWRT: ${{ inputs.openwrt || '25.12.7' }}
           SHOT: ${{ inputs.shot }}
         run: mkdir -p out && bash ci/smoke.sh art/packages
       - name: Screenshot
