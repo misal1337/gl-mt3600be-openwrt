@@ -15,7 +15,7 @@
 	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
 	let cxsum = 0;
 
-	for (let f in [ `${media}/cascade.css`, `${media}/login.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
+	for (let f in [ `${media}/cascade.css`, `${media}/login.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${media}/logo-head.webp`, `${resource}/menu-cortex.js` ]) {
 		const st = fs.stat(docroot + f);
 		if (st) cxsum += st.mtime + st.size;
 	}
@@ -395,11 +395,16 @@
 
 	<body class="lang_{{ dispatcher.lang }}{{ blank_page ? ' cx-blank' : ` u-k-${kind} u-frame-${CX_FRAME}${p1 == 'setup' ? ' u-wizard' : ''}` }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}" data-media="{{ media }}">
 		{% if (!blank_page): %}
+		{#- The icons are part of the page (used as "#i-name"). From a file of
+		    their own they come a moment after the page: Firefox, which does not
+		    keep the old page on the screen until then, drew the menus without
+		    icons at every click. -#}
+		<div id="cx-sprite" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">{{ fs.readfile(`${docroot}${media}/icons.svg`) ?? '' }}</div>
 		<header id="u-header">
 			{% if (CX_FRAME == 'classic'): %}
 			{#- 10.6 classic: the application tile (the project mark; never a UniFi mark), then the app label: the brand wordmark (an upload, if any) and the router's name. -#}
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
-				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
+				<img src="data:image/webp;base64,{{ b64enc(fs.readfile(`${docroot}${media}/logo-head.webp`) ?? '') }}" width="38" height="38" decoding="sync" alt="">
 			</a>
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
 				{% if (cxbrand?.svg): %}
@@ -494,7 +499,7 @@
 			{% if (ctx.authsession && p1 != 'setup'): %}
 			<button type="button" id="u-bell" class="u-iconbtn" aria-label="{{ _('Notifications') }}" aria-haspopup="dialog" aria-expanded="false"
 				{% if (cxUsbModem): %}data-name="{{ striptags(cxUsbModem.name) }}"{% endif %}>
-				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-bell"/></svg>
+				<svg class="cx-icon" aria-hidden="true"><use href="#i-bell"/></svg>
 				<span class="u-bell-n" hidden></span>
 			</button>
 			<div id="u-bellmenu" role="dialog" aria-label="{{ _('Notifications') }}" hidden>
@@ -504,13 +509,13 @@
 				</div>
 				{% for (let n in cxNotes): %}
 				<div class="u-note" data-id="{{ striptags(n.id) }}"{% if (n.t): %} data-t="{{ n.t }}"{% endif %}>
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-{{ n.icon }}"/></svg>
+					<svg class="cx-icon" aria-hidden="true"><use href="#i-{{ n.icon }}"/></svg>
 					<div>
 						<strong>{{ n.title }}</strong>
 						{% for (let p in n.text): %}<p>{{ striptags(p) }}</p>{% endfor %}
 						{% if (n.t): %}<p class="u-note-t"></p>{% endif %}
 					</div>
-					<button type="button" class="u-note-x" aria-label="{{ _('Delete') }}"><svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-x"/></svg></button>
+					<button type="button" class="u-note-x" aria-label="{{ _('Delete') }}"><svg class="cx-icon" aria-hidden="true"><use href="#i-x"/></svg></button>
 				</div>
 				{% endfor %}
 				<p class="u-bell-empty"{{ length(cxNotes) ? ' hidden' : '' }}>{{ _('No notifications') }}</p>
@@ -518,7 +523,7 @@
 			<script>(function(){try{var b=document.getElementById('u-bell'),r=JSON.parse(localStorage.getItem('cortex.read')||'[]'),n=0;document.querySelectorAll('#u-bellmenu .u-note').forEach(function(e){if(r.indexOf(e.getAttribute('data-id'))<0)n++});var c=b.querySelector('.u-bell-n');c.textContent=n;c.hidden=!n}catch(x){}})();</script>
 			{% endif %}
 			<button type="button" id="u-user" class="u-iconbtn" aria-label="{{ _('User menu') }}" aria-haspopup="menu" aria-expanded="false">
-				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-circle-user-round"/></svg>
+				<svg class="cx-icon" aria-hidden="true"><use href="#i-circle-user-round"/></svg>
 			</button>
 			<div id="u-usermenu" role="menu" hidden>
 				<div class="u-um-head">
@@ -532,21 +537,21 @@
 					<button type="button" data-mode="auto">{{ _('System') }}</button>
 				</div>
 				<label class="u-um-item u-um-sw">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-eye-off"/></svg><span>{{ _('Blur IPs') }}</span>
+					<svg class="cx-icon" aria-hidden="true"><use href="#i-eye-off"/></svg><span>{{ _('Blur IPs') }}</span>
 					<input type="checkbox" class="u-toggle" role="switch" id="u-blur"{{ http.getcookie('cx_blur') == '1' ? ' checked' : '' }}>
 				</label>
 				{% if (dispatcher.lookup('admin/system/reboot')): %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/system/reboot') }}">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-power"/></svg>{{ _('Reboot') }}
+					<svg class="cx-icon" aria-hidden="true"><use href="#i-power"/></svg>{{ _('Reboot') }}
 				</a>
 				{% endif %}
 				{% if (dispatcher.lookup('admin/settings/terminal')): %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/settings/terminal') }}">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-square-terminal"/></svg>{{ _('Terminal') }}
+					<svg class="cx-icon" aria-hidden="true"><use href="#i-square-terminal"/></svg>{{ _('Terminal') }}
 				</a>
 				{% endif %}
 				<a class="u-um-item" role="menuitem" href="{{ url('admin/logout') }}">
-					<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-log-out"/></svg>{{ _('Log out') }}
+					<svg class="cx-icon" aria-hidden="true"><use href="#i-log-out"/></svg>{{ _('Log out') }}
 				</a>
 				<div class="u-um-ver">NeoPhoenix {{ np_ver ?? '-' }} &middot; {{ version.distname }} {{ replace(version.distversion ?? '', /-SNAPSHOT$/, '') }}</div>
 			</div>
@@ -560,7 +565,7 @@
 		{% if (kind == 'set'): %}
 		<aside id="u-side" class="u-snav" aria-label="{{ _('Settings') }}">
 			<label class="u-search">
-				<svg class="cx-icon" aria-hidden="true"><use href="{{ media }}/icons.svg?v={{ cxv }}#i-search"/></svg>
+				<svg class="cx-icon" aria-hidden="true"><use href="#i-search"/></svg>
 				<input type="search" id="u-snav-q" placeholder="{{ _('Search Settings') }}" aria-label="{{ _('Search Settings') }}">
 			</label>
 			<ul class="u-snav-list" id="u-snav-list"></ul>
@@ -573,6 +578,54 @@
 		</aside>
 		{% elif (kind == 'side'): %}
 		<aside id="u-side" class="u-sidep" aria-label="{{ _('Filters') }}"></aside>
+		{% endif %}
+		{% if (ctx.authsession): %}
+		{#- The two menus as the last page had them, before anything is drawn:
+		    menu-cortex.js builds them only once the scripts have loaded, and until
+		    then both were empty (seen as a flash in Firefox). It puts its own in
+		    their place. Kept in this tab for this session and version, without the
+		    marks of the current page; "cxs:" goes at sign-out (above). -#}
+		<script>
+		(function(TAG) {
+			var KEY = 'cxs:/menus', $ = function(id) { return document.getElementById(id); }, top = $('u-railtop'), bot = $('u-railbot'), list = $('u-snav-list'), side = $('u-side');
+			var path = function(a) { return a.hash ? '' : a.pathname; }, k = null;
+			function mark(a) { a.classList.add('active'); a.setAttribute('aria-current', 'page'); }
+			function best(all) {
+				var hit = null, p = location.pathname;
+				all.forEach(function(a) { var h = path(a); if (h && (p == h || p.indexOf(h + '/') == 0) && (!hit || h.length > path(hit).length)) hit = a; });
+				return hit;
+			}
+			try { k = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
+			if (k && k.tag == TAG) {
+				top.innerHTML = k.top;
+				bot.innerHTML = k.bot;
+				var set = document.body.classList.contains('u-k-set');
+				var r = set ? document.querySelector('#u-rail [data-k="settings"]') : best(document.querySelectorAll('#u-rail a'));
+				if (r) mark(r);
+				if (list && k.list) {
+					list.innerHTML = k.list;
+					var c = best(list.querySelectorAll('a.u-snav-i')), kids = c && c.closest('.u-snav-kids');
+					if (c) mark(c);
+					if (kids) kids.hidden = false;
+					side.scrollTop = k.y;
+				}
+			}
+			window.addEventListener('pagehide', function() {
+				function plain(el) {
+					var c = el.cloneNode(true);
+					c.querySelectorAll('.active').forEach(function(x) { x.classList.remove('active'); });
+					c.querySelectorAll('[aria-current]').forEach(function(x) { x.removeAttribute('aria-current'); });
+					return c.innerHTML;
+				}
+				try {
+					if (!top.firstChild) return;
+					var q = $('u-snav-q'), own = list && list.firstChild && !q.value && !list.querySelector('.u-snav-adv');
+					var o = k && k.tag == TAG ? k : {};
+					sessionStorage.setItem(KEY, JSON.stringify({ tag: TAG, top: plain(top), bot: plain(bot), list: own ? plain(list) : o.list || '', y: side && list ? side.scrollTop : o.y || 0 }));
+				} catch (e) {}
+			});
+		})({{ sprintf('%J', `${cxv}:${dispatcher.lang}:${substr(ctx.authsession, 0, 8)}`) }});
+		</script>
 		{% endif %}
 		<div id="u-scrim"></div>
 

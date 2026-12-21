@@ -428,7 +428,7 @@ form.inline { display: inline; margin-bottom: 0; }
 }
 
 .u-brand, .u-brand:is(:hover, :focus, :visited) { color: var(--u-t1); }
-.u-brand svg { width: 38px; height: 38px; }
+.u-brand img { width: 38px; height: 38px; }
 
 /* Wordmark (shipped brand-logo.svg or an upload), 17 px high, tinted
    through a mask so dark mode gets a lighter blue; a PNG is shown as is. */
