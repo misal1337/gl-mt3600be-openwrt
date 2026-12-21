@@ -4,6 +4,7 @@
 'require poll';
 'require rpc';
 'require cortex.data as data';
+'require cortex.ui as cui';
 
 /*
  * A mobile modem in front of a connection: its network, band and signal, on
@@ -109,14 +110,22 @@ return baseclass.extend({
 		this.ids = Object.fromEntries(ifs.map((n) => [ n, /^[a-z0-9]+$/i.test(wans[n].id || '') ? wans[n].id : null ]));
 		this.kind = Object.fromEntries(ifs.map((n) => [ n, { source: wans[n].source, login: wans[n].login, phone: wans[n].phone } ]));
 
-		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => { this.rows[n].remove(); delete this.rows[n]; });
+		Object.keys(this.rows).filter((n) => !wans[n]).forEach((n) => {
+			const r = this.rows[n];
+
+			delete this.rows[n];
+			r.animate([ { opacity: 0 } ], { duration: 220, fill: 'forwards' });
+			window.setTimeout(() => cui.glide(this.el, () => r.remove()), 220);
+		});
 		ifs.forEach((n) => {
 			/* (some modems give the signal only, without a band) */
 			const m = wans[n], on = m.connected && (m.bands?.length || m.rsrp != null), b0 = on ? m.bands?.[0] ?? {} : {};
 			const rsrp = on ? m.rsrp ?? b0.rsrp : null, snr = on ? m.sinr ?? b0.sinr : null;
 			const cell = (k, label) => E('div', { 'class': `u-modem-c ${k}` }, [ E('span', {}, [ label ]), E('span', {}) ]);
-			const row = this.rows[n] ??= this.el.appendChild(E('div', { 'class': 'u-modem' }, [
-				cell('net', ''), cell('mod', _('Modem')), cell('band', _('Band')), cell('sig', _('Signal')), cell('snr', _('SNR')) ]));
+			if (!this.rows[n])
+				cui.glide(this.el, () => { this.rows[n] = this.el.appendChild(E('div', { 'class': 'u-modem' }, [
+					cell('net', ''), cell('mod', _('Modem')), cell('band', _('Band')), cell('sig', _('Signal')), cell('snr', _('SNR')) ])); });
+			const row = this.rows[n];
 			const [ net, mod, band, sig, sn ] = row.children;
 			const label = this.name?.(n) || data.connName(n);
 

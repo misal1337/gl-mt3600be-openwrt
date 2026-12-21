@@ -741,15 +741,15 @@ return baseclass.extend({
 		return el;
 	},
 
-	/* cols: [[title, fn(row) -> node|string, cls]], onclick(row) */
-	table(cols, rows, onclick, empty) {
+	/* cols: [[title, fn(row) -> node|string, cls]], onclick(row); key(row): the row's data-k (cui.settle) */
+	table(cols, rows, onclick, empty, key) {
 		cols = cols.filter(Boolean);	/* a column left out: null */
 		if (!rows.length && empty)
 			return E('div', { 'class': 'u-sempty' }, [ empty ]);
 
 		return E('div', { 'class': 'u-stbl-wrap' }, E('table', { 'class': 'u-stbl' }, [
 			E('thead', {}, E('tr', {}, cols.map(([ t, , c ]) => E('th', { 'class': c || null }, [ t ])))),
-			E('tbody', {}, rows.map((r) => E('tr', { 'class': onclick ? 'u-click' : null, 'tabindex': onclick ? 0 : null,
+			E('tbody', {}, rows.map((r) => E('tr', { 'data-k': key ? key(r) : null, 'class': onclick ? 'u-click' : null, 'tabindex': onclick ? 0 : null,
 				'click': onclick ? () => onclick(r) : null,
 				'keydown': onclick ? (ev) => { if (ev.key == 'Enter') onclick(r); } : null
 			}, cols.map(([ , fn, c ]) => E('td', { 'class': c || null }, [ this.ip(fn(r) ?? '-') ])))))
@@ -768,6 +768,7 @@ return baseclass.extend({
 	 * Editor page: back link, title, form and the action bar.
 	 * o: { back, title, form, creating, setup, applyLabel, save() -> promise (stages UCI), remove() }
 	 * o.untilDirty: a new form shows no action until something is entered
+ * o.applied(): called once the router has applied it (or put it back); the page is not reloaded
  * o.precheck(values): false stops Save/Apply quietly (it showed its own prompt)
 	 */
 	editor(o) {
@@ -849,7 +850,10 @@ return baseclass.extend({
 				if (ready && !applyNow)
 					ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
 				leave?.();
-				if (ready && applyNow)
+				/* o.applied: a page that follows its changes itself, without a reload */
+				if (ready && applyNow && o.applied)
+					commit().catch(() => null).then(o.applied);
+				else if (ready && applyNow)
 					ui.changes.apply(true);
 			});
 		};
