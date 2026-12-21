@@ -23,18 +23,34 @@ const callLogo = rpc.declare({ object: 'cortex.isp', method: 'logo', params: [ '
 /*
  * A provider's logo by AS number: ui.com's; without one there, the icon of the
  * provider's website (the router finds the site, cortex.isp logo; the picture
- * is Google's); else what none() makes, mostly a globe. sites: the answers of
+ * is Google's or DuckDuckGo's); else a badge with the first letters of its name.
+ * What none() makes, mostly a globe, only while nobody has answered. sites: the answers of
  * this page view, asn -> Promise of the second address or null.
  */
-const sites = {}, known = {};
+const sites = {}, known = {}, badges = {};
+/* "G-Core Labs" -> GL, "Vi" -> VI: letters on a colour that stays the same for the AS */
+const badge = (asn, name) => {
+	const all = String(name || '').split(/[^\p{L}\p{N}]+/u).filter((x) => x);
+	/* "PT Mitra ...", "SIA ...": the legal form is not the name */
+	const own = all.filter((x) => !/^(pt|cv|sia|uab|ooo|zao|the|ltd|llc|inc|sa|ag|as|ab|bv|gmbh)$/i.test(x)), w = own.length ? own : all;
+	const t = (w.length > 1 ? [ ...w[0] ][0] + [ ...w[1] ][0] : [ ...(w[0] || '') ].slice(0, 2).join('')).toUpperCase();
+
+	return t ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="9" fill="hsl(${asn * 47 % 360},45%,42%)"/><text x="20" y="26.5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#fff" text-anchor="middle">${t}</text></svg>`)}` : null;
+};
 const uiLogo = (asn) => `https://static.ui.com/asn/${asn}_101x101.png`;
 const siteLogo = (asn) => sites[asn] ??= (async () => {
 	for (let i = 0; i < 12; i++) {
 		const r = await L.resolveDefault(callLogo(+asn), null);
-		if (!r?.pending)
-			return known[asn] = /^[a-z0-9.-]+$/.test(r?.site || '') ? `https://www.google.com/s2/favicons?domain=${r.site}&sz=128` : null;
+		/* nobody answered: not "none", the next time it is drawn asks again */
+		if (r?.error) break;
+		if (r && !r.pending) {
+			badges[asn] = badge(asn, r.name);
+			return known[asn] = !/^[a-z0-9.-]+$/.test(r.site || '') ? badges[asn] :
+				r.from == 'ddg' ? `https://icons.duckduckgo.com/ip3/${r.site}.ico` : `https://www.google.com/s2/favicons?domain=${r.site}&sz=128`;
+		}
 		await new Promise((ok) => window.setTimeout(ok, 2500));
 	}
+	delete sites[asn];
 	return null;
 })();
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
@@ -252,7 +268,8 @@ return baseclass.extend({
 	asnLogo: (asn) => +asn > 0 ? known[+asn] || uiLogo(+asn) : null,
 
 	/* the one to try after it failed: a promise of an address or null */
-	asnLogo2: (asn, failed) => failed == uiLogo(+asn) ? siteLogo(+asn) : Promise.resolve(null),
+	asnLogo2: (asn, failed) => failed == uiLogo(+asn) ? siteLogo(+asn) :
+		Promise.resolve(failed != badges[+asn] ? badges[+asn] || null : null),
 
 	/* the logo as an <img> (attrs: its class, size, alt); none(): what stands in for a missing one */
 	asnImg(asn, attrs, none) {

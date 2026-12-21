@@ -938,11 +938,13 @@ return baseclass.extend({
 		L.resolveDefault(callIp6(), null).then((r) => {
 			if (!r?.time) { dom.content(box, E('span', { 'class': 'u-muted' }, [ _('Not checked yet: this takes up to a minute.') ])); return; }
 			const dev = r.devices || [], yes = dev.filter((d) => d.state == 'ok'), no = dev.filter((d) => d.state == 'bad');
-			const via = r.via ? data.connName(r.via) : '';
+			const via = r.via ? data.connName(r.via) + (r.phone ? ` (${r.phone})` : '') : '';
+			/* an address left from another connection is no use while this one has no IPv6 */
+			const off = !r.router && !r.vpn;
 
 			dom.content(box, [
 				r.vpn ? line(_('Router'), '', _('a VPN carries all traffic')) : line(_('Router'), r.router ? 'ok' : 'bad', r.router ? _('IPv6 works, through %s').format(via) : _('no IPv6 on %s').format(via || _('the Primary'))),
-				...dev.map((d) => line(d.name || d.mac, d.state, { ok: _('IPv6 works'), bad: _('gets no answers over IPv6'), idle: _('has IPv6, not used yet'), none: _('no IPv6 address') }[d.state] || '')),
+				...dev.map((d) => line(d.name || d.mac, d.state, { ok: _('IPv6 works'), bad: _('gets no answers over IPv6'), idle: off ? _('has an address, but the connection has no IPv6') : _('has IPv6, not used yet'), none: _('no IPv6 address') }[d.state] || '')),
 				dev.length ? '' : E('div', { 'class': 'u-muted' }, [ _('No connected devices seen.') ]),
 				r.router && !r.vpn && no.length && !yes.length ? E('div', { 'class': 'u-muted' }, [ r.mode == 'passthrough' ? _('The devices get no answers with Passthrough: choose DHCPv6.') : _('The router has IPv6 but the devices get no answers: try Passthrough.') ]) : ''
 			]);

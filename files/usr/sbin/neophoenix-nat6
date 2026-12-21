@@ -283,9 +283,13 @@ js() { printf '%s' "$1" | tr -d '"\\\000-\037'; }
 
 # does IPv6 work: the router through the Primary, and each device seen in the
 # last minutes by what the connection table says: ok (something outside
-# answered it), bad (it asks, nothing answers), idle (an address, unused), none
+# answered it), bad (it asks, nothing answers), idle (an address, unused), none.
+# Connections made before the Primary changed stay in that table for hours:
+# without IPv6 now (and no VPN carrying it) none of them counts as working.
+# Not listed: the router itself, and what has not been heard of for 10 minutes
+# and has no DHCP lease. "phone": the iPhone or iPad behind USB tethering.
 check() {
-	local p d w src ok=false mode=dhcpv6 ct lan m v4 name a st all sep= out
+	local p d w src ok=false vpn=false mode=dhcpv6 ct lan m own seen name a st all sep= out phone=
 	DUMP=$(ubus -S call network.interface dump 2>/dev/null)
 	p=$(cat "$RUN/primary" 2>/dev/null)
 	[ "$(uci -q get dhcp.lan.ra)" = relay ] && mode=passthrough
@@ -296,6 +300,11 @@ check() {
 			ping -6 -c 1 -W 2 -I "${src:-$d}" "$a" >/dev/null 2>&1 && { ok=true; break; }
 		done
 	fi
+	{ [ -s "$RUN/vpn.v6block" ] || ip -6 route show default table 52 2>/dev/null | grep -q tailscale0; } && vpn=true
+	a=$(dev_of "$p")
+	[ -z "$a" ] || phone=$(cat "/sys/class/net/$a/device/../product" 2>/dev/null)
+	case "$phone" in iPhone|iPad|iPod) ;; *) phone= ;; esac
+	own=" $(cat /sys/class/net/*/address 2>/dev/null | tr '\n' ' ') "
 	ct=/tmp/neophoenix-ip6.ct
 	# (addresses as the neighbour table writes them, "!" without an answer)
 	conntrack -L -f ipv6 2>/dev/null | awk '{ s = ""; q = ""; for (i = 1; i <= NF; i++) { if ($i ~ /^src=/ && s == "") s = substr($i, 5); if ($i ~ /^dst=/ && q == "") q = substr($i, 5) }
@@ -303,18 +312,25 @@ check() {
 	out=
 	for lan in $(lans | grep -v '^tailscale0' | cut -d' ' -f1 | sort -u) $([ $mode = passthrough ] && dev_of lan); do
 		all=$(ip -6 neigh show dev "$lan" 2>/dev/null | grep lladdr)
+		# "used 545/545/499": seconds since used, confirmed, updated
+		seen=" $({ ip -s -4 neigh show dev "$lan"; ip -s -6 neigh show dev "$lan"; } 2>/dev/null | awk '{ m = ""; t = 0
+			for (i = 1; i < NF; i++) { if ($i == "lladdr") m = $(i + 1); if ($i == "used") { split($(i + 1), u, "/"); t = u[2] + 0 } }
+			if (m != "" && t < 600) print m }' | sort -u | tr '\n' ' ') "
 		for m in $( { ip -4 neigh show dev "$lan" | grep lladdr | grep -v -e FAILED; echo "$all" | grep -v FAILED; } | sed -n 's/.*lladdr \([0-9a-f:]*\).*/\1/p' | sort -u); do
+			case "$own" in *" $m "*) continue ;; esac
+			case "$seen" in *" $m "*) ;; *) grep -qiF " $m " /tmp/dhcp.leases 2>/dev/null || continue ;; esac
 			name=$(awk -v m="$m" 'tolower($2) == m && $4 != "*" { print $4; exit }' /tmp/dhcp.leases 2>/dev/null)
 			st=none
 			for a in $(echo "$all" | awk -v m="$m" '$0 ~ m && $1 !~ /^fe80/ { print $1 }'); do
 				if grep -qxF "$a +" $ct; then st=ok; break; fi
 				if grep -qxF "$a !" $ct; then st=bad; elif [ $st = none ]; then st=idle; fi
 			done
+			[ $st != ok ] || [ $ok = true ] || [ $vpn = true ] || st=idle
 			out="$out$sep{\"mac\":\"$m\",\"name\":\"$(js "$name")\",\"state\":\"$st\"}"; sep=,
 		done
 	done
 	rm -f $ct
-	printf '{"time":%s,"mode":"%s","via":"%s","router":%s,"vpn":%s,"devices":[%s]}\n' "$(date +%s)" $mode "$(js "$p")" $ok "$({ [ -s "$RUN/vpn.v6block" ] || ip -6 route show default table 52 2>/dev/null | grep -q tailscale0; } && echo true || echo false)" "$out" > "$RUN/ip6.json.n" &&
+	printf '{"time":%s,"mode":"%s","via":"%s","phone":"%s","router":%s,"vpn":%s,"devices":[%s]}\n' "$(date +%s)" $mode "$(js "$p")" "$phone" $ok $vpn "$out" > "$RUN/ip6.json.n" &&
 		mv "$RUN/ip6.json.n" "$RUN/ip6.json"
 }
 

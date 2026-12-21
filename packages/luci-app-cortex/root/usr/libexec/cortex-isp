@@ -172,6 +172,11 @@ function rir_base(ip) {
 	return best;
 }
 
+/* what an address block's entry says instead of a company: the maintainer's
+   handle ("GCL1-MNT"), what the block is for ("VPN Consumer London, United
+   Kingdom", "Gcore customer assignment"), a customer's number ("Company 64d3...") */
+const NOT_A_NAME = /(-mnt$|^mnt-|(^|[^a-z])(vpn consumer|customer assignment|private customer)([^a-z]|$)|(^| )[a-z]*[0-9][0-9a-z]{10,}( |$))/i;
+
 /* the holder's name in an RDAP answer: the registrant, else the first
    description line up to its first comma (APNIC keeps the company there) */
 function rdap_name(base, path) {
@@ -184,7 +189,7 @@ function rdap_name(base, path) {
 	for (let e in r.entities ?? [])
 		if (index(e.roles ?? [], 'registrant') >= 0)
 			for (let v in e.vcardArray?.[1] ?? [])
-				if (v[0] == 'fn' && length(v[3])) return trim(v[3]);
+				if (v[0] == 'fn' && length(v[3]) && !match(v[3], NOT_A_NAME)) return trim(v[3]);
 
 	for (let x in r.remarks ?? [])
 		if (x.title == 'description' && length(x.description?.[0] ?? ''))
@@ -232,7 +237,11 @@ function same_company(brand, other) {
 /* the name to show: the AS's brand, unless the address block belongs to
    another company (then that company, shortened) */
 function pick_name(asn, org, holder, owner) {
+	if (match(holder ?? '', NOT_A_NAME)) holder = null;
+	const plain = org;
+	if (match(org ?? '', NOT_A_NAME)) org = '';
 	let brand = known_name(asn) ?? short_name(org);
+	if (!length(brand)) brand = short_name(length(owner) ? owner : plain);
 
 	/* a brand that has nothing in common with the AS's current owner is an
 	   old name: the owner's instead */
@@ -416,46 +425,110 @@ function server_isp(a) {
 }
 
 /*
- * "cortex-isp logo <asn>": the website whose icon stands in for a provider's
- * logo ui.com does not have. The site is the one the provider gives in
- * PeeringDB (the open registry of networks), else the domain most contact
- * addresses of its registry entry (RDAP) use; kept only when Google has an
- * icon for it. Kept in /tmp/cortex/isp-logos.json.
+ * "cortex-isp logo <asn>": what stands in for a provider's logo ui.com does
+ * not have, the same way for every provider in the world (no list of them
+ * here): the icon of its website. The site is the one the provider gives in
+ * PeeringDB (the open registry of networks), else a domain of the contact
+ * addresses in its registry entry (RDAP), but only one that fits its name:
+ * a small provider's contact is often its supplier or another provider, and
+ * no logo is better than a wrong one. Kept only when Google or else
+ * DuckDuckGo has an icon for it. Without any the pages draw the first
+ * letters of the name. Kept in /tmp/cortex/isp-logos.json.
  */
 const LOGOS = `${DIR}/isp-logos.json`;
 const HOST = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/;
 /* the registries' own, and webmail */
-const NOSITE = /(^|\.)(apnic\.net|ripe\.net|arin\.net|lacnic\.net|afrinic\.net|irinn\.in|nic\.ad\.jp|krnic\.or\.kr|twnic\.tw|cnnic\.cn|idnic\.net|vnnic\.vn|gmail\.com|yahoo\.com|hotmail\.com|outlook\.com|rediffmail\.com|yahoo\.co\.in)$/;
-const http_code = (url) => trim(ask_text(`curl -s -L -m 10 -o /dev/null -w '%{http_code}' '${url}' 2>/dev/null`));
-
-function rdap_domain(asn) {
-	const base = rir_base_asn(asn), n = {};
-	let best = null;
-
-	if (!base) return null;
-	for (let m in match(ask_text(FETCH(`${replace(base, /\/$/, '')}/autnum/${asn}`)), /@([A-Za-z0-9.-]+)/g) ?? []) {
-		const d = replace(lc(m[1]), /\.+$/, '');
-		if (!match(d, HOST) || match(d, NOSITE)) continue;
-		n[d] = (n[d] ?? 0) + 1;
-		if (best == null || n[d] > n[best]) best = d;
+const NOSITE = /(^|\.)(apnic\.net|ripe\.net|arin\.net|lacnic\.net|registro\.br|afrinic\.net|irinn\.in|nic\.ad\.jp|nic\.or\.kr|krnic\.or\.kr|twnic\.tw|cnnic\.cn|idnic\.net|apjii\.or\.id|vnnic\.vn|gmail\.com|googlemail\.com|yahoo\.com|hotmail\.com|outlook\.com|live\.com|icloud\.com|proton\.me|qq\.com|163\.com|mail\.ru|yandex\.ru|rediffmail\.com|yahoo\.co\.in)$/;
+/* asked up to three times: while a VPN or a connection is switched a question
+   gets lost, and the logo stayed away */
+function http_code(url) {
+	let c = null;
+	for (let i = 0; i < 3; i++) {
+		if (i) system('sleep 2');
+		c = trim(ask_text(`curl -s -L -m 6 -o /dev/null -w '%{http_code}' '${url}' 2>/dev/null`));
+		if (match(c, /^[234]/) && c != '429') break;
 	}
-	return best;
+	return c;
 }
 
-/* { site } (null: none), or { error } when nobody answered */
-function logo_site(asn) {
+/* "noc.max3telecom.com.br" -> "max3telecom": the name part of a domain */
+function domain_label(d) {
+	const p = split(d, '.');
+	pop(p);
+	if (length(p) > 1 && match(p[-1], /^(com?|net|org|ac|edu|gov|go|or|ne|ad|gob|mil|id|web|sch)$/)) pop(p);
+	return replace(p[-1], /-/g, '');
+}
+
+/* does a domain belong to this name: written in it, one of its words, or its initials */
+function domain_fits(d, name) {
+	const l = domain_label(d), w = filter(split(lc(replace(name ?? '', /[^A-Za-z0-9]+/g, ' ')), ' '), length);
+
+	if (length(l) < 3 || !length(w)) return false;
+	if (index(join('', w), l) >= 0) return true;
+	for (let x in w)
+		if (length(x) >= 4 && !match(x, GENERIC) && !match(x, SUFFIX) &&
+		    !match(x, /^(telecomunicacoes|telecomunicaciones|provedor|informatica|comercio|servicos|servicios|company|autonomous|university)$/) && index(l, x) >= 0)
+			return true;
+	return index(join('', map(w, (x) => substr(x, 0, 1))), l) >= 0;
+}
+
+/* the registry's entry for an AS number: { name, domains }, false: no answer */
+function rdap_entry(asn) {
+	const base = rir_base_asn(asn), n = {}, names = [];
+
+	if (!base) return bootstrap('asn') ? { name: null, domains: [] } : false;
+	const t = ask_text(FETCH(`${replace(base, /\/$/, '')}/autnum/${asn}`));
+	if (!length(t)) return false;
+	for (let m in match(t, /@([A-Za-z0-9.-]+)/g) ?? []) {
+		const d = replace(lc(m[1]), /\.+$/, '');
+		if (match(d, HOST) && !match(d, NOSITE)) n[d] = (n[d] ?? 0) + 1;
+	}
+	let r = null, owner = null;
+	try { r = json(t); } catch (e) { r = null; }
+	for (let e in r?.entities ?? [])
+		for (let v in e.vcardArray?.[1] ?? [])
+			if (v[0] == 'fn' && type(v[3]) == 'string' && index(e.roles ?? [], 'registrant') >= 0 && !match(v[3], NOT_A_NAME)) {
+				push(names, v[3]);
+				owner ??= v[3];
+			}
+	for (let x in r?.remarks ?? [])
+		if (x.title == 'description' && length(x.description?.[0] ?? '')) {
+			push(names, x.description[0]);
+			owner ??= split(x.description[0], ',')[0];
+		}
+	push(names, r?.name ?? '');
+	return { name: owner, names, domains: sort(keys(n), (a, b) => n[b] - n[a]) };
+}
+
+/* { site, from, name } (site null: none), or { error } when nobody answered.
+   shown: the provider's name on the pages, when it is one of the connections' */
+function logo_site(asn, shown) {
 	const ui = http_code(`https://static.ui.com/asn/${asn}_101x101.png`);
 
-	if (ui == '200') return { site: null };
-	if (ui != '404' && ui != '403') return { site: null, error: true };
+	if (ui == '200') return { site: null, name: shown };
+	if (ui != '404' && ui != '403') return { site: null, name: shown, error: true };
 
-	const j = ask(FETCH(`https://www.peeringdb.com/api/net?asn=${asn}`));
-	let d = match(lc(j?.data?.[0]?.website ?? ''), /^(https?:\/\/)?(www\.)?([a-z0-9.-]+)/)?.[3];
-	if (!d || !match(d, HOST)) d = rdap_domain(asn);
-	if (!d) return { site: null };
+	const list = [], j = ask(FETCH(`https://www.peeringdb.com/api/net?asn=${asn}`))?.data?.[0];
+	const own = match(lc(trim(j?.website ?? '')), /^(https?:\/\/)?(www\.)?([a-z0-9.-]+)/)?.[3];
+	let name = shown ?? known_name(asn), failed = false;
 
-	const g = http_code(`https://www.google.com/s2/favicons?domain=${d}&sz=128`);
-	return g == '200' ? { site: d } : g == '404' ? { site: null } : { site: null, error: true };
+	if (own && match(own, HOST)) push(list, own);
+	if (!length(list) || !length(name)) {
+		const r = rdap_entry(asn);
+		if (r === false) failed = true;
+		for (let d in r?.domains ?? [])
+			if (length(filter([ shown, j?.name, ...r.names ], (x) => length(x) && domain_fits(d, x)))) push(list, d);
+		if (!length(name)) name = j?.name ?? (length(r?.name) ? short_name(r.name) : null);
+	}
+
+	for (let d in slice(list, 0, 3))
+		for (let s in [ [ d, 'google' ], [ `www.${d}`, 'google' ], [ d, 'ddg' ] ]) {
+			const c = http_code(s[1] == 'ddg' ? `https://icons.duckduckgo.com/ip3/${s[0]}.ico` : `https://www.google.com/s2/favicons?domain=${s[0]}&sz=128`);
+			if (c == '200') return { site: s[0], from: s[1], name };
+			if (c != '404') failed = true;
+		}
+
+	return failed ? { site: null, name, error: true } : { site: null, name };
 }
 
 /*
@@ -532,7 +605,18 @@ if (ARGV[0] == 'logo') {
 	try { all = json(readfile(LOGOS) ?? 'null'); } catch (e) { all = null; }
 	if (type(all) != 'object') all = {};
 	if (asn > 0) {
-		all[`${asn}`] = { ...logo_site(asn), time: time() };
+		/* the name the pages show, when it is one of the connections' */
+		let shown = null;
+		for (let f in [ OUT, KNOWN ])
+			try {
+				const c = json(readfile(f) ?? 'null');
+				for (let k, w in c?.wans ?? c ?? {})
+					if (+(w?.asn ?? 0) == asn && length(w.name)) shown ??= w.name;
+			} catch (e) {}
+		const r = logo_site(asn, shown), old = all[`${asn}`];
+		/* no answer: a site found before stays */
+		if (r.error && old?.site) { r.site = old.site; r.from = old.from; }
+		all[`${asn}`] = { ...r, time: time() };
 		const ks = sort(keys(all), (x, y) => (all[y].time ?? 0) - (all[x].time ?? 0));
 		for (let i = 32; i < length(ks); i++) delete all[ks[i]];
 		writefile(`${LOGOS}.tmp`, sprintf('%J\n', all));

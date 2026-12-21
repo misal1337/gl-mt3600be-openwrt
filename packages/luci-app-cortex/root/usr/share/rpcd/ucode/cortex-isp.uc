@@ -9,8 +9,9 @@
 //   server { addr }                -> { addr, asn, name, org, country, pending }: the
 //                                     network of a VPN server's address (the dashboard's
 //                                     VPN button; cortex-isp server, in the background)
-//   logo { asn }                  -> { asn, site, pending }: the website of a provider
-//                                     without a logo at ui.com, when Google has its icon
+//   logo { asn }                  -> { asn, site, from, name, pending, error }: the website of a
+//                                     provider without a logo at ui.com, and who has its icon
+//                                     (google, ddg); site null: none, the name's letters are drawn
 //   refresh { iface? }             -> { started, pending }: look the connection
 //                                     (all of them without iface) up again at the
 //                                     next status, without the retry wait; the
@@ -242,10 +243,11 @@ const methods = {
 			let all = null;
 			try { all = json(readfile(LOGOS) ?? 'null'); } catch (e) { all = null; }
 			const e = all?.[`${a}`], st = stat(LRUN);
-			/* an answer lasts a week, "none" a day, no answer 10 minutes */
-			if (e != null && time() - (e.time ?? 0) < (e.site ? 604800 : e.error ? 600 : 86400))
-				return { asn: a, site: e.site ?? null, pending: false };
-			if (st == null || time() - st.mtime >= 60) {
+			/* an answer lasts a week, "none" a day, no answer a minute
+			   (a site found before is still given meanwhile) */
+			if (e != null && time() - (e.time ?? 0) < (e.error ? 60 : e.site ? 604800 : 86400))
+				return { asn: a, site: e.site ?? null, from: e.from ?? null, name: e.name ?? null, pending: false, error: !!e.error && !e.site };
+			if (st == null || time() - st.mtime >= 120) {
 				mkdir(DIR);
 				writefile(LRUN, '');
 				system(`/usr/libexec/cortex-isp logo ${a} >/dev/null 2>&1 &`);
