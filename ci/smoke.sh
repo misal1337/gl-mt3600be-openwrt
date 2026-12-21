@@ -874,6 +874,10 @@ S 'sh -s' < "$TOP/ci/modem-test.sh" > "$W/modem.txt" 2>&1; cat "$W/modem.txt"
 grep -q SKIP "$W/modem.txt" || { grep -q '^PASS' "$W/modem.txt" || bad "modem: no result"; ! grep -q '^FAIL' "$W/modem.txt" || bad "modem: $(grep '^FAIL' "$W/modem.txt" | tr '\n' ' ')"; }
 
 log "the IPv6 check with two IPv6 connections"
+log "the VLAN ID a PPPoE provider answers on (made-up provider)"
+S 'apk add ip-full kmod-veth ucode-mod-socket >/dev/null 2>&1; sh -s' < "$TOP/ci/pppoe-test.sh" > "$W/pppoe.txt" 2>&1; cat "$W/pppoe.txt"
+grep -q SKIP "$W/pppoe.txt" || { grep -q '^PASS' "$W/pppoe.txt" || bad "VLAN scan: no result"; ! grep -q '^FAIL' "$W/pppoe.txt" || bad "VLAN scan: $(grep '^FAIL' "$W/pppoe.txt" | tr '\n' ' ')"; }
+
 log "the devices' IPv6 leaves by the Primary, without a delegated prefix too (neophoenix-nat6)"
 S 'apk add ip-full kmod-veth kmod-dummy conntrack curl ucode-mod-socket kmod-wireguard wireguard-tools >/dev/null 2>&1; sh -s' < "$TOP/ci/nat6-test.sh" > "$W/nat6.txt" 2>&1; cat "$W/nat6.txt"
 for x in ONLY_PRIVATE "primary1: ok isp1" "failover: ok isp2" "back: ok isp1" STEADY "healed: ok isp1" UNTOUCHED "withdrawn: preferred_lft 0sec ok isp1" "chosen2: ok isp2" "bad1: none" REFUSED_AT_ONCE "none: private refused none" "enabled: ok isp1" \
