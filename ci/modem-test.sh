@@ -319,7 +319,8 @@ echo "$IDLE" > $T/tel; prun 1; ok "phone: no service" "$(J '@.wans.wwan.adb') $(
 droid; echo 2717 > $U/idVendor; props POCO 2602BPC18G dash null '[ro.product.marketname]: [POCO X8 Pro Max]'; prun 1; ok "name: the maker's property" "$(name)" "POCO|X8 Pro Max|phone"
 droid; echo 2d95 > $U/idVendor; props vivo V2505A PD2505 null '[ro.vivo.market.name]: [X300 Pro]'; prun 1; ok "name: another maker's" "$(name)" "vivo|X300 Pro|phone"
 droid; echo 18d1 > $U/idVendor; props google 'Pixel 10 Pro' blazer null; prun 1; ok "name: the model is one" "$(name) $(cat $T/csvlog 2>/dev/null)" "Google|Pixel 10 Pro|phone "
-printf '"POCO","POCO X8","iolite","2607DPC18G"\r\n"POCO","POCO X8 Pro Max","dash","2602BPC18G"\r\n"Other","Some Tab","a","T100"\r\n"Else","Else Pad","b","T100"\r\n' | sed 's/./&\x00/g' > $T/csv
+printf '"POCO","POCO X8","iolite","2607DPC18G"\r\n"POCO","POCO X8 Pro Max","dash","2602BPC18G"\r\n"Other","Some Tab","a","T100"\r\n"Else","Else Pad","b","T100"\r\n' > $T/csv8
+ucode -e 'import { readfile, writefile } from "fs"; writefile(ARGV[1], join(chr(0), split(readfile(ARGV[0]), "")) + chr(0));' $T/csv8 $T/csv # (UTF-16, as the list is)
 droid; echo 2717 > $U/idVendor; props Xiaomi 2602BPC18G dash null; prun 1; ok "name: a code, from the list" "$(name)" "POCO|X8 Pro Max|phone"
 rm -f $T/run/modem.json $T/csvlog; prun 1; ok "name: the list is asked once" "$(name) $(cat $T/csvlog 2>/dev/null)" "POCO|X8 Pro Max|phone "
 droid; echo abcd > $U/idVendor; props Else T100 b null '' tablet; prun 1; ok "name: one code of two makers, a tablet" "$(name)" "Else|Pad|tablet"
