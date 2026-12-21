@@ -208,20 +208,6 @@ const methods = {
 		}
 	},
 
-	/* "Signal via ADB" (a tethered Android phone or tablet's model, band and
-	   signal through USB debugging), off by default: neophoenix-labels.modem_scan.adb.
-	   Off: the ADB server ends, too */
-	phone_adb: {
-		args: { on: false },
-		call: function(req) {
-			const on = !!req.args?.on, C = 'neophoenix-labels';
-			system(`touch /etc/config/${C}; uci -q get ${C}.modem_scan >/dev/null || uci -q set ${C}.modem_scan=labels; uci -q ${on ? 'set' : 'delete'} ${C}.modem_scan.adb${on ? '=1' : ''}; uci commit ${C}`);
-			if (!on) system('adb kill-server >/dev/null 2>&1');
-			system('/usr/libexec/neophoenix-modem </dev/null >/dev/null 2>&1 &');
-			return { ok: true, on };
-		}
-	},
-
 	/* PPPoE connections that are on but not up, and why: the last word of pppd
 	   in the system log. { wans: { wan: { reason, vlan, port } } }; reason:
 	   pado (nobody answers: as a rule the VLAN ID), pads (answered, but no
@@ -1096,7 +1082,7 @@ const methods = {
 				   counts each arrival) counts as a drop too */
 				const back = +trim(readfile(`/var/run/neophoenix/usbwan-${replace(u, /^.*\//, '')}`) ?? '0') || 0;
 				const ph = wans[iface ?? '']?.phone ? wans[iface] : null;
-				push(out, { name: n, iface, phone: ph?.model ? `${ph.maker} ${ph.model}` : ph && ph.maker != 'Android' ? `${ph.maker} (Android)` : ph?.usb ?? null, usb_speed: +rd('speed') || null, usb_version: rd('version') || null,
+				push(out, { name: n, iface, phone: ph && ph.maker != 'Android' ? `${ph.maker} (Android)` : ph?.usb ?? null, usb_speed: +rd('speed') || null, usb_version: rd('version') || null,
 					maker: rd('manufacturer') || null, product: rd('product') || null, vid: rd('idVendor'), pid: rd('idProduct'),
 					driver: drv || null, up: trim(readfile(`/sys/class/net/${n}/carrier`) ?? '') == '1',
 					drops: (length(dc) ? +dc : 0) + (back > 1 ? back - 1 : 0) });

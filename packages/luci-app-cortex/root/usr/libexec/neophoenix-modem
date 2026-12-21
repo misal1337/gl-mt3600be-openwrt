@@ -30,8 +30,7 @@
 //                  (signal without a band). A stick whose serial ports no
 //                  driver knows gets them from the option driver: its
 //                  vendor-specific interfaces nothing else took, once
-//   Android        a phone or tablet that tethers, over USB debugging (adb),
-//                  only with "Signal via ADB" on
+//   Android        a phone or tablet that tethers: its maker only, not asked
 //   ModemManager   the serving cells of any modem it drives (it keeps the AT
 //                  ports for itself), else its signal readings (MBIM, QMI);
 //                  the band follows from the channel
@@ -457,151 +456,14 @@ const macid = (dev, ip) => { const m = match(sh(`ip neigh show '${ip}' dev '${de
 
 const now = clock(true)[0];
 
-/* "Signal via ADB" (Settings > Internet, under the connections; off by
-   default): an Android phone or tablet that tethers tells its model, network,
-   band and signal over USB debugging, once its owner has turned that on and
-   tapped Allow. Only reads: its model name (not the name its owner gave it)
-   and dumpsys telephony.registry, of which only the values shown are kept.
-   adb: off | nodebug (USB debugging is off) | ask (Allow not tapped yet) |
-   wait (no answer yet) | ok */
-const ADB = (getenv('NP_ADB') ?? trim(sh('uci -q get neophoenix-labels.modem_scan.adb'))) == '1'; // (NP_ADB: tests)
-const ADBHOME = getenv('NP_ADBHOME') ?? '/etc/neophoenix-adb';
-
-/* one adb command, 6 s at most (the lock of this script not handed to its server) */
-function adb(args) {
-	const f = `${RUN}/adb.out`;
-	system(`HOME='${ADBHOME}' exec adb ${args} >'${f}' 2>/dev/null </dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-`, 6000);
-	const t = fs.readfile(f) ?? '';
-	fs.unlink(f);
-	return replace(t, /\r/g, '');
-}
-
-/* the SIM that carries the data in dumpsys telephony.registry */
-function telephony(t) {
-	let best = null, rank = -1;
-	for (let s in slice(split(t, /\n *Phone Id=/), 1)) {
-		const r = (match(s, /mDataConnectionState=2/) ? 2 : 0) + (match(s, /mDataRegState=0/) ? 1 : 0);
-		if (r > rank) { best = s; rank = r; }
-	}
-	if (!best || rank < 1) return { connected: false, type: '', carrier: '', bands: [], rsrp: null, rsrq: null, sinr: null };
-
-	const line = (k) => match(best, regexp(`(^|\n) *${k}=([^\n]*)`))?.[2] ?? '';
-	const sv = line('mServiceState'), sig = line('mSignalStrength'), ph = line('mPhysicalChannelConfigs');
-	const tech = match(sv, /getRilDataRadioTechnology=[0-9]+\(([A-Za-z0-9_]+)\)/)?.[1] ?? '';
-	/* 2147483647: not measured */
-	const val = (part, k) => { const v = num(match(part ?? '', regexp(`[ {]${k} ?= ?(-?[0-9]+)`))?.[1]); return v != null && v < 1000 && v > -1000 ? v : null; };
-	const nr = match(sig, /mNr=CellSignalStrengthNr:\{([^}]*)\}/)?.[1], lte = match(sig, /mLte=CellSignalStrengthLte:([^,]*)/)?.[1];
-	const own = (kind) => match(sv, regexp(`CellIdentity${kind}:\\{[^}]*mBands ?= ?\\[([0-9]+)`))?.[1];
-
-	/* the radio channels: a second one has a band, no signal of its own */
-	let chans = [];
-	for (let c in split(ph, 'mConnectionStatus=')) {
-		const b = match(c, /mBand=([0-9]+)/)?.[1];
-		if (b && +b > 0) push(chans, { first: index(c, 'Primary') == 0, nr: !!match(c, /mNetworkType=NR/), b, mhz: num(match(c, /mCellBandwidthDownlinkKhz=([0-9]+)/)?.[1]) });
-	}
-	const mhz = (isnr, b) => { const k = filter(chans, (c) => c.nr == isnr && c.b == b)[0]?.mhz; return k > 0 && k < 1000000 ? num(k / 1000.0) : null; };
-	const nrb = own('Nr') ?? filter(chans, (c) => c.nr)[0]?.b, lteb = own('Lte') ?? filter(chans, (c) => !c.nr && c.first)[0]?.b;
-	const sa = match(tech, /^NR/), l4 = match(tech, /^LTE/);
-	let bands = [], r = {};
-
-	const s5 = { rsrp: val(nr, 'ssRsrp') ?? val(nr, 'csiRsrp'), rsrq: val(nr, 'ssRsrq') ?? val(nr, 'csiRsrq'), sinr: val(nr, 'ssSinr') ?? val(nr, 'csiSinr') };
-	const s4 = { rsrp: val(` ${lte}`, 'rsrp'), rsrq: val(` ${lte}`, 'rsrq'), sinr: val(` ${lte}`, 'rssnr') };
-	if (l4 && s4.rsrp != null) { r = s4; if (lteb) push(bands, { band: `B${lteb}`, mhz: mhz(false, lteb), ...s4 }); }
-	if ((sa || l4) && s5.rsrp != null) { if (r.rsrp == null) r = s5; if (nrb) push(bands, { band: `N${nrb}`, mhz: mhz(true, nrb), ...s5 }); }
-	for (let c in chans) {
-		const n = `${c.nr ? 'N' : 'B'}${c.b}`;
-		if (!c.first && length(bands) && length(bands) < 4 && !length(filter(bands, (x) => x.band == n))) push(bands, { band: n, mhz: mhz(c.nr, c.b) });
-	}
-	/* with its screen off Android measures nothing: the values are those of
-	   the last measurement, age seconds ago */
-	let age = null;
-	const awake = match(t, /mWakefulness=([A-Za-z]+)/)?.[1], up = num(match(t, /uptime=([0-9]+)/)?.[1]);
-	if (awake && awake != 'Awake' && up != null) {
-		let last = 0;
-		for (let m in match(line('mCellInfo'), /mTimeStamp=([0-9]+)[0-9]{9}ns/g) ?? []) last = max(last, +m[1]);
-		if (last > 0 && up - last > 120) age = up - last;
-	}
-	return { connected: true, age, type: sa ? '5G-SA' : l4 ? (s5.rsrp != null ? '5G-NSA' : 'LTE') : match(tech, /^(HSPA|HSPAP|HSDPA|HSUPA|UMTS|TD_SCDMA)$/) ? '3G' : match(tech, /^(EDGE|GPRS|GSM)$/) ? '2G' : '',
-		carrier: substr(trim(match(sv, /mOperatorAlphaShort=([^,}]*)/)?.[1] ?? ''), 0, 40), bands, rsrp: r.rsrp, rsrq: r.rsrq, sinr: r.sinr };
-}
-
-/* the name people know a phone by, for any make: what it says itself (each
-   maker has a property of its own for it, "...market.name", "...marketname");
-   its model when that is a name ("Pixel 10 Pro"); else, for a mere code
-   ("2602BPC18G"), Google's public list of all certified devices, asked once
-   per model. code: only the code is known so far */
-const CERTIFIED = getenv('NP_DEVICES') ?? 'https://storage.googleapis.com/play_public/supported_devices.csv'; // (NP_DEVICES: tests)
-const plain = (v) => (v = replace(v ?? '', /™|®/g, '')) != 'null' && match(v, /^[A-Za-z0-9][A-Za-z0-9 .,_+()\/-]{0,47}$/) ? v : null;
-
-function certified(code, device) {
-	if (!match(code, /^[A-Za-z0-9 ._+-]{2,40}$/)) return null;
-	const f = `${ADBHOME}/names`;
-	let all = parse(fs.readfile(f) ?? '') ?? {}, id = `${code}/${device}`;
-	if (all[id]) return all[id];
-	/* (UTF-16: the zero bytes go) */
-	const hits = [];
-	for (let l in split(sh(`curl -s --compressed -m 25 '${CERTIFIED}' 2>/dev/null | tr -d '\\000\\r' | grep -F '"${code}"'`), '\n')) {
-		const m = match(l, /^"([^"]*)","([^"]*)","([^"]*)","([^"]*)"$/);
-		if (m && m[4] == code && plain(m[2])) push(hits, { brand: plain(m[1]), name: plain(m[2]), device: m[3] });
-	}
-	const same = filter(hits, (h) => h.device == device), h = same[0] ?? (length(uniq(map(hits, (x) => x.name))) == 1 ? hits[0] : null);
-	if (!h) return null;
-	all[id] = { brand: h.brand, name: h.name };
-	fs.writefile(f, sprintf('%J\n', all));
-	return all[id];
-}
-
-function naming(v, maker) {
-	const code = plain(v['ro.product.model']) ?? '';
-	let brand = plain(v['ro.product.brand']) ?? plain(v['ro.product.manufacturer']) ?? maker, name = null;
-	for (let k in sort(keys(v)))
-		if (match(lc(k), /market(ing)?[._]?(en)?name$/)) name ??= plain(v[k]);
-	name ??= plain(v.default) ?? (match(code, / /) ? code : null);
-	if (!name) {
-		const c = certified(code, v['ro.product.device'] ?? '');
-		if (c) { name = c.name; brand = c.brand ?? brand; }
-	}
-	/* "samsung" -> Samsung, "Realme" -> realme: as the maker writes itself */
-	brand = brandof(brand) ?? (brand == lc(brand) ? uc(substr(brand, 0, 1)) + substr(brand, 1) : brand);
-	const r = { maker: brand, model: name ?? code, code: !name, phone: match(v['ro.build.characteristics'] ?? '', /tablet/) ? 'tablet' : 'phone' };
-	/* "POCO" + "POCO X8 Pro Max": once */
-	if (index(lc(r.model), `${lc(brand)} `) == 0) r.model = substr(r.model, length(brand) + 1);
-	return r;
-}
-
-function phone(usb, maker, last) {
-	const id = usbid(usb), known = last?.phone && last.id == id ? last : null;
-	let base = { source: 'android', phone: known?.phone ?? 'phone', maker: known?.maker ?? maker, model: known?.model ?? '', code: known?.code ?? false, named: known?.named ?? null, id, connected: false, type: '', carrier: '', bands: [] };
-
-	/* a make not known here, until its model is read: the name it gives over USB */
-	if (base.maker == 'Android' && !base.model) {
-		const rd = (f) => plain(replace(trim(fs.readfile(`${usb}/${f}`) ?? ''), /_/g, ' ')), mk = rd('manufacturer') ?? '', pr = rd('product') ?? '';
-		base.usb = trim(index(lc(pr), lc(mk)) == 0 ? pr : `${mk} ${pr}`) || null;
-	}
-	if (!fs.access('/usr/bin/adb') && !getenv('NP_ADBHOME')) return { ...base, adb: 'none' };
-	if (!ADB) return { ...base, adb: 'off' };
-	if (!adbport(usb)) return { ...base, adb: 'nodebug' };
-	const sn = trim(fs.readfile(`${usb}/serial`) ?? '');
-	if (!match(sn, /^[A-Za-z0-9._:-]{1,64}$/)) return { ...base, adb: 'wait' };
-	if (!fs.access(ADBHOME)) { fs.mkdir(ADBHOME); fs.chmod(ADBHOME, 0o700); }
-	let st = null;
-	for (let l in split(adb('devices'), '\n')) {
-		const f = split(l, '\t');
-		if (f[0] == sn) st = trim(f[1] ?? '');
-	}
-	if (st != 'device') return { ...base, adb: st == 'unauthorized' ? 'ask' : 'wait' };
-
-	if (!known?.model || (known.code && now - (known.named ?? 0) >= RETRY)) {
-		const v = {};
-		for (let l in split(adb(`-s '${sn}' shell 'getprop | grep -iE "^.(ro.product.(brand|manufacturer|model|device)|ro.build.characteristics|[a-z0-9_.]*market(ing)?[._]?(en)?name)\\]"; echo "[default]: [$(settings get global default_device_name)]"'`), '\n')) {
-			const m = match(l, /^\[([^]]+)\]: \[([^]]*)\]/);
-			if (m) v[m[1]] = trim(m[2]);
-		}
-		if (length(v['ro.product.model'])) base = { ...base, ...naming(v, maker), named: now, usb: null };
-	}
-	const t = adb(`-s '${sn}' shell 'dumpsys telephony.registry | grep -E "Phone Id=|^ *(mServiceState|mSignalStrength|mPhysicalChannelConfigs|mDataConnectionState|mCellInfo)="; echo; dumpsys power | grep "mWakefulness="; echo "uptime=$(cat /proc/uptime)"'`);
-	if (index(t, 'Phone Id=') < 0) return { ...base, adb: 'ok' };
-	return { ...base, adb: 'ok', ...telephony(`\n${t}`) };
+/* a tethered phone or tablet: only what it is, for Gateway Ports. (Its signal
+   is not shown: Android gives it over USB debugging alone, and measures it only
+   while the screen is on.) usb: the name a make not known here gives over USB */
+function phone(usb, maker) {
+	const rd = (f) => { const v = replace(trim(fs.readfile(`${usb}/${f}`) ?? ''), /_/g, ' '); return match(v, /^[A-Za-z0-9][A-Za-z0-9 .,+()\/-]{0,47}$/) ? v : ''; };
+	const mk = rd('manufacturer'), pr = rd('product');
+	return { source: 'android', phone: true, maker, id: usbid(usb), connected: false, type: '', carrier: '', bands: [],
+		usb: maker == 'Android' ? trim(index(lc(pr), lc(mk)) == 0 ? pr : `${mk} ${pr}`) || null : null };
 }
 
 const PRIV = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+$/;
@@ -631,7 +493,7 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 	   status page below, with that model */
 	let usbm = null;
 	const maker = usb ? android(usb) : null;
-	if (maker) { wans[i.interface] = { ...phone(usb, maker, old.wans?.[i.interface]), t: now }; continue; }
+	if (maker) { wans[i.interface] = { ...phone(usb, maker), t: now }; continue; }
 	if (usb) {
 		const id = `usb ${usb}`, t = old.none?.[id];
 		if (t == null || now < t || now - t >= 60) {

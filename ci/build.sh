@@ -97,8 +97,6 @@ IMAGE_PACKAGES=(
 	# (QMI, MBIM, NCM, serial/PPP) through ModemManager; USB Ethernet adapters
 	kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-cdc-eem
 	kmod-usb-net-ipheth usbmuxd
-	# a tethered Android's model and signal (Signal via ADB, off by default)
-	adb
 	kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-net-huawei-cdc-ncm kmod-usb-wdm
 	kmod-usb-serial-option kmod-usb-serial-qualcomm kmod-usb-net-sierrawireless kmod-usb-acm
 	usb-modeswitch modemmanager luci-proto-modemmanager socat
