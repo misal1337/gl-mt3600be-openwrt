@@ -233,7 +233,7 @@ ddns_uplinks() {
 # on a connection that was gone: an RM520N moved from the WAN port to USB).
 # A service the owner pinned to its connection (cortex_fixed) stays.
 ddns_follow() {
-	local p=$1 ups p4 p6 c s v6 net want src changed=0
+	local p=$1 ups p4 p6 c s v6 net want src changed=
 	[ -f /etc/config/ddns ] || return 0
 	ups=$(ddns_uplinks)
 	if is_repeater "$p"; then p4=$(echo "$ups" | head -n1); else p4=$p; fi
@@ -262,15 +262,16 @@ ddns_follow() {
 		uci set "ddns.$s.ip_network=$want"
 		uci set "ddns.$s.interface=$want"
 		[ "$src" = script ] && uci set "ddns.$s.ip_script=/usr/libexec/neophoenix-ddns-ip6 $want"
-		changed=1
+		changed="$changed $s"
 		log "DDNS $s now from $want"
 	done
-	[ $changed = 1 ] || return 0
+	[ -n "$changed" ] || return 0
 	uci commit ddns
-	# paused while a VPN carries all traffic (neophoenix-vpnguard): only the
-	# settings follow, the service stays stopped
-	[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ddns && return 0
-	/etc/init.d/ddns restart >/dev/null 2>&1
+	for s in $changed; do
+		# paused for a VPN (neophoenix-vpnguard): only its settings follow
+		[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ddns "$s" && continue
+		/etc/init.d/ddns stop "$s" >/dev/null 2>&1; /etc/init.d/ddns start "$s" >/dev/null 2>&1
+	done
 }
 
 # VPN Server, IPv6 "Private": the clients' private /64 (fd..) is masqueraded
@@ -398,5 +399,5 @@ fi
 	wg_mtu force
 ) 9>/tmp/neophoenix-wanfollow.lock
 [ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard tswan
-# a WAN coming up starts DDNS (its own hotplug): stopped again if a VPN carries all traffic
+# a WAN coming up starts DDNS (its own hotplug): one paused for a VPN is stopped again
 [ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ddns && /usr/sbin/neophoenix-vpnguard

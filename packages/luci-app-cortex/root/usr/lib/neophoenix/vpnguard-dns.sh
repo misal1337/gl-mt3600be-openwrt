@@ -1,37 +1,34 @@
 # neophoenix-vpnguard, part: DNS and DDNS while a VPN carries all traffic.
 # Loaded by /usr/sbin/neophoenix-vpnguard: its variables and helpers.
 
-# DDNS off while a WireGuard/AmneziaWG VPN carries everything ($1 = "kind name" or empty)
-# or a Tailscale exit node does and an entry asks a website for the address (it
-# would publish the exit node's; made in LuCI only, our page reads the WAN's own)
+# DDNS while a VPN carries everything ($1 = "kind name" or empty): entries that
+# read the WAN's own address (all our page makes) go on, so the name keeps
+# leading here. Only those that ask a website for it pause: they would publish
+# the VPN's. $DDNS_OFF: the VPN, then the paused entries.
 ddns_web() {
 	local s
 	for s in $(uci -q show ddns | sed -n "s/^ddns\.\([^.]*\)\.ip_source='web'$/\1/p"); do
-		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] && return 0
+		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] && echo "$s"
 	done
-	return 1
 }
 
 ddns_gate() {
-	local w=$1
+	local w=$1 web= was= s
 	[ -x /etc/init.d/ddns ] || return 0
-	case "$w" in tailscale\ *) ddns_web || w= ;; esac
-	case "$w" in
-	wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *)
-		[ -f "$DDNS_OFF" ] && ! pgrep -f dynamic_dns_updater >/dev/null && return 0
-		/etc/init.d/ddns stop >/dev/null 2>&1
-		# hotplug can start an updater again (WAN up): stop it each time
-		for pid in $(pgrep -f dynamic_dns_updater); do kill "$pid" 2>/dev/null; done
-		[ -f "$DDNS_OFF" ] || log "DDNS paused: $1 carries all traffic"
-		echo "$1" > "$DDNS_OFF"
-		;;
-	*)
-		[ -f "$DDNS_OFF" ] || return 0
-		rm -f "$DDNS_OFF"
-		/etc/init.d/ddns enabled && /etc/init.d/ddns start >/dev/null 2>&1 9>&-
-		log "DDNS resumed: no VPN carries all traffic"
-		;;
-	esac
+	case "$w" in wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *) web=$(ddns_web) ;; esac
+	[ -f "$DDNS_OFF" ] && was=$(sed 1d "$DDNS_OFF")
+	[ -n "$web$was" ] || { rm -f "$DDNS_OFF"; return 0; }
+	# every time: hotplug can start an updater again (WAN up)
+	for s in $web; do
+		pgrep -f "dynamic_dns_updater.sh.* $s( |$)" >/dev/null && /etc/init.d/ddns stop "$s" >/dev/null 2>&1
+		echo "$was" | grep -qx "$s" || log "DDNS $s paused: $w carries all traffic"
+	done
+	if [ -n "$web" ]; then { echo "$w"; echo "$web"; } > "$DDNS_OFF"; else rm -f "$DDNS_OFF"; fi
+	for s in $was; do
+		echo "$web" | grep -qx "$s" && continue
+		/etc/init.d/ddns enabled && /etc/init.d/ddns start "$s" >/dev/null 2>&1 9>&-
+		log "DDNS $s resumed"
+	done
 }
 
 # DNS: dnsmasq asks only the encrypted DNS proxies (no-resolv, DNS over

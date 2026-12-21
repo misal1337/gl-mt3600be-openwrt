@@ -24,13 +24,19 @@ for s in $(uci -q show ddns | sed -n 's/^ddns\.\([^.=]*\)=service$/\1/p'); do
 		[ -n "$srv" ] || srv=$(pick)
 		# no connection yet: 1.1.1.1 for now, asked again when one comes up
 		w=${srv:-${d:-1.1.1.1}}
-		[ "$d" = "$w" ] || { uci set "ddns.$s.dns_server=$w"; uci set "ddns.$s.cortex_dns_auto=1"; ch=1; }
+		[ "$d" = "$w" ] || { uci set "ddns.$s.dns_server=$w"; uci set "ddns.$s.cortex_dns_auto=1"; ch="$ch $s"; }
 	elif [ "$auto" = 1 ]; then
-		uci -q delete "ddns.$s.dns_server"; uci -q delete "ddns.$s.cortex_dns_auto"; ch=1
+		uci -q delete "ddns.$s.dns_server"; uci -q delete "ddns.$s.cortex_dns_auto"; ch="$ch $s"
 	fi
 done
 [ -n "$ch" ] || exit 0
 uci commit ddns
-# the updaters read it when they start (paused while a VPN carries everything)
-[ -f /var/run/neophoenix/ddns.paused ] || ! /etc/init.d/ddns running 2>/dev/null || /etc/init.d/ddns restart >/dev/null 2>&1
+# the updaters read it when they start (one paused for a VPN stays stopped)
+if /etc/init.d/ddns running 2>/dev/null; then
+	for s in $ch; do
+		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] || continue
+		sed 1d /var/run/neophoenix/ddns.paused 2>/dev/null | grep -qx "$s" && continue
+		/etc/init.d/ddns stop "$s" >/dev/null 2>&1; /etc/init.d/ddns start "$s" >/dev/null 2>&1
+	done
+fi
 exit 0
