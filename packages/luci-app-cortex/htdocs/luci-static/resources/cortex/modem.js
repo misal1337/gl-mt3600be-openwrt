@@ -94,7 +94,7 @@ return baseclass.extend({
 					[ 1500, 4500 ].forEach((ms) => window.setTimeout(() => this.read(), ms));
 				});
 			});
-			c = row.appendChild(E('div', { 'class': 'u-modem-c adb', 'data-tip': _('Reads the model, band and signal over the USB cable. USB debugging must be on in its developer options, and it asks once to allow this router. USB debugging gives this router full access to the device, so turn it on only for your own.') }, [
+			c = row.appendChild(E('div', { 'class': 'u-modem-c adb', 'data-tip': _('Reads the model, band and signal over the USB cable. USB debugging must be on in its developer options, and it asks once to allow this router.') }, [
 				E('span', {}), E('label', {}, [ box, _('Signal via ADB') ]) ]));
 		}
 		const box = c.querySelector('input');
