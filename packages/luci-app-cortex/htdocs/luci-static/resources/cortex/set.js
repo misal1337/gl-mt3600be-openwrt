@@ -474,7 +474,7 @@ const callCheck = rpc.declare({ object: 'cortex.extra', method: 'vpn_check', par
 const callVpnOff = rpc.declare({ object: 'cortex.extra', method: 'vpn_off', params: [ 'kind', 'name' ] });
 const callVpnNow = rpc.declare({ object: 'cortex.extra', method: 'vpn' });
 const pause = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
-let moveNote = '';	/* vpnMove */
+let moveNote = '', moveFrom = '';	/* vpnMove */
 const toast = (kind, text, ms) => ui.changes.cxToast?.(kind, text, ms);
 
 /*
@@ -1177,7 +1177,7 @@ return baseclass.extend({
 					return;
 				}
 				vpnApplying = true;
-				moveNote = '';
+				moveNote = moveFrom = '';
 				/* the top bar's Unsaved Changes has nothing to ask meanwhile (cascade.css) */
 				document.documentElement.classList.add('u-switching');
 				set('busy');
@@ -1231,23 +1231,26 @@ return baseclass.extend({
 	},
 
 	/* whether tunnel sid works now: [ kind, text ] for the notice (asked
-	   through the tunnel, up to 12 seconds); all: it must carry all traffic too */
+	   through the tunnel, up to 14 seconds); all: it must carry all traffic too,
+	   which can take longer (OpenVPN connects anew for it) */
 	async vpnWorks(sid, all) {
 		const name = this.netLabel(sid, this.vpnNames);
-		const note = moveNote;
+		const note = moveNote, from = moveFrom, end = Date.now() + (all ? 30000 : 14000);
 		let r = await L.resolveDefault(callCheck(sid, true), null), main = !all;
 
 		toast('busy', _('Saved. Checking %s…').format(name));
-		for (let i = 0; i < 14; i++) {
+		while (Date.now() < end) {
 			await pause(1000);
 			r = await L.resolveDefault(callCheck(sid, false), r);
 			if (!main) main = await L.resolveDefault(callVpnNow(), null).then((v) => v?.running?.name == sid && v.ready !== false);
 			if (r?.ms != null && main) break;
 		}
 		if (r?.ms != null && main)
-			return [ 'ok', (all ? _('All traffic goes through %s now (%d ms).') : _('%s is connected (%d ms).')).format(name, r.ms) + note ];
+			return [ 'ok', (all ? _('All traffic goes through %s now (%d ms).') : _('%s is connected (%d ms).')).format(name, r.ms) +
+				(from ? ` ${_('%s is still connected, but no longer carries all traffic.').format(from)}` : '') + note ];
 		return [ 'warn', (!r?.up ? _('Saved, but %s is not connected yet.') : r.ms == null ? _('Saved, but the server of %s does not answer.') :
-			_('Saved, but %s does not carry all traffic yet.')).format(name) + note ];
+			from ? _('%s is still taking over.') : _('Saved, but %s does not carry all traffic yet.')).format(name) +
+			(from ? ` ${_('%s no longer carries all traffic.').format(from)}` : '') + note ];
 	},
 
 	/* Route All of a tunnel on or off, staged */
@@ -1267,7 +1270,8 @@ return baseclass.extend({
 		this.vpnRoute(from, false);
 		const ks = uci.get('network', from, 'cortex_killswitch') == '1' && uci.get('network', to, 'cortex_killswitch') != '1';
 		if (ks) this.put('network', to, 'cortex_killswitch', '1');
-		moveNote = ` ${_('%s stays connected.').format(fromName)}${ks ? ` ${_('The Kill Switch is turned on for %s too.').format(toName)}` : ''}`;
+		moveFrom = fromName;
+		moveNote = ks ? ` ${_('The Kill Switch is turned on for %s too.').format(toName)}` : '';
 	},
 
 	/*
