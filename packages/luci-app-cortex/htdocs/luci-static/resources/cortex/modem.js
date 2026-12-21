@@ -139,7 +139,11 @@ return baseclass.extend({
 			this.put(mod, model || (ask ? _('Set model') : _('Not known')), ask ? 'ask' : '');
 			mod.onclick = ask ? () => this.edit(n) : null;
 			this.put(band, m.login == 'password' ? _('Password needed') : !on ? _('No service') : !m.bands?.length ? '-' : m.bands.map((b) => b.mhz ? `${bandName(b)} (${b.mhz} MHz)` : bandName(b)).join(' + '));
-			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm` : '-', rsrp != null ? tone(rsrp) : '');
+			/* a phone whose screen is off: the last measurement, and how old it is */
+			const old = rsrp != null && m.age > 120 ? m.age < 5400 ? _('%d min ago').format(Math.round(m.age / 60)) : _('%d h ago').format(Math.round(m.age / 3600)) : '';
+			this.put(sig, rsrp != null ? `${word(rsrp)}, ${rsrp} dBm${old ? ` · ${old}` : ''}` : '-', rsrp != null && !old ? tone(rsrp) : '');
+			if (old) sig.dataset.tip = _('Android measures the signal only while the screen is on. This is the last measurement; turn the screen on for a new one.');
+			else delete sig.dataset.tip;
 			this.put(sn, snr != null ? `${snr} dB` : '-');
 		});
 	}

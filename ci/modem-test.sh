@@ -314,6 +314,10 @@ S
 prun 1
 ok "phone: LTE with 5G, second SIM" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')|$(J '@.wans.wwan.rsrp')|$(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')" "5G-NSA|Vi India|-101|B3 N78 B1 "
 ok "phone: channel widths" "$(J '@.wans.wwan.bands[*].mhz' | tr '\n' ' ')" "20 100 10 "
+# (its screen off: how old the last measurement is; on: it is new)
+scr() { sed -e '/mWakefulness/d;/uptime=/d;/mCellInfo/d' -e 's/^  *mPhysicalChannelConfigs=.*Primary.*/&\n    mCellInfo=[CellInfoLte:{mRegistered=YES mTimeStamp=72669316095975ns}, CellInfoLte:{mRegistered=NO mTimeStamp=72600316095975ns}]/' $T/tel > $T/tel2; printf '\n  mWakefulness=%s\nuptime=75230.43 109748.41\n' $1 >> $T/tel2; mv $T/tel2 $T/tel; prun 1; }
+scr Dozing; ok "phone: screen off, the measurement's age" "$(J '@.wans.wwan.age') $(J '@.wans.wwan.rsrp')" "2561 -101"
+scr Awake; ok "phone: screen on, no age" "$(J '@.wans.wwan.age')" ""
 echo "$IDLE" > $T/tel; prun 1; ok "phone: no service" "$(J '@.wans.wwan.adb') $(J '@.wans.wwan.connected')" "ok false"
 # the name of any make: its own property, a model that is a name, else the list
 droid; echo 2717 > $U/idVendor; props POCO 2602BPC18G dash null '[ro.product.marketname]: [POCO X8 Pro Max]'; prun 1; ok "name: the maker's property" "$(name)" "POCO|X8 Pro Max|phone"

@@ -512,7 +512,16 @@ function telephony(t) {
 		const n = `${c.nr ? 'N' : 'B'}${c.b}`;
 		if (!c.first && length(bands) && length(bands) < 4 && !length(filter(bands, (x) => x.band == n))) push(bands, { band: n, mhz: mhz(c.nr, c.b) });
 	}
-	return { connected: true, type: sa ? '5G-SA' : l4 ? (s5.rsrp != null ? '5G-NSA' : 'LTE') : match(tech, /^(HSPA|HSPAP|HSDPA|HSUPA|UMTS|TD_SCDMA)$/) ? '3G' : match(tech, /^(EDGE|GPRS|GSM)$/) ? '2G' : '',
+	/* with its screen off Android measures nothing: the values are those of
+	   the last measurement, age seconds ago */
+	let age = null;
+	const awake = match(t, /mWakefulness=([A-Za-z]+)/)?.[1], up = num(match(t, /uptime=([0-9]+)/)?.[1]);
+	if (awake && awake != 'Awake' && up != null) {
+		let last = 0;
+		for (let m in match(line('mCellInfo'), /mTimeStamp=([0-9]+)[0-9]{9}ns/g) ?? []) last = max(last, +m[1]);
+		if (last > 0 && up - last > 120) age = up - last;
+	}
+	return { connected: true, age, type: sa ? '5G-SA' : l4 ? (s5.rsrp != null ? '5G-NSA' : 'LTE') : match(tech, /^(HSPA|HSPAP|HSDPA|HSUPA|UMTS|TD_SCDMA)$/) ? '3G' : match(tech, /^(EDGE|GPRS|GSM)$/) ? '2G' : '',
 		carrier: substr(trim(match(sv, /mOperatorAlphaShort=([^,}]*)/)?.[1] ?? ''), 0, 40), bands, rsrp: r.rsrp, rsrq: r.rsrq, sinr: r.sinr };
 }
 
@@ -590,7 +599,7 @@ function phone(usb, maker, last) {
 		}
 		if (length(v['ro.product.model'])) base = { ...base, ...naming(v, maker), named: now, usb: null };
 	}
-	const t = adb(`-s '${sn}' shell 'dumpsys telephony.registry | grep -E "Phone Id=|^ *(mServiceState|mSignalStrength|mPhysicalChannelConfigs|mDataConnectionState)="'`);
+	const t = adb(`-s '${sn}' shell 'dumpsys telephony.registry | grep -E "Phone Id=|^ *(mServiceState|mSignalStrength|mPhysicalChannelConfigs|mDataConnectionState|mCellInfo)="; echo; dumpsys power | grep "mWakefulness="; echo "uptime=$(cat /proc/uptime)"'`);
 	if (index(t, 'Phone Id=') < 0) return { ...base, adb: 'ok' };
 	return { ...base, adb: 'ok', ...telephony(`\n${t}`) };
 }
