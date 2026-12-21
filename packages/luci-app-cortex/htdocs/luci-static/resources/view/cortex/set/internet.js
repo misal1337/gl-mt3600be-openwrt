@@ -412,7 +412,7 @@ return view.extend({
 			return null;
 		/* no logo for this AS: a globe */
 		const img = data.asnImg(isp.asn, { 'class': 'u-isp-logo', 'width': 20, 'height': 20 }, () => data.icon('globe'));
-		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ img, isp.name ]);
+		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ img, E('span', { 'class': 'u-isp-n' }, [ isp.name ]) ]);
 	},
 
 	/* an enabled Wi-Fi network of the LAN */
@@ -658,7 +658,7 @@ return view.extend({
 			const news = this.names != null ? names != this.names : ifs.some((i) => !i.dynamic && !uci.get('network', i.interface));
 			const conf = news && !cui.formDrawer?.isOpen ? (uci.unload([ 'network', 'firewall' ]), uci.load([ 'network', 'firewall' ])) : null;
 
-			const ppp = this.wans().some((s) => s.proto == 'pppoe' && !this.isOff(s) && !ifs.some((i) => i.interface == s['.name'] && i.up));
+			const ppp = this.wans().some((s) => /^(pppoe|dhcp)$/.test(s.proto) && !this.isOff(s) && !ifs.some((i) => i.interface == s['.name'] && i.up));
 
 			return Promise.all([ L.resolveDefault(data.load(true, { bandwidth: false }), null), L.resolveDefault(callIsp(), null), L.resolveDefault(callHealth(), null),
 				ppp ? L.resolveDefault(callPppoe(), null) : {}, conf ])
@@ -743,13 +743,14 @@ return view.extend({
 	},
 
 	/*
-	 * A PPPoE connection that does not come up says why, under the table. No
+	 * A PPPoE connection that does not come up, or a DHCP one that gets no
+	 * answer, says why, under the table. No
 	 * answer at all (no PADO) is as a rule a wrong or missing VLAN ID: behind
 	 * an ONU/ONT in bridge mode the router can look for the right one
 	 * (neophoenix-vlanscan) and set it.
 	 */
 	pppNotes() {
-		return this.wans().filter((s) => s.proto == 'pppoe' && !this.isOff(s) && !this.live[s['.name']]?.up).map((s) => {
+		return this.wans().filter((s) => /^(pppoe|dhcp)$/.test(s.proto) && !this.isOff(s) && !this.live[s['.name']]?.up).map((s) => {
 			const n = s['.name'], w = this.ppp?.[n], name = this.inetName(n), sc = this.scan?.iface == n ? this.scan : null;
 			const why = {
 				pado: [ _('%s: VLAN error (PPPoE got no answer)').format(name),
@@ -757,7 +758,9 @@ return view.extend({
 					_('If this connection has never worked, its VLAN ID is most likely wrong or missing. If it has worked before, the ONU/ONT or the provider may be down.') ],
 				pads: [ _('%s: the provider opens no session').format(name), _('It answers, so the VLAN ID is right, but gives no session (no PADS). An old session may still be open there: this usually clears within some minutes.') ],
 				auth: [ _('%s: wrong user name or password').format(name), _('The provider answers, so the VLAN ID is right, but it refused the sign-in. Check the PPPoE user name and password.') ],
-				lcp: [ _('%s: cut off by the provider').format(name), _('The provider answers, so the VLAN ID is right, but it ended the connection while signing in.') ]
+				lcp: [ _('%s: cut off by the provider').format(name), _('The provider answers, so the VLAN ID is right, but it ended the connection while signing in.') ],
+				dhcp: [ _('%s: no answer to DHCP').format(name), (w?.vlan ? _('Nobody gives this connection an address on VLAN ID %d.').format(w.vlan) : _('Nobody gives this connection an address.')) + ' ' +
+					_('The provider may use a VLAN ID or PPPoE, or the modem or ONU/ONT is not ready yet.') ]
 			}[w?.reason];
 
 			if (!why && !sc) return null;
@@ -768,6 +771,10 @@ return view.extend({
 
 			if (sc?.state == 'running')
 				more = [ E('p', { 'role': 'status' }, [ sc.total ? _('Looking for the VLAN ID… %d %%').format(Math.min(99, Math.floor(sc.step / sc.total * 100))) : _('Looking for the VLAN ID…') ]) ];
+			else if (f && s.proto == 'dhcp' && f.proto == 'pppoe')
+				more = [ E('p', {}, [ (f.vlan ? _('Found: the provider answers PPPoE on VLAN ID %d').format(f.vlan) : _('Found: the provider answers PPPoE without a VLAN')) + (f.ac ? ` (${f.ac}). ` : '. ') +
+					_('PPPoE needs the user name and password from your provider.') ]),
+					btn(_('Set Up PPPoE'), () => this.edit(s, false, { proto: 'pppoe', tagged: !!f.vlan, vlan: f.vlan ? String(f.vlan) : '' }), true) ];
 			else if (f && f.vlan == (w?.vlan ?? 0))
 				more = [ E('p', {}, [ f.vlan ? _('The provider answers on VLAN ID %d, the one that is set. The connection should come up shortly.').format(f.vlan) : _('The provider answers without a VLAN, as it is set. The connection should come up shortly.') ]) ];
 			else if (f)
@@ -777,8 +784,10 @@ return view.extend({
 				more = [ E('p', {}, [ _('No answer on any VLAN ID. The ONU/ONT may not be registered at the provider, may be a router itself instead of a bridge, or may let only its own VLAN through.') ]), find(_('Search Again')) ];
 			else if (sc?.state == 'failed')
 				more = [ E('p', {}, [ sc.error == 'link' ? _('Not searched: no cable on this port.') : _('The search did not run.') ]), find(_('Search Again')) ];
+			else if (w?.reason == 'dhcp')
+				more = [ E('p', {}, [ _('The router can ask on every VLAN ID which one the provider answers, by DHCP or PPPoE. This works only with the ONU/ONT in bridge (passthrough) mode. It takes up to a minute and changes nothing.') ]), find(_('Find VLAN ID')) ];
 			else if (w?.reason == 'pado')
-				more = [ E('p', {}, [ _('With the ONU/ONT in bridge mode, the router can ask on every VLAN ID which one the provider answers. It takes up to a minute and signs in nowhere.') ]), find(_('Find VLAN ID')) ];
+				more = [ E('p', {}, [ _('The router can ask on every VLAN ID which one the provider answers. This works only with the ONU/ONT in bridge (passthrough) mode. It takes up to a minute and signs in nowhere; to connect after that, the PPPoE user name and password must be entered.') ]), find(_('Find VLAN ID')) ];
 
 			return E('div', { 'class': 'u-sinfo warn', 'data-k': n }, [ data.icon('triangle-alert'),
 				E('div', {}, [ E('strong', {}, [ (why || [ name ])[0] ]), why ? E('p', {}, [ why[1] ]) : '', ...more ]) ]);
@@ -884,8 +893,10 @@ return view.extend({
 
 			return t ? E('span', { 'class': 'u-muted' }, [ t ]) : null;
 		};
+		/* a name longer than its place: cut, the whole of it as a tip */
+		const cut = (t) => E('span', { 'class': 'u-itc', 'title': t }, [ t ]);
 		const cols = [
-			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])) ],
+			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])), 'u-iti' ],
 			/* UniFi's: Internet 1, 2, 3 (WAN Priority's order, as on the dashboard) or the name given in the pane */
 			[ _('Name'), (s) => set.status(this.live[s['.name']]?.up, this.inetName(s['.name'])) ],
 			/* the roles are set in WAN Priority below; VLAN only when a WAN uses one */
@@ -898,16 +909,17 @@ return view.extend({
 				const p = ifs.flatMap((i) => i['ipv6-prefix'] || [])[0];
 
 				/* (one longer than its place: cut, the whole of it in a box) */
-				return cui.addr(a ? a.address : p ? `${p.address}/${p.mask}` : (ifs.flatMap((i) => i['ipv6-address'] || [])[0] || {}).address);
+				/* (only one the provider gave: a link-local fe80:: is no Internet address) */
+				return a || p ? cui.addr(a ? a.address : `${p.address}/${p.mask}`) : null;
 			}, 'u-it6' ],
 			[ _('Port'), (s) => {
 				if (isRep(s)) {
 					const ssid = this.repeaterSsid(s['.name']);
 
-					return ssid ? `${_('WiFi Repeater')} · ${ssid}` : _('WiFi Repeater');
+					return ssid ? cut(`${_('WiFi Repeater')} · ${ssid}`) : _('WiFi Repeater');
 				}
 				const dev = uci.sections('network', 'device').filter((x) => x.name == s.device && x.ifname)[0]?.ifname || String(s.device || '').split('.')[0];
-				return dev ? wanform.portLabel(dev) : null; } ],
+				return dev ? cut(wanform.portLabel(dev)) : null; }, 'u-itp' ],
 			[ _('Uptime'), (s) => this.isOff(s) ? E('span', { 'class': 'u-muted' }, [ _('Off') ]) :
 				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : downAs(s), 'u-itt' ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s), 'u-itu' ],
@@ -1428,7 +1440,8 @@ return view.extend({
 		return E('span', {}, [ val, btn ]);
 	},
 
-	edit(s, manual) {
+	/* preset: values to start with, as if typed in (what the VLAN search found) */
+	edit(s, manual, preset) {
 		const n = s ? s['.name'] : null;
 
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
@@ -1453,6 +1466,15 @@ return view.extend({
 			guarded: (p) => p && p !== port ? vui.wanGuard(this.snap, p) : null,
 			manual: !!manual
 		});
+
+		Object.entries(preset || {}).forEach(([ k, v ]) => {
+			const x = f.rows.find((o) => o.key == k), box = x?.ctl.querySelector('input[type=checkbox]');
+
+			if (box) box.checked = !!v;
+			else if (x?.set) x.set(v);
+			else x?.ctl.querySelectorAll('input[type=radio]').forEach((o) => { o.checked = o.value == v; });
+		});
+		if (preset) f.changed();
 
 		if (n) {
 			let gone = false;	/* only a removal changes the list behind the drawer */

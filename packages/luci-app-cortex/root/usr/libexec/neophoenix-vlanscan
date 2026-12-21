@@ -1,20 +1,22 @@
 #!/usr/bin/ucode
-// neophoenix-vlanscan: which VLAN ID a provider's PPPoE server answers on.
+// neophoenix-vlanscan: which VLAN ID a provider answers on.
 //
 //   neophoenix-vlanscan IFACE   (cortex.extra vlan_scan, Settings > Internet)
 //
-// For a PPPoE connection behind an ONU/ONT in bridge mode with no VLAN of its
-// own: the router has to tag. Listening alone finds little, as the fibre
+// For a PPPoE or DHCP connection behind an ONU/ONT in bridge mode with no VLAN
+// of its own: the router has to tag. Listening alone finds little, as the fibre
 // carries hardly anything to a line that has not signed in, so the router
 // asks: one discovery request (PADI) per VLAN ID, the usual ones first, then
 // 1 to 4094, 100 a second. The provider drops the wrong ones; the right one
 // is answered (PADO). Each request carries its VLAN ID in Host-Uniq, which
-// the answer repeats. No session is opened and no user name is sent, and no
-// setting is changed. An ONU that is a router itself, or that lets only its
+// the answer repeats. For a DHCP connection a DHCP request (DISCOVER) goes with
+// it, its VLAN ID in the transaction ID: the provider may use either. No session
+// is opened, no address taken, no user name sent, and no setting is changed. An ONU that is a router itself, or that lets only its
 // own VLAN through, gives no answer.
 //
 // State: /var/run/neophoenix/vlanscan.json { iface, port, state: running |
-// done | failed, error, now, step, total, found: [ { vlan, ac } ], t }; vlan 0: untagged
+// done | failed, error, now, step, total, found: [ { vlan, ac, proto } ], t }; vlan 0:
+// untagged; proto: pppoe | dhcp, what answered
 'use strict';
 
 import * as fs from 'fs';
@@ -55,6 +57,7 @@ if (!sk || !sk.bind(to)) fail('socket');
 
 const hexmac = trim(fs.readfile(`/sys/class/net/${conf.device ?? port}/address`) ?? fs.readfile(`/sys/class/net/${port}/address`));
 const mac = map(split(match(conf.macaddr ?? '', /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/) ? conf.macaddr : hexmac, ':'), hex);
+const dhcp = (getenv('NP_PROTO') ?? conf.proto) == 'dhcp';
 const mark = [ 0x4e, 0x50, time() & 0xff, clock()[1] & 0xff ];	/* "NP" and this run */
 
 function padi(vid) {
@@ -63,6 +66,36 @@ function padi(vid) {
 		0x11, 0x09, 0, 0, 0, length(tags), ...tags ];
 	while (length(f) < 60) push(f, 0);
 	sk.send(chr(...f), 0, to);
+}
+
+/* a DHCP request, from no address to everyone; the answer is asked for as a
+   broadcast, as the router has none of the addresses offered */
+function discover(vid) {
+	const n = (c) => { const z = []; while (length(z) < c) push(z, 0); return z; };
+	const boot = [ 1, 1, 6, 0, mark[2], mark[3], vid >> 8, vid & 0xff, 0, 0, 0x80, 0, ...n(16), ...mac, ...n(10 + 192),
+		0x63, 0x82, 0x53, 0x63, 53, 1, 1, 55, 3, 1, 3, 6, 255 ];
+	while (length(boot) < 300) push(boot, 0);
+	const l = length(boot) + 28;
+	const ip = [ 0x45, 0, l >> 8, l & 0xff, 0, 0, 0, 0, 64, 17, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255 ];
+	let sum = 0;
+	for (let i = 0; i < 20; i += 2) sum += ip[i] * 256 + ip[i + 1];
+	sum = (sum & 0xffff) + (sum >> 16);
+	sum = ~((sum & 0xffff) + (sum >> 16)) & 0xffff;
+	ip[10] = sum >> 8; ip[11] = sum & 0xff;
+	sk.send(chr(255, 255, 255, 255, 255, 255, ...mac, ...(vid ? [ 0x81, 0, vid >> 8, vid & 0xff ] : []), 8, 0, ...ip,
+		0, 68, 0, 67, (l - 20) >> 8, (l - 20) & 0xff, 0, 0, ...boot), 0, to);
+}
+
+/* a DHCP offer to one of our requests */
+function offer(p) {
+	let o = 12;
+	if (ord(p, o) == 0x81 && ord(p, o + 1) == 0) o += 4;
+	if (ord(p, o) != 8 || ord(p, o + 1) != 0 || ord(p, o + 11) != 17) return null;
+	o += 2 + (ord(p, o + 2) & 15) * 4;
+	if (ord(p, o) != 0 || ord(p, o + 1) != 67) return null;
+	o += 8;
+	if (ord(p, o) != 2 || ord(p, o + 4) != mark[2] || ord(p, o + 5) != mark[3]) return null;
+	return { vlan: ord(p, o + 6) * 256 + ord(p, o + 7), ac: '', proto: 'dhcp' };
 }
 
 /* a PADO to one of our requests: { vlan, ac } */
@@ -78,7 +111,7 @@ function pado(p) {
 		if (t == 0x0102) ac = replace(substr(v, 0, 40), /[^A-Za-z0-9 ._:-]/g, '');
 		i += 4 + l;
 	}
-	return vlan == null ? null : { vlan, ac };
+	return vlan == null ? null : { vlan, ac, proto: 'pppoe' };
 }
 
 function listen(ms) {
@@ -87,7 +120,7 @@ function listen(ms) {
 		const c = clock(true), left = until - (c[0] * 1000 + c[1] / 1000000);
 		if (left <= 0) return;
 		if (!length(filter(socket.poll(int(left) + 1, [ sk, socket.POLLIN ]) ?? [], (e) => e[1] & socket.POLLIN))) continue;
-		const r = pado(sk.recv(1600, socket.MSG_DONTWAIT) ?? '');
+		const p = sk.recv(1600, socket.MSG_DONTWAIT) ?? '', r = pado(p) ?? (dhcp ? offer(p) : null);
 		if (r && !length(filter(st.found, (x) => x.vlan == r.vlan))) save({ found: [ ...st.found, r ] });
 	}
 }
@@ -99,6 +132,7 @@ for (let v = 1; v <= 4094; v++) if (!seen[v]) push(all, v);
 save({ total: length(all) });
 for (let i = 0; i < length(all) && !length(st.found); i++) {
 	padi(all[i]);
+	if (dhcp) discover(all[i]);
 	/* the usual ones slower: a busy server may take a moment */
 	if (i < length(first) * 2) listen(40);
 	else if (i % 10 == 9) listen(100);

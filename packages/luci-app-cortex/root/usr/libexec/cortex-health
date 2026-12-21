@@ -63,15 +63,16 @@ for (let n in wans) {
 	const dev = i?.up ? (i.l3_device ?? i.device) : null;
 	let ms = null;
 
+	/* (-m 3840: past Multi-WAN, which marks it for the Primary otherwise) */
 	if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
-		const out = sh(sprintf('ping -q -c 5 -W 2 -I %s 1.1.1.1 2>/dev/null', dev));
+		const out = sh(sprintf('ping -q -c 5 -W 2 -m 3840 -I %s 1.1.1.1 2>/dev/null', dev));
 		const m = match(out, /= *[0-9.]+\/([0-9.]+)\//);
 		if (m) ms = +m[1];
 	}
 	if (ms == null && !seen[n]) continue;
 	let det = [ [ 'Cloudflare', ms ] ];
 	if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
-		const g = match(sh(sprintf('ping -q -c 5 -W 2 -I %s 8.8.8.8 2>/dev/null', dev)), /= *[0-9.]+\/([0-9.]+)\//);
+		const g = match(sh(sprintf('ping -q -c 5 -W 2 -m 3840 -I %s 8.8.8.8 2>/dev/null', dev)), /= *[0-9.]+\/([0-9.]+)\//);
 		push(det, [ 'Google', g ? +g[1] : null ]);
 		/* the dashboard's three services, through this WAN */
 		if (fs.access('/usr/sbin/cortex-latency') && fs.access('/usr/sbin/mwan3') && match(n, /^[A-Za-z0-9_]+$/)) {

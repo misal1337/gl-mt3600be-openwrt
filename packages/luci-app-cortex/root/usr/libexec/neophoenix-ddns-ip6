@@ -10,7 +10,9 @@
  *    which reaches the router just the same. Only prefixes delegated by
  *    this uplink count, so with two ISPs the other one's never shows up.
  *
- * Prints the address, or nothing (exit 1) when there is none yet.
+ * Prints the address, or nothing (exit 1) when there is none yet. A connection
+ * that just came up has its address, or the LAN its slice, a moment later:
+ * waited for up to 10 seconds, as the updater asks again only after a minute.
  */
 import { connect } from 'ubus';
 
@@ -20,9 +22,8 @@ if (!up || !match(up, /^[A-Za-z0-9_.-]+$/))
 	exit(2);
 
 const u = connect();
-const st = u?.call(`network.interface.${up}`, 'status');
 
-if (!st)
+if (!u?.call(`network.interface.${up}`, 'status'))
 	exit(1);
 
 /* global unicast: 2000::/3 (no ULA, link-local, mapped) */
@@ -31,12 +32,6 @@ function isGlobal(a) {
 
 	return b != null && length(b) == 16 && (b[0] & 0xe0) == 0x20;
 }
-
-for (let a in st['ipv6-address'] ?? [])
-	if (isGlobal(a.address)) {
-		print(a.address, '\n');
-		exit(0);
-	}
 
 /* is address a inside prefix p/m */
 function inside(a, p, m) {
@@ -55,28 +50,45 @@ function inside(a, p, m) {
 	return true;
 }
 
-const pfx = filter(st['ipv6-prefix'] ?? [], (p) => isGlobal(p.address));
+function find() {
+	const st = u.call(`network.interface.${up}`, 'status');
 
-if (!length(pfx))
-	exit(1);
+	for (let a in st?.['ipv6-address'] ?? [])
+		if (isGlobal(a.address))
+			return a.address;
 
-/* the LAN first, then any other network with a slice of the prefix */
-const ifs = sort(u.call('network.interface', 'dump')?.interface ?? [], (a, b) => (a.interface != 'lan') - (b.interface != 'lan'));
+	const pfx = filter(st?.['ipv6-prefix'] ?? [], (p) => isGlobal(p.address));
 
-for (let x in ifs) {
-	if (x.interface == up || !x.up)
-		continue;
+	if (!length(pfx))
+		return null;
 
-	for (let pa in x['ipv6-prefix-assignment'] ?? []) {
-		const la = pa['local-address']?.address;
+	/* the LAN first, then any other network with a slice of the prefix */
+	const ifs = sort(u.call('network.interface', 'dump')?.interface ?? [], (a, b) => (a.interface != 'lan') - (b.interface != 'lan'));
 
-		if (isGlobal(la))
-			for (let p in pfx)
-				if (inside(la, p.address, p.mask)) {
-					print(la, '\n');
-					exit(0);
-				}
+	for (let x in ifs) {
+		if (x.interface == up || !x.up)
+			continue;
+
+		for (let pa in x['ipv6-prefix-assignment'] ?? []) {
+			const la = pa['local-address']?.address;
+
+			if (isGlobal(la) && length(filter(pfx, (p) => inside(la, p.address, p.mask))))
+				return la;
+		}
 	}
+
+	return null;
+}
+
+for (let i = 0; i < 11; i++) {
+	const a = find();
+
+	if (a) {
+		print(a, '\n');
+		exit(0);
+	}
+	if (i < 10)
+		sleep(1000);
 }
 
 exit(1);

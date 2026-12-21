@@ -721,6 +721,17 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 /* (cui.addr: a long one fades out at the end) */
 .u-stbl .u-vip6 .u-v6 { width: 170px; }
 .u-stbl .u-it6 .u-v6 { max-width: 266px; }
+/* the Internet connections fit a smaller window: the ISP's name, the IPv6
+   address and the port give way, the others keep what they need */
+.u-itc { display: block; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 901px) {
+	.u-stbl:has(> thead .u-iti):not(.u-sized) { min-width: 820px; }
+	.u-stbl:not(.u-sized) td.u-iti { width: 16%; max-width: 0; }
+	.u-stbl:not(.u-sized) td.u-it6 { width: 23%; max-width: 0; }
+	.u-stbl:not(.u-sized) td.u-itp { width: 15%; max-width: 0; }
+	.u-iti > .u-isp { display: flex; min-width: 0; }
+	.u-iti .u-isp-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
 .u-stbl .u-itu { min-width: 100px; }
 .u-stbl .u-itl, .u-stbl .u-itt { min-width: 72px; }
 /* addresses fade in with the page (--cx-ip, header.ut: once, not at every

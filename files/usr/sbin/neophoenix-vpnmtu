@@ -86,7 +86,10 @@ quick() {
 		# (not the one being measured on this connection: it would spoil the result)
 		[ "$(cat "$RUN/vpnmtu.busy" 2>/dev/null)" != "$i $p" ] || continue
 		room "$i"
-		w=$(cat "$RUN/vpnlast-$i-$p" 2>/dev/null)
+		# (the result in use on this connection first: with the last measured one
+		# before it, the MTU went to and fro between the two at every check)
+		w=$(sed -n "s/^$p \([0-9]*\) .*/\1/p" "$RUN/vpnmtu-$i" 2>/dev/null)
+		[ -n "$w" ] || w=$(cat "$RUN/vpnlast-$i-$p" 2>/dev/null)
 		[ -n "$w" ] && [ "$w" -lt "$max" ] || w=$max
 		[ "$cur" -gt "$w" ] && ip link set dev "$i" mtu "$w" 2>/dev/null && log "VPN $i: MTU $w for now ($p)"
 	done
@@ -280,10 +283,13 @@ for i in $(np_vpns | grep -xF "${run:--}") $(np_vpns | grep -vxF "${run:--}"); d
 			ip link set dev "$i" mtu "$old" 2>/dev/null
 			apply "$i" "$w" "measured through the tunnel on $p ($dev), path $pm"
 		else
-			# no clean answer through it now: the path's size meanwhile, again in 10 minutes
-			echo "$p $max $((now - AGE + 600))" > "$RUN/vpnmtu-$i"
+			# no clean answer through it now: what was measured on this connection
+			# before, else the path's size meanwhile; again in 10 minutes
+			w=$(cat "$RUN/vpnlast-$i-$p" 2>/dev/null)
+			[ -n "$w" ] && [ "$w" -lt "$max" ] || w=$max
+			echo "$p $w $((now - AGE + 600))" > "$RUN/vpnmtu-$i"
 			ip link set dev "$i" mtu "$old" 2>/dev/null
-			apply "$i" "$max" "fits $p ($dev), path $pm"
+			apply "$i" "$w" "fits $p ($dev), path $pm"
 		fi
 		continue
 	fi
