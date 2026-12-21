@@ -44,6 +44,9 @@ const callRepEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable',
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
 const callTether = rpc.declare({ object: 'cortex.extra', method: 'usbtether', expect: { 'ports': [] } });
 const callWanPing = rpc.declare({ object: 'cortex.extra', method: 'wanping', expect: { 'ms': {} } });
+/* why a PPPoE connection is not up; the VLAN ID its provider answers on */
+const callPppoe = rpc.declare({ object: 'cortex.extra', method: 'pppoe', expect: { 'wans': {} } });
+const callVlanScan = rpc.declare({ object: 'cortex.extra', method: 'vlan_scan', params: [ 'iface', 'start' ], expect: { '': {} } });
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 const callZapret = rpc.declare({ object: 'cortex.tools', method: 'zapret', expect: { '': {} } });
 const callZapretFind = rpc.declare({ object: 'cortex.tools', method: 'zapret_find', params: [ 'hosts' ], expect: { '': {} } });
@@ -127,11 +130,11 @@ return view.extend({
 
 	/* the repeater's uplinks (travelmate trm_*) in the wan zone: Internet
 	   connections too, set up on Settings › Repeater */
-	repeaters() {
+	repeaters(off) {
 		const zn = L.toArray(this.wanZone()?.network);
 
 		/* travelmate also makes an IPv6 half (trm_wwan6, proto dhcpv6): the same uplink, not a second one */
-		return uci.sections('network', 'interface').filter((s) => /^trm_/.test(s['.name']) && zn.indexOf(s['.name']) >= 0 && s.disabled != '1' && s.proto != 'dhcpv6');
+		return uci.sections('network', 'interface').filter((s) => /^trm_/.test(s['.name']) && zn.indexOf(s['.name']) >= 0 && (off || s.disabled != '1') && s.proto != 'dhcpv6');
 	},
 
 	/* the Wi-Fi network a repeater uplink is joined to (its enabled station) */
@@ -655,8 +658,11 @@ return view.extend({
 			const news = this.names != null ? names != this.names : ifs.some((i) => !i.dynamic && !uci.get('network', i.interface));
 			const conf = news && !cui.formDrawer?.isOpen ? (uci.unload([ 'network', 'firewall' ]), uci.load([ 'network', 'firewall' ])) : null;
 
-			return Promise.all([ L.resolveDefault(data.load(true, { bandwidth: false }), null), L.resolveDefault(callIsp(), null), L.resolveDefault(callHealth(), null), conf ])
-				.then(([ snap, isp, health ]) => {
+			const ppp = this.wans().some((s) => s.proto == 'pppoe' && !this.isOff(s) && !ifs.some((i) => i.interface == s['.name'] && i.up));
+
+			return Promise.all([ L.resolveDefault(data.load(true, { bandwidth: false }), null), L.resolveDefault(callIsp(), null), L.resolveDefault(callHealth(), null),
+				ppp ? L.resolveDefault(callPppoe(), null) : {}, conf ])
+				.then(([ snap, isp, health, why ]) => {
 					if (busy()) return;
 					if (!news || conf) this.names = names;
 					this.liveKey = key;
@@ -665,6 +671,7 @@ return view.extend({
 					if (snap) this.snap = snap;
 					if (isp) this.isp = isp;
 					if (health?.now) this.health = health;
+					if (why) this.ppp = why;
 					this.update();
 				});
 		}).catch((e) => console.warn('internet', e)).finally(() => { this.ticking = false; });
@@ -704,6 +711,7 @@ return view.extend({
 			if (this.connNames != null && names != this.connNames) modem.read();
 		}
 		this.connNames = names;
+		this.pppUpdate();
 
 		/* Gateway Ports and WAN Priority */
 		const kinds = gp.map((n) => n.className).join('|');
@@ -734,6 +742,87 @@ return view.extend({
 		});
 	},
 
+	/*
+	 * A PPPoE connection that does not come up says why, under the table. No
+	 * answer at all (no PADO) is as a rule a wrong or missing VLAN ID: behind
+	 * an ONU/ONT in bridge mode the router can look for the right one
+	 * (neophoenix-vlanscan) and set it.
+	 */
+	pppNotes() {
+		return this.wans().filter((s) => s.proto == 'pppoe' && !this.isOff(s) && !this.live[s['.name']]?.up).map((s) => {
+			const n = s['.name'], w = this.ppp?.[n], name = this.inetName(n), sc = this.scan?.iface == n ? this.scan : null;
+			const why = {
+				pado: [ _('%s: VLAN error (PPPoE got no answer)').format(name),
+					(w?.vlan ? _('Nobody answers the router’s requests (PADI sent, no PADO) with VLAN ID %d.').format(w.vlan) : _('Nobody answers the router’s requests (PADI sent, no PADO), and no VLAN ID is set.')) + ' ' +
+					_('If this connection has never worked, its VLAN ID is most likely wrong or missing. If it has worked before, the ONU/ONT or the provider may be down.') ],
+				pads: [ _('%s: the provider opens no session').format(name), _('It answers, so the VLAN ID is right, but gives no session (no PADS). An old session may still be open there: this usually clears within some minutes.') ],
+				auth: [ _('%s: wrong user name or password').format(name), _('The provider answers, so the VLAN ID is right, but it refused the sign-in. Check the PPPoE user name and password.') ],
+				lcp: [ _('%s: cut off by the provider').format(name), _('The provider answers, so the VLAN ID is right, but it ended the connection while signing in.') ]
+			}[w?.reason];
+
+			if (!why && !sc) return null;
+			const btn = (t, fn, main) => E('button', { 'type': 'button', 'class': `btn${main ? ' cbi-button-positive important' : ''}`, 'click': fn }, [ t ]);
+			const find = (t) => btn(t, () => this.vlanScan(n));
+			const f = sc?.found?.[0];
+			let more = [];
+
+			if (sc?.state == 'running')
+				more = [ E('p', { 'role': 'status' }, [ sc.total ? _('Looking for the VLAN ID… %d %%').format(Math.min(99, Math.floor(sc.step / sc.total * 100))) : _('Looking for the VLAN ID…') ]) ];
+			else if (f && f.vlan == (w?.vlan ?? 0))
+				more = [ E('p', {}, [ f.vlan ? _('The provider answers on VLAN ID %d, the one that is set. The connection should come up shortly.').format(f.vlan) : _('The provider answers without a VLAN, as it is set. The connection should come up shortly.') ]) ];
+			else if (f)
+				more = [ E('p', {}, [ (f.vlan ? _('Found: the provider answers on VLAN ID %d').format(f.vlan) : _('Found: the provider answers without a VLAN')) + (f.ac ? ` (${f.ac}).` : '.') ]),
+					btn(f.vlan ? _('Use VLAN %d').format(f.vlan) : _('Use No VLAN'), (ev) => { ev.currentTarget.disabled = true; this.vlanUse(n, f.vlan); }, true) ];
+			else if (sc?.state == 'done')
+				more = [ E('p', {}, [ _('No answer on any VLAN ID. The ONU/ONT may not be registered at the provider, may be a router itself instead of a bridge, or may let only its own VLAN through.') ]), find(_('Search Again')) ];
+			else if (sc?.state == 'failed')
+				more = [ E('p', {}, [ sc.error == 'link' ? _('Not searched: no cable on this port.') : _('The search did not run.') ]), find(_('Search Again')) ];
+			else if (w?.reason == 'pado')
+				more = [ E('p', {}, [ _('With the ONU/ONT in bridge mode, the router can ask on every VLAN ID which one the provider answers. It takes up to a minute and signs in nowhere.') ]), find(_('Find VLAN ID')) ];
+
+			return E('div', { 'class': 'u-sinfo warn', 'data-k': n }, [ data.icon('triangle-alert'),
+				E('div', {}, [ E('strong', {}, [ (why || [ name ])[0] ]), why ? E('p', {}, [ why[1] ]) : '', ...more ]) ]);
+		}).filter(Boolean);
+	},
+
+	pppUpdate() {
+		if (!this.pppEl) {
+			this.pppEl = E('div', { 'class': 'u-ppp' });
+			this.conns.querySelector('.u-slinks').before(this.pppEl);
+		}
+		const next = this.pppNotes(), sig = next.map((n) => n.outerHTML).join('');
+
+		if (sig == (this.pppSig || '')) return;
+		const had = [ ...this.pppEl.children ].map((n) => n.dataset.k);
+		this.pppSig = sig;
+		cui.glide(this.pppEl, () => this.pppEl.replaceChildren(...next));
+		next.filter((n) => had.indexOf(n.dataset.k) < 0).forEach((n) => set.appear(n));
+	},
+
+	/* follow the search; it goes on at the router when the page is left */
+	vlanScan(n) {
+		const show = (r) => { this.scan = { ...r, iface: n }; this.pppUpdate(); };
+		const ask = (start, miss) => L.resolveDefault(callVlanScan(n, start), null).then((r) => {
+			if (r?.state) show(r);
+			if (r ? r.state == 'running' : miss < 10)
+				window.setTimeout(() => ask(false, r ? 0 : miss + 1), 1000);
+			else if (!r) show({ state: 'failed' });
+		});
+
+		show({ state: 'running' });
+		return ask(true, 0);
+	},
+
+	/* the VLAN ID found, on this connection; everything else on it stays */
+	vlanUse(n, vlan) {
+		wan.save(n, Object.assign(wan.read(uci.get('network', n)), { tagged: !!vlan, vlan: vlan ? String(vlan) : '' }), this.ports);
+		return set.commit().catch(() => null).then(() => {
+			this.scan = null;
+			if (this.ppp) delete this.ppp[n];
+			return this.applied();
+		});
+	},
+
 	/* the connections' table: { table, rows, links } */
 	connections() {
 		/* a disconnected connection is left out (its settings stay and it comes
@@ -746,9 +835,12 @@ return view.extend({
 			L.resolveDefault(callHealth(), null).then((h) => { if (h?.now) { this.health = h; this.update(); } });
 		}
 		const h = this.health;
+		/* nothing is online: every connection is listed, the ones turned off, not
+		   plugged in or not connecting too, so that one can be put right */
+		const none = !this.wans().concat(this.repeaters()).some((s) => this.live[s['.name']]?.up);
 		const gone = (s) => {
 			const n = s['.name'], l = this.live[n];
-			if (this.showAll || l?.up || this.isOff(s)) return false;
+			if (none || this.showAll || l?.up || this.isOff(s)) return false;
 			if (/^trm_/.test(n) || l?.available === false) return true;
 			if (h?.now && h.now - (h.down?.[n] ?? h.boot ?? h.now) > 3600) return true;
 			const dn = l?.l3_device || l?.device || String(s.device || '');
@@ -757,7 +849,7 @@ return view.extend({
 		};
 		const hidden = this.wans().concat(this.repeaters()).filter(gone).length;
 		const wans = this.wans().filter((s) => !gone(s));
-		const reps = this.repeaters().filter((s) => !gone(s));
+		const reps = this.repeaters(none).filter((s) => !gone(s));
 		const isRep = (s) => /^trm_/.test(s['.name']);
 		/* each connection's own time to 1.1.1.1 (cortex.extra wanping, asked
 		   every 20 s): the first latency target's figure was shown on every row */
@@ -785,6 +877,13 @@ return view.extend({
 		/* in WAN Priority's order (the Primary first), as the dashboard numbers them */
 		const prio = this.mwOrder(wans.concat(reps).map((x) => x['.name']));
 		const byPrio = wans.concat(reps).sort((a, b) => prio.indexOf(a['.name']) - prio.indexOf(b['.name']));
+		/* not up: what it waits for */
+		const downAs = (s) => {
+			const l = this.live[s['.name']], dev = String(s.device || '').split('.')[0];
+			const t = l?.up || isRep(s) ? null : dev && this.snap?.devices?.[dev]?.link?.carrier === false ? _('No cable') : l?.pending ? _('Connecting…') : null;
+
+			return t ? E('span', { 'class': 'u-muted' }, [ t ]) : null;
+		};
 		const cols = [
 			[ _('ISP'), (s) => this.ispTag(this.ispOf(s['.name'])) ],
 			/* UniFi's: Internet 1, 2, 3 (WAN Priority's order, as on the dashboard) or the name given in the pane */
@@ -810,7 +909,7 @@ return view.extend({
 				const dev = uci.sections('network', 'device').filter((x) => x.name == s.device && x.ifname)[0]?.ifname || String(s.device || '').split('.')[0];
 				return dev ? wanform.portLabel(dev) : null; } ],
 			[ _('Uptime'), (s) => this.isOff(s) ? E('span', { 'class': 'u-muted' }, [ _('Off') ]) :
-				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null, 'u-itt' ],
+				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : downAs(s), 'u-itt' ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s), 'u-itu' ],
 			[ _('Latency'), lat, 'u-itl' ]
 		];
@@ -821,7 +920,7 @@ return view.extend({
 		table.querySelectorAll('tbody > tr').forEach((tr, i) => tr.classList.toggle('u-off', this.isOff(byPrio[i])));
 		return { table, rows: byPrio, links: [ [ _('Create New'), () => this.edit(null) ],
 			/* only when something is left out (or shown because of it) */
-			hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
+			!none && (hidden || this.showAll) ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
 				this.showAll = !this.showAll;
 				cui.store('cortex.internet.showAll', this.showAll);
 				this.update();

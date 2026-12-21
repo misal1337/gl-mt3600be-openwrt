@@ -562,6 +562,11 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-stbl tr > td { transition: opacity .4s ease; }
 .u-stbl tr.u-off > td { opacity: .45; }
 .u-it-rest { display: contents; }
+/* why a PPPoE connection does not come up, under the connections */
+.u-ppp > .u-sinfo { margin: 12px 0 0; }
+.u-ppp .u-sinfo > div { min-width: 0; }
+.u-ppp .u-sinfo p { margin: 2px 0 0; color: var(--u-t2); }
+.u-ppp .u-sinfo .btn { margin-top: 8px; }
 .u-mw-wrow > span { display: flex; align-items: center; height: 32px; box-sizing: border-box; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
 .u-mw-whead > span { font-weight: 600; }
 .u-mw-wrow.drag > span { opacity: .6; background: rgba(127, 127, 127, .08); }

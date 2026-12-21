@@ -222,6 +222,74 @@ const methods = {
 		}
 	},
 
+	/* PPPoE connections that are on but not up, and why: the last word of pppd
+	   in the system log. { wans: { wan: { reason, vlan, port } } }; reason:
+	   pado (nobody answers: as a rule the VLAN ID), pads (answered, but no
+	   session), auth, lcp (cut off while signing in), link (no cable), wait */
+	pppoe: {
+		call: function() {
+			const u = cursor(), conf = [], wans = {};
+			u.foreach('network', 'interface', (s) => { if (s.proto == 'pppoe' && s.disabled != '1' && s.cortex_off != '1') push(conf, s); });
+			if (!length(conf)) return { wans };
+			let ifs = [];
+			try { ifs = json(sh('ubus -S call network.interface dump').out).interface; } catch (e) {}
+			const down = filter(conf, (s) => !length(filter(ifs, (i) => i.interface == s['.name'] && i.up)));
+			if (!length(down)) return { wans };
+
+			/* whose pppd wrote a line: kept, as each attempt is a process of its own */
+			const f = '/var/run/neophoenix/pppoe-pids';
+			let pids = {};
+			try { pids = json(readfile(f)); } catch (e) {}
+			const had = length(pids);
+			for (let p in split(trim(sh('pidof pppd').out), ' ')) {
+				const a = split(readfile(`/proc/${p}/cmdline`) ?? '', chr(0)), i = index(a, 'ipparam');
+				if (i >= 0 && a[i + 1]) pids[p] = a[i + 1];
+			}
+			if (length(pids) > 200) pids = {};
+			if (length(pids) != had) { system('mkdir -p /var/run/neophoenix'); writefile(f, sprintf('%J', pids)); }
+
+			const lines = split(sh("logread -e 'pppd\\[' 2>/dev/null | tail -n 200").out, '\n');
+			for (let s in down) {
+				const n = s['.name'], dev = `${s.device ?? ''}`, port = split(dev, '.')[0];
+				let reason = 'wait';
+				for (let l in lines) {
+					const p = match(l, /pppd\[([0-9]+)\]: (.*)$/);
+					if (!p || (pids[p[1]] ? pids[p[1]] != n : length(down) > 1)) continue;
+					if (match(p[2], /waiting for PADO|Discovery phase 1/)) reason = 'pado';
+					else if (match(p[2], /waiting for PADS|Discovery phase 2|PAD[OS]: .*Error/)) reason = 'pads';
+					else if (match(p[2], /authentication failed|failed to authenticate/i)) reason = 'auth';
+					else if (reason != 'auth' && match(p[2], /^(LCP: timeout|LCP terminated|Connection terminated|Modem hangup|No response to)/)) reason = 'lcp';
+				}
+				if (length(port) && trim(readfile(`/sys/class/net/${port}/carrier`) ?? '') != '1') reason = 'link';
+				wans[n] = { reason, port, vlan: +(match(dev, /\.([0-9]+)$/)?.[1] ?? 0) };
+			}
+			return { wans };
+		}
+	},
+
+	/* the VLAN ID a provider's PPPoE server answers on (neophoenix-vlanscan,
+	   under a minute): start it, then ask without start how far it is */
+	vlan_scan: {
+		args: { iface: '', start: false },
+		call: function(req) {
+			const n = req.args?.iface ?? '', f = '/var/run/neophoenix/vlanscan.json';
+			if (!match(n, /^[A-Za-z0-9_]{1,32}$/) || cursor().get('network', n, 'proto') != 'pppoe')
+				return { state: 'failed', error: 'iface' };
+			let st = null;
+			try { st = json(readfile(f)); } catch (e) {}
+			const running = st?.state == 'running' && time() - st.t < 15;
+			if (req.args?.start && !running) {
+				st = { iface: n, state: 'running', step: 0, total: 0, found: [], t: time() };
+				system('mkdir -p /var/run/neophoenix');
+				writefile(f, sprintf('%J', st));
+				system(`/usr/libexec/neophoenix-vlanscan ${n} </dev/null >/dev/null 2>&1 &`);
+				return st;
+			}
+			if (!st || st.iface != n) return { state: 'none' };
+			return st.state == 'running' && !running ? { ...st, state: 'failed', error: 'stopped' } : st;
+		}
+	},
+
 	/* bring an ONU/ONT access interface (onu_<wan>) up again */
 	onu_up: {
 		args: { iface: '' },

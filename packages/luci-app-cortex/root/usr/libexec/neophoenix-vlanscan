@@ -1,0 +1,108 @@
+#!/usr/bin/ucode
+// neophoenix-vlanscan: which VLAN ID a provider's PPPoE server answers on.
+//
+//   neophoenix-vlanscan IFACE   (cortex.extra vlan_scan, Settings > Internet)
+//
+// For a PPPoE connection behind an ONU/ONT in bridge mode with no VLAN of its
+// own: the router has to tag. Listening alone finds little, as the fibre
+// carries hardly anything to a line that has not signed in, so the router
+// asks: one discovery request (PADI) per VLAN ID, the usual ones first, then
+// 1 to 4094, 100 a second. The provider drops the wrong ones; the right one
+// is answered (PADO). Each request carries its VLAN ID in Host-Uniq, which
+// the answer repeats. No session is opened and no user name is sent, and no
+// setting is changed. An ONU that is a router itself, or that lets only its
+// own VLAN through, gives no answer.
+//
+// State: /var/run/neophoenix/vlanscan.json { iface, port, state: running |
+// done | failed, error, now, step, total, found: [ { vlan, ac } ], t }; vlan 0: untagged
+'use strict';
+
+import * as fs from 'fs';
+import * as socket from 'socket';
+import { cursor } from 'uci';
+
+const RUN = getenv('NP_RUN') ?? '/var/run/neophoenix';
+const STATE = `${RUN}/vlanscan.json`;
+const COMMON = [ 0, 100, 10, 20, 7, 35, 40, 50, 101, 110, 200, 201, 300, 400, 500, 600, 700, 800, 832, 835, 848, 850, 881, 900, 911, 1000, 1001, 1010, 2000, 3000 ];
+const iface = ARGV[0] ?? '';
+
+if (!match(iface, /^[A-Za-z0-9_]{1,32}$/)) { warn('usage: neophoenix-vlanscan IFACE\n'); exit(1); }
+fs.mkdir(RUN);
+const lock = fs.open(`${RUN}/vlanscan.lock`, 'w');
+if (!lock?.lock('xn')) exit(0);	/* one at a time */
+
+const u = cursor();
+const conf = u.get_all('network', iface) ?? {};
+/* the port under the connection: "eth0.744" or a VLAN device on it */
+let port = getenv('NP_PORT') ?? split(`${conf.device ?? ''}`, '.')[0], cur = +(match(conf.device ?? '', /\.([0-9]+)$/)?.[1] ?? 0);
+u.foreach('network', 'device', (d) => { if (d.name == conf.device && match(d.type ?? '', /^8021/) && d.ifname) { port = d.ifname; cur = +d.vid; } });
+
+let st = { iface, port, state: 'running', now: null, step: 0, total: 0, found: [] };
+function save(o) {
+	st = { ...st, ...o, t: time() };
+	fs.writefile(`${STATE}.new`, sprintf('%J\n', st));
+	fs.rename(`${STATE}.new`, STATE);
+}
+function fail(e) { save({ state: 'failed', error: e }); exit(1); }
+
+if (!match(port, /^[A-Za-z0-9_-]{1,15}$/) || !fs.access(`/sys/class/net/${port}`)) fail('port');
+if (trim(fs.readfile(`/sys/class/net/${port}/carrier`) ?? '') != '1') fail('link');
+
+/* every protocol (3), so an answer is seen with its tag still on or taken off */
+const sk = socket.create(socket.AF_PACKET, socket.SOCK_RAW, 0x0300);
+const to = { family: socket.AF_PACKET, interface: port, protocol: 3, address: '00:00:00:00:00:00' };
+if (!sk || !sk.bind(to)) fail('socket');
+
+const hexmac = trim(fs.readfile(`/sys/class/net/${conf.device ?? port}/address`) ?? fs.readfile(`/sys/class/net/${port}/address`));
+const mac = map(split(match(conf.macaddr ?? '', /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/) ? conf.macaddr : hexmac, ':'), hex);
+const mark = [ 0x4e, 0x50, time() & 0xff, clock()[1] & 0xff ];	/* "NP" and this run */
+
+function padi(vid) {
+	const tags = [ 1, 1, 0, 0, 1, 3, 0, 6, ...mark, vid >> 8, vid & 0xff ];	/* Service-Name (any), Host-Uniq */
+	const f = [ 255, 255, 255, 255, 255, 255, ...mac, ...(vid ? [ 0x81, 0, vid >> 8, vid & 0xff ] : []), 0x88, 0x63,
+		0x11, 0x09, 0, 0, 0, length(tags), ...tags ];
+	while (length(f) < 60) push(f, 0);
+	sk.send(chr(...f), 0, to);
+}
+
+/* a PADO to one of our requests: { vlan, ac } */
+function pado(p) {
+	let o = 12;
+	if (ord(p, o) == 0x81 && ord(p, o + 1) == 0) o += 4;
+	if (ord(p, o) != 0x88 || ord(p, o + 1) != 0x63 || ord(p, o + 3) != 7) return null;
+	const end = min(length(p), o + 8 + ord(p, o + 6) * 256 + ord(p, o + 7));
+	let vlan = null, ac = '';
+	for (let i = o + 8; i + 4 <= end;) {
+		const t = ord(p, i) * 256 + ord(p, i + 1), l = ord(p, i + 2) * 256 + ord(p, i + 3), v = substr(p, i + 4, l);
+		if (t == 0x0103 && l == 6 && !length(filter(mark, (b, n) => ord(v, n) != b))) vlan = ord(v, 4) * 256 + ord(v, 5);
+		if (t == 0x0102) ac = replace(substr(v, 0, 40), /[^A-Za-z0-9 ._:-]/g, '');
+		i += 4 + l;
+	}
+	return vlan == null ? null : { vlan, ac };
+}
+
+function listen(ms) {
+	const until = clock(true)[0] * 1000 + clock(true)[1] / 1000000 + ms;
+	while (true) {
+		const c = clock(true), left = until - (c[0] * 1000 + c[1] / 1000000);
+		if (left <= 0) return;
+		if (!length(filter(socket.poll(int(left) + 1, [ sk, socket.POLLIN ]) ?? [], (e) => e[1] & socket.POLLIN))) continue;
+		const r = pado(sk.recv(1600, socket.MSG_DONTWAIT) ?? '');
+		if (r && !length(filter(st.found, (x) => x.vlan == r.vlan))) save({ found: [ ...st.found, r ] });
+	}
+}
+
+const first = uniq([ cur, ...COMMON ]);
+let seen = {}, all = [ ...first, ...first ];
+for (let v in first) seen[v] = true;
+for (let v = 1; v <= 4094; v++) if (!seen[v]) push(all, v);
+save({ total: length(all) });
+for (let i = 0; i < length(all) && !length(st.found); i++) {
+	padi(all[i]);
+	/* the usual ones slower: a busy server may take a moment */
+	if (i < length(first) * 2) listen(40);
+	else if (i % 10 == 9) listen(100);
+	if (i % 100 == 0) save({ now: all[i], step: i + 1 });
+}
+listen(length(st.found) ? 1000 : 3000);
+save({ state: 'done', now: null, step: st.total });
