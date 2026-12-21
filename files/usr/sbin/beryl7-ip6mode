@@ -9,8 +9,8 @@
 # traffic leaves by the Primary (neophoenix-nat6). Passthrough is there to try
 # where that does not work; some devices and networks do not work with it.
 #
-#   default   once (dhcp.lan.cortex_v6default=2): DHCPv6 on the WAN, the LAN
-#             serves; also for routers where 1.x-2.15 had turned Passthrough on
+#   default   once (dhcp.lan.cortex_v6default=2): a new router gets DHCPv6 on
+#             the WAN and the LAN serves; an upgraded one keeps its IPv6 setup
 #   sync      while the LAN relays: relay from ONE uplink, the one whose IPv4
 #             carries the traffic (lowest-metric default route) among wan6,
 #             usb6, the repeater (trm_wwan6) and any other DHCPv6 uplink.
@@ -163,9 +163,10 @@ default)
 	have=$(uci -q get dhcp.lan.cortex_v6default)
 	[ "$have" = 2 ] && exit 0
 	uci set dhcp.lan.cortex_v6default=2
-	# a new router, or one that relays (2.15 and older did not note whether the
-	# owner chose that). IPv6 switched off or set up by the owner stays
-	if [ -z "$have" ] || [ "$(uci -q get dhcp.lan.ra)" = relay ] || [ "$(uci -q get dhcp.lan.cortex_v6auto)" = 1 ]; then
+	# a new (or reset) router: DHCPv6, the LAN serves. An upgrade changes
+	# nothing the owner had: Passthrough on (chosen, or the default of 2.15 and
+	# older, which did not tell them apart) stays on; IPv6 off stays off
+	if [ -z "$have" ]; then
 		for c in $CANDS; do
 			uci -q delete "network.$c.cortex_v6pass"
 			unmaster "$c"
@@ -173,9 +174,11 @@ default)
 		uci commit network
 		delv dhcp.lan.cortex_v6auto
 		lan_mode server
-		[ -z "$have" ] || logger -t neophoenix "IPv6: the LAN hands out addresses itself now (DHCPv6); Passthrough can be chosen again on the Internet page"
+	elif [ "$(uci -q get dhcp.lan.ra)" = relay ] || [ "$(uci -q get dhcp.lan.cortex_v6auto)" = 1 ]; then
+		logger -t neophoenix "IPv6: Passthrough kept, as it was set before the upgrade"
 	# half on: the LAN serves, a connection still relays (2.15 left this when
-	# Passthrough was turned off on one connection and on for another)
+	# Passthrough was turned off on one connection and on for another); not
+	# Passthrough over PPPoE (cortex_v6auto), where the LAN serves on purpose
 	elif [ "$(uci -q get dhcp.lan.ra)" = server ]; then
 		for c in $CANDS; do
 			delv "network.$c.cortex_v6pass"

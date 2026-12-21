@@ -131,7 +131,7 @@ grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 
 S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
 
-log "IPv6: DHCPv6 by default, also after 2.15's Passthrough (beryl7-ip6mode); Passthrough chosen later"
+log "IPv6: DHCPv6 on a new router; an upgrade keeps Passthrough (beryl7-ip6mode)"
 S 'cat > /usr/sbin/beryl7-ip6mode; chmod +x /usr/sbin/beryl7-ip6mode' < "$TOP/files/usr/sbin/beryl7-ip6mode"
 S 'uci -q get network.wan6 >/dev/null || { uci set network.wan6=interface; uci set network.wan6.proto=dhcpv6; uci set network.wan6.device=@wan; uci commit network; }  # the x86 VM has no WAN of its own
 	uci -q delete dhcp.lan.cortex_v6default; /usr/sbin/beryl7-ip6mode default; st() { echo "$1 pass=$(uci -q get network.wan6.cortex_v6pass) master=$(uci -q get dhcp.wan6.master) wra=$(uci -q get dhcp.wan6.ra) lra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) ndp=$(uci -q get dhcp.lan.ndp) def=$(uci -q get dhcp.lan.ra_default)"; }; st new
@@ -139,7 +139,8 @@ S 'uci -q get network.wan6 >/dev/null || { uci set network.wan6=interface; uci s
 	relay; uci set dhcp.lan.cortex_v6default=1; uci commit; /usr/sbin/beryl7-ip6mode default; st old
 	relay; for k in ra dhcpv6; do uci set dhcp.lan.$k=server; done; uci delete dhcp.lan.ndp; uci set dhcp.lan.cortex_v6default=1; uci commit; /usr/sbin/beryl7-ip6mode default; st half
 	relay; /usr/sbin/beryl7-ip6mode default; st chosen' | tee "$W/ip6.txt"
-for x in new old half; do grep -q "^$x pass= master= wra= lra=server l6=server ndp= def=1$" "$W/ip6.txt" || bad "IPv6 default ($x router): not DHCPv6"; done
+for x in new half; do grep -q "^$x pass= master= wra= lra=server l6=server ndp= def=1$" "$W/ip6.txt" || bad "IPv6 default ($x router): not DHCPv6"; done
+grep -q "^old pass=1 master=1 wra=relay lra=relay l6=relay ndp=relay" "$W/ip6.txt" || bad "IPv6: an upgrade turned Passthrough off"
 grep -q "^chosen pass=1 master=1 wra=relay lra=relay l6=relay ndp=relay" "$W/ip6.txt" || bad "IPv6: a Passthrough chosen by the owner did not stay"
 S 'uci set network.smk=interface; uci set network.smk.proto=pppoe; o=$(uci -q get network.wan6.device); uci set network.wan6.device=@smk
 	st() { echo "$1 ra=$(uci -q get dhcp.lan.ra) l6=$(uci -q get dhcp.lan.dhcpv6) master=$(uci -q get dhcp.wan6.master) auto=$(uci -q get dhcp.lan.cortex_v6auto)"; }
