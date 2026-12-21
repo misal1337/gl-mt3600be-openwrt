@@ -447,6 +447,8 @@ const usbid = (usb) => 'u' + join('', map([ 'idVendor', 'idProduct', 'serial' ],
 /* the MAC address of a neighbour */
 const macid = (dev, ip) => { const m = match(sh(`ip neigh show '${ip}' dev '${dev}' 2>/dev/null`), /lladdr ([0-9a-f:]{17})/)?.[1]; return m ? 'm' + replace(m, /:/g, '') : null; };
 
+const now = clock(true)[0];
+
 /* "Signal via ADB" (Settings > Internet, under the connections; off by
    default): an Android phone or tablet that tethers tells its model, network,
    band and signal over USB debugging, once its owner has turned that on and
@@ -506,9 +508,54 @@ function telephony(t) {
 		carrier: substr(trim(match(sv, /mOperatorAlphaShort=([^,}]*)/)?.[1] ?? ''), 0, 40), bands, rsrp: r.rsrp, rsrq: r.rsrq, sinr: r.sinr };
 }
 
+/* the name people know a phone by, for any make: what it says itself (each
+   maker has a property of its own for it, "...market.name", "...marketname");
+   its model when that is a name ("Pixel 10 Pro"); else, for a mere code
+   ("2602BPC18G"), Google's public list of all certified devices, asked once
+   per model. code: only the code is known so far */
+const CERTIFIED = getenv('NP_DEVICES') ?? 'https://storage.googleapis.com/play_public/supported_devices.csv'; // (NP_DEVICES: tests)
+const plain = (v) => v != null && v != 'null' && match(v, /^[A-Za-z0-9][A-Za-z0-9 .,_+()\/-]{0,47}$/) ? v : null;
+
+function certified(code, device) {
+	if (!match(code, /^[A-Za-z0-9 ._+-]{2,40}$/)) return null;
+	const f = `${ADBHOME}/names`;
+	let all = parse(fs.readfile(f) ?? '') ?? {}, id = `${code}/${device}`;
+	if (all[id]) return all[id];
+	/* (UTF-16: the zero bytes go) */
+	const hits = [];
+	for (let l in split(sh(`curl -s --compressed -m 25 '${CERTIFIED}' 2>/dev/null | tr -d '\\000\\r' | grep -F '"${code}"'`), '\n')) {
+		const m = match(l, /^"([^"]*)","([^"]*)","([^"]*)","([^"]*)"$/);
+		if (m && m[4] == code && plain(m[2])) push(hits, { brand: plain(m[1]), name: m[2], device: m[3] });
+	}
+	const same = filter(hits, (h) => h.device == device), h = same[0] ?? (length(uniq(map(hits, (x) => x.name))) == 1 ? hits[0] : null);
+	if (!h) return null;
+	all[id] = { brand: h.brand, name: h.name };
+	fs.writefile(f, sprintf('%J\n', all));
+	return all[id];
+}
+
+function naming(v, maker) {
+	const code = plain(v['ro.product.model']) ?? '';
+	let brand = plain(v['ro.product.brand']) ?? plain(v['ro.product.manufacturer']) ?? maker, name = null;
+	for (let k in sort(keys(v)))
+		if (match(lc(k), /market(ing)?[._]?(en)?name$/)) name ??= plain(v[k]);
+	name ??= plain(v.default) ?? (match(code, / /) ? code : null);
+	if (!name) {
+		const c = certified(code, v['ro.product.device'] ?? '');
+		if (c) { name = c.name; brand = c.brand ?? brand; }
+	}
+	/* "samsung" -> Samsung; vivo, iQOO and the like write themselves so */
+	if (lc(brand) == lc(maker)) brand = maker;
+	else if (brand == lc(brand) && brand != 'vivo') brand = uc(substr(brand, 0, 1)) + substr(brand, 1);
+	const r = { maker: brand, model: name ?? code, code: !name, phone: match(v['ro.build.characteristics'] ?? '', /tablet/) ? 'tablet' : 'phone' };
+	/* "POCO" + "POCO X8 Pro Max": once */
+	if (index(lc(r.model), `${lc(brand)} `) == 0) r.model = substr(r.model, length(brand) + 1);
+	return r;
+}
+
 function phone(usb, maker, last) {
 	const id = usbid(usb), known = last?.phone && last.id == id ? last : null;
-	const base = { source: 'android', phone: known?.phone ?? 'phone', maker: known?.maker ?? maker, model: known?.model ?? '', id, connected: false, type: '', carrier: '', bands: [] };
+	let base = { source: 'android', phone: known?.phone ?? 'phone', maker: known?.maker ?? maker, model: known?.model ?? '', code: known?.code ?? false, named: known?.named ?? null, id, connected: false, type: '', carrier: '', bands: [] };
 
 	if (!fs.access('/usr/bin/adb') && !getenv('NP_ADBHOME')) return { ...base, adb: 'none' };
 	if (!ADB) return { ...base, adb: 'off' };
@@ -523,17 +570,13 @@ function phone(usb, maker, last) {
 	}
 	if (st != 'device') return { ...base, adb: st == 'unauthorized' ? 'ask' : 'wait' };
 
-	if (!known?.model) {
-		const p = split(adb(`-s '${sn}' shell 'for p in ro.product.manufacturer ro.build.characteristics ro.product.marketname ro.vendor.oplus.market.name ro.config.marketing_name ro.product.model; do echo "=$(getprop $p)"; done; echo "=$(settings get global default_device_name)"'`), '\n');
-		const ok = (v) => { v = trim(substr(v ?? '', 1)); return v != 'null' && match(v, /^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,39}$/) ? v : null; };
-		if (length(p) >= 7) {
-			const mk = ok(p[0]);
-			if (mk) base.maker = mk == lc(mk) ? (lc(maker) == mk ? maker : uc(substr(mk, 0, 1)) + substr(mk, 1)) : mk;
-			if (match(p[1], /tablet/)) base.phone = 'tablet';
-			/* the maker's own name for it ("Galaxy S26 Ultra"), else its model number */
-			base.model = ok(p[2]) ?? ok(p[3]) ?? ok(p[4]) ?? ok(p[6]) ?? ok(p[5]) ?? '';
-			if (index(lc(base.model), `${lc(base.maker)} `) == 0) base.model = substr(base.model, length(base.maker) + 1);
+	if (!known?.model || (known.code && now - (known.named ?? 0) >= RETRY)) {
+		const v = {};
+		for (let l in split(adb(`-s '${sn}' shell 'getprop | grep -iE "^.(ro.product.(brand|manufacturer|model|device)|ro.build.characteristics|[a-z0-9_.]*market(ing)?[._]?(en)?name)\\]"; echo "[default]: [$(settings get global default_device_name)]"'`), '\n')) {
+			const m = match(l, /^\[([^]]+)\]: \[([^]]*)\]/);
+			if (m) v[m[1]] = trim(m[2]);
 		}
+		if (length(v['ro.product.model'])) base = { ...base, ...naming(v, maker), named: now };
 	}
 	const t = adb(`-s '${sn}' shell 'dumpsys telephony.registry | grep -E "Phone Id=|^ *(mServiceState|mSignalStrength|mPhysicalChannelConfigs|mDataConnectionState)="'`);
 	if (index(t, 'Phone Id=') < 0) return { ...base, adb: 'ok' };
@@ -552,7 +595,6 @@ function hop2(iface, dev, gw) {
 
 const HOP2 = (getenv('NP_HOP2') ?? trim(sh('uci -q get neophoenix-labels.modem_scan.hop2'))) == '1'; // (NP_HOP2: tests)
 const old = parse(fs.readfile(OUT) ?? '') ?? {};
-const now = clock(true)[0];
 let wans = {}, none = {};
 
 for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interface ?? []) {
