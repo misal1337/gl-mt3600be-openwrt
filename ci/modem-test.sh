@@ -40,6 +40,7 @@ if [ -f $T/qcmap ]; then
 	exit 0
 fi
 case "$u" in
+	*devices.csv) echo x >> $T/csvlog; [ -f $T/csv ] && cat $T/csv ;;
 	*goform_get_cmd_process*) [ -f $T/goform ] && cat $T/goform ;;
 	*quecmanager/public/overview.sh) [ -f $T/qm ] && cat $T/qm; [ -f $T/cert ] && printf '\n@@cert\nSubject:CN = QManager\nSerial Number:0b:c8:12:72:14:f6:a4:41\nSignature:30:46:02:21:00:81:84:8a:85:f7:19:a9:e6:06:%s:\n' "$(cat $T/cert)" ;;
 	*SesTokInfo) [ -f $T/api.sig ] && printf '<response><SesInfo>SessionID=abc123</SesInfo><TokInfo>tok456</TokInfo></response>' ;;
@@ -265,18 +266,22 @@ cat > $T/bin/adb <<'S'
 echo "$*" >> $T/adblog
 case "$*" in
 devices) printf 'List of devices attached\nSER123\t%s\n\n' "$(cat $T/adbst)" ;;
-*getprop*) printf '=samsung\r\n=phone\r\n=\r\n=\r\n=\r\n=SM-S948B\r\n=Galaxy S26 Ultra\r\n' ;;
+*getprop*) cat $T/prop ;;
 *telephony*) cat $T/tel ;;
 esac
 S
 chmod +x $T/bin/adb
+props() { # brand, model, device, its default name, another property
+	printf '[ro.product.brand]: [%s]\r\n[ro.product.model]: [%s]\r\n[ro.product.device]: [%s]\r\n[ro.build.characteristics]: [%s]\r\n%s\r\n[default]: [%s]\r\n' "$1" "$2" "$3" "${6:-phone}" "$5" "$4" > $T/prop
+}
+name() { echo "$(J '@.wans.wwan.maker')|$(J '@.wans.wwan.model')|$(J '@.wans.wwan.phone')"; }
 droid() { # the phone's debug port: yes / no
 	stick; echo 04e8 > $U/idVendor; echo 6864 > $U/idProduct; echo SER123 > $U/serial; echo SAMSUNG_Android > $U/product
 	for i in 0 1 2 3; do echo 0a > $U/1-1:1.$i/bInterfaceClass; done
 	[ "$1" = no ] || { echo ff > $U/1-1:1.2/bInterfaceClass; echo 42 > $U/1-1:1.2/bInterfaceSubClass; echo 01 > $U/1-1:1.2/bInterfaceProtocol; }
-	rm -f $T/adblog; echo device > $T/adbst
+	rm -rf $T/adblog $T/adbhome; echo device > $T/adbst; props samsung SM-S948B m3q 'Galaxy S26 Ultra'
 }
-prun() { NP_ADB=$1 NP_ADBHOME=$T/adbhome run; }
+prun() { NP_ADB=$1 NP_ADBHOME=$T/adbhome NP_DEVICES=http://list/devices.csv run; }
 NRSIG='mNr=CellSignalStrengthNr:{ csiRsrp = 2147483647 csiRsrq = 2147483647 csiCqiReport = [] ssRsrp = -87 ssRsrq = -11 ssSinr = 5 level = 2 }'
 IDLE='  Phone Id=1
     mServiceState={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), mOperatorAlphaShort=, getRilDataRadioTechnology=0(Unknown)}
@@ -310,5 +315,14 @@ prun 1
 ok "phone: LTE with 5G, second SIM" "$(J '@.wans.wwan.type')|$(J '@.wans.wwan.carrier')|$(J '@.wans.wwan.rsrp')|$(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')" "5G-NSA|Vi India|-101|B3 N78 B1 "
 ok "phone: channel widths" "$(J '@.wans.wwan.bands[*].mhz' | tr '\n' ' ')" "20 100 10 "
 echo "$IDLE" > $T/tel; prun 1; ok "phone: no service" "$(J '@.wans.wwan.adb') $(J '@.wans.wwan.connected')" "ok false"
+# the name of any make: its own property, a model that is a name, else the list
+droid; echo 2717 > $U/idVendor; props POCO 2602BPC18G dash null '[ro.product.marketname]: [POCO X8 Pro Max]'; prun 1; ok "name: the maker's property" "$(name)" "POCO|X8 Pro Max|phone"
+droid; echo 2d95 > $U/idVendor; props vivo V2505A PD2505 null '[ro.vivo.market.name]: [X300 Pro]'; prun 1; ok "name: another maker's" "$(name)" "vivo|X300 Pro|phone"
+droid; echo 18d1 > $U/idVendor; props google 'Pixel 10 Pro' blazer null; prun 1; ok "name: the model is one" "$(name) $(cat $T/csvlog 2>/dev/null)" "Google|Pixel 10 Pro|phone "
+printf '"POCO","POCO X8","iolite","2607DPC18G"\r\n"POCO","POCO X8 Pro Max","dash","2602BPC18G"\r\n"Other","Some Tab","a","T100"\r\n"Else","Else Pad","b","T100"\r\n' | sed 's/./&\x00/g' > $T/csv
+droid; echo 2717 > $U/idVendor; props Xiaomi 2602BPC18G dash null; prun 1; ok "name: a code, from the list" "$(name)" "POCO|X8 Pro Max|phone"
+rm -f $T/run/modem.json $T/csvlog; prun 1; ok "name: the list is asked once" "$(name) $(cat $T/csvlog 2>/dev/null)" "POCO|X8 Pro Max|phone "
+droid; echo abcd > $U/idVendor; props Else T100 b null '' tablet; prun 1; ok "name: one code of two makers, a tablet" "$(name)" "Else|Pad|tablet"
+droid; echo abcd > $U/idVendor; props acme T100 zz null; prun 1; ok "name: cannot be told, the code" "$(name)" "Acme|T100|phone"
 stick; prun 1; ok "a modem is still no phone" "$(J '@.wans.wwan.source')" ""
 rm -rf $T
