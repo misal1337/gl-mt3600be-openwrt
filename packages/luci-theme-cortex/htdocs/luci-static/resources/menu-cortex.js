@@ -148,10 +148,6 @@ const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network',
 	multiwan: 'split', mode: 'router', vpnroutes: 'waypoints', parental: 'calendar-days', sharing: 'archive' };
 const MODEL = 'cortex.model';
 
-function media() {
-	return document.body.getAttribute('data-media') || '';
-}
-
 function icon(name, cls) {
 	const ns = 'http://www.w3.org/2000/svg';
 	const svg = document.createElementNS(ns, 'svg');
@@ -159,7 +155,8 @@ function icon(name, cls) {
 
 	svg.setAttribute('class', cls || 'cx-icon');
 	svg.setAttribute('aria-hidden', 'true');
-	use.setAttribute('href', `${media()}/icons.svg?v=${L.env.resource_version}#i-${name}`);
+	/* in the page itself (header.ut) */
+	use.setAttribute('href', `#i-${name}`);
 	svg.appendChild(use);
 
 	return svg;
@@ -655,6 +652,10 @@ return baseclass.extend({
 		if (!top || !bot)
 			return;
 
+		/* (the last page's, put there by header.ut) */
+		top.replaceChildren();
+		bot.replaceChildren();
+
 		cats.forEach((c) => {
 			has[c.name] = c;
 
@@ -703,6 +704,7 @@ return baseclass.extend({
 				'class': `u-rail-i${active ? ' active' : ''}`,
 				'href': href,
 				'data-label': label,
+				'data-k': name,
 				'aria-label': label,
 				'aria-current': active ? 'page' : null
 			}, [ icon(ic) ])));

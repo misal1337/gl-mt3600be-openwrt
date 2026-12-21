@@ -17,7 +17,7 @@ const LEVEL_H = 150;
 const G = 36;
 
 function sprite(name) {
-	return `${L.env.resource.replace(/\/resources\/?$/, '/cortex')}/icons.svg?v=${L.env.resource_version}#${name}`;
+	return document.getElementById('cx-sprite') ? `#${name}` : `${L.env.resource.replace(/\/resources\/?$/, '/cortex')}/icons.svg?v=${L.env.resource_version}#${name}`;
 }
 
 /* the ISP of the uplink (name and AS number), for the top of the map */

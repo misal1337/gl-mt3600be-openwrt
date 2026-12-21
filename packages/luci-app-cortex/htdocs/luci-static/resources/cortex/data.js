@@ -1163,7 +1163,8 @@ return baseclass.extend({
 
 		svg.setAttribute('class', cls || 'cx-icon');
 		svg.setAttribute('aria-hidden', 'true');
-		use.setAttribute('href', `${base}/icons.svg?v=${L.env.resource_version}#${/^[id]-/.test(name) ? name : `i-${name}`}`);
+		/* the theme puts the icons into every page (header.ut); another theme does not */
+		use.setAttribute('href', `${document.getElementById('cx-sprite') ? '' : `${base}/icons.svg?v=${L.env.resource_version}`}#${/^[id]-/.test(name) ? name : `i-${name}`}`);
 		svg.appendChild(use);
 
 		return svg;
