@@ -1567,7 +1567,7 @@ return view.extend({
 
 	modemField(f, n) {
 		const said = modem.knows(n);
-		if (!modem.has(n) || modem.phone(n)) return;
+		if (!modem.has(n)) return;
 		this.modemWas = modem.which(n);
 		/* (its own word counts) */
 		const fld = said || !this.modemWas ? f.text(_('Modem Model'), said || _('Not known')) : f.input('modem', _('Modem Model'), this.modemModel(this.modemWas), { placeholder: 'RM520N-GL',

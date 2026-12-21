@@ -56,14 +56,10 @@ table.u-kv td { min-width: 0; overflow-wrap: anywhere; }
 .u-modem-c > span:first-child { color: var(--u-t3); font-size: 11px; }
 .u-modem-c > span:last-child { position: relative; color: var(--u-t1); font-variant-numeric: tabular-nums; }
 .u-modem-c.net { min-width: 130px; }
-.u-modem-c[hidden] { display: none; }
 .u-modem-c.mod { min-width: 76px; }
 .u-modem-c.band { min-width: 100px; }
 .u-modem-c.sig { min-width: 128px; }
 .u-modem-c.snr { min-width: 52px; }
-.u-modem-c.adb > span:first-child { min-height: 18px; color: var(--u-orange); }
-.u-modem-c.adb label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--u-t1); font-size: 13px; cursor: pointer; }
-.u-modem-c.adb input { margin: 0; }
 .u-modem-c .in { animation: cx-ipin .4s ease-out; }
 .u-modem-c .out { position: absolute; left: 0; top: 0; animation: u-modem-out .4s ease-in forwards; }
 .u-modem-c > span:last-child > span { transition: color .4s; }
