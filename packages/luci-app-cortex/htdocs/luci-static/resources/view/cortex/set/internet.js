@@ -325,7 +325,7 @@ return view.extend({
 					this.portSpeed(p, E('span', { 'class': `u-gp-s u-gp-${tier(p)}` }, [ speed(p) ])), 'u-gp-c3' ],
 				[ _('Connection'), conn, 'u-gp-c4' ],
 				[ _('Chipset'), (p) => p.tether ? E('span', { 'data-tip': [ p.tether.driver ? _('Driver: %s').format(p.tether.driver) : null, p.tether.vid ? `USB ID ${p.tether.vid}:${p.tether.pid}` : null ].filter(Boolean).join(' · ') || null },
-					[ [ p.tether.maker, p.tether.product ].filter(Boolean).join(' ').replace(/^(\S+) \1 /, '$1 ') || '-' ]) : this.chipOf(p), 'u-gp-c5' ],
+					[ p.tether.phone || [ p.tether.maker, p.tether.product ].filter(Boolean).join(' ').replace(/^(\S+) \1 /, '$1 ') || '-' ]) : this.chipOf(p), 'u-gp-c5' ],
 				/* the kernel's count since boot: a loose cable or a modem/fibre box restarting */
 				[ _('Link Drops'), (p) => {
 					const d = p.tether ? p.tether.drops : this.chips?.[p.device]?.drops;
@@ -1326,7 +1326,7 @@ return view.extend({
 
 	modemField(f, n) {
 		const said = modem.knows(n);
-		if (!modem.has(n)) return;
+		if (!modem.has(n) || modem.phone(n)) return;
 		this.modemWas = modem.which(n);
 		/* (its own word counts) */
 		const fld = said || !this.modemWas ? f.text(_('Modem Model'), said || _('Not known')) : f.input('modem', _('Modem Model'), this.modemModel(this.modemWas), { placeholder: 'RM520N-GL',

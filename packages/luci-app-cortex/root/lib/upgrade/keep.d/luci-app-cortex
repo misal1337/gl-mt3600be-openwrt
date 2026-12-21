@@ -9,3 +9,5 @@
 /etc/cortex/wol-pins.json
 /etc/cortex/notes.json
 /etc/cortex/vpn-pins.json
+# the key a phone has allowed (Signal via ADB)
+/etc/neophoenix-adb/
