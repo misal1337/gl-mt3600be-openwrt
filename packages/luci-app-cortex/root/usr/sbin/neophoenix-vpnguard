@@ -11,10 +11,8 @@
 # Tailscale itself, VPN servers and Site-to-Site tunnels (only some
 # subnets) are not VPNs in this sense and keep running.
 #
-# DDNS pauses while a WireGuard or AmneziaWG VPN carries all traffic: the
-# DNS name would otherwise keep pointing at this router's real address
-# (and follow it), tying the VPN user to it. The services stay configured;
-# they stop, and start again (updating the record) once no such VPN runs.
+# DDNS goes on while a VPN carries all traffic; only entries that ask a
+# website for the address pause, as they would publish the VPN's.
 #
 #   neophoenix-vpnguard          check (hotplug: a tunnel came up; every minute)
 #   neophoenix-vpnguard status   JSON for the VPN page: { running, blocked }
@@ -504,8 +502,9 @@ tswan)
 	) 9>/tmp/neophoenix-vpnguard.lock
 	;;
 ddns)
-	# 0 (true) when DDNS is paused for a VPN: neophoenix-wanfollow then leaves it stopped
+	# 0 (true) when DDNS entry $2 (without: any) is paused for a VPN
 	[ -f "$DDNS_OFF" ] || exit 1
+	[ -z "$2" ] || sed 1d "$DDNS_OFF" | grep -qx "$2" || exit 1
 	;;
 *)
 	PROBE=1

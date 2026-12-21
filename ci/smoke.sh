@@ -874,6 +874,10 @@ S 'sh -s' < "$TOP/ci/modem-test.sh" > "$W/modem.txt" 2>&1; cat "$W/modem.txt"
 grep -q SKIP "$W/modem.txt" || { grep -q '^PASS' "$W/modem.txt" || bad "modem: no result"; ! grep -q '^FAIL' "$W/modem.txt" || bad "modem: $(grep '^FAIL' "$W/modem.txt" | tr '\n' ' ')"; }
 
 log "the IPv6 check with two IPv6 connections"
+log "DDNS while a VPN carries all traffic"
+S 'sh -s' < "$TOP/ci/ddns-test.sh" > "$W/ddnsgate.txt" 2>&1; cat "$W/ddnsgate.txt"
+grep -q '^PASS' "$W/ddnsgate.txt" || bad "DDNS and VPN: no result"; ! grep -q '^FAIL' "$W/ddnsgate.txt" || bad "DDNS and VPN: $(grep '^FAIL' "$W/ddnsgate.txt" | tr '\n' ' ')"
+
 log "the VLAN ID a PPPoE provider answers on (made-up provider)"
 S 'apk add ip-full kmod-veth ucode-mod-socket >/dev/null 2>&1; sh -s' < "$TOP/ci/pppoe-test.sh" > "$W/pppoe.txt" 2>&1; cat "$W/pppoe.txt"
 grep -q SKIP "$W/pppoe.txt" || { grep -q '^PASS' "$W/pppoe.txt" || bad "VLAN scan: no result"; ! grep -q '^FAIL' "$W/pppoe.txt" || bad "VLAN scan: $(grep '^FAIL' "$W/pppoe.txt" | tr '\n' ' ')"; }
