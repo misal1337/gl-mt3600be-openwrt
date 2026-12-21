@@ -15,7 +15,7 @@
 	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
 	let cxsum = 0;
 
-	for (let f in [ `${media}/cascade.css`, `${media}/login.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${media}/logo-head.webp`, `${resource}/menu-cortex.js` ]) {
+	for (let f in [ `${media}/cascade.css`, `${media}/login.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
 		const st = fs.stat(docroot + f);
 		if (st) cxsum += st.mtime + st.size;
 	}
@@ -404,7 +404,7 @@
 			{% if (CX_FRAME == 'classic'): %}
 			{#- 10.6 classic: the application tile (the project mark; never a UniFi mark), then the app label: the brand wordmark (an upload, if any) and the router's name. -#}
 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
-				<img src="data:image/webp;base64,{{ b64enc(fs.readfile(`${docroot}${media}/logo-head.webp`) ?? '') }}" width="38" height="38" decoding="sync" alt="">
+				<img src="data:image/webp;base64,{{ b64enc(fs.readfile('/usr/share/cortex/logo-head.webp') ?? '') }}" width="38" height="38" decoding="sync" alt="">
 			</a>
 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
 				{% if (cxbrand?.svg): %}
