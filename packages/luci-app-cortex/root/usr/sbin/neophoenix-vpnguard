@@ -153,8 +153,14 @@ stop_vpn() {
 # the devices' traffic never matches (iif lo). A LAN, VPN Server or Tailscale
 # device that opens the router by that address is answered where it is
 # (preference 986, 987; never a default, nor OpenVPN's two halves of one).
+#
+# A port forward the same: the device behind it answers by the WAN the visitor
+# came in by (its address is the one the connection was made to), not by the
+# tunnel. Marked in both directions, so a connection handed to flow offloading
+# takes that way too; the mark (0x2000 to 0xe000, up to seven WANs) is for
+# this only. The Kill Switch still blocks these answers: nothing leaves by a WAN.
 wan4_back() { # $1: the running VPN ("kind name") or empty
-	local z net st a gw dev t=230 want=""
+	local z net st a gw dev m t=230 want=""
 	case "$1" in
 	wireguard\ *|amneziawg\ *|openvpn\ *|tailscale\ *)
 		z=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)
@@ -174,8 +180,9 @@ wan4_back() { # $1: the running VPN ("kind name") or empty
 		# (a WAN that went down and came back took its route with it)
 		[ -z "$want" ] || ! printf '%s' "$want" | while read -r t _; do
 			[ -n "$(ip route show table "$t" 2>/dev/null)" ] || echo missing
-		done | grep -q . && return 0
+		done | grep -q . && { [ -z "$want" ] && return 0; nft list table ip np_wan4back >/dev/null 2>&1 && return 0; }
 	fi
+	nft delete table ip np_wan4back 2>/dev/null
 	for t in 986 987 988; do while ip rule del pref $t 2>/dev/null; do :; done; done
 	[ -f "$WAN4" ] && while read -r t _; do ip route flush table "$t" 2>/dev/null; done < "$WAN4"
 	rm -f "$WAN4"
@@ -185,7 +192,23 @@ wan4_back() { # $1: the running VPN ("kind name") or empty
 		ip rule add pref 986 from "$a" iif lo lookup 52 suppress_prefixlength 0
 		ip rule add pref 987 from "$a" iif lo lookup main suppress_prefixlength 1
 		ip rule add pref 988 from "$a" iif lo lookup "$t"
+		m=$((t - 229)); [ $m -le 7 ] || continue
+		m=$(printf '0x%x/0xe000' $((m * 8192)))
+		ip rule add pref 986 fwmark $m lookup 52 suppress_prefixlength 0
+		ip rule add pref 987 fwmark $m lookup main suppress_prefixlength 1
+		ip rule add pref 988 fwmark $m lookup "$t"
 	done
+	{
+		echo "table ip np_wan4back {"
+		echo "	chain back {"
+		echo "		type filter hook prerouting priority mangle + 7; policy accept;"
+		printf '%s' "$want" | while read -r t a _; do
+			m=$((t - 229)); [ $m -le 7 ] || continue
+			printf '\t\tct status dnat ct original ip daddr %s meta mark set meta mark and 0xffff1fff or 0x%x\n' "$a" $((m * 8192))
+		done
+		echo "	}"
+		echo "}"
+	} | nft -f - 2>/dev/null || log "VPN: port forwards could not be kept on their connection"
 	printf '%s' "$want" > "$WAN4"
 }
 

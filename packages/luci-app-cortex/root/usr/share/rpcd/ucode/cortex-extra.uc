@@ -211,15 +211,30 @@ const methods = {
 	/* PPPoE connections that are on but not up, and why: the last word of pppd
 	   in the system log. { wans: { wan: { reason, vlan, port } } }; reason:
 	   pado (nobody answers: as a rule the VLAN ID), pads (answered, but no
-	   session), auth, lcp (cut off while signing in), link (no cable), wait */
+	   session), auth, lcp (cut off while signing in), link (no cable), wait.
+	   And DHCP connections on a port with a cable whose requests nobody has
+	   answered for 20 seconds: reason dhcp */
 	pppoe: {
 		call: function() {
 			const u = cursor(), conf = [], wans = {};
-			u.foreach('network', 'interface', (s) => { if (s.proto == 'pppoe' && s.disabled != '1' && s.cortex_off != '1') push(conf, s); });
+			u.foreach('network', 'interface', (s) => {
+				if (s.disabled == '1' || s.cortex_off == '1') return;
+				if (s.proto == 'pppoe' || s.proto == 'dhcp' && match(s.device ?? '', /^(eth|lan|wan)[0-9]*(\.[0-9]+)?$/)) push(conf, s);
+			});
 			if (!length(conf)) return { wans };
 			let ifs = [];
 			try { ifs = json(sh('ubus -S call network.interface dump').out).interface; } catch (e) {}
-			const down = filter(conf, (s) => !length(filter(ifs, (i) => i.interface == s['.name'] && i.up)));
+			const off = filter(conf, (s) => !length(filter(ifs, (i) => i.interface == s['.name'] && i.up)));
+			for (let s in off) {
+				if (s.proto != 'dhcp') continue;
+				const dev = s.device, port = split(dev, '.')[0];
+				if (trim(readfile(`/sys/class/net/${port}/carrier`) ?? '') != '1') continue;
+				/* how long its DHCP client has been asking */
+				const st = split(readfile(`/proc/${trim(readfile(`/var/run/udhcpc-${dev}.pid`) ?? '0')}/stat`) ?? '', ' ');
+				if (st[1] != '(udhcpc)' || +split(readfile('/proc/uptime'), ' ')[0] - +st[21] / 100 < 20) continue;
+				wans[s['.name']] = { reason: 'dhcp', port, vlan: +(match(dev, /\.([0-9]+)$/)?.[1] ?? 0) };
+			}
+			const down = filter(off, (s) => s.proto == 'pppoe');
 			if (!length(down)) return { wans };
 
 			/* whose pppd wrote a line: kept, as each attempt is a process of its own */
@@ -253,13 +268,13 @@ const methods = {
 		}
 	},
 
-	/* the VLAN ID a provider's PPPoE server answers on (neophoenix-vlanscan,
+	/* the VLAN ID a provider answers on, PPPoE or DHCP (neophoenix-vlanscan,
 	   under a minute): start it, then ask without start how far it is */
 	vlan_scan: {
 		args: { iface: '', start: false },
 		call: function(req) {
 			const n = req.args?.iface ?? '', f = '/var/run/neophoenix/vlanscan.json';
-			if (!match(n, /^[A-Za-z0-9_]{1,32}$/) || cursor().get('network', n, 'proto') != 'pppoe')
+			if (!match(n, /^[A-Za-z0-9_]{1,32}$/) || !match(cursor().get('network', n, 'proto') ?? '', /^(pppoe|dhcp)$/))
 				return { state: 'failed', error: 'iface' };
 			let st = null;
 			try { st = json(readfile(f)); } catch (e) {}
@@ -979,7 +994,10 @@ const methods = {
 				const dev = i.l3_device, n = i.interface;
 				if (!i.up || !dev || !match(dev, DEV) || !match(n ?? '', DEV) || match(n, /^(loopback|lan)/)) continue;
 				if (!length(filter(i.route ?? [], (r) => r.target == '0.0.0.0' && r.mask == 0))) continue;
-				push(jobs, `(ping -4 -c 3 -i 0.2 -W 2 -I '${dev}' 1.1.1.1 2>/dev/null | sed -n 's/.*time=\\([0-9.]*\\).*/${n} \\1/p') &`);
+				/* (marked 0xf00, Multi-WAN's "leave it alone": it gave the ping of
+				   every other connection the Primary's mark, and the route looked
+				   up for that had no gateway on this device: "-") */
+				push(jobs, `(ping -4 -c 3 -i 0.2 -W 2 -m 3840 -I '${dev}' 1.1.1.1 2>/dev/null | sed -n 's/.*time=\\([0-9.]*\\).*/${n} \\1/p') &`);
 			}
 			/* 3 pings, the middle one: a single lost or slow reply showed "-" or
 			   a figure like 671 ms on the Internet page */

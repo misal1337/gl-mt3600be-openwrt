@@ -878,7 +878,11 @@ log "DDNS while a VPN carries all traffic"
 S 'sh -s' < "$TOP/ci/ddns-test.sh" > "$W/ddnsgate.txt" 2>&1; cat "$W/ddnsgate.txt"
 grep -q '^PASS' "$W/ddnsgate.txt" || bad "DDNS and VPN: no result"; ! grep -q '^FAIL' "$W/ddnsgate.txt" || bad "DDNS and VPN: $(grep '^FAIL' "$W/ddnsgate.txt" | tr '\n' ' ')"
 
-log "the VLAN ID a PPPoE provider answers on (made-up provider)"
+log "port forwards while a VPN carries all traffic"
+S 'sh -s' < "$TOP/ci/wan4back-test.sh" > "$W/w4b.txt" 2>&1; cat "$W/w4b.txt"
+grep -q SKIP "$W/w4b.txt" || { grep -q '^PASS' "$W/w4b.txt" || bad "way back: no result"; ! grep -q '^FAIL' "$W/w4b.txt" || bad "way back: $(grep '^FAIL' "$W/w4b.txt" | tr '\n' ' ')"; }
+
+log "the VLAN ID a provider answers on, PPPoE or DHCP (made-up provider)"
 S 'apk add ip-full kmod-veth ucode-mod-socket >/dev/null 2>&1; sh -s' < "$TOP/ci/pppoe-test.sh" > "$W/pppoe.txt" 2>&1; cat "$W/pppoe.txt"
 grep -q SKIP "$W/pppoe.txt" || { grep -q '^PASS' "$W/pppoe.txt" || bad "VLAN scan: no result"; ! grep -q '^FAIL' "$W/pppoe.txt" || bad "VLAN scan: $(grep '^FAIL' "$W/pppoe.txt" | tr '\n' ' ')"; }
 

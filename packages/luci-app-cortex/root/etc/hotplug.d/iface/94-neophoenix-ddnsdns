@@ -2,4 +2,13 @@
 # before the Dynamic DNS updaters start (95-ddns): the DNS server they ask
 [ "$ACTION" = ifup ] || exit 0
 [ -x /usr/libexec/neophoenix-ddnsdns ] && /usr/libexec/neophoenix-ddnsdns
+# An updater already running for this connection (started at boot, before it was
+# up) is left as it is by 95-ddns, asleep until its next try a minute later:
+# stopped here, so that one starts now and sees the new address
+n=
+for s in $(uci -q show ddns | sed -n "s/^ddns\.\([^.=]*\)\.interface='$INTERFACE'$/\1/p"); do
+	[ "$(uci -q get "ddns.$s.enabled")" = 1 ] && pgrep -f "dynamic_dns_updater.sh.* $s( |\$)" >/dev/null || continue
+	/etc/init.d/ddns stop "$s" >/dev/null 2>&1; n=1
+done
+[ -z "$n" ] || sleep 1
 exit 0
