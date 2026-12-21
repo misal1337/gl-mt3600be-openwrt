@@ -556,7 +556,12 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 	/* too narrow for its fixed columns: it scrolls sideways, like the tables */
 	overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--u-div) transparent; }
 .u-mw-wrow > span { padding: 0 8px; }
+.u-mw-wl, .u-slinks > .u-modems { align-content: start; }
 .u-mw-wrow { display: contents; }
+/* a connection turned off: still listed, faint */
+.u-stbl tr > td { transition: opacity .4s ease; }
+.u-stbl tr.u-off > td { opacity: .45; }
+.u-it-rest { display: contents; }
 .u-mw-wrow > span { display: flex; align-items: center; height: 32px; box-sizing: border-box; border-bottom: 1px solid var(--u-div); white-space: nowrap; }
 .u-mw-whead > span { font-weight: 600; }
 .u-mw-wrow.drag > span { opacity: .6; background: rgba(127, 127, 127, .08); }

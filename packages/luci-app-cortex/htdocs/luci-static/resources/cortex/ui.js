@@ -579,7 +579,111 @@ function tipShow(el, text, said) {
 	window.addEventListener('resize', tipClose);
 }
 
+/*
+ * Lists that change in place (Settings › Internet): settle() brings the rows
+ * of a list (each with its data-k) to those built afresh. A row that stays is
+ * kept, with only its changed cells replaced; one that moved slides to its
+ * place, a new one fades in, one that left fades out and the rest closes up.
+ * A cell is compared as it was built (sign), so what it filled in later (a
+ * logo, a rate) is no change. Nothing moves with reduced motion.
+ */
+const MOVE = { duration: 340, easing: 'cubic-bezier(.2, .7, .2, 1)' }, FADE = 220;
+const still = (el) => !el.isConnected || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const keyed = (host) => [ ...host.children ].filter((r) => r.dataset.k != null);
+const cells = (r, frames, o) => [ ...r.children ].map((c) => c.animate(frames, o));
+const heightOf = (el) => parseFloat(getComputedStyle(el).height) || 0;
+
+/* el's height follows what change() does inside it, so nothing below jumps */
+function glide(el, change) {
+	const quiet = still(el), from = quiet ? 0 : heightOf(el);
+
+	el._glide?.cancel();
+	change();
+	if (quiet) return;
+	const to = heightOf(el);
+	if (Math.abs(to - from) >= 1)
+		el._glide = el.animate([ { height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' } ], MOVE);
+}
+
+function sign(rows) {
+	rows.forEach((r) => [ ...r.children ].forEach((c) => { c._sig = `${c.className}|${c.innerHTML}`; }));
+	return rows;
+}
+
+/* change() moves, adds or removes rows of host: those that stay slide */
+function flip(host, wrap, change) {
+	const quiet = still(host);
+	const top = (r) => (r.firstElementChild || r).getBoundingClientRect().top - host.getBoundingClientRect().top;
+	const was = new Map(quiet ? [] : keyed(host).map((r) => [ r, top(r) ]));
+
+	glide(wrap || host, change);
+	if (quiet) return;
+	const rows = keyed(host).filter((r) => was.has(r));
+	rows.forEach((r) => { r._move?.forEach((a) => a.cancel()); r._move = null; });
+	rows.map((r) => [ r, was.get(r) - top(r) ]).forEach(([ r, d ]) => {
+		if (Math.abs(d) >= 1) r._move = cells(r, [ { transform: `translateY(${d}px)` }, { transform: 'none' } ], MOVE);
+	});
+}
+
+function patchRow(r, f, all) {
+	const quiet = still(r);
+
+	if (r.className != f.className) r.className = f.className;
+	if (r.children.length != f.children.length) { r.replaceChildren(...f.children); return; }
+	[ ...f.children ].forEach((n, i) => {
+		const o = r.children[i];
+		const pick = (c) => [ ...c.querySelectorAll('select') ].map((x) => x.value).join();
+
+		/* all: a choice that was not kept goes back, too */
+		if (o._sig === n._sig && !(all && pick(o) != pick(n))) return;
+		const said = o.textContent != n.textContent;
+		o.replaceWith(n);
+		if (said && !quiet)
+			(n.matches('td') ? [ n ] : [ ...n.children ]).forEach((c) => c.animate([ { opacity: .15 }, { opacity: 1 } ], { duration: 300, easing: 'ease-out' }));
+	});
+}
+
+function settle(host, fresh, wrap, all) {
+	const had = new Map(keyed(host).map((r) => [ r.dataset.k, r ]));
+	const want = new Set(fresh.map((r) => r.dataset.k)), added = [];
+	const quiet = still(host);
+
+	sign(fresh);
+	flip(host, wrap, () => {
+		had.forEach((r, k) => {
+			if (want.has(k) || r.dataset.out != null) return;
+			if (quiet) { r.remove(); return; }
+			r.dataset.out = '';
+			r.inert = true;
+			r._out = cells(r, [ { opacity: 0 } ], { duration: FADE, easing: 'ease-in', fill: 'forwards' });
+			window.setTimeout(() => { if (r.dataset.out != null) flip(host, wrap, () => r.remove()); }, FADE);
+		});
+		let cur = keyed(host)[0] || null;
+		fresh.forEach((f) => {
+			let r = had.get(f.dataset.k);
+
+			if (r) {
+				/* back before it was gone */
+				if (r.dataset.out != null) {
+					delete r.dataset.out;
+					r.inert = false;
+					r._out?.forEach((a) => a.cancel());
+					added.push(r);
+				}
+				patchRow(r, f, all);
+			}
+			else added.push(r = f);
+			while (cur && cur.dataset.out != null) cur = cur.nextElementSibling;
+			if (cur === r) cur = cur.nextElementSibling;
+			else host.insertBefore(r, cur);
+		});
+	});
+	if (!quiet) added.forEach((r) => cells(r, [ { opacity: 0 }, { opacity: 1 } ], { duration: 420, easing: 'ease-out' }));
+}
+
 return baseclass.extend({
+	glide, sign, settle,
+
 	/* an IP address (text, or an element that follows the router): a click or
 	   Enter copies it. One too long for its place fades out at the end, and the
 	   whole of it shows in a box while the mouse or the focus is on it */

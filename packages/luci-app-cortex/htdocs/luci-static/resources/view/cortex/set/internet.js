@@ -94,15 +94,20 @@ return view.extend({
 		this.gidConf = !!gid;
 		this.live = {};
 		/* "Show Pre-configured WANs": disconnected ones listed too (off by default) */
+		this.hashed = fibre || speed || accel || latHash;
 		this.showAll = cui.store('cortex.internet.showAll') === true;
 		ifaces.forEach((i) => this.live[i.interface] = i);
 		this.ports = ports.map((p) => p.device).filter(Boolean);
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
-		if (location.hash == '#new') this.edit(null); else this.list();
+		/* (#new: the list, and the pane over it) */
+		const hash = location.hash;
+		this.list();
+		if (hash == '#new') this.edit(null);
+		data.poll(() => this.tick(), 3);
 		/* #ddns=<wan>: that connection's pane, Advanced on, at Dynamic DNS
 		   (the VPN page links here when clients get a bare address) */
-		const ddnsFor = /^#ddns=([\w.-]+)$/.exec(location.hash)?.[1];
+		const ddnsFor = /^#ddns=([\w.-]+)$/.exec(hash)?.[1];
 		const ddnsSec = ddnsFor ? uci.get('network', ddnsFor) : null;
 		if (ddnsSec?.['.type'] == 'interface') {
 			this.edit(ddnsSec, true);
@@ -204,7 +209,7 @@ return view.extend({
 			L.resolveDefault(callTether(), null).then((t) => {
 				if (!t || JSON.stringify(t) == JSON.stringify(this.tether || [])) return;
 				this.tether = t;
-				this.list();
+				this.update();
 			});
 		}
 		const ports = (this.snap?.ports || []).filter((p) => p.device)
@@ -333,7 +338,7 @@ return view.extend({
 					return d == null ? '-' : E('span', { 'class': d ? 'u-gp-drops' : 'u-muted',
 						'data-tip': _('How often the link on this port went down since the router started: a loose cable, or the modem or fibre box restarting.') }, [ String(d) ]);
 				}, 'u-gp-c6' ]
-			], ports)
+			], ports, null, null, (p) => p.device)
 		]) ]);
 	},
 
@@ -351,7 +356,7 @@ return view.extend({
 
 		if (!this.chipsAt || now - this.chipsAt > 60000 || (this.chips && !(p.device in this.chips) && now - this.chipsAt > 5000)) {
 			this.chipsAt = now;
-			L.resolveDefault(callChips(), null).then((c) => { if (c) { this.chips = c; this.list(); } });
+			L.resolveDefault(callChips(), null).then((c) => { if (c) { this.chips = c; this.update(); } });
 		}
 		const c = this.chips?.[p.device];
 
@@ -369,7 +374,7 @@ return view.extend({
 			L.resolveDefault(callDevStatus(dev), {}).then((st) => {
 				/* 100 Mbps and up: 10 Mbps is never offered */
 				const l = Array.from(new Set((st['link-supported'] || []).map((m) => parseInt(m)).filter((n) => NAMES[n] && n >= 100))).sort((a, b) => b - a);
-				if (l.length) { this.usbSup[dev] = l; this.list(); }
+				if (l.length) { this.usbSup[dev] = l; this.update(); }
 			});
 		}
 		const speeds = this.usbSup[dev];
@@ -442,20 +447,17 @@ return view.extend({
 			return f < 0 ? _('Primary') : NTH[f] || _('Failover %d').format(f + 1);
 		};
 		const changed = list.filter(isUp).join(' ') != saved.filter(isUp).join(' ');
-		const apply = (ev) => {
-			const b = ev.currentTarget;
-
-			b.disabled = true;
-			this.mwStage(all, list);
-			return uci.save().then(() => ui.changes.init()).then(() => {
-				this.mwDraft = null;
-				return ui.changes.apply(true);
-			}).catch((e) => {
-				b.disabled = false;
-				ui.addNotification(null, E('p', {}, [ _('The order could not be applied: %s').format(e?.message || e) ]), 'danger');
-			});
+		/* (rows and buttons stay on the page: they work with the list as it is now) */
+		this.mwNow = { all, list, used, down, rest };
+		const apply = () => {
+			this.mwStage(this.mwNow.all, this.mwNow.list);
+			this.mwDraft = null;
+			this.update();
+			/* no page reload; not saved: a notice says so and the old order is back */
+			return set.commit().catch(() => null).then(() => this.applied());
 		};
 		const move = (n, d) => {
+			const { used, down, rest } = this.mwNow;
 			const i = used.indexOf(n);
 
 			if (i + d < 0 || i + d >= used.length)
@@ -463,7 +465,7 @@ return view.extend({
 			const next = used.slice();
 			next.splice(i + d, 0, next.splice(i, 1)[0]);
 			this.mwDraft = next.concat(down, rest);
-			this.list();
+			this.update();
 			this.root.querySelector(`.u-mw-wl [data-k="${n}"] .u-mw-arrow[data-d="${d}"]:not([disabled])`)?.focus();
 		};
 		const row = (n) => {
@@ -481,7 +483,7 @@ return view.extend({
 				}) : []),
 				E('span', { 'role': 'cell' }, [ this.connLabel(n) ]),
 				/* by its place in the list: the arrows change it */
-				E('span', { 'role': 'cell' }, [ role(n) ]),
+				E('span', { 'role': 'cell' }, [ E('span', {}, [ role(n) ]) ]),
 				E('span', { 'role': 'cell', 'class': up ? 'u-dok' : 'u-muted' }, [ up ? _('Online') : _('Offline') ])
 			]);
 		};
@@ -491,7 +493,7 @@ return view.extend({
 				E('span', { 'data-tip': _('The Primary carries the traffic; the others take over in order when it fails or is unplugged, and it takes over again when it is back. Use the arrows to reorder, then Apply; offline connections are not listed. Tailscale, VPN tunnels and DDNS follow the Primary.') }, [ _('WAN Priority') ]),
 				used.length > 1 ? E('div', { 'class': 'u-mw-apply' }, [
 					E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'disabled': changed ? null : '', 'click': apply }, [ _('Apply') ]),
-					changed ? E('button', { 'type': 'button', 'class': 'btn', 'click': () => { this.mwDraft = null; this.list(); } }, [ _('Cancel') ]) : ''
+					changed ? E('button', { 'type': 'button', 'class': 'btn', 'click': () => { this.mwDraft = null; this.update(); } }, [ _('Cancel') ]) : ''
 				]) : '',
 				changed ? E('div', { 'class': 'u-mw-pend', 'role': 'status' }, [ _('Not applied yet') ]) : ''
 			]),
@@ -517,7 +519,7 @@ return view.extend({
 			set.editor({
 				flat: true,
 				form: f,
-				back: () => { uci.unload('neophoenix'); uci.load('neophoenix').then(() => this.list()); },
+				back: () => { uci.unload('neophoenix'); uci.load('neophoenix').then(() => this.list(true)); },
 				saved: () => this.list(),
 				save: (v) => {
 					this.mwSection();
@@ -558,25 +560,32 @@ return view.extend({
 		/* Mbit/s */
 		const cap = q && +q.download && +q.upload ? { down: +q.download / 1000, up: +q.upload / 1000, src: _('Smart Queues rates') }
 			: t ? { down: +t.down, up: +best('up').up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
-		const cell = E('span', { 'data-tip': cap ? null : _('Run a speed test (or set Smart Queues rates) so the line capacity is known.') }, [ '-' ]);
+		const key = cap ? `${dev}|${cap.down}|${cap.up}` : null;
+		const kept = key && this.peaks?.[s['.name']]?.key == key ? this.peaks[s['.name']] : null;
+		const cell = E('span', { 'class': kept?.cls || null, 'data-tip': cap ? kept?.tip || null : _('Run a speed test (or set Smart Queues rates) so the line capacity is known.') }, [ cap && kept?.text || '-' ]);
 
-		if (!cap)
+		/* read again every 5 minutes, the last answer shown meanwhile */
+		if (!cap || kept && Date.now() - kept.at < 300000)
 			return cell;
+		const p = (this.peaks ??= {})[s['.name']] = { ...kept, key, at: Date.now() };
 
 		chart.rrd(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, '1d', 'MAX').then((r) => {
 			/* if_octets: rx, tx bytes/s; the WAN's rx is the download */
 			const peak = (k) => Math.max(0, ...((r?.cols?.[k] || []).filter((v) => v != null))) * 8 / 1e6;
 			const d = peak(0), u = peak(1);
 
-			if (!r || (!d && !u))
-				return cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.');
+			if (!r || (!d && !u)) {
+				p.tip = _('No peak-rate history yet; it starts after a few minutes.');
+				return this.update();
+			}
 
 			const pct = (v, c) => `${Math.round(v / c * 100)}%`;
 			const hi = Math.max(d / cap.down, u / cap.up) >= 1;
 
-			cell.className = hi ? 'u-dwarn' : '';
-			cell.dataset.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s, against ↓ %s, ↑ %s Mbit/s (%s)').format(d.toFixed(1), u.toFixed(1), cap.down.toFixed(0), cap.up.toFixed(0), cap.src);
-			dom.content(cell, `${pct(d, cap.down)} / ${pct(u, cap.up)}`);
+			p.cls = hi ? 'u-dwarn' : null;
+			p.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s, against ↓ %s, ↑ %s Mbit/s (%s)').format(d.toFixed(1), u.toFixed(1), cap.down.toFixed(0), cap.up.toFixed(0), cap.src);
+			p.text = `${pct(d, cap.down)} / ${pct(u, cap.up)}`;
+			this.update();
 		});
 
 		return cell;
@@ -592,9 +601,141 @@ return view.extend({
 	 * below it), the port table with each port's WAN assignment, then Flow
 	 * Control and Automatic Speed Test. Offloading, fibre bring-up, speed
 	 * test history and latency targets are under Advanced.
+	 *
+	 * The page is drawn once. After that update() brings the connections, the
+	 * ports and WAN Priority to their new state in place (cui.settle: rows
+	 * slide, fade in and fade out); the sections below are drawn again only
+	 * when the settings they show have changed, or with again.
 	 */
-	list() {
+	list(again) {
 		history.replaceState(null, '', location.pathname);
+		this.update(true);
+		/* what a connection's switch, its name and the order change is not shown there */
+		const key = JSON.stringify([ 'network', 'firewall', 'dhcp', 'sqm', 'neophoenix' ].map((c) => uci.sections(c)),
+			(k, v) => [ 'disabled', 'cortex_off', 'order', 'cortex_speed', 'enabled_wan' ].indexOf(k) >= 0 ? undefined : v);
+		if (again || key != this.restKey) {
+			this.restKey = key;
+			dom.content(this.rest, this.sections());
+		}
+		if (!this.rest.parentNode)
+			this.root.appendChild(this.rest);
+	},
+
+	/* saved and active (or put back): what is up now, without a page reload */
+	applied() {
+		this.list();
+		this.soon = Date.now() + 40000;
+		return Promise.all([ this.tick(), L.resolveDefault(wanform.load(), null) ]);
+	},
+
+	/*
+	 * The connections' state, every 3 s: one light question; ports, uplink and
+	 * providers only after a change (and for 40 s after it, while addresses and
+	 * names still come in) or every 15 s. Quiet while a change is being saved.
+	 */
+	tick() {
+		const busy = () => document.documentElement.classList.contains('u-switching');
+
+		if (document.hidden || this.ticking || busy() || !this.root.isConnected)
+			return Promise.resolve();
+		this.ticking = true;
+		return set.ifaces().then((ifs) => {
+			if (!ifs.length) return;	/* no answer: as it was */
+			const now = Date.now();
+			const key = JSON.stringify(ifs.map((i) => [ i.interface, i.up, i.available, i.l3_device, Math.floor((i.uptime || 0) / 60),
+				(i['ipv4-address'] || []).map((a) => a.address), (i['ipv6-address'] || []).map((a) => a.address), (i['ipv6-prefix'] || []).map((a) => a.address) ]));
+			const ups = ifs.filter((i) => i.up).map((i) => i.interface).sort().join();
+
+			if (this.ups != null && ups != this.ups) this.soon = now + 40000;
+			this.ups = ups;
+			if (key == this.liveKey && !(this.soon > now) && now - (this.fullAt || 0) < 15000) return;
+			this.fullAt = now;
+			/* a connection this page does not know (a phone just plugged in), or one that is gone */
+			const names = ifs.filter((i) => !i.dynamic).map((i) => i.interface).sort().join();
+			const news = this.names != null ? names != this.names : ifs.some((i) => !i.dynamic && !uci.get('network', i.interface));
+			const conf = news && !cui.formDrawer?.isOpen ? (uci.unload([ 'network', 'firewall' ]), uci.load([ 'network', 'firewall' ])) : null;
+
+			return Promise.all([ L.resolveDefault(data.load(true, { bandwidth: false }), null), L.resolveDefault(callIsp(), null), L.resolveDefault(callHealth(), null), conf ])
+				.then(([ snap, isp, health ]) => {
+					if (busy()) return;
+					if (!news || conf) this.names = names;
+					this.liveKey = key;
+					this.live = {};
+					ifs.forEach((i) => this.live[i.interface] = i);
+					if (snap) this.snap = snap;
+					if (isp) this.isp = isp;
+					if (health?.now) this.health = health;
+					this.update();
+				});
+		}).catch((e) => console.warn('internet', e)).finally(() => { this.ticking = false; });
+	},
+
+	/* all: after a change made here (a choice that was not kept goes back) */
+	update(all) {
+		if (!this.rest) this.rest = E('div', { 'class': 'u-it-rest' });
+		const c = this.connections();
+		const gp = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
+		const rowsOf = (n) => [ ...n.querySelectorAll('tbody > tr') ];
+		const heads = (n) => [ ...n.querySelectorAll('th') ].map((h) => h.textContent).join('|');
+		const names = c.rows.map((s) => this.inetName(s['.name'])).join('|');
+
+		if (!this.conns) {
+			cui.sign(rowsOf(c.table));
+			this.conns = set.box(null, null, cui.colSizer(c.table, 'internet'), c.links);
+			/* a mobile modem in front: its band and signal, at the right end of the links */
+			this.conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (w) => this.modemModel(w),
+				(n) => { const s = this.wans().find((x) => x['.name'] == n); if (s) this.edit(s); }));
+			this.root.appendChild(this.conns);
+		}
+		else {
+			const was = this.conns.querySelector('.u-stbl-wrap'), bar = this.conns.querySelector('.u-slinks');
+
+			if (heads(was) != heads(c.table)) {
+				cui.sign(rowsOf(c.table));
+				was.replaceWith(cui.colSizer(c.table, 'internet'));
+			}
+			else
+				cui.settle(was.querySelector('tbody'), rowsOf(c.table), was, all);
+			const btns = [ ...bar.children ].filter((x) => !x.matches('.u-modems')), next = [ ...set.links(c.links).children ];
+			if (btns.map((b) => b.textContent).join('|') != next.map((b) => b.textContent).join('|')) {
+				btns.forEach((b) => b.remove());
+				bar.prepend(...next);
+			}
+			if (this.connNames != null && names != this.connNames) modem.read();
+		}
+		this.connNames = names;
+
+		/* Gateway Ports and WAN Priority */
+		const kinds = gp.map((n) => n.className).join('|');
+		if (!this.gp || kinds != this.gpKinds) {
+			const box = E('div', { 'class': 'u-it-rest' }, gp.length ? [ set.box(null, null, gp) ] : []);
+
+			gp.forEach((n) => cui.sign([ ...rowsOf(n), ...n.querySelectorAll('.u-mw-wl > [data-k]') ]));
+			if (this.gp) this.gp.replaceWith(box); else this.conns.after(box);
+			this.gp = box;
+			this.gpKinds = kinds;
+		}
+		else gp.forEach((n) => {
+			const pri = n.matches('.u-mw-wmode'), old = this.gp.querySelector(pri ? '.u-mw-wmode' : '.u-gp-frow');
+			const swap = (q) => {
+				const o = old.querySelector(q), x = n.querySelector(q);
+
+				x._html = x.innerHTML;
+				if ((o._html ?? o.innerHTML) != x._html) o.replaceWith(x);
+			};
+
+			if (pri) {
+				cui.glide(old, () => swap('.u-flabel'));
+				cui.settle(old.querySelector('.u-mw-wl'), [ ...n.querySelectorAll('.u-mw-wl > [data-k]') ], old, all);
+				return;
+			}
+			[ '.u-gp-row', '.u-gp-leg' ].forEach(swap);
+			cui.settle(old.querySelector('tbody'), rowsOf(n), old.querySelector('.u-stbl-wrap'), all);
+		});
+	},
+
+	/* the connections' table: { table, rows, links } */
+	connections() {
 		/* a disconnected connection is left out (its settings stay and it comes
 		   back when plugged in): a phone or USB modem that is gone, an Ethernet
 		   WAN without a cable on its port, a repeater not joined to a network,
@@ -602,7 +743,7 @@ return view.extend({
 		   "Show Pre-configured WANs" lists them all. */
 		if (this.health === undefined) {
 			this.health = null;
-			L.resolveDefault(callHealth(), null).then((h) => { if (h?.now) { this.health = h; this.list(); } });
+			L.resolveDefault(callHealth(), null).then((h) => { if (h?.now) { this.health = h; this.update(); } });
 		}
 		const h = this.health;
 		const gone = (s) => {
@@ -618,7 +759,6 @@ return view.extend({
 		const wans = this.wans().filter((s) => !gone(s));
 		const reps = this.repeaters().filter((s) => !gone(s));
 		const isRep = (s) => /^trm_/.test(s['.name']);
-		const gw = this.snap?.uplink;
 		/* each connection's own time to 1.1.1.1 (cortex.extra wanping, asked
 		   every 20 s): the first latency target's figure was shown on every row */
 		if (!this.pingAt || Date.now() - this.pingAt > 20000) {
@@ -626,7 +766,7 @@ return view.extend({
 			L.resolveDefault(callWanPing(), null).then((m) => {
 				if (!m || JSON.stringify(m) == JSON.stringify(this.wanMs || {})) return;
 				this.wanMs = m;
-				this.list();
+				this.update();
 			});
 		}
 		const lat = (s) => {
@@ -674,7 +814,25 @@ return view.extend({
 			[ _('Peak Util.'), (s) => this.peakUtil(s), 'u-itu' ],
 			[ _('Latency'), lat, 'u-itl' ]
 		];
-		const advanced = this.advanced ??= !!location.hash;
+		/* (a row stays while its connection changes: opened as it is by then) */
+		const open = (s) => { const c = uci.get('network', s['.name']) || s; return isRep(c) ? this.editRepeater(c) : this.edit(c); };
+		const table = set.table(cols, byPrio, open, null, (s) => s['.name']);
+
+		table.querySelectorAll('tbody > tr').forEach((tr, i) => tr.classList.toggle('u-off', this.isOff(byPrio[i])));
+		return { table, rows: byPrio, links: [ [ _('Create New'), () => this.edit(null) ],
+			/* only when something is left out (or shown because of it) */
+			hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
+				this.showAll = !this.showAll;
+				cui.store('cortex.internet.showAll', this.showAll);
+				this.update();
+			} ] : null ] };
+	},
+
+	/* everything below the ports and WAN Priority */
+	sections() {
+		const wans = this.wans();
+		const gw = this.snap?.uplink;
+		const advanced = this.advanced ??= this.hashed;
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			this.mwHave() ? this.mwBox() : '',
 			E('div', { 'id': 'u-offload' }, set.box(_('Flow Offloading'), 'cpu', this.offload(), null, 'internet-offload')),
@@ -695,25 +853,7 @@ return view.extend({
 			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
 		} }, [ _('Advanced'), data.icon('chevron-down') ]);
 
-		const conns = set.box(null, null, cui.colSizer(set.table(cols, byPrio, (s) => isRep(s) ? this.editRepeater(s) : this.edit(s)), 'internet'),
-				[ [ _('Create New'), () => this.edit(null) ],
-					/* only when something is left out (or shown because of it) */
-					hidden || this.showAll ? [ this.showAll ? _('Hide Pre-configured WANs') : _('Show Pre-configured WANs'), () => {
-						this.showAll = !this.showAll;
-						cui.store('cortex.internet.showAll', this.showAll);
-						this.list();
-					} ] : null ]);
-		/* a mobile modem in front: its band and signal, at the right end of the links */
-		conns.querySelector('.u-slinks').appendChild(modem.node((n) => this.inetName(n), (w) => this.modemModel(w),
-			(n) => { const s = this.wans().find((x) => x['.name'] == n); if (s) this.edit(s); }));
-
-		dom.content(this.root, [
-			/* the repeater's uplink opens its own page, where its Wi-Fi networks are */
-			conns,
-			(() => {
-				const rows = [ this.portsBox(), this.mwOn() ? this.mwList(this.wans().concat(this.repeaters()).map((s) => s['.name'])) : '' ].filter(Boolean);
-				return rows.length ? set.box(null, null, rows) : '';
-			})(),
+		return [
 			/* Router Mode and DMZ (was its own page) */
 			this.modeNode ??= mode.render(this.md),
 			set.box(_('WAN Access'), 'globe', this.wanAccess(), null, 'internet-wan-access'),
@@ -728,7 +868,7 @@ return view.extend({
 			set.info(_('Per-provider WAN SLA and utilization history are unavailable. Live interface information and speed-test results are shown separately.')),
 			fold,
 			adv
-		]);
+		];
 	},
 
 	/*
@@ -1147,7 +1287,7 @@ return view.extend({
 			set.editor({
 				flat: true,
 				form: f,
-				back: () => { uci.unload('g2425g-gpon'); set.quiet(uci.load('g2425g-gpon'), null).then(() => this.list()); },
+				back: () => { uci.unload('g2425g-gpon'); set.quiet(uci.load('g2425g-gpon'), null).then(() => this.list(true)); },
 				save: (v) => {
 					if (!uci.get('g2425g-gpon', 'identity'))
 						uci.add('g2425g-gpon', 'identity', 'identity');
@@ -1224,6 +1364,7 @@ return view.extend({
 				form: f,
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
+				applied: () => this.applied(),
 				save: (v) => { this.setName(n, v.inetname); this.setModem(n, v.modem); this.setModemPass(v.mpass); return Promise.resolve(this.save(n, v, before)).then(() => this.setEnabled(n, s, v.enabled)); },
 				remove: () => { gone = true; return this.remove(n); },
 				removeLabel: _('Remove Connection'),
@@ -1241,6 +1382,7 @@ return view.extend({
 			form: f,
 			back: close,
 			saved: () => { close(); this.list(); },
+			applied: () => this.applied(),
 			save: (v) => this.save(null, v, before)
 		}));
 	},
@@ -1549,6 +1691,7 @@ return view.extend({
 			form: f,
 			back: close,
 			saved: () => { close(); this.list(); },
+			applied: () => this.applied(),
 			save: (v) => {
 				this.setName(n, v.inetname);
 				const put = (o, val) => set.put('network', n, o, val);
