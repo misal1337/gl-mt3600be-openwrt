@@ -63,6 +63,9 @@ const callZapretSet = rpc.declare({ object: 'cortex.tools', method: 'zapret_set'
 /* the repeater's Wi-Fi link (its station interface) */
 const callWifiInfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callWifiAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: [ 'device' ], expect: { results: [] } });
+/* the repeater: a hotel's login page still to be passed */
+const callRepeater = rpc.declare({ object: 'cortex.repeater', method: 'status', expect: { '': {} } });
+const PORTAL_URL = 'http://detectportal.firefox.com/canonical.html';
 const callSla = rpc.declare({ object: 'cortex.tools', method: 'sla', params: [ 'iface' ] });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const callVpnPins = rpc.declare({ object: 'cortex.extra', method: 'vpn_pins', expect: { pins: [] } });
@@ -399,6 +402,7 @@ return view.extend({
 			this.console,
 			E('div', { 'class': 'u-dmain' }, [
 				usbNote,
+				this.loginEl = E('div', { 'class': 'u-dusb', 'role': 'status', 'hidden': '' }),
 				dashw.box(null, [
 					E('div', { 'class': 'u-chart-bar' }, [
 						cui.cap([ { id: 'internet', label: _('Internet') }, { id: 'wifi', label: _('WiFi') } ], this.chartView, (view) => {
@@ -450,6 +454,12 @@ return view.extend({
 		});
 		zap();
 		poll.add(zap, 30);
+		/* asked only on a router that has a repeater network saved */
+		if (uci.sections('wireless', 'wifi-iface').some((w) => w.mode == 'sta' && L.toArray(w.network).some((n) => /^trm_/.test(n)))) {
+			const login = () => L.resolveDefault(callRepeater(), null).then((r) => this.loginNote(r));
+			login();
+			poll.add(login, 30);
+		}
 		/* the padlocks: asking openssl takes the router longer than the rest */
 		if (uci.sections('ddns', 'service').some((d) => d.enabled == '1'))
 			L.resolveDefault(callCerts(), []).then((c) => { if ((this.certs = c || []).length) this.draw(); });
@@ -576,6 +586,23 @@ return view.extend({
 		this.ispWait();
 
 		return E('div', {}, [ this.slotBox, root ]);
+	},
+
+	/* the Wi-Fi the repeater joined shows a login page: a line on top until it is
+	   passed. The page opens by the Primary, so with another connection in that
+	   place the link goes to the Repeater page instead */
+	loginNote(r) {
+		const portal = !!(r?.enabled && r.portal), own = /^trm_/.test(wanNow(this.snap)?.interface || '');
+		const shows = portal ? `${r.station?.ssid || ''}/${own}` : '';
+		if (shows === (this.loginShows || '')) return;
+		this.loginShows = shows;
+		this.loginEl.hidden = !portal;
+		dom.content(this.loginEl, !portal ? '' : [
+			E('i', { 'class': 'u-dusb-dot warn', 'aria-hidden': 'true' }),
+			_('%s needs a login').format(r.station?.ssid || _('The repeater\'s WiFi')),
+			own ? E('a', { 'class': 'u-link', 'href': PORTAL_URL, 'target': '_blank', 'rel': 'noopener' }, [ _('Open Login Page') ])
+				: E('a', { 'class': 'u-link', 'href': L.url('admin/settings/repeater') }, [ _('Open Repeater') ])
+		]);
 	},
 
 	/*

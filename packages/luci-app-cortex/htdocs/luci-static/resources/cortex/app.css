@@ -1172,3 +1172,5 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-dusb { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; background: var(--u-card); color: var(--u-t1); font-size: 13px; }
 .u-dusb span { color: var(--u-t3); }
 .u-dusb-dot { width: 8px; height: 8px; border-radius: 50%; background: #38c172; }
+.u-dusb-dot.warn { background: #e5b400; }
+.u-dusb[hidden] { display: none; }
