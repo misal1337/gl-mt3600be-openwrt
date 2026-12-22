@@ -90,7 +90,13 @@ function qmanager(dev, gw) {
 	if (type(j?.network) != 'object') return null;
 	const n = j.network, s = j.signal ?? {};
 	/* (service_status: connected, optimal, ... or the lack of one) */
-	const bands = filter(map(type(n.bands) == 'array' ? n.bands : [], (b) => band({ ...b, mhz: b.bandwidth_mhz })), heard);
+	/* right after a restart QManager gives its bands 0 dBm for a while, beside a
+	   good signal: the band is right, only its own readings are missing */
+	const sig = num(s.rsrp), good = sig != null && sig > -140 && sig < -20;
+	const bands = filter(map(type(n.bands) == 'array' ? n.bands : [], (b) => {
+		const r = band({ ...b, mhz: b.bandwidth_mhz });
+		return good && r.rsrp == 0 ? { ...r, rsrp: null, rsrq: null, sinr: null } : r;
+	}), (b) => heard(b) || (good && b.band && b.rsrp == null));
 	return { source: 'qmanager', connected: length(bands) > 0 && !match(`${n.service_status ?? ''}`, /^(no|not|search|disconn|unknown|offline)/), type: substr(`${n.type ?? ''}`, 0, 16),
 		carrier: substr(`${n.carrier ?? ''}`, 0, 40),
 		bands,
@@ -478,7 +484,8 @@ function hop2(iface, dev, gw) {
 
 const HOP2 = (getenv('NP_HOP2') ?? trim(sh('uci -q get neophoenix-labels.modem_scan.hop2'))) == '1'; // (NP_HOP2: tests)
 const old = parse(fs.readfile(OUT) ?? '') ?? {};
-let wans = {}, none = {};
+/* seen: when a gateway last answered as a modem */
+let wans = {}, none = {}, seen = {};
 
 for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interface ?? []) {
 	const dev = i.l3_device ?? i.device;
@@ -536,6 +543,10 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 		return null;
 	};
 	const id = `${dev} ${gw}`;
+	/* a modem that restarts is silent for a minute or two, and its web page
+	   comes up late: not "no modem", it is asked on */
+	const recent = (id) => { const t = old.seen?.[id]; if (t == null || now < t || now - t >= RETRY) return false; seen[id] = t; return true; };
+	const known = recent(id);
 	let m = last?.hop || rest(id) ? null : find(gw);
 	/* (each time anew: the router in front may send this one another way now) */
 	const h2 = m || usbm || !HOP2 ? null : hop2(i.interface, dev, gw);
@@ -545,13 +556,14 @@ for (let i in parse(sh('ubus call network.interface dump 2>/dev/null'))?.interfa
 			through = h2.through;
 			m = find(h2.host, true);
 			through = null;
-			if (m) m.hop = h2.host;
-			else if (last?.hop != h2.host) none[id2] = now;
+			if (m) { m.hop = h2.host; seen[id2] = now; }
+			else if (!recent(id2) && last?.hop != h2.host) none[id2] = now;
 		}
 	}
+	if (m && !m.hop) seen[id] = now;
 	if (m) wans[i.interface] = { ...m, at: m.hop ?? gw, ...(usbm?.model && !m.model ? { model: usbm.model } : {}), t: now };
 	/* a modem that misses one answer is asked again next time */
-	else { keep(); if (!was && none[id] == null) none[id] = now; }
+	else { keep(); if (!was && !known && none[id] == null) none[id] = now; }
 }
 
 /* up to 2.10 a model typed in was kept for the connection (section modem): it
@@ -565,5 +577,5 @@ for (let n, m in wans) {
 	sh(`uci -q delete ${C}.modem.'${n}'; uci commit ${C}`);
 }
 
-fs.writefile(`${OUT}.new`, sprintf('%J\n', { t: now, wans, none }));
+fs.writefile(`${OUT}.new`, sprintf('%J\n', { t: now, wans, none, seen }));
 fs.rename(`${OUT}.new`, OUT);

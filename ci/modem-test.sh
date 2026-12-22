@@ -171,6 +171,19 @@ run
 ok "USB router modem: its status page" "$(J '@.wans.wwan.source') $(J '@.wans.wwan.bands[*].band' | tr '\n' ' ')$(J '@.wans.wwan.rsrp') $(J '@.wans.wwan.connected')" "qmanager N28 N78 -88 true"
 [ -x /usr/bin/mmcli ] && ok "USB router modem: ModemManager's model kept" "$(J '@.wans.wwan.model')" "VOS 5G"
 
+# 12. QManager after a restart: 0 dBm for its bands beside a good signal; and a
+#     modem that is silent while it restarts is not left alone for 10 minutes
+stick eth9
+printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mobile","bands":[{"band":"N78","bandwidth_mhz":100,"rsrp":0,"rsrq":0,"sinr":null}]},"signal":{"rsrp":-84,"rsrq":-11,"sinr":9}}' > $T/qm
+run
+ok "bands with 0 dBm: still in service" "$(J '@.wans.wwan.connected') $(J '@.wans.wwan.bands[*].band') $(J '@.wans.wwan.rsrp')" "true N78 -84"
+mv $T/qm $T/qm.off; run; run
+ok "modem restarting: nothing made up" "$(J '@.wans.wwan')" ""
+mv $T/qm.off $T/qm; run
+ok "modem back after a restart: shown at once" "$(J '@.wans.wwan.rsrp')" "-84"
+printf '{"network":{"type":"5G-SA","service_status":"no_service","bands":[{"band":"N78","rsrp":0}]},"signal":{"rsrp":null}}' > $T/qm; run
+ok "bands with 0 dBm and no signal: no service" "$(J '@.wans.wwan.connected') $(J '@.wans.wwan.bands[*].band')" "false "
+
 # 13. a modem behind the router in front (hop 2)
 stick eth9; echo 192.168.225.1 > $T/hop; echo 192.168.225.1 > $T/far; rm -f $T/farlog
 printf '{"network":{"type":"5G-SA","service_status":"optimal","carrier":"Test Mobile","bands":[{"band":"N78","bandwidth_mhz":100,"rsrp":-74,"rsrq":-12,"sinr":3}]},"signal":{"rsrp":-74,"rsrq":-12,"sinr":3}}' > $T/qm
