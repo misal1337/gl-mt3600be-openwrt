@@ -186,10 +186,25 @@ function wanPicked(s, sel) {
 	return sel == FIRST ? shown[0] || l[0] : shown.filter((i) => i.interface == sel)[0] || null;
 }
 
+/* Access Point mode: no Internet connection of our own, the default route is
+   the LAN's. The port the router in front is plugged into, whichever it is
+   (the bridge's own counters miss what it passes on to Wi-Fi). The last one
+   found is kept while its cable is in: the bridge forgets a quiet device. */
+let apPort = null;
+function apUplink(s) {
+	if (s?.uplink?.kind != 'lan' || wanList(s).length) return null;
+	const up = s.ports.filter((p) => p.up).map((p) => p.device);
+	const gw = s.clients.filter((c) => c.gateway && up.includes(c.port))[0]?.port;
+	apPort = gw || (up.includes(apPort) ? apPort : up.length == 1 ? up[0] : null);
+	return apPort ? { name: apPort, label: _('LAN uplink'), facing: false } : null;
+}
+
 /* the device whose counters stand for Internet traffic (see the header);
    sel: a connection picked on the dashboard */
 function uplinkDev(s, sel) {
 	if (vpnPick) return vpnPick;
+	const ap = apUplink(s);
+	if (ap) return ap;
 	const u = s.uplink;
 	const p = wanPicked(s, sel);
 	const w = p || (u && u.kind != 'lan' ? wanNow(s) : s.wans.filter((i) => i.up)[0]);
@@ -809,7 +824,7 @@ return view.extend({
 		   line, which has its traffic already, and most tunnels (AmneziaWG,
 		   OpenVPN, ...) have no history, so the chart stayed empty while one
 		   Internet connection's own was there to show */
-		const up = this.dev && !this.dev.facing && !this.dev.vpn && (!this.activeOnly || isUp(this.dev.name)) ? [ this.dev ] : [];
+		const up = this.dev && !this.dev.facing && !this.dev.vpn && (!this.activeOnly || isUp(this.dev.name) || apUplink(this.snap)?.name == this.dev.name) ? [ this.dev ] : [];
 		/* the IPv6 companions (wan6, usb6) share their device: listed once */
 		const wired = wanList(this.snap).filter((w) => !this.activeOnly || there(w)).map((w) => ({ name: w.device || w.l3_device || w.interface,
 			label: on(w) ? data.connName(w.interface) : `${data.connName(w.interface)} (${there(w) ? _('not connected') : _('gone')})`, facing: false,
