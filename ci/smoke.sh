@@ -893,6 +893,10 @@ log "DDNS while a VPN carries all traffic"
 S 'sh -s' < "$TOP/ci/ddns-test.sh" > "$W/ddnsgate.txt" 2>&1; cat "$W/ddnsgate.txt"
 grep -q '^PASS' "$W/ddnsgate.txt" || bad "DDNS and VPN: no result"; ! grep -q '^FAIL' "$W/ddnsgate.txt" || bad "DDNS and VPN: $(grep '^FAIL' "$W/ddnsgate.txt" | tr '\n' ' ')"
 
+log "an OpenVPN tunnel that is up but does not answer"
+S 'sh -s' < "$TOP/ci/ovpn-again-test.sh" > "$W/ovpnagain.txt" 2>&1; cat "$W/ovpnagain.txt"
+grep -q '^PASS' "$W/ovpnagain.txt" || bad "OpenVPN restart: no result"; ! grep -q '^FAIL' "$W/ovpnagain.txt" || bad "OpenVPN restart: $(grep '^FAIL' "$W/ovpnagain.txt" | tr '\n' ' ')"
+
 log "port forwards while a VPN carries all traffic"
 S 'sh -s' < "$TOP/ci/wan4back-test.sh" > "$W/w4b.txt" 2>&1; cat "$W/w4b.txt"
 grep -q SKIP "$W/w4b.txt" || { grep -q '^PASS' "$W/w4b.txt" || bad "way back: no result"; ! grep -q '^FAIL' "$W/w4b.txt" || bad "way back: $(grep '^FAIL' "$W/w4b.txt" | tr '\n' ' ')"; }

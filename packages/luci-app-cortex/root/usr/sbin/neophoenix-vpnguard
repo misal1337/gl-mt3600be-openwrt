@@ -39,6 +39,8 @@ BLK=$RUN/vpn.blocked
 DDNS_OFF=$RUN/ddns.paused
 FAILS=$RUN/vpn.fails
 FALLBACK=$RUN/vpn.fallback
+OVRX=$RUN/vpn.ovpnrx	# "<tunnel> <bytes received>" at its last unanswered check
+OVAGAIN=$RUN/vpn.ovpnagain	# uptime when an OpenVPN tunnel was last restarted for not answering
 V6DEV=$RUN/vpn.v6block
 V6TUN=$RUN/vpn.v6tunnel
 V6FAIL=$RUN/vpn.v6fails
@@ -292,6 +294,32 @@ tunnel_ok() {
 	return 1
 }
 
+# An OpenVPN tunnel can stay "up" with a dead session: over UDP, without a
+# keepalive from the server, a failed key renewal is only repeated ("TLS
+# handshake failed"), OpenVPN does not start over. Reported after a night
+# without power: the clock jumps by hours once the time is known. Restarted
+# here, as by turning it off and on by hand: after 3 unanswered checks, or at
+# the first one when the clock jumped since it came up. Not while anything
+# still arrives through it (a VPN that only drops pings), and at most every
+# 10 minutes.
+ovpn_again() { # $1: its interface, $2: unanswered checks so far
+	local n=$1 rx was up ut last
+	rx=$(cat "/sys/class/net/$n/statistics/rx_bytes" 2>/dev/null)
+	was=$(cat "$OVRX" 2>/dev/null)
+	echo "$n $rx" > "$OVRX"
+	ut=$(cut -d. -f1 /proc/uptime)
+	up=$(sed -n 's/^up=//p' "$RUN/ovpn-$n" 2>/dev/null)
+	# (up for longer than the router runs: the clock jumped)
+	if [ -z "$up" ] || [ $(($(date +%s) - up)) -le $((ut + 60)) ]; then
+		[ "$2" -ge 3 ] && [ "$was" = "$n $rx" ] || return 0
+	fi
+	last=$(cat "$OVAGAIN" 2>/dev/null)
+	[ -z "$last" ] || [ $((ut - last)) -ge 600 ] || return 0
+	echo "$ut" > "$OVAGAIN"
+	log "VPN: openvpn $n is up but does not answer: restarted"
+	ifup "$n" >/dev/null 2>&1 9>&-
+}
+
 # The tunnel stopped answering (3 checks, a minute apart): without the Kill
 # Switch, the traffic goes back to the WAN (Multi-WAN) until it answers
 # again; with it, it stays blocked. Prints "ok" or "down".
@@ -314,6 +342,7 @@ health() {
 	fi
 	f=$(( $(cat "$FAILS" 2>/dev/null || echo 0) + 1 ))
 	echo "$f" > "$FAILS"
+	[ "$k" != openvpn ] || ovpn_again "$n" "$f"
 	if [ "$f" -ge 3 ] && [ "$(uci -q get "network.$n.cortex_killswitch")" != 1 ]; then
 		[ -f "$FALLBACK" ] || { : > "$FALLBACK"; log "VPN: $k $n does not answer (server down, subscription or key?), traffic uses the WAN until it does (no Kill Switch)"; }
 		echo down
