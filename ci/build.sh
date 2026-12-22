@@ -460,8 +460,12 @@ snapshot) OWRT="SNAPSHOT $SNAP"; FLAV=dev ;;
 esac
 printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FILES/etc/cortex-release"
 
-# DNS over HTTP/3: the feed's init script of https-dns-proxy, with one line more:
-# an instance with -q loads the libcurl of packages/neophoenix-h3. The image's
+# Encrypted DNS: the feed's init script of https-dns-proxy, with two lines more:
+# - HTTP/3: an instance with -q loads the libcurl of packages/neophoenix-h3;
+# - while a VPN or an exit node carries all traffic (neophoenix-vpnguard's rules
+#   991 and 992; it restarts the proxies then), only IPv4 is used: that goes
+#   through the tunnel, the router's own IPv6 went out by the WAN, past it.
+# The image's
 # package must be of this version (checked at the end).
 HDP=$(readlink -f "$SDK/feeds/packages/net/https-dns-proxy")
 HDPV=$(sed -n 's/^PKG_VERSION:=//p' "$HDP/Makefile")-r$(sed -n 's/^PKG_RELEASE:=//p' "$HDP/Makefile")
@@ -471,9 +475,12 @@ awk -v v="$HDPV" '
 	{ print }
 	/^\tprocd_set_param command \$PROG \$PROG_param$/ {
 		print "\tcase \" $PROG_param \" in *\" -q \"*) procd_set_param env LD_LIBRARY_PATH=/usr/lib/neophoenix/h3 ;; esac"
+	}
+	/^\tconfig_get force_ip_family +"\$cfg"/ {
+		print "\tip rule show 2>/dev/null | grep -qE \"^99[12]:\" && force_ip_family=ipv4"
 	}' "$HDP/files/etc/init.d/https-dns-proxy" > "$FILES/etc/init.d/https-dns-proxy"
 chmod 755 "$FILES/etc/init.d/https-dns-proxy"
-[ "$(grep -c 'neophoenix/h3' "$FILES/etc/init.d/https-dns-proxy")" = 1 ] || { echo "https-dns-proxy's init script has changed: no place for HTTP/3"; exit 1; }
+[ "$(grep -c 'neophoenix/h3' "$FILES/etc/init.d/https-dns-proxy")$(grep -c 'force_ip_family=ipv4$' "$FILES/etc/init.d/https-dns-proxy")" = 11 ] || { echo "https-dns-proxy's init script has changed: no place for our lines"; exit 1; }
 sh -n "$FILES/etc/init.d/https-dns-proxy"
 
 log "Image Builder $VER"
