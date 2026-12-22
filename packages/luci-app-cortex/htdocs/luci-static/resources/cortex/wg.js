@@ -4,12 +4,13 @@
 'require rpc';
 'require uci';
 'require cortex.set as set';
+'require cortex.qr as qr';
 
 /*
  * WireGuard helpers for Settings > VPN: keys through luci-proto-wireguard's
  * rpc (luci.wireguard), the UCI model of servers, tunnels and peers, free
  * subnets and addresses, and the client configuration (text, download,
- * copy, QR code drawn with luci-lib-uqr, MIT). Licensed to the public under
+ * copy, QR code: cortex/qr.js). Licensed to the public under
  * the Apache License 2.0.
  */
 
@@ -181,26 +182,7 @@ return baseclass.extend({
 	/* the configuration with Download, Copy and its QR code */
 	confNode(text, file) {
 		const ta = E('textarea', { 'class': 'u-mono', 'readonly': '', 'rows': 11, 'spellcheck': 'false', 'style': 'width:100%;font-size:11px' }, [ text ]);
-		const qr = E('div', { 'style': 'max-width:300px;margin:12px auto 0;background:#fff;border-radius:4px' });
 		const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
-
-		L.require('uqr').then((uqr) => {
-			/* border 4: the quiet zone QR readers need around the code */
-			const svg = E(uqr.renderSVG(text, { pixelSize: 4, border: 4, whiteColor: 'white', blackColor: 'black' }));
-			/* uqr gives a fixed width and height but no viewBox: scaled by CSS
-			   the browser cut the code off at the box edge (a WireGuard
-			   configuration is ~70 modules, 280 px at 4 px), so it could not be
-			   read; with the viewBox it scales to the box */
-			const w = svg.getAttribute('width'), h = svg.getAttribute('height');
-
-			svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-			svg.removeAttribute('width');
-			svg.removeAttribute('height');
-			svg.setAttribute('shape-rendering', 'crispEdges');
-			svg.setAttribute('style', 'width:100%;height:auto;display:block');
-			svg.setAttribute('aria-label', _('QR code of the configuration'));
-			dom.content(qr, svg);
-		}).catch(() => qr.remove());
 
 		return E('div', {}, [
 			set.info(_('Import this into the WireGuard app on the device, or scan the QR code. It holds the client\'s private key: share it only with that device.')),
@@ -226,7 +208,7 @@ return baseclass.extend({
 				} }, [ _('Copy') ]),
 				msg
 			]),
-			qr
+			qr.node(text, _('QR code of the configuration'))
 		]);
 	}
 });
