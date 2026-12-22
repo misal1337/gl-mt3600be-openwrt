@@ -289,6 +289,7 @@ return view.extend({
 			f.select('sw', _('Side Switch'), sw.action || 'none', [
 				[ 'none', _('Does nothing') ],
 				[ 'wifi', _('Wi-Fi on / off') ],
+				[ 'repeater', _('Repeater on / off') ],
 				[ 'leds', _('LEDs on / off') ]
 			].concat(vpns.length ? [ [ 'vpn', _('VPN tunnel on / off') ] ] : []), {
 				help: _('Position now: %s. "On" is the position the switch is in when it shows On here; moving it applies the setting at once, and the position counts again at every start.')

@@ -7,7 +7,7 @@
 #                      a restart at that time; never within 15 minutes of
 #                      boot (a clock that is wrong after boot cannot loop it)
 #   schedule 'leds'    enabled, off HH:MM, on HH:MM: the LEDs dark at night
-#   switch 'switch'    action none|wifi|vpn|leds (+ iface for vpn): what the
+#   switch 'switch'    action none|wifi|repeater|vpn|leds (+ iface for vpn): what the
 #                      side switch does; "on" = the position the switch
 #                      reports as pressed (Management shows where it is now)
 #   parental <name>    enabled, mac (list), always (1 = Internet paused),
@@ -278,6 +278,21 @@ switch_now() {
 	esac
 }
 
+# the repeater follows the switch: the Repeater page's own Turn On / Turn Off
+# (our Wi-Fi networks stay). In the background: rpcd may not be up yet at boot,
+# and a switch flicked there and back counts once, by where it stays. Nothing
+# to do when it is so already: a restart must not reload the Wi-Fi for it.
+switch_repeater() {
+	local want=0
+	sleep 2
+	[ "$(cat "$RUN/switch" 2>/dev/null)" = "$1" ] || return 0
+	[ "$1" = on ] && want=1
+	[ "$(uci -q get travelmate.global.trm_enabled || echo 0)" = $want ] && return 0
+	ubus -t 60 wait_for cortex.repeater >/dev/null 2>&1
+	if [ $want = 1 ]; then ubus call cortex.repeater enable '{"on":true}'
+	else ubus call cortex.repeater enable '{"on":false}'; fi >/dev/null 2>&1 || log "switch $1: the repeater did not answer"
+}
+
 switch_do() {
 	local pos=$1 act ifc
 	echo "$pos" > "$RUN/switch"
@@ -286,6 +301,9 @@ switch_do() {
 	case "$act" in
 	wifi)
 		if [ "$pos" = on ]; then wifi up; else wifi down; fi ;;
+	repeater)
+		[ -f /etc/config/travelmate ] || return 0
+		switch_repeater "$pos" </dev/null >/dev/null 2>&1 & ;;
 	vpn)
 		[ -n "$ifc" ] && uci -q get network."$ifc" >/dev/null || return 0
 		if [ "$pos" = on ]; then ifup "$ifc"; else ifdown "$ifc"; fi ;;

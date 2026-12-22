@@ -712,6 +712,16 @@ S 'uci set neophoenix.switch.action=leds; uci commit neophoenix; ACTION=released
 grep -q '^switch-leds-off$' "$W/sw.txt" || bad "switch: released did not force the LEDs off"
 tail -n 1 "$W/sw.txt" | grep -q '^0$' || bad "switch: pressed did not bring the LEDs back"
 
+log "side switch: action Repeater = the repeater off and on, our own networks untouched"
+S 'nets() { uci show wireless 2>/dev/null | grep -v "trm_" | md5sum; }; [ -f /etc/config/travelmate ] && ubus list cortex.repeater || { echo SKIP; exit 0; }
+	was=$(uci -q get travelmate.global.trm_enabled); uci set travelmate.global.trm_enabled=1; uci commit travelmate; n=$(nets)
+	uci set neophoenix.switch.action=repeater; uci commit neophoenix
+	ACTION=released sh /etc/rc.button/BTN_0; sleep 6; echo "off=$(uci -q get travelmate.global.trm_enabled)"
+	ACTION=pressed sh /etc/rc.button/BTN_0; sleep 6; echo "on=$(uci -q get travelmate.global.trm_enabled)"
+	[ "$n" = "$(nets)" ] && echo NETS_SAME
+	uci set neophoenix.switch.action=none; uci commit neophoenix; uci set travelmate.global.trm_enabled=${was:-0}; uci commit travelmate; /etc/init.d/travelmate stop' > "$W/swr.txt" 2>&1; cat "$W/swr.txt"
+grep -q '^SKIP$' "$W/swr.txt" || for x in off=0 on=1 NETS_SAME; do grep -qx "$x" "$W/swr.txt" || bad "switch: repeater, no $x"; done
+
 log "Multi-WAN: on writes mwan3's config and starts it, off stops it"
 S 'uci -q get network.wan >/dev/null || { uci set network.wan=interface; uci set network.wan.proto=none; uci set network.wan.device=eth9; uci set network.wan.np_smoke=1; uci commit network; }  # the x86 VM has no WAN of its own
 	uci set neophoenix.multiwan.enabled=1; uci set neophoenix.multiwan.mode=failover; uci add_list neophoenix.multiwan.order=wan
