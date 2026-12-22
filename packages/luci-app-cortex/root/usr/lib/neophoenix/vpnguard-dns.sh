@@ -86,6 +86,10 @@ vpn_dns() { # $1: the running VPN ("kind name") or empty
 				srv=$(for a in ${srv:-1.1.1.1 1.0.0.1}; do echo "server=$a@${dev:-$n}"; done)
 			fi
 			names=$(uci -q show network | sed -n "s/^network\.[^.]*\.endpoint_host='\(.*\)'$/\1/p" | grep '[a-zA-Z]' | grep -v : | sort -u)
+			# (OpenVPN: in its file, "remote <server> ...")
+			names="$names $(for a in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='openvpn'$/\1/p"); do
+				sed -n 's/^remote[[:space:]][[:space:]]*\([^[:space:]]*\).*/\1/p' "$(uci -q get "network.$a.config")" 2>/dev/null
+			done | grep '[a-zA-Z]' | grep -v : | sort -u)"
 			[ -x /usr/sbin/tailscaled ] && names="$names tailscale.com tailscale.io"
 			[ "${1% *}" = tailscale ] && names=""
 			# the connections' servers with their devices (not a tunnel's)
