@@ -9,6 +9,7 @@
 'require cortex.chanai as chanai';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
+'require cortex.qr as qr';
 'require rpc';
 
 /*
@@ -782,6 +783,10 @@ return view.extend({
 				return size >= 8 && size <= 63 ? null : _('Enter a password of 8–63 bytes.');
 			}
 		});
+		/* for guests' phones; only of the network as it is set, not of edits */
+		if (g && (personal(currentSecurity) || currentSecurity == 'none' || currentSecurity == 'owe'))
+			f.text(_('QR Code'), this.qrRow(g.ssid, personal(currentSecurity) ? key : null, on(source?.hidden)), {
+				show: (v) => v.ssid == g.ssid && v.encryption == currentSecurity && (!personal(currentSecurity) || (v.key == key && !!key)) });
 		f.select('network', _('Local Network'), network, choices, {
 			helpPopover: true, help: _('Devices that connect to this WiFi join the selected local network.'),
 			validate: (v) => v || (g && !network) ? null : _('Choose a local network for connected devices.')
@@ -876,6 +881,20 @@ return view.extend({
 			removeLabel: _('Remove WiFi'),
 			removeText: _('Remove the WiFi network %s from every radio?').format(g?.ssid)
 		}));
+	},
+
+	/* "Show QR Code": the code to join this WiFi, drawn when asked for */
+	qrRow(ssid, key, hidden) {
+		const box = E('div', { 'hidden': '' });
+		const btn = E('button', { 'type': 'button', 'class': 'u-link', 'aria-expanded': 'false', 'click': () => {
+			box.hidden = !box.hidden;
+			dom.content(box, box.hidden ? '' : [ qr.node(qr.wifi(ssid, key, hidden), _('QR code to join %s').format(ssid)),
+				E('div', { 'class': 'u-muted' }, [ _('Scan it with a phone\'s camera to join this WiFi. It holds the password.') ]) ].slice(0, key == null ? 1 : 2));
+			dom.content(btn, box.hidden ? _('Show QR Code') : _('Hide QR Code'));
+			btn.setAttribute('aria-expanded', String(!box.hidden));
+		} }, [ _('Show QR Code') ]);
+
+		return E('div', {}, [ btn, box ]);
 	},
 
 	/*
