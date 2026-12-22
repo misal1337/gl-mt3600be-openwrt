@@ -179,7 +179,7 @@ return view.extend({
 			}),
 			E('div', { 'class': 'u-doh-list' }, [
 				set.table([
-					[ _('DoH Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), E('div', { 'class': 'u-muted' }, [ s.resolver_url || '-' ]) ]) ],
+					[ _('DoH Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), s.force_http3 == '1' ? E('span', { 'class': 'u-muted' }, [ ' · HTTP/3' ]) : '', E('div', { 'class': 'u-muted' }, [ s.resolver_url || '-' ]) ]) ],
 					[ _('Bootstrap DNS'), (s) => E('span', { 'class': 'u-addrs' }, (s.bootstrap_dns || '').split(/[\s,]+/).filter(Boolean).map((a) => E('span', {}, [ a ]))) ],
 					[ _('Status'), (s) => {
 						const i = all.filter((x) => (x.command || []).indexOf(s.resolver_url) >= 0)[0];
@@ -227,6 +227,10 @@ return view.extend({
 			help: _('IPv4 and IPv6 addresses of plain DNS servers, used only to look up the server\'s own name. Separate them with commas. Empty: Cloudflare and Google.'),
 			validate: (v, a) => a.provider != 'custom' || !v || v.split(/[\s,]+/).filter(Boolean).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
 		});
+		/* https-dns-proxy -q: libcurl asks over QUIC first and takes HTTP/2 where
+		   that gets no answer */
+		f.check('h3', _('HTTP/3'), s?.force_http3 == '1', _('Use DNS over HTTP/3 (DoH3)'), { toggle: true,
+			help: _('Lookups go over QUIC (UDP port 443), which copes better with lost packets on WiFi and mobile connections. Where the server or the network does not allow it, the router uses normal DNS over HTTPS.') });
 
 		cui.drawer(title, (close) => set.editor({
 			title: title, creating: !s, applyLabel: !s ? _('Add') : null, form: f,
@@ -246,6 +250,7 @@ return view.extend({
 				}
 				set.put('https-dns-proxy', sid, 'resolver_url', p ? p[2] : v.url);
 				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : v.boot.split(/[\s,]+/).filter(Boolean).join(',') || null);
+				set.put('https-dns-proxy', sid, 'force_http3', v.h3 ? '1' : null);
 			},
 			remove: s ? () => uci.remove('https-dns-proxy', s['.name']) : null,
 			removeLabel: _('Remove Server')

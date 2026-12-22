@@ -63,7 +63,7 @@ JOBS=$(nproc)
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor
-	ustream-ssl ttyd openvpn collectd)
+	ustream-ssl ttyd openvpn collectd neophoenix-h3)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -116,7 +116,7 @@ IMAGE_PACKAGES=(
 	acme-acmesh acme-acmesh-dnsapi iputils-ping
 	# IPv4 over IPv6 (Internet › WAN editor): DS-Lite, MAP-E and MAP-T
 	ds-lite map kmod-nat46
-	https-dns-proxy luci-app-https-dns-proxy adblock-fast luci-app-adblock-fast
+	https-dns-proxy luci-app-https-dns-proxy neophoenix-h3 adblock-fast luci-app-adblock-fast
 	# adblock-fast works faster with these (it warns at every start without them)
 	grep sed coreutils-sort
 	# Region Blocking (CyberSecure): banIP country sets in nftables
@@ -415,7 +415,7 @@ log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
-	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' -o -name 'collectd*' \
+	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' -o -name 'collectd*' -o -name 'neophoenix-h3-*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
@@ -459,6 +459,22 @@ snapshot) OWRT="SNAPSHOT $SNAP"; FLAV=dev ;;
 *-SNAPSHOT) OWRT="${VER%-SNAPSHOT} branch $SNAP" ;;
 esac
 printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FILES/etc/cortex-release"
+
+# DNS over HTTP/3: the feed's init script of https-dns-proxy, with one line more:
+# an instance with -q loads the libcurl of packages/neophoenix-h3. The image's
+# package must be of this version (checked at the end).
+HDP=$(readlink -f "$SDK/feeds/packages/net/https-dns-proxy")
+HDPV=$(sed -n 's/^PKG_VERSION:=//p' "$HDP/Makefile")-r$(sed -n 's/^PKG_RELEASE:=//p' "$HDP/Makefile")
+mkdir -p "$FILES/etc/init.d"
+awk -v v="$HDPV" '
+	/^readonly PKG_VERSION=/ { print "readonly PKG_VERSION=\047" v "\047"; next }
+	{ print }
+	/^\tprocd_set_param command \$PROG \$PROG_param$/ {
+		print "\tcase \" $PROG_param \" in *\" -q \"*) procd_set_param env LD_LIBRARY_PATH=/usr/lib/neophoenix/h3 ;; esac"
+	}' "$HDP/files/etc/init.d/https-dns-proxy" > "$FILES/etc/init.d/https-dns-proxy"
+chmod 755 "$FILES/etc/init.d/https-dns-proxy"
+[ "$(grep -c 'neophoenix/h3' "$FILES/etc/init.d/https-dns-proxy")" = 1 ] || { echo "https-dns-proxy's init script has changed: no place for HTTP/3"; exit 1; }
+sh -n "$FILES/etc/init.d/https-dns-proxy"
 
 log "Image Builder $VER"
 N=$(pick 'openwrt-imagebuilder-[^ ]*\.tar\.zst')
@@ -550,6 +566,10 @@ for p in libustream-mbedtls20201210 ttyd openvpn-openssl; do
 	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
 		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
 done
+# our init script of https-dns-proxy (HTTP/3) is of the version in the image
+grep -qxF "https-dns-proxy - $HDPV" "$OUT"/*.manifest || {
+	echo "https-dns-proxy is not $HDPV (the SDK's feed is older or newer):"; grep '^https-dns-proxy' "$OUT"/*.manifest; exit 1; }
+grep -q '^neophoenix-h3 - ' "$OUT"/*.manifest || { echo "the image has no neophoenix-h3 (DNS over HTTP/3)"; exit 1; }
 # collectd: ours (packages/collectd, for when the feed has none) or the feed's,
 # which is taken when it is newer (5.12.3 since 2026-12-19); the plugins of the
 # statistics pages must be of the same version
