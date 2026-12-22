@@ -1,6 +1,8 @@
 # NeoPhoenix: OpenWrt 25.12's ustream-ssl (mbedtls only) with Server Name
 # Indication: the web page answers each name with /etc/ssl/sni/NAME.crt/.key
 # (patches/100-sni-certificates.patch). PKG_RELEASE 100 so the image takes it.
+# patches/001 and 002: the security fixes of OpenWrt's own package (25.12.7, -r2;
+# GHSA-w2jm-pvcf-5gwp). Ours replaces theirs: take over new patches from there.
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ustream-ssl
