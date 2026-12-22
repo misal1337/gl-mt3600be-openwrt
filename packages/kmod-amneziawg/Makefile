@@ -6,12 +6,13 @@ include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=amneziawg-linux-kernel-module
-PKG_VERSION:=3.1.20261113
+# upstream tag v3.1.20261113-02 (apk versions cannot have the -02)
+PKG_VERSION:=3.1.20261113.2
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/amnezia-vpn/amneziawg-linux-kernel-module.git
-PKG_SOURCE_VERSION:=v$(PKG_VERSION)
+PKG_SOURCE_VERSION:=v3.1.20261113-02
 PKG_MIRROR_HASH:=skip
 
 PKG_LICENSE:=GPL-2.0-only
