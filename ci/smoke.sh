@@ -663,10 +663,15 @@ for x in KEPT WAITS READY USED; do grep -q "^$x" "$W/resume.txt" || bad "update:
 S 'ubus call cortex.update file_install "{\"sha256\":\"x\"}"' > "$W/fi.txt" 2>&1; cat "$W/fi.txt"
 grep -q '"ok": false' "$W/fi.txt" || bad "file_install without a checked image"
 
-log "v0.3 features: packages (mwan3, pbr, conntrack, ksmbd, minidlna, lighttpd WebDAV)"
+# pbr is left out: it never got in here (its tests below bring a stub config).
+# mwan3 goes in last, by itself: it starts at once with its stock settings and
+# from then on the VM cannot download; pbr came after it, and the four tries
+# took 9 minutes of every run
+log "v0.3 features: packages (mwan3, conntrack, ksmbd, minidlna, lighttpd WebDAV)"
 S 'lim() { t=$1; shift; "$@" & p=$!; ( sleep $t; kill $p ) >/dev/null 2>&1 & k=$!; wait $p; rc=$?; kill $k 2>/dev/null; return $rc; }
 	for n in 1 2 3 4; do
-		lim 120 apk add curl mwan3 pbr conntrack ksmbd-server minidlna lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file >/tmp/apk.log 2>&1 && break
+		lim 120 apk add curl conntrack ksmbd-server minidlna lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file >/tmp/apk.log 2>&1 &&
+			lim 120 apk add mwan3 >/tmp/apk.log 2>&1 && break
 		echo "apk add, try $n:"; tail -n 5 /tmp/apk.log; ip route show default; nslookup downloads.openwrt.org 2>&1 | tail -n 3; sleep 10; lim 60 apk update 2>&1 | tail -n 2
 	done
 	/etc/init.d/lighttpd stop 2>/dev/null; /etc/init.d/lighttpd disable 2>/dev/null
