@@ -1268,31 +1268,17 @@ function book_traffic(rows) {
 		fs.rename(RATES + '.new', RATES);
 }
 
-function sample_traffic() {
-	const ap = cursor().get('neophoenix', 'mode', 'mode') == 'ap';
+// nlbwmon can stop answering for good: it waits without a limit for the kernel's
+// list of connections, which can get lost while connections come and go (VPNs
+// switched on and off). Asked directly, this program waited with it, and the
+// dashboard, Clients and Insights pages never loaded. So: asked by a child, 10
+// seconds at most, and one that does not answer is started again (at most every
+// 5 minutes).
+const NLBW_OUT = RUNDIR + '/nlbw.json';
+const CHILD_ENV = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' };
+let nlbw_busy = false, nlbw_again = null;
 
-	// the other counters: nothing to compare the last ones with
-	if (traffic_ap != null && ap != traffic_ap) {
-		for (let m in keys(traffic.totals)) delete traffic.totals[m];
-		for (let m in keys(rate_state)) delete rate_state[m];
-	}
-	traffic_ap = ap;
-
-	if (ap)
-		return book_traffic(wifi_rows());
-
-	if (!fs.access(NLBW, 'x'))
-		return;
-
-	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
-
-	if (!p)
-		return;
-
-	const txt = p.read('all');
-
-	p.close();
-
+function book_nlbw(txt) {
 	let d = null;
 
 	try { d = json(txt); }
@@ -1309,6 +1295,60 @@ function sample_traffic() {
 	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
 
 	book_traffic(rows);
+}
+
+function ask_nlbw() {
+	if (nlbw_busy)
+		return;
+
+	let late = false, limit = null;
+
+	const child = uloop.process('/bin/sh', [ '-c', `exec ${NLBW} -c json -g mac > ${NLBW_OUT} 2>/dev/null` ], CHILD_ENV, (code) => {
+		nlbw_busy = false;
+		limit?.cancel();
+
+		const txt = (code == 0 && !late) ? fs.readfile(NLBW_OUT) : null;
+
+		fs.unlink(NLBW_OUT);
+
+		if (txt && !traffic_ap)
+			book_nlbw(txt);
+	});
+
+	if (!child)
+		return;
+
+	nlbw_busy = true;
+	limit = uloop.timer(10000, () => {
+		late = true;
+		system(`kill -9 ${child.pid()} 2>/dev/null`);
+
+		if (nlbw_again != null && mono() - nlbw_again < 300)
+			return;
+
+		nlbw_again = mono();
+		log('nlbwmon does not answer, started again');
+		uloop.process('/etc/init.d/nlbwmon', [ 'restart' ], CHILD_ENV, () => {});
+	});
+}
+
+function sample_traffic() {
+	const ap = cursor().get('neophoenix', 'mode', 'mode') == 'ap';
+
+	// the other counters: nothing to compare the last ones with
+	if (traffic_ap != null && ap != traffic_ap) {
+		for (let m in keys(traffic.totals)) delete traffic.totals[m];
+		for (let m in keys(rate_state)) delete rate_state[m];
+	}
+	traffic_ap = ap;
+
+	if (ap)
+		return book_traffic(wifi_rows());
+
+	if (!fs.access(NLBW, 'x'))
+		return;
+
+	ask_nlbw();
 }
 
 // Remove a device: everything kept about it, and unlisted until it is heard again
