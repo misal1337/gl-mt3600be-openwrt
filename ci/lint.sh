@@ -84,6 +84,9 @@ while IFS= read -r f; do
 		catch (e) { console.log("== " + process.argv[1] + "\n" + e.message); process.exit(1); }' "$f" || bad=1
 done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/tests/*')
 
+# the Dynamic DNS form: what is typed, as ddns-scripts needs it
+node "$TOP/ci/ddns-form-test.js" || { echo "== the Dynamic DNS form"; bad=1; }
+
 # the updater's library tests (version compare, release parsing, gates):
 # wrong version handling offered v0.3 over and over again
 UP="$TOP/packages/cortex-update"
