@@ -184,7 +184,12 @@ return view.extend({
 		const mw = uci.get('neophoenix', 'multiwan') || {};
 		Object.keys(mw).filter((k) => /^(lb|weight)_/.test(k)).forEach((k) => set.put('neophoenix', 'multiwan', k, null));
 		if (mw.mode && mw.mode != 'failover') set.put('neophoenix', 'multiwan', 'mode', null);
-		set.put('neophoenix', 'multiwan', 'order', list.filter((n) => all.indexOf(n) >= 0 && this.mwLb(n) != 'off'));
+		const next = list.filter((n) => all.indexOf(n) >= 0 && this.mwLb(n) != 'off');
+		/* a connection whose port serves the LAN now keeps its place for its return */
+		L.toArray(uci.get('neophoenix', 'multiwan', 'order')).forEach((n, i) => {
+			if (uci.get('network', n, 'cortex_lan') == '1' && next.indexOf(n) < 0) next.splice(i, 0, n);
+		});
+		set.put('neophoenix', 'multiwan', 'order', next);
 	},
 
 	/* a connection's own ISP (looked up through it); older answers only
@@ -259,14 +264,27 @@ return view.extend({
 			if (p.usb)
 				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ data.portLabel(p.device) ]);
 			const cur = wanOn(p.device) || '';
+			/* Access Point: every port is on the network of the router in front (Router Mode) */
+			if (uci.get('neophoenix', 'mode', 'mode') == 'ap')
+				return E('span', { 'data-tip': _('In Access Point mode every port is a LAN port. Router Mode changes that.') }, [ _('LAN') ]);
+			/* the connection this port had before it became a LAN port */
+			const back = cur ? null : wan.parked(p.device);
+			const next = cur || back || wan.freeName();
+			/* the first WAN and the only one are parked with their settings
+			   (wan.toLan); an additional one is removed, as ever */
+			const park = !!cur && (eth.length == 1 || !/^wan\d+$/.test(cur)) && !wan.parked(p.device);
 			const sel = E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
 				'change': (ev) => {
 					const to = ev.target.value;
 					const go = () => {
-						if (to == NEW)
+						if (to == NEW && back)
+							wan.toWan(back);
+						else if (to == NEW)
 							/* one more Internet connection (wan2 ...) by DHCP on this port; its
 							   editor changes the rest. It joins WAN Priority by itself. */
 							wan.save(null, Object.assign(wan.read(null), { port: p.device, name: wan.freeName() }), this.ports);
+						else if (park)
+							wan.toLan(cur);
 						else
 							this.remove(cur);
 						set.commit().catch(() => null).then(() => this.list());
@@ -277,6 +295,21 @@ return view.extend({
 						(last ? _('This is the only built-in LAN port. After this, devices reach the router over Wi-Fi or a USB Ethernet adapter.') : null) : null;
 
 					if (!to || to == cur) return;
+					if (to == LAN && park) {
+						ev.target.value = cur;
+						const only = this.lastOn(cur);
+						ui.showModal(_('Use the %s port for the LAN?').format(this.connLabel(cur)), [
+							E('p', {}, [ _('Unplug the modem or the router in front from %s first: left in, its network and yours become one.').format(p.device) ]),
+							E('p', {}, [ only ? _('This is the only Internet connection that is on. The router is offline afterwards until the Repeater or a USB modem or phone connects.') :
+								_('The Internet then comes from your other connections.') ]),
+							E('p', { 'class': 'u-muted' }, [ _('Its settings are kept: choose %s here again to bring it back.').format(this.connLabel(cur)) ]),
+							E('div', { 'class': 'right' }, [
+								E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+								E('button', { 'type': 'button', 'class': 'btn cbi-button-negative important', 'click': () => { ui.hideModal(); go(); } }, [ _('Use for LAN') ])
+							])
+						]);
+						return;
+					}
 					if (to == LAN && !confirm(_('Remove the Internet connection %s and use this port for the LAN?').format(this.connLabel(cur)))) { ev.target.value = cur; return; }
 					if (last && !this.lanWifi()) {
 						ev.target.value = cur;
@@ -285,7 +318,7 @@ return view.extend({
 					}
 					if (!warn) return go();
 					ev.target.value = cur;
-					ui.showModal(_('Use this port for %s?').format(this.connLabel(wan.freeName())), [
+					ui.showModal(_('Use this port for %s?').format(this.connLabel(next)), [
 						E('p', {}, [ warn ]),
 						E('div', { 'class': 'right' }, [
 							E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
@@ -297,12 +330,12 @@ return view.extend({
 				   is a WAN). Taking over another port's WAN is done in that
 				   connection's settings (Port) */
 				E('option', { 'value': cur ? LAN : '' }, [ cur ? _('LAN') : data.portLabel(p.device) ]),
-				E('option', { 'value': cur || NEW, 'selected': cur ? '' : null }, [ this.connLabel(cur || wan.freeName()) ])
+				E('option', { 'value': cur || NEW, 'selected': cur ? '' : null }, [ this.connLabel(next) ])
 			]);
 
-			/* the first WAN's port: its name, no drop-down */
-			if (cur && (eth.length == 1 || !/^wan\d+$/.test(cur)))
-				return E('span', {}, [ this.connLabel(cur) ]);
+			/* more than this connection on the port: its name, no drop-down */
+			if (park && (!wan.bridge() || wan.shared(cur)))
+				return E('span', { 'data-tip': _('Another interface uses this port too, so it cannot join the LAN.') }, [ this.connLabel(cur) ]);
 			return sel;
 		};
 		const conn = (p) => {

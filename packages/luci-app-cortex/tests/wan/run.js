@@ -15,8 +15,8 @@ const path = require('path');
 const SRC = path.join(__dirname, '../../htdocs/luci-static/resources/cortex/wan.js');
 const L = { toArray: (x) => x == null || x === '' ? [] : Array.isArray(x) ? x : String(x).split(/\s+/).filter(Boolean) };
 
-function world(sections) {
-	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
+function world(sections, sqm) {
+	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], sqm: (sqm || []).map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
 	let nid = 0;
 	const find = (c, sid) => confs[c].filter((s) => s['.name'] == sid)[0];
 	const uci = {
@@ -40,9 +40,9 @@ function world(sections) {
 		cidr(s) { const ip = L.toArray(s?.ipaddr)[0]; return ip ? (ip.indexOf('/') > 0 ? ip : `${ip}/${this.mask2bits(s.netmask || '255.255.255.0') ?? 24}`) : null; }
 	};
 	const code = fs.readFileSync(SRC, 'utf8');
-	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', code)({ extend: (o) => o }, uci, set, {}, {}, L, (s) => s);
+	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', code)({ extend: (o) => o }, uci, set, { model: () => null }, {}, L, (s) => s);
 
-	return { wan, net: (sid) => find('network', sid) || null };
+	return { wan, confs, net: (sid) => find('network', sid) || null };
 }
 
 let pass = 0, fail = 0;
@@ -142,6 +142,67 @@ t('new IPv4 over IPv6 connection gets a companion', () => {
 
 	wan.save(null, v, [ 'eth1' ]);
 	eq([ net('wan').proto, net('wan').tunlink, net('wan6')?.proto, net('wan6')?.device ], [ 'dslite', 'wan6', 'dhcpv6', 'eth1' ], 'new');
+});
+
+/* Gateway Ports: the WAN port as a LAN port, and back */
+const BR = { '.name': 'br', '.type': 'device', name: 'br-lan', type: 'bridge', ports: [ 'eth1' ] };
+const LANIF = { '.name': 'lan', '.type': 'interface', proto: 'static', device: 'br-lan' };
+const there = (w, sqm) => {
+	const x = world([ BR, LANIF ].concat(w), sqm);
+	const was = JSON.stringify(x.confs);
+
+	return Object.assign(x, { was, now: () => JSON.stringify(x.confs) });
+};
+const DHCP0 = [ { '.name': 'wan', '.type': 'interface', proto: 'dhcp', device: 'eth0' },
+	{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: 'eth0', cortex_v6pass: '1' } ];
+
+t('WAN port to LAN: parked, in the bridge, and back unchanged', () => {
+	const { wan, net, was, now } = there(DHCP0, [ { '.name': 'q', '.type': 'queue', interface: 'eth0', enabled: '1' } ]);
+
+	eq(wan.toLan('wan'), true, 'to LAN');
+	eq([ net('wan').disabled, net('wan6').disabled, net('br').ports ], [ '1', '1', [ 'eth1', 'eth0' ] ], 'parked');
+	eq([ wan.wans().length, wan.parked('eth0'), wan.parked('eth1'), wan.freeName() ], [ 0, 'wan', null, 'wan2' ], 'no connection meanwhile');
+	eq(wan.lastLan('eth1'), false, 'two LAN ports');
+	eq(wan.toWan('wan'), true, 'to WAN');
+	eq(now(), was, 'as before');
+});
+
+t('PPPoE at 1500 on a VLAN: the jumbo MTU goes with it', () => {
+	const { wan, net, confs } = there([ { '.name': 'wan', '.type': 'interface', proto: 'pppoe', device: 'eth0.744', mtu: '1500', username: 'u', password: 'p' },
+		{ '.name': 'wan6', '.type': 'interface', proto: 'dhcpv6', device: '@wan' } ]);
+	const jumbo = () => confs.network.filter((d) => d.mtu == '1508').map((d) => d.name);
+
+	wan.mtuDevs('eth0.744').forEach((d) => wan.devMtu(d, true, 'wan'));
+	eq(jumbo(), [ 'eth0', 'eth0.744' ], 'before');
+	wan.toLan('wan');
+	eq([ jumbo(), net('br').ports, net('wan').password ], [ [], [ 'eth1', 'eth0' ], 'p' ], 'LAN');
+	wan.toWan('wan');
+	eq([ jumbo(), net('br').ports, net('wan').disabled, net('wan6').disabled ], [ [ 'eth0', 'eth0.744' ], [ 'eth1' ], undefined, undefined ], 'WAN');
+});
+
+t('a connection that was off comes back off', () => {
+	const { wan, was, now } = there([ Object.assign({}, DHCP0[0], { disabled: '1', cortex_off: '1' }) ]);
+
+	wan.toLan('wan');
+	wan.toWan('wan');
+	eq(now(), was, 'still off');
+});
+
+t('a port something else uses stays a WAN', () => {
+	const { wan, was, now } = there(DHCP0.concat({ '.name': 'iptv', '.type': 'interface', proto: 'dhcp', device: 'eth0.10' }));
+
+	eq([ wan.shared('wan'), wan.toLan('wan') ], [ true, false ], 'refused');
+	eq(now(), was, 'nothing changed');
+});
+
+t('WAN 2 made and removed while the WAN is parked', () => {
+	const { wan, net } = there(DHCP0);
+
+	wan.toLan('wan');
+	wan.save(null, Object.assign(wan.read(null), { port: 'eth1', name: wan.freeName() }), [ 'eth0', 'eth1' ]);
+	eq([ net('wan2').device, net('br').ports, wan.lastLan('eth0') ], [ 'eth1', [ 'eth0' ], true ], 'swapped');
+	wan.remove('wan2', [ 'eth0', 'eth1' ]);
+	eq([ net('br').ports, wan.parked('eth0') ], [ [ 'eth0', 'eth1' ], 'wan' ], 'both LAN');
 });
 
 console.log(`${pass} passed, ${fail} failed`);
