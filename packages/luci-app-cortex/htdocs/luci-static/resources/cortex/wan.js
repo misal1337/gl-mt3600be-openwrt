@@ -85,7 +85,7 @@ return baseclass.extend({
 
 		/* the repeater's uplink (travelmate trm_wwan) belongs to Settings ›
 		   Repeater, not to this list */
-		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@' && !/^trm_/.test(s['.name']) && !s.cortex_onu);
+		return all.filter((s) => !owned.has(s['.name']) && String(s.device || '')[0] != '@' && !/^trm_/.test(s['.name']) && !s.cortex_onu && s.cortex_lan != '1');
 	},
 
 	bridge() {
@@ -110,6 +110,77 @@ return baseclass.extend({
 		const vd = uci.sections('network', 'device').filter((d) => d.name == dev && /^8021(q|ad)$/.test(d.type || ''))[0];
 
 		return vd ? String(vd.ifname || '') : dev.split('.')[0];
+	},
+
+	/*
+	 * The WAN port as a LAN port (Gateway Ports). Its connection is parked:
+	 * it stays in the configuration with every setting, disabled and marked
+	 * cortex_lan, and is no connection to the pages meanwhile (wans()).
+	 * toWan() puts it back as it was.
+	 */
+	parked(port) {
+		return uci.sections('network', 'interface').filter((s) => s.cortex_lan == '1' && !s.cortex_onu &&
+			!(/6$/.test(s['.name']) && uci.get('network', s['.name'].slice(0, -1), 'cortex_lan') == '1') && this.portOf(s['.name']) == port)[0]?.['.name'] || null;
+	},
+
+	/* the interfaces that go with connection n: its IPv6 half, its ONU/ONT access */
+	family(n) {
+		return [ n ].concat(this.companion(n)?.ours ? [ `${n}6` ] : [],
+			uci.sections('network', 'interface').filter((s) => s.cortex_onu == n).map((s) => s['.name']));
+	},
+
+	/* something other than connection n is on its port (another VLAN of the
+	   line, an interface made in LuCI): the port cannot join the LAN */
+	shared(n) {
+		const own = this.family(n), port = this.portOf(n);
+
+		return uci.sections('network', 'interface').some((s) => own.indexOf(s['.name']) < 0 && s.cortex_lan != '1' && s.device && this.portOf(s['.name']) == port);
+	},
+
+	toLan(n) {
+		const s = uci.get('network', n);
+		const b = this.bridge();
+		const port = this.portOf(n);
+
+		if (!s || !b || !port || this.shared(n))
+			return false;
+
+		/* the jumbo MTU of PPPoE at 1500 and the Smart Queue are the line's, not the LAN's */
+		if (s.proto == 'pppoe' && s.mtu == '1500')
+			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, false, n));
+		uci.sections('sqm', 'queue').filter((q) => q.interface == s.device && q.enabled == '1').forEach((q) => {
+			set.put('sqm', q['.name'], 'enabled', '0');
+			set.put('sqm', q['.name'], 'cortex_lan', n);
+		});
+		this.family(n).forEach((k) => {
+			/* one that was off already stays off when it comes back */
+			set.put('network', k, 'cortex_lan_off', uci.get('network', k, 'disabled') == '1' ? '1' : null);
+			set.put('network', k, 'cortex_lan', '1');
+			set.put('network', k, 'disabled', '1');
+		});
+		this.joinLan(port);
+		return true;
+	},
+
+	toWan(n) {
+		const s = uci.get('network', n);
+
+		if (s?.cortex_lan != '1')
+			return false;
+
+		this.leaveLan(this.portOf(n));
+		this.family(n).forEach((k) => {
+			set.put('network', k, 'disabled', uci.get('network', k, 'cortex_lan_off') == '1' ? '1' : null);
+			set.put('network', k, 'cortex_lan_off', null);
+			set.put('network', k, 'cortex_lan', null);
+		});
+		if (s.proto == 'pppoe' && s.mtu == '1500')
+			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, true, n));
+		uci.sections('sqm', 'queue').filter((q) => q.cortex_lan == n).forEach((q) => {
+			set.put('sqm', q['.name'], 'enabled', '1');
+			set.put('sqm', q['.name'], 'cortex_lan', null);
+		});
+		return true;
 	},
 
 	/* p is the LAN's only wired port (Beryl 7, Beryl AX and other routers
@@ -166,7 +237,7 @@ return baseclass.extend({
 		if (!b)
 			return;
 
-		const used = (port) => uci.sections('network', 'interface').some((x) => x.device && this.portOf(x['.name']) == port);
+		const used = (port) => uci.sections('network', 'interface').some((x) => x.device && x.cortex_lan != '1' && this.portOf(x['.name']) == port);
 		let list = L.toArray(b.ports).filter((x) => x != p);
 
 		if (from && !used(from) && (ports || []).indexOf(from) >= 0 && list.indexOf(from) < 0)
@@ -469,12 +540,16 @@ return baseclass.extend({
 			}
 		}
 
-		/* the port leaves the LAN bridge */
+		this.leaveLan(v.port);
+	},
+
+	/* the port leaves the LAN bridge */
+	leaveLan(port) {
 		const b = this.bridge();
 
-		if (b && L.toArray(b.ports).indexOf(v.port) >= 0) {
+		if (b && L.toArray(b.ports).indexOf(port) >= 0) {
 			const vm = vlan.model(vui.io);	/* before the port list changes */
-			const rest = L.toArray(b.ports).filter((p) => p != v.port);
+			const rest = L.toArray(b.ports).filter((p) => p != port);
 
 			set.put('network', b['.name'], 'ports', rest.length ? rest : null);
 			/* no port left: the LAN stays up for Wi-Fi and USB adapters */
@@ -605,10 +680,16 @@ return baseclass.extend({
 		this.drop(n);
 
 		/* give the port back to the LAN when nothing else uses it */
-		const b = this.bridge();
-		const used = uci.sections('network', 'interface').some((x) => String(x.device || '').split('.')[0] == port);
+		const used = uci.sections('network', 'interface').some((x) => x.cortex_lan != '1' && String(x.device || '').split('.')[0] == port);
 
-		if (b && port && (ports || []).indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0) {
+		if (port && (ports || []).indexOf(port) >= 0 && !used)
+			this.joinLan(port);
+	},
+
+	joinLan(port) {
+		const b = this.bridge();
+
+		if (b && L.toArray(b.ports).indexOf(port) < 0) {
 			const vm = vlan.model(vui.io);
 			const all = L.toArray(b.ports).concat([ port ]);
 
