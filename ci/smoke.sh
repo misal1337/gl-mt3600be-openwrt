@@ -589,6 +589,11 @@ uci delete network.wgtp; uci delete network.wgt; uci commit network; /etc/init.d
 for t in 'norm=1 nores=1 ep=[1-9]' RUNNING 'own=1 pub=0' 'pro=1 pub=0' 'tson=1 other=0' 'tsoff=1 magic=0' 'restarting=1' SAME RESOLVES; do grep -qE "^$t" "$W/vpndns.txt" || bad "VPN DNS: no '$t'"; done
 grep -q '^LEFT' "$W/vpndns.txt" && bad "VPN DNS: the tunnel's servers stayed after the VPN"
 
+log "Advanced (LuCI) > Dynamic DNS: no user name where the provider takes none"
+S 'cat > /tmp/dt.sh' < "$TOP/files/etc/uci-defaults/36-neophoenix-ddns-token"
+S 'apk add luci-app-ddns >/dev/null 2>&1; F=/www/luci-static/resources/view/ddns/overview.js; cp $F /tmp/ov.js && sh /tmp/dt.sh /tmp/ov.js && cp /tmp/ov.js /tmp/ov2.js && sh /tmp/dt.sh /tmp/ov2.js && cmp /tmp/ov.js /tmp/ov2.js && echo "function x(){}" > /tmp/other.js && sh /tmp/dt.sh /tmp/other.js && [ "$(cat /tmp/other.js)" = "function x(){}" ] && cat /tmp/ov.js; rm -f /tmp/dt.sh /tmp/ov.js /tmp/ov2.js /tmp/other.js' > "$W/ddnspage.js" 2>/dev/null
+node "$TOP/ci/ddns-luci-test.js" "$W/ddnspage.js" || bad "Advanced (LuCI) > Dynamic DNS: the token form"
+
 log "Dynamic DNS samples: one on a fresh router, none next to a real entry"
 S 'cat > /tmp/ds.sh' < "$TOP/files/etc/uci-defaults/31-neophoenix-ddns-samples"
 S 'cp -p /etc/config/ddns /tmp/ddns.sm 2>/dev/null; e() { printf "config service $1\n\toption lookup_host $2\n\toption domain $2\n\toption enabled $3\n"; }

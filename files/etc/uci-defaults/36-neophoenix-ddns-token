@@ -1,0 +1,20 @@
+#!/bin/sh
+# Advanced (LuCI) > Dynamic DNS asks every provider for a user name, also those
+# whose update address has none, such as Duck DNS: the form could not be saved
+# with the token alone. There it goes, and "Password" is called Token where the
+# address says so. A page of another version, without these lines, stays as it is.
+F=${1:-/www/luci-static/resources/view/ddns/overview.js}
+[ -f "$F" ] || exit 0
+grep -q npNoUser "$F" && exit 0
+U="o=s.taboption('basic',form.Value,'username',_(\"Username\"),_(\"Replaces \[USERNAME\] in Update-URL (URL-encoded)\"));o.modalonly=true;o.rmempty=false;"
+P="'password',_(\"Password\"),"
+D="_(\"Replaces \[DOMAIN\] in Update-URL (URL-encoded)\"));"
+[ "$(grep -o "$U" "$F" | wc -l)" = 1 ] && [ "$(grep -o "$P" "$F" | wc -l)" = 1 ] &&
+	[ "$(grep -o "$D" "$F" | wc -l)" = 1 ] && grep -q 'const service=uci\.get(' "$F" || exit 0
+T=$F.np
+sed -e "s|$U|const npNoUser=/^https?:/i.test(s.url\|\|'')\&\&!/\\\\[USERNAME\\\\]/i.test(s.url);if(!npNoUser){&}|" \
+	-e "s|$P|'password',/token=\\\\[PASSWORD\\\\]/i.test(s.url\|\|'')?_(\"Token\"):_(\"Password\"),|" \
+	-e "s|$D|_(\"Replaces [DOMAIN] in Update-URL (URL-encoded)\")+(service=='duckdns.org'?'<br />'+_(\"Only the name before .duckdns.org.\"):''));|" \
+	"$F" > "$T" && [ -s "$T" ] && grep -q npNoUser "$T" && cat "$T" > "$F"
+rm -f "$T"
+exit 0
