@@ -1,76 +1,174 @@
 #!/bin/sh
 # neophoenix-roam: keeps the repeater on the strongest access point of the
 # network it joined (hotels, offices and mesh homes have several with the
-# same name).
+# same name), also while the router is carried around, and the connection up
+# while it moves from one to the next.
 #
 # wpa_supplicant picks an access point when it connects and then stays.
 # After a failed attempt it also puts that access point on its ignore list
 # and never takes it off, so after a Wi-Fi restart the repeater can sit on a
-# far one at -80 dBm with a strong one right next to it. Every 20 s, while
-# the link is weaker than -67 dBm, this looks for an access point of the
-# same network and moves to it (clearing the ignore list first):
-#   - on the same channel: 8 dB stronger, at most once a minute;
-#   - on another channel: one radio carries the uplink and the router's own
-#     network, so a channel change briefly drops the router's Wi-Fi clients
-#     and a full scan takes the radio off its channel for a moment. So all
-#     channels are scanned at most every 5 minutes (every minute once the
-#     link has been below -80 dBm twice in a row), a move needs 12 dB, comes
-#     at most once in 10 minutes, and goes to a radar (DFS) channel, where
-#     the router's own network waits a minute, only below -80 dBm.
-#   Mesh homes and hotels mostly run their access points on different
-#   channels: with the same-channel rule alone (1.5) a far one at -75 dBm
-#   was never left (50-70 Mbps instead of 700+).
-# Roaming keeps the address on the same network (hotel portals stay logged
-# in). Logged with the tag neophoenix-roam.
-IV=20 WEAK=-67 GAIN=8 XGAIN=12 BAD=-80 COOL=60 SCANCOOL=300 XCOOL=600
-last=0 badn=0 lastscan=0 lastx=0
+# far one at -80 dBm with a strong one right next to it. The signal is read
+# every 4 s; below -67 dBm this looks for a better access point:
+#   - on the same channel (the radio does not leave it): 8 dB stronger, at
+#     most every 15 s. The router's own network stays on the air (hostapd's
+#     roam_hold, cortex-repeater uci-defaults-visible).
+#   - on the channels this network was seen on before, once below -70 dBm:
+#     12 dB stronger, at most once a minute. One radio carries the uplink and
+#     the router's own network, so that one moves too and its clients
+#     reconnect. A radar (DFS) channel, where it waits a minute, only after
+#     two readings below -80 dBm.
+#   - on every channel of the radio's band, to find new ones: every 5
+#     minutes, every minute below -75 dBm.
+#   A scan that finds nothing better makes the next one wait longer (8 s to
+#   a minute), unless the signal fell by another 4 dB: a router that stays
+#   at a weak place does not scan all the time.
+# Only in the radio's own band: 5 and 6 GHz are two radios (Slate 7 Pro), and
+# the interface of one cannot join an access point of the other.
+#
+# The address stays: netifd took the connection down at every change of the
+# access point (address released, DNS, Multi-WAN and VPNs started over).
+# With the option force_link on trm_wwan it does not, and this takes it
+# down when the link has really been gone for 3 s, and up when it is back.
+# The DHCP client then starts before the Wi-Fi has joined and asks every 3 s
+# only: it is told to ask at once when the link comes up, or travelmate finds
+# no address yet and starts the radio over.
+WEAK=-67 XWEAK=-70 POOR=-75 BAD=-80 GAIN=8 XGAIN=12 COOL=15 XCOOL=60 GRACE=3
+NET=trm_wwan
+last=-999 lastx=-999 lastscan=-999 lastfull=-999 wait=8 ssig=0 badn=0 known= kssid= full= fullfor=
+gone=0 isdown=0 link=0
 
 log() { logger -t neophoenix-roam "$*"; }
 ctl() { ubus call "wpa_supplicant.$1" control "{\"command\":\"$2\"}" 2>/dev/null | jsonfilter -e '@.result' 2>/dev/null; }
+uptime_s() { read -r now _ < /proc/uptime; now=${now%%.*}; }
+band_of() { if [ "$1" -lt 4900 ]; then echo 2; elif [ "$1" -lt 5925 ]; then echo 5; else echo 6; fi; }
+bss_of() { iw dev "$1" link 2>/dev/null | awk '/^Connected to/ { print $3 }'; }
 
-roam() {
-	local ifc=$1 link cur sig freq ssid now any best xok dfsok
-	link=$(iw dev "$ifc" link 2>/dev/null)
-	cur=$(echo "$link" | awk '/^Connected to/ { print $3 }')
-	[ -n "$cur" ] || { badn=0; return; }
-	sig=$(echo "$link" | awk '/signal:/ { print int($2) }')
-	freq=$(echo "$link" | awk '/freq:/ { print int($2) }')
-	ssid=$(echo "$link" | sed -n 's/^[[:space:]]*SSID: //p')
-	[ -n "$sig" ] && [ -n "$freq" ] && [ -n "$ssid" ] || return
-	if [ "$sig" -ge $WEAK ]; then badn=0; return; fi
-	if [ "$sig" -lt $BAD ]; then badn=$((badn + 1)); else badn=0; fi
-	now=$(cut -d. -f1 /proc/uptime)
-	[ $((now - last)) -ge $COOL ] || return
-	# all channels: every 5 minutes, every minute when the link is very bad
-	any=0
-	if [ $badn -ge 2 ] || [ $((now - lastscan)) -ge $SCANCOOL ]; then any=1; lastscan=$now; fi
-	xok=0; [ $badn -ge 2 ] || [ $((now - lastx)) -ge $XCOOL ] && xok=1
-	dfsok=0; [ $badn -ge 2 ] && dfsok=1
-	if [ $any = 1 ]; then ctl "$ifc" SCAN >/dev/null; else ctl "$ifc" "SCAN freq=$freq" >/dev/null; fi
-	sleep 4
-	# same channel: +GAIN; another one (if allowed now): +XGAIN, a radar
-	# channel (5260-5720 MHz) only when the link is very bad
-	best=$(ctl "$ifc" SCAN_RESULTS | awk -F'\t' -v s="$ssid" -v cur="$cur" -v f="$freq" -v sig="$sig" -v g=$GAIN -v xg=$XGAIN -v xok=$xok -v dfsok=$dfsok '
-		NR > 1 && $5 == s && $1 != cur {
-			fr = $2 + 0; lv = $3 + 0
-			if (fr == f) ok = lv >= sig + g
-			# never to another band (the Beryl scans 2.4 and 5 GHz on one phy)
-			else ok = xok && lv >= sig + xg && (fr >= 4900) == (f >= 4900) && (dfsok || fr < 5260 || fr > 5720)
-			if (ok && (b == "" || lv > bs)) { b = $1; bs = lv; bf = fr }
+# the allowed channels of band $2, for a full scan; of 6 GHz (59 channels) the
+# 15 preferred ones, where its access points can be found
+band_freqs() {
+	iw phy "$(cat "/sys/class/net/$1/phy80211/name" 2>/dev/null)" channels 2>/dev/null | awk -v b="$2" '
+		/\* [0-9]+ MHz/ && !/disabled/ {
+			f = $2 + 0; x = f < 4900 ? 2 : f < 5925 ? 5 : 6
+			if (x == b && (x != 6 || (f - 5975) % 80 == 0)) o = o (o == "" ? "" : ",") f
 		}
-		END { if (b != "") print b, bs, bf }')
-	[ -n "$best" ] || return
-	set -- $best
-	last=$now
-	[ "$3" != "$freq" ] && lastx=$now
-	log "$ifc: $ssid at $sig dBm ($cur, $freq MHz) -> $1 at $2 dBm ($3 MHz)"
-	[ "$(ctl "$ifc" 'BSSID_IGNORE clear')" = OK ] || ctl "$ifc" 'BLACKLIST clear' >/dev/null
-	ctl "$ifc" "ROAM $1" >/dev/null
+		END { print o }'
 }
 
-while :; do
-	sleep $IV
-	for ifc in $(iw dev 2>/dev/null | awk '/Interface/ { i = $2 } /type managed/ { print i }'); do
-		roam "$ifc"
+# the best access point to move to: scan results on stdin -> "bssid dBm MHz"
+pick() { # ssid current freq signal other-channels-ok radar-ok
+	awk -F'\t' -v s="$1" -v cur="$2" -v f="$3" -v sig="$4" -v xok="$5" -v dfsok="$6" -v g=$GAIN -v xg=$XGAIN '
+		function band(x) { return x < 4900 ? 2 : x < 5925 ? 5 : 6 }
+		$1 ~ /^[0-9a-f:]+$/ && $5 == s && $1 != cur {
+			fr = $2 + 0; lv = $3 + 0
+			if (fr == f) ok = lv >= sig + g
+			else ok = xok && lv >= sig + xg && band(fr) == band(f + 0) && (dfsok || fr < 5260 || fr > 5720)
+			if (ok && (b == "" || lv > bs)) { b = $1; bs = lv; bf = fr }
+		}
+		END { if (b != "") print b, bs, bf }'
+}
+
+# the channels of this network in the band: scan results on stdin -> "5180,5745"
+seen() { # ssid freq
+	awk -F'\t' -v s="$1" -v f="$2" '
+		function band(x) { return x < 4900 ? 2 : x < 5925 ? 5 : 6 }
+		$1 ~ /^[0-9a-f:]+$/ && $5 == s && $2 != f && band($2 + 0) == band(f + 0) && !d[$2]++ { o = o (o == "" ? "" : ",") $2 }
+		END { print o }'
+}
+
+merge() { echo "$1,$2" | tr ',' '\n' | awk 'NF && !d[$1]++ { o = o (o == "" ? "" : ",") $1 } END { print o }'; }
+
+# move ifc to bssid; on the same channel the router's own network stays on
+move() { # ifc bssid freq same
+	local phy=${1%%-sta*} i=0
+	[ "$(ctl "$1" 'BSSID_IGNORE clear')" = OK ] || ctl "$1" 'BLACKLIST clear' >/dev/null
+	[ "$4" = 1 ] && ubus call hostapd roam_hold "{\"phy\":\"$phy\",\"frequency\":$3,\"on\":true}" >/dev/null 2>&1
+	ctl "$1" "ROAM $2" >/dev/null
+	while [ $i -lt 4 ]; do
+		sleep 1; i=$((i + 1))
+		[ "$(ctl "$1" STATUS | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
 	done
+	[ "$4" = 1 ] && ubus call hostapd roam_hold "{\"phy\":\"$phy\",\"on\":false}" >/dev/null 2>&1
+	if [ "$(bss_of "$1")" = "$2" ]; then
+		# another part of a hotel can be another network: ask for the lease again
+		ubus call "network.interface.$NET" renew >/dev/null 2>&1
+	else
+		log "$1: could not move to $2"
+	fi
+}
+
+roam() {
+	local ifc=$1 link cur sig freq ssid band list res best xok=0 dfsok=0 t=1
+	link=$(iw dev "$ifc" link 2>/dev/null)
+	eval "$(echo "$link" | awk '/^Connected to/ { print "cur=" $3 } /signal:/ { print "sig=" int($2) } /freq:/ { print "freq=" int($2) }')"
+	ssid=$(echo "$link" | sed -n 's/^[[:space:]]*SSID: //p')
+	[ -n "$cur" ] && [ -n "$sig" ] && [ -n "$freq" ] && [ -n "$ssid" ] || { badn=0; return; }
+	[ "$ssid" = "$kssid" ] || { kssid=$ssid; known=; lastfull=-999; wait=8; ssig=0; }
+	if [ "$sig" -ge $WEAK ]; then badn=0; wait=8; ssig=0; return; fi
+	if [ "$sig" -lt $BAD ]; then badn=$((badn + 1)); else badn=0; fi
+	uptime_s
+	[ $((now - last)) -ge $COOL ] || return
+	[ $((now - lastscan)) -ge $wait ] || [ "$sig" -le $((ssig - 4)) ] || return
+	band=$(band_of "$freq")
+	# what to scan: this channel, the network's others, or the whole band
+	list=$freq
+	if [ $((now - lastfull)) -ge 300 ] || { [ "$sig" -lt $POOR ] && [ $((now - lastfull)) -ge 60 ]; }; then
+		[ "$fullfor" = "$ifc $band" ] && [ -n "$full" ] || { full=$(band_freqs "$ifc" "$band"); fullfor="$ifc $band"; }
+		list=$(merge "$freq" "$full"); lastfull=$now; t=5
+	elif [ -n "$known" ] && [ "$sig" -lt $XWEAK ]; then
+		list=$(merge "$freq" "$known"); t=2
+	fi
+	lastscan=$now; ssig=$sig
+	[ $((now - lastx)) -ge $XCOOL ] && [ "$sig" -lt $XWEAK ] && xok=1
+	[ $badn -ge 2 ] && dfsok=1
+	# TYPE=ONLY: wpa_supplicant only reports, the move is decided here
+	ctl "$ifc" "SCAN TYPE=ONLY freq=$list" >/dev/null
+	sleep $t
+	res=$(ctl "$ifc" SCAN_RESULTS)
+	known=$(merge "$known" "$(echo "$res" | seen "$ssid" "$freq")")
+	best=$(echo "$res" | pick "$ssid" "$cur" "$freq" "$sig" $xok $dfsok)
+	if [ -z "$best" ]; then wait=$((wait * 2)); [ $wait -le 60 ] || wait=60; return; fi
+	set -- $best
+	wait=8 ssig=0 last=$now
+	log "$ifc: $ssid at $sig dBm ($cur, $freq MHz) -> $1 at $2 dBm ($3 MHz)"
+	if [ "$3" = "$freq" ]; then move "$ifc" "$1" "$3" 1; else lastx=$now; known=$(merge "$known" "$freq"); move "$ifc" "$1" "$3" 0; fi
+}
+
+# the connection goes down once the link has been gone for GRACE seconds, and
+# up again with it; without the option netifd does this itself, at once
+link_watch() { # ifc
+	local c=0 was=$link st
+	[ "$force" = 1 ] || return
+	read -r c 2>/dev/null < "/sys/class/net/$1/carrier" || c=0
+	link=$c
+	if [ "$c" = 1 ]; then
+		gone=0
+		if [ $isdown = 1 ]; then
+			isdown=0; log "$1: the link is back"; ubus call "network.interface.$NET" up
+		elif [ "$was" != 1 ] && [ "$(ubus -S call "network.interface.$NET" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = false ]; then
+			ubus call "network.interface.$NET" renew >/dev/null 2>&1
+		fi
+		return
+	fi
+	gone=$((gone + 1))
+	[ $gone -ge $GRACE ] && [ $isdown = 0 ] || return
+	# (not while it is still being set up: travelmate waits for that)
+	st=$(ubus -S call "network.interface.$NET" status 2>/dev/null)
+	[ "$(echo "$st" | jsonfilter -e '@.up' 2>/dev/null) $(echo "$st" | jsonfilter -e '@.l3_device' 2>/dev/null)" = "true $1" ] || return
+	isdown=1
+	log "$1: the link is gone"
+	ubus call "network.interface.$NET" down
+}
+
+[ "$1" = lib ] && return 0
+n=0
+while :; do
+	if [ $((n % 4)) = 0 ]; then
+		[ $((n % 20)) = 0 ] && force=$(uci -q get "network.$NET.force_link")
+		for ifc in $(iw dev 2>/dev/null | awk '/Interface/ { i = $2 } /type managed/ { print i }'); do roam "$ifc"; done
+	fi
+	# (every second, and no program started while all is well)
+	set -- /sys/class/net/*-sta*
+	if [ -e "$1" ]; then link_watch "${1##*/}"; else link=0; fi
+	n=$((n + 1))
+	sleep 1
 done

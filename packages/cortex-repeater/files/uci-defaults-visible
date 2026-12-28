@@ -11,6 +11,9 @@
 #    whose check is done (for 30 minutes after the uplink was lost, and only
 #    while the radio's settings are the same). Radar rules are unchanged:
 #    hostapd still checks a channel that is not cleared.
+#  hostapd.uc, roam_hold: moving to another access point on the same channel
+#    (neophoenix-roam) stopped this router's own network for a moment, all its
+#    clients had to reconnect. It stays on now, for at most 6 s.
 #  travelmate, f_scan: a scan of one radio lists the networks of all bands
 #    (one chip): the uplink's name on 2.4 GHz counted as "in range" for the
 #    5 GHz radio, and up to 10 tries restarted the radio. Only the radio's
@@ -132,6 +135,67 @@ if [ -f "$H" ] && ! grep -q radio_same "$H"; then
 		rm -f "$H.new"
 	else
 		log "hostapd.uc changed: a repeater uplink coming or going restarts the access point"
+	fi
+fi
+
+# hostapd.uc: neophoenix-roam announces a move on the same channel; until it
+# is done (or 6 s are over) "the uplink is down" does not stop the access point
+if [ -f "$H" ] && ! grep -q roam_hold "$H"; then
+	if [ "$(grep -c '^			uplink_note(phy, config, req.args);$' "$H")" = 1 ] &&
+	   [ "$(grep -c '^	apsta_state: {$' "$H")" = 1 ]; then
+		awk '
+		$0 == "\tapsta_state: {" {
+			print "\t// NeoPhoenix: the repeater moves to another access point on this channel"
+			print "\troam_hold: {"
+			print "\t\targs: {"
+			print "\t\t\tphy: \"\","
+			print "\t\t\tfrequency: 0,"
+			print "\t\t\ton: true,"
+			print "\t\t},"
+			print "\t\tcall: function(req) {"
+			print "\t\t\tlet phy = req.args.phy;"
+			print "\t\t\tif (!phy || !hostapd.interfaces[phy])"
+			print "\t\t\t\treturn libubus.STATUS_NOT_FOUND;"
+			print ""
+			print "\t\t\thostapd.data.roam ??= {};"
+			print "\t\t\tlet hold = hostapd.data.roam[phy];"
+			print "\t\t\tdelete hostapd.data.roam[phy];"
+			print "\t\t\t// only while it is on the air: one already stopped has to start again"
+			print "\t\t\tif (req.args.on && !hostapd.data.ap_off?.[phy])"
+			print "\t\t\t\thostapd.data.roam[phy] = { frequency: req.args.frequency, until: time() + 6 };"
+			print "\t\t\telse if (!req.args.on && hold?.down) {"
+			print "\t\t\t\thostapd.data.ap_off ??= {};"
+			print "\t\t\t\thostapd.data.ap_off[phy] = true;"
+			print "\t\t\t\thostapd.interfaces[phy].stop();"
+			print "\t\t\t}"
+			print "\t\t\treturn 0;"
+			print "\t\t}"
+			print "\t},"
+		}
+		{ print }
+		$0 == "\t\t\tuplink_note(phy, config, req.args);" {
+			print "\t\t\tlet hold = hostapd.data.roam?.[phy];"
+			print "\t\t\tif (hold && time() <= hold.until) {"
+			print "\t\t\t\tif (!req.args.up) {"
+			print "\t\t\t\t\thold.down = true;"
+			print "\t\t\t\t\treturn 0;"
+			print "\t\t\t\t}"
+			print "\t\t\t\tdelete hostapd.data.roam[phy];"
+			print "\t\t\t\tif (req.args.frequency == hold.frequency)"
+			print "\t\t\t\t\treturn 0;"
+			print "\t\t\t}"
+			print "\t\t\thostapd.data.ap_off ??= {};"
+			print "\t\t\thostapd.data.ap_off[phy] = !req.args.up;"
+		}
+		' "$H" > "$H.new"
+		if [ -s "$H.new" ] && { [ -n "$1" ] || ucode -c -o /dev/null "$H.new" 2>/dev/null; }; then
+			cat "$H.new" > "$H"
+		else
+			log "hostapd.uc: the roaming change does not compile, left as it is"
+		fi
+		rm -f "$H.new"
+	else
+		log "hostapd.uc changed: the access point restarts when the repeater roams"
 	fi
 fi
 

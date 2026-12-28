@@ -337,6 +337,8 @@ const methods = {
 			if (!c.get('wireless', a.radio)) return { ok: false, error: 'Unknown radio.' };
 			if (!SSID_OK(a.ssid)) return { ok: false, error: 'Enter the network name (1-32 characters).' };
 			if (!enc_ok(a.encryption)) return { ok: false, error: 'This kind of Wi-Fi security is not supported (WEP and Enterprise are not).' };
+			if (c.get('wireless', a.radio, 'band') == '6g' && index([ 'sae', 'owe' ], a.encryption) < 0)
+				return { ok: false, error: 'Networks on 6 GHz use WPA3 or Enhanced Open.' };
 			if (!key_ok(a.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
 			if (length(a.bssid ?? '') && !match(a.bssid, MAC)) return { ok: false, error: 'Bad BSSID.' };
 			if (length(a.macaddr ?? '') && !match(a.macaddr, MAC)) return { ok: false, error: 'Enter a MAC address like 12:34:56:78:9a:bc.' };
