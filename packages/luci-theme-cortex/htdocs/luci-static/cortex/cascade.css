@@ -631,13 +631,15 @@ a[data-cx-href] { cursor: pointer; }
 	margin-bottom: 4px;
 	border-radius: 4px;
 	color: var(--u-n09);
-	transition: color .1s linear;
 }
 
 #u-railbot li:last-child .u-rail-i { margin-bottom: 0; }
-.u-rail-i:hover { color: var(--u-t1); }
 .u-rail-i.active { color: var(--u-blue); }
-.u-rail-i .cx-icon { width: 24px; height: 24px; stroke-width: 1.25; }
+/* the icon under the mouse dims softly and comes back the same way, as in WaveOS; nothing grows
+   or moves, so also with reduced motion, as a remote desktop asks for. Not on touch screens,
+   where a tapped icon would stay dim */
+.u-rail-i .cx-icon { width: 24px; height: 24px; stroke-width: 1.25; transition: opacity .3s ease-out !important; }
+@media (hover: hover) { .u-rail-i:hover .cx-icon { opacity: .45; } }
 
 .u-rail-i::after {
 	content: attr(data-label);
