@@ -3,7 +3,8 @@
 # results, among them 5 and 6 GHz side by side as on the Slate 7 Pro. Run by
 # lint.sh: sh ci/roam-test.sh; nothing real is touched.
 set -- "${1:-$(dirname "$0")/../packages/luci-app-cortex/root/usr/sbin/neophoenix-roam}"
-. "$1" lib
+# (dash passes no arguments to a sourced file: "lib" goes in as $1)
+R=$1; set -- lib; . "$R"
 t=$(printf '\t'); r="bssid / frequency / signal level / flags / ssid"
 F=0; ok() { if [ "$2" = "$3" ]; then echo "PASS roam: $1"; else echo "FAIL roam: $1: '$2', not '$3'"; F=1; fi; }
 b() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "[WPA2]" "${4:-Hotel WiFi}"; }
