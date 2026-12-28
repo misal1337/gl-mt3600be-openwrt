@@ -233,7 +233,7 @@ const methods = {
 			const status = rt?.travelmate_status ?? '';
 			const pm = match(status, /net cp '([^']+)'/);
 
-			let quality = null, rates = null;
+			let quality = null, rates = null, joined = null;
 			if (st.l3_device || st.device) {
 				/* the iwinfo program, not ubus: see scan_iwinfo() */
 				const m = match(sh(`iwinfo ${q(st.l3_device ?? st.device)} info`), /Link Quality: ([0-9]+)\/([0-9]+)/);
@@ -241,9 +241,21 @@ const methods = {
 					quality = int(+m[1] * 100 / +m[2]);
 				/* the link rates to the hotel's access point: download (rx) and upload (tx) */
 				const lk = sh(`iw dev ${q(st.l3_device ?? st.device)} link 2>/dev/null`);
+				joined = match(lk, /SSID: ([^\n]*)/)?.[1];
 				const rx = match(lk, /rx bitrate: ([0-9.]+) MBit\/s/), tx = match(lk, /tx bitrate: ([0-9.]+) MBit\/s/);
 				if (rx || tx)
 					rates = { rx: rx ? +rx[1] : null, tx: tx ? +tx[1] : null };
+			}
+			const ups = uplinks(c);
+			const station = { radio: sid[0] != '-' ? sid[0] : null, ssid: length(sid) > 2 && sid[1] != '-' ? join('/', slice(sid, 1, -1)) : null,
+				bssid: sid[-1] != '-' ? sid[-1] : null };
+			/* the saved network the radio is really on: after a switch
+			   travelmate's file is empty, or names the last one, for a while */
+			const real = filter(ups, (x) => joined && x.active && x.ssid == joined)[0];
+			if (real && (station.ssid != real.ssid || station.radio != real.radio)) {
+				station.radio = real.radio;
+				station.ssid = real.ssid;
+				station.bssid = null;
 			}
 			/* Internet: travelmate's own check, or Multi-WAN's monitor (it pings
 			   through this uplink itself; travelmate's check can leave by the
@@ -256,14 +268,13 @@ const methods = {
 				state: status || null,
 				portal: pm ? pm[1] : null,
 				internet: !!match(status, /net ok/) || (!!st.up && mw == 'online'),
-				station: { radio: sid[0] != '-' ? sid[0] : null, ssid: length(sid) > 2 && sid[1] != '-' ? join('/', slice(sid, 1, -1)) : null,
-					bssid: sid[-1] != '-' ? sid[-1] : null },
+				station,
 				mac: rt?.station_mac != '-' ? rt?.station_mac : null,
 				wwan: { up: !!st.up, ipv4: wan, gateway: gw, device: st.l3_device ?? st.device ?? null },
 				quality, rates,
 				lan: lancidr,
 				clash: !!(wan && lancidr && clash(wan, lancidr)),
-				uplinks: uplinks(c),
+				uplinks: ups,
 				radios: radios()
 			};
 		}

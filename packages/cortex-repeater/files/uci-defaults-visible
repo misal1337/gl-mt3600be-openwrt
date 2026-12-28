@@ -20,6 +20,11 @@
 #  travelmate, f_check: the signal of a lost link reads 0, taken for 100 %,
 #    so the loss was noticed only after 30-60 s. 0 is no signal now; the
 #    link still gets 8 s to come back by itself.
+#  travelmate, f_main: it goes through the radios in the order of the
+#    configuration, 2.4 GHz first, so a saved 2.4 GHz network in range always
+#    won over a 5 GHz one, also one just picked with Connect Now or Join. The
+#    radio of the first saved network comes first now (not with travelmate's
+#    own Reverse Radio Order).
 #  travelmate-service.sh: woken by the loss, it slept another 60 s if the
 #    router had any other Internet connection (a cable). It acts now when
 #    its own interface is down.
@@ -164,6 +169,33 @@ if [ -f "$T" ] && ! grep -q 'NeoPhoenix: band' "$T"; then
 		rm -f "$T.new"
 	else
 		log "travelmate's functions changed: band and signal checks left as they are"
+	fi
+fi
+if [ -f "$T" ] && ! grep -q 'NeoPhoenix: radio order' "$T"; then
+	if [ "$(grep -c '^		# radio loop$' "$T")" = 1 ] && [ "$(count "$T" 'trm_stalist="$(f_trim "${trm_stalist} ${section}-${radio}")"')" = 1 ]; then
+		awk '
+		$0 == "\t\t# radio loop" {
+			print "\t\t# NeoPhoenix: radio order, the one of the first saved network first"
+			print "\t\tif [ -n \"${trm_stalist}\" ] && [ \"${trm_revradio}\" != \"1\" ]; then"
+			print "\t\t\tsta_radio=\"${trm_stalist%% *}\""
+			print "\t\t\tsta_radio=\"${sta_radio##*-}\""
+			print "\t\t\tfor radio in ${trm_radiolist}; do"
+			print "\t\t\t\t[ \"${radio}\" = \"${sta_radio%% *}\" ] || sta_radio=\"${sta_radio} ${radio}\""
+			print "\t\t\tdone"
+			print "\t\t\ttrm_radiolist=\"${sta_radio}\""
+			print "\t\tfi"
+			print ""
+		}
+		{ print }
+		' "$T" > "$T.new"
+		if [ -s "$T.new" ] && sh -n "$T.new" 2>/dev/null; then
+			cat "$T.new" > "$T"
+		else
+			log "travelmate: the changed radio order has an error, left as it is"
+		fi
+		rm -f "$T.new"
+	else
+		log "travelmate's functions changed: 2.4 GHz networks are tried before 5 GHz ones"
 	fi
 fi
 if [ -f "$M" ] && ! grep -q 'NeoPhoenix' "$M"; then

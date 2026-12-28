@@ -56,7 +56,8 @@ return view.extend({
 		this.timer = setTimeout(() => {
 			if (!this.root.isConnected) return;
 			L.resolveDefault(callStatus(), null).then((s) => {
-				if (s) { this.st = s; if (!document.querySelector('.u-dform')?.offsetParent) this.draw(); }
+				/* not under an open form; a closed drawer stays in the page, only hidden */
+				if (s) { this.st = s; if (!cui.formDrawer?.isOpen) this.draw(); }
 				this.poll();
 			});
 		}, 5000);

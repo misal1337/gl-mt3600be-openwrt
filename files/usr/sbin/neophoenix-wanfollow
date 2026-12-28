@@ -10,8 +10,9 @@
 #     the peer roams to the new address (WireGuard does that by itself).
 #   - DDNS: services that take their address from a network (ip_source
 #     network) on one of the uplinks are pointed at the Primary (its IPv6
-#     companion for IPv6 services) and updated at once; never at a Wi-Fi
-#     repeater uplink (DDNS then stays on the last wired one).
+#     companion for IPv6 services) and updated at once; at a Wi-Fi repeater
+#     uplink only while that is the Primary, no other can serve it and its
+#     address is public.
 #   - the devices' IPv6: by the Primary too (neophoenix-nat6), or with IPv6
 #     Passthrough relayed from it (beryl7-ip6mode).
 #   - VPN Server clients' private IPv6: their /64's own default route
@@ -200,7 +201,7 @@ vpn_revive() {
 
 # a Wi-Fi repeater uplink (travelmate trm_*, or the network of any Wi-Fi
 # station, or its IPv6 half): its address is on someone else's network, so
-# a DDNS name never points at it
+# a DDNS name points at it only as the last resort (repeater_for)
 is_repeater() {
 	local n i w
 	for n in "$1" "${1%6}" "${1%_6}"; do
@@ -228,20 +229,46 @@ ddns_uplinks() {
 	done | sort -n | cut -d' ' -f2
 }
 
+# a Wi-Fi repeater uplink with a public address of family $1 (4 or 6), best
+# first: for DDNS on a trip, when no cable, USB or mobile connection is up. A
+# hotel's private address never counts: the name stays where it is.
+repeater_for() {
+	local s i c m a
+	ubus -S call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[@.up=true]' 2>/dev/null |
+	while read -r s; do
+		i=$(echo "$s" | jsonfilter -e '@.interface')
+		is_uplink "$i" && is_repeater "$i" && ! offline "$i" || continue
+		m=$(echo "$s" | np_metric4)
+		[ -n "$m" ] || continue
+		if [ "$1" = 6 ]; then
+			c=$(v6of "$i")
+			[ -n "$c" ] || continue
+			a=$(ubus -S call "network.interface.$c" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][*].address' -e '@["ipv6-prefix"][*].address' 2>/dev/null)
+			echo "$a" | grep -q '^[23][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:' && echo "$m $c"
+		else
+			a=$(echo "$s" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+			[ -n "$a" ] && ! echo "$a" | grep -qE '^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.' && echo "$m $i"
+		fi
+	done | sort -n | head -n1 | cut -d' ' -f2
+}
+
 # DDNS follows the Primary; while the Primary is a Wi-Fi repeater, or has no
 # IPv6 for an IPv6 record, the best other uplink that can serve it (it stayed
 # on a connection that was gone: an RM520N moved from the WAN port to USB).
+# With no such uplink, a repeater that is the Primary, if its address is
+# public (repeater_for).
 # A service the owner pinned to its connection (cortex_fixed) stays.
 ddns_follow() {
 	local p=$1 ups p4 p6 c s v6 net want src changed=
 	[ -f /etc/config/ddns ] || return 0
 	ups=$(ddns_uplinks)
-	if is_repeater "$p"; then p4=$(echo "$ups" | head -n1); else p4=$p; fi
+	if is_repeater "$p"; then p4=$(echo "$ups" | head -n1); [ -n "$p4" ] || p4=$(repeater_for 4); else p4=$p; fi
 	p6=
 	for c in $(is_repeater "$p" || echo "$p") $ups; do
 		c=$(v6of "$c")
 		[ -n "$c" ] && has_v6 "$c" && { p6=$c; break; }
 	done
+	[ -n "$p6" ] || ! is_repeater "$p" || p6=$(repeater_for 6)
 	for s in $(uci show ddns 2>/dev/null | sed -n "s/^ddns\.\([^.=]*\)=service$/\1/p"); do
 		[ "$(uci -q get "ddns.$s.enabled")" = 1 ] || continue
 		[ "$(uci -q get "ddns.$s.cortex_fixed")" = 1 ] && continue

@@ -12,7 +12,7 @@ const ok = (name, got, want) => {
 };
 String.prototype.format ??= function (...a) { let i = 0; return this.replace(/%[sd]/g, () => a[i++]); };
 
-function run(entries, act) {
+function run(entries, act, addr = '198.51.100.7') {
 	const db = { ddns: {}, acme: {}, network: { wan: {}, wan6: {} } };
 	for (const k in entries) db.ddns[k] = Object.assign({ '.name': k, '.type': 'service' }, entries[k]);
 	const uci = {
@@ -40,7 +40,7 @@ function run(entries, act) {
 		{ toArray: (x) => x == null ? [] : Array.isArray(x) ? x : [ x ], resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, { clearTimeout() {}, setTimeout() {} }, {});
 	M.have = { ddns: true, acme: true };
 	M.providers = [ 'desec.io', 'duckdns.org', 'dynv6.com', 'he.net', 'no-ip.com', 'cloudflare.com-v4' ];
-	M.ifs = [ { interface: 'wan', up: true, 'ipv4-address': [ { address: '198.51.100.7' } ] } ];
+	M.ifs = [ { interface: 'wan', up: true, 'ipv4-address': addr ? [ { address: addr } ] : [] } ];
 	M.certs = []; M.sslLock = M.sslFail = M.sslState = () => null;
 	let field = null;
 	M.ddns({ add: (o) => { field = o; }, changed() {} }, 'wan');
@@ -53,7 +53,7 @@ function run(entries, act) {
 	})();
 }
 const pick = (o) => o && Object.fromEntries([ 'service_name', 'update_url', 'domain', 'lookup_host', 'username', 'password' ].filter((k) => k in o).map((k) => [ k, o[k] ]));
-const make = (v) => run({}, async (p) => { p.create(); p.type(v); const s = [ p.form().shown(), p.form().validate() ]; await p.press(/^(Create|Done)$/); return s; });
+const make = (v, addr) => run({}, async (p) => { p.create(); p.type(v); const s = [ p.form().shown(), p.form().validate() ]; await p.press(/^(Create|Done)$/); return s; }, addr);
 
 (async () => {
 	let db, s;
@@ -90,5 +90,15 @@ const make = (v) => run({}, async (p) => { p.create(); p.type(v); const s = [ p.
 	[ db ] = await run(old, async (p) => { p.edit(0); p.type({ token: 'NEW' }); await p.press(/^Done$/); p.edit(1); p.type({ token: 'NEW2' }); await p.press(/^Done$/); });
 	ok('older Duck DNS entry, new token', pick(db.ddns.d), { service_name: 'duckdns.org', domain: 'old', lookup_host: 'old.duckdns.org', username: 'x', password: 'NEW' });
 	ok('older deSEC entry keeps its user name', pick(db.ddns.e), { service_name: 'desec.io', domain: 'b.dedyn.io', lookup_host: 'b.dedyn.io', username: 'mine', password: 'NEW2' });
+
+	/* no public address: set up all the same (hotel Wi-Fi, CGNAT), ddns-scripts waits */
+	const fam = (db) => Object.values(db.ddns).map((d) => [ d.interface, d.use_ipv6 || '0', d.enabled ]);
+	for (const a of [ '192.168.1.5', '100.72.0.9', null ]) {
+		const v = { service: 'duckdns.org', host: 'myhome', token: 'T2' };
+		[ db ] = await make({ ...v, ipv: '4' }, a); ok(`IPv4 with ${a}`, fam(db), [ [ 'wan', '0', '1' ] ]);
+		[ db ] = await make({ ...v, ipv: '6' }, a); ok(`IPv6 with ${a}`, fam(db), [ [ 'wan6', '1', '1' ] ]);
+		[ db ] = await make({ ...v, ipv: 'both' }, a); ok(`IPv4 + IPv6 with ${a}`, fam(db), [ [ 'wan', '0', '1' ], [ 'wan6', '1', '1' ] ]);
+		[ db ] = await run(old, async (p) => { p.edit(0); await p.press(/^Done$/); }, a); ok(`older entries with ${a}: unchanged`, same(db), old);
+	}
 	process.exit(bad);
 })().catch((e) => { console.log('FAIL ddns form:', e.stack); process.exit(1); });
