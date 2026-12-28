@@ -898,6 +898,10 @@ log "DDNS while a VPN carries all traffic"
 S 'sh -s' < "$TOP/ci/ddns-test.sh" > "$W/ddnsgate.txt" 2>&1; cat "$W/ddnsgate.txt"
 grep -q '^PASS' "$W/ddnsgate.txt" || bad "DDNS and VPN: no result"; ! grep -q '^FAIL' "$W/ddnsgate.txt" || bad "DDNS and VPN: $(grep '^FAIL' "$W/ddnsgate.txt" | tr '\n' ' ')"
 
+log "DDNS on a trip: the repeater only as the last resort"
+S 'sh -s' < "$TOP/ci/ddns-repeater-test.sh" > "$W/ddnsrep.txt" 2>&1; cat "$W/ddnsrep.txt"
+grep -q '^PASS' "$W/ddnsrep.txt" || bad "DDNS and repeater: no result"; ! grep -q '^FAIL' "$W/ddnsrep.txt" || bad "DDNS and repeater: $(grep '^FAIL' "$W/ddnsrep.txt" | tr '\n' ' ')"
+
 log "an OpenVPN tunnel that is up but does not answer"
 S 'sh -s' < "$TOP/ci/ovpn-again-test.sh" > "$W/ovpnagain.txt" 2>&1; cat "$W/ovpnagain.txt"
 grep -q '^PASS' "$W/ovpnagain.txt" || bad "OpenVPN restart: no result"; ! grep -q '^FAIL' "$W/ovpnagain.txt" || bad "OpenVPN restart: $(grep '^FAIL' "$W/ovpnagain.txt" | tr '\n' ' ')"

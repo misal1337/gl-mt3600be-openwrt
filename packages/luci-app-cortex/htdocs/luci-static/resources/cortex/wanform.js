@@ -251,10 +251,10 @@ return baseclass.extend({
 	 * UniFi style: Cloudflare takes a hostname, its zone and an API token
 	 * (ddns-scripts cloudflare.com-v4: domain "host@zone", username
 	 * "Bearer"); each entry updates the IPv4 (A) or IPv6 (AAAA) record, and
-	 * "IPv4 + IPv6" makes one of each. Offered only while the connection
-	 * has a public address (not RFC 1918, CGNAT 100.64/10, link-local or
-	 * ULA): behind another router or CGNAT, DNS would point at the wrong
-	 * place. An entry can also ask for an SSL certificate for its hostname
+	 * "IPv4 + IPv6" makes one of each. Without a public address (RFC 1918,
+	 * CGNAT 100.64/10, link-local or ULA) it can be set up all the same, with
+	 * a warning: ddns-scripts never sends a private address (upd_privateip 0),
+	 * it waits and updates the record once there is a public one. An entry can also ask for an SSL certificate for its hostname
 	 * (acme.sh, DNS validation through the same provider: Cloudflare,
 	 * DuckDNS, dynv6) from Let's Encrypt, ZeroSSL or Google Trust Services,
 	 * used for the router's web page once issued (hotplug.d/acme).
@@ -290,11 +290,11 @@ return baseclass.extend({
 		const items = uci.sections('ddns', 'service').filter(mine).map(toItem);
 		/* entries of other connections, to use here (with their certificate) */
 		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem).filter((i) => !i.sample);
-		/* why an address family is not offered: a private IPv4 (another
-		   router or CGNAT in front), or no public IPv6 */
-		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 DDNS is not available: this connection has %s, a private address (behind another router or the provider\'s CGNAT), so Dynamic DNS and SSL certificates cannot use IPv4.').format(pub.addr) :
-			_('IPv4 DDNS is not available: this connection has no public IPv4 address.');
-		const why6 = pub.v6 ? null : _('IPv6 DDNS is not available: this connection has no public IPv6 address.');
+		/* a warning, not a lock: a private IPv4 (another router or CGNAT in
+		   front), or no public IPv6 */
+		const why4 = pub.v4 ? null : pub.addr ? _('IPv4 DDNS will not work with your private IP (%s). Switch to a public IP: the record is then updated by itself.').format(pub.addr) :
+			_('IPv4 DDNS will not work now: this connection has no public IPv4 address. The record is updated by itself once it has one.');
+		const why6 = pub.v6 ? null : _('IPv6 DDNS will not work now: this connection has no public IPv6 address. The record is updated by itself once it has one.');
 		const wrap = E('div', { 'class': 'u-wddns' });
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
 		const label = (s) => DD_NAME[s] || s;
@@ -309,14 +309,11 @@ return baseclass.extend({
 					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host', 'title': i.host || null }, [ i.host || '-' ]) ],
 					[ _('Address'), (i) => E('span', { 'class': 'u-wssl-a' }, [ this.sslLock(i), `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ]) ],
 					[ _('SSL'), (i) => i.manual ? _('Uploaded') : i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
-				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ pub.v4 || pub.v6 ? _('No Dynamic DNS service uses this connection.') :
-					pub.addr ? _('Dynamic DNS and SSL certificates need a public IP address. This connection has %s, a private address (behind another router or the provider\'s CGNAT), so they are not offered.').format(pub.addr) :
-					_('Dynamic DNS and SSL certificates are offered once this connection is up with a public IP address.') ]),
+				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ _('No Dynamic DNS service uses this connection.') ]),
 				/* a failed certificate request, until clicked away */
 				...shown.map((i) => this.sslFail(i, draw)).filter(Boolean),
-				pub.v4 && pub.v6 || !(pub.v4 || pub.v6) ? '' : E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ why4 || why6 ]),
-				pub.v4 || pub.v6 ? set.links([ [ _('Create New'), () => edit(null) ], ...(n && others().length ? [ [ _('Use Existing'), () => use() ] ] : []) ]) :
-					E('div', { 'class': 'u-slinks' }, [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '' }, [ _('Create New') ]) ])
+				...[ why4, why6 ].filter(Boolean).map((w) => E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ w ])),
+				set.links([ [ _('Create New'), () => edit(null) ], ...(n && others().length ? [ [ _('Use Existing'), () => use() ] ] : []) ])
 			]);
 			/* while a request runs, ask again every 5 s */
 			window.clearTimeout(this.sslTimer);
@@ -333,20 +330,13 @@ return baseclass.extend({
 			L.resolveDefault(callCerts(), []).then((c) => { this.certs = c || []; draw(); });
 		}
 		const edit = (it) => {
-			const m = new set.Form(() => lock());
+			const m = new set.Form();
 			const name = (p) => label(p).toLowerCase();
 			const provs = [ CF ].concat(this.providers.filter((p) => p != CF && (DD_HIDE.indexOf(p) < 0 || p == it?.service)).sort((a, b) => name(a) < name(b) ? -1 : 1)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF && it.service != CUSTOM ? [ it.service ] : [], [ CUSTOM ]);
 			const cf = (v) => zoned(v.service);
 			const dnsOk = (v) => !!SSL_DNS[v.service];
 			const ssl = (v) => dnsOk(v) && v.ssl;
-			/* every family listed; one without a public address greyed out */
-			/* an entry there already stays as it is while the connection is down,
-			   but behind CGNAT IPv4 is not offered to it either */
-			const nat4 = !pub.v4 && !!pub.addr;
-			const ok4 = !!pub.v4 || it?.ipv == '4' && !nat4;
-			const ok6 = !!pub.v6 || it?.ipv == '6';
-			const ipvs = [ [ '4', 'IPv4', !ok4 ], [ '6', 'IPv6', !ok6 ], it ? null : [ 'both', _('IPv4 + IPv6'), !(ok4 && ok6) ] ].filter(Boolean);
-			const ipHelp = [ _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).'), ok4 ? null : why4, ok6 ? null : why6 ].filter(Boolean).join(' ');
+			const ipvs = [ [ '4', 'IPv4' ], [ '6', 'IPv6' ], it ? null : [ 'both', _('IPv4 + IPv6') ] ].filter(Boolean);
 
 			m.select('service', _('Service'), it?.service || CF, provs.map((p) => [ p, label(p) ]),
 				{ validate: (v) => v ? null : _('Select a provider.') });
@@ -367,13 +357,15 @@ return baseclass.extend({
 				validate: (v, all) => all.service == CUSTOM && /\[USERNAME\]/.test(all.url) && !v ? _('The update URL needs a user name.') : null });
 			m.input('pass', _('Password'), it?.pass || '', { show: (v) => !tokened(v.service), password: true, trim: false,
 				validate: (v, all) => all.service == CUSTOM && /\[PASSWORD\]/.test(all.url) && !v ? _('The update URL needs a password or token.') : null });
-			m.radios('ipv', _('Address'), it?.ipv || (ok4 ? '4' : '6'), ipvs, { help: ipHelp });
-			const fEn = m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
+			m.radios('ipv', _('Address'), it?.ipv || (pub.v4 || !pub.v6 ? '4' : '6'), ipvs, { help: _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).') });
+			if (why4) m.text('', set.info(why4), { show: (v) => v.ipv != '6' });
+			if (why6) m.text('', set.info(why6), { show: (v) => v.ipv != '4' });
+			m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
 			m.check('follow', '', it ? it.follow : true, _('Follow the active Internet connection'),
 				{ help: _('When the connection in use changes (another port, USB, failover), the record moves to it. Off: it stays on this connection.') });
 
 			m.head(_('SSL Certificate'), { show: dnsOk });
-			const fSsl = m.check('ssl', '', it ? it.ssl : false, _('Get an SSL certificate for this hostname'), { show: dnsOk,
+			m.check('ssl', '', it ? it.ssl : false, _('Get an SSL certificate for this hostname'), { show: dnsOk,
 				help: _('Proven through the DNS provider above, so no port is opened. Renewed by itself.') });
 			m.select('ca', _('Certificate Authority'), it?.ca || 'letsencrypt', [ [ 'letsencrypt', "Let's Encrypt" ], [ 'zerossl', 'ZeroSSL' ], [ 'google', 'Google Trust Services' ] ], { show: ssl });
 			m.input('email', _('E-mail'), it?.email || email0, { show: ssl, placeholder: 'you@example.com',
@@ -404,19 +396,6 @@ return baseclass.extend({
 				help: _('The b64MacKey the command printed.') });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
 				help: _('Once issued, https://<hostname> and its web terminal show no certificate warning. Every Dynamic DNS name can have its own: the router answers each name with its own certificate. Until then the page keeps its own certificate.') });
-			/* IPv4 behind CGNAT: no turning on, no certificate (turning off what is
-			   on still works); choosing IPv6 gives them all back */
-			const own = [];
-			const lock = () => {
-				const no = nat4 && m.values().ipv == '4';
-
-				[ fEn, fSsl ].forEach((r) => {
-					const c = r.ctl.querySelector('input');
-					c.disabled = no && !c.checked;
-					r.ctl.classList.toggle('u-fdis', c.disabled);
-				});
-				own.forEach((c) => { c.disabled = no; c.closest('label')?.classList.toggle('u-fdis', no); });
-			};
 			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
 			   name, when no automatic certificate is requested */
 			if (it?.host) {
@@ -450,7 +429,6 @@ return baseclass.extend({
 					dom.content(um, [ r?.ok ? _('Certificate installed. The padlock shows on the Dashboard; automatic renewal is off for this name, so upload the next one before it expires.') : (r?.error || _('Upload failed.')) ]);
 				} }, [ _('Upload') ]);
 
-				own.push(fc, fk, webU, up);
 				m.text(_('Own Certificate'), E('div', { 'style': 'display:grid;gap:6px' }, [
 					E('label', {}, [ _('Certificate (fullchain.pem)'), E('br'), fc ]),
 					E('label', {}, [ _('Private key (privkey.pem)'), E('br'), fk ]),
@@ -474,7 +452,6 @@ return baseclass.extend({
 					help: _('Saves %s.crt (the full chain) and %s.key to your browser\'s download folder, to use on another server. Keep the key private.').format(n, n) });
 			}
 			m.refresh();
-			lock();
 
 			const ok = async () => {
 				if (!m.validate()) return;
@@ -510,8 +487,10 @@ return baseclass.extend({
 			const list = others();
 			const m = new set.Form();
 			m.select('sid', _('Dynamic DNS'), list[0].sid, list.map((i) => [ i.sid, `${i.host || '-'} · ${i.ipv == '6' ? 'IPv6' : 'IPv4'} · ${i.iface}${i.ssl || i.manual ? ` · ${_('SSL')}` : ''}` ]));
-			m.radios('ipv', _('Address'), pub.v6 || !pub.v4 ? '6' : '4', [ [ '4', 'IPv4', !pub.v4 ], [ '6', 'IPv6', !pub.v6 ] ],
-				{ help: [ _('Which record it keeps up to date here: A (IPv4) or AAAA (IPv6).'), pub.v4 ? null : why4, pub.v6 ? null : why6 ].filter(Boolean).join(' ') });
+			m.radios('ipv', _('Address'), pub.v6 || !pub.v4 ? '6' : '4', [ [ '4', 'IPv4' ], [ '6', 'IPv6' ] ],
+				{ help: _('Which record it keeps up to date here: A (IPv4) or AAAA (IPv6).') });
+			if (why4) m.text('', set.info(why4), { show: (v) => v.ipv != '6' });
+			if (why6) m.text('', set.info(why6), { show: (v) => v.ipv != '4' });
 			m.check('follow', '', true, _('Follow the active Internet connection'));
 			m.refresh();
 			ui.showModal(_('Use Existing Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node,
@@ -520,7 +499,7 @@ return baseclass.extend({
 					E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 					E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => {
 						const v = m.values(), it = list.filter((i) => i.sid == v.sid)[0];
-						if (!it || (v.ipv == '6' ? !pub.v6 : !pub.v4)) return;
+						if (!it) return;
 						Object.assign(it, { ipv: v.ipv, follow: v.follow, iface: n });
 						items.push(it);
 						done();
@@ -536,7 +515,7 @@ return baseclass.extend({
 	},
 
 	/* the public addresses connection n has now: { v4, v6, addr } (addr: its
-	   private IPv4, to say why nothing is offered) */
+	   private IPv4, for the warning) */
 	publicOf(n) {
 		const ifs = (this.ifs || []).filter((i) => n && [ n, `${n}6`, `${n}_6` ].indexOf(i.interface) >= 0 && i.up);
 		const a4 = ifs.flatMap((i) => i['ipv4-address'] || []).map((a) => a.address);

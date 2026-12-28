@@ -248,12 +248,11 @@ return view.extend({
 
 	/* DDNS names with an issued SSL certificate (Settings › Internet ›
 	   Dynamic DNS), per address family (v4 = A records, v6 = AAAA), of the
-	   connection shown only (its IPv6 half included: wan and wan6). A
-	   Wi-Fi repeater uplink never has one: DDNS does not follow it */
+	   connection shown only (its IPv6 half included: wan and wan6) */
 	sslNames(fam, iface) {
 		const base = (n) => String(n || '').replace(/_?6$/, '');
 		const b = base(iface);
-		if (!b || /^trm_/.test(b) || (uci.sections('wireless', 'wifi-iface') || []).some((w) => w.mode == 'sta' && L.toArray(w.network).indexOf(b) >= 0))
+		if (!b)
 			return [];
 		const have = new Set(this.certs.filter((c) => c.exists && (c.enabled || c.manual)).map((c) => c.domain));
 		return uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (fam == 6) == (d.use_ipv6 == '1') && base(d.ip_network || d.interface) == b)
