@@ -85,7 +85,7 @@ while IFS= read -r f; do
 done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/tests/*')
 
 # the Dynamic DNS form: what is typed, as ddns-scripts needs it
-sh "$TOP/ci/roam-test.sh" || { echo "== the repeater's roaming"; bad=1; }
+timeout 60 sh "$TOP/ci/roam-test.sh" || { echo "== the repeater's roaming"; bad=1; }
 node "$TOP/ci/ddns-form-test.js" || { echo "== the Dynamic DNS form"; bad=1; }
 
 # Internet connections: saving them, the WAN port as a LAN port and back
