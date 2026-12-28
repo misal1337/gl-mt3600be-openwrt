@@ -192,14 +192,16 @@ return view.extend({
 
 	join(x) {
 		const f = new set.Form();
-		const enc = x?.encryption || 'psk2';
+		/* 6 GHz has WPA3 and Enhanced Open only */
+		const six = (this.st.radios || []).some((r) => r.name == this.radio && r.band == '6g');
+		const enc = x?.encryption || (six ? 'sae' : 'psk2');
 
 		if (x && (x.encryption == 'wep' || x.encryption == 'enterprise'))
 			return ui.addNotification(null, E('p', {}, [ _('%s networks are not supported.').format(ENC[x.encryption]) ]), 'warning');
 
 		if (!x) {
 			f.input('ssid', _('Network Name'), '', { validate: (v) => v && v.length <= 32 ? null : _('Enter the network name (1-32 characters).') });
-			f.select('encryption', _('Security'), 'psk2', [ 'psk2', 'sae-mixed', 'sae', 'psk-mixed', 'none', 'owe' ].map((e) => [ e, ENC[e] ]));
+			f.select('encryption', _('Security'), enc, (six ? [ 'sae', 'owe' ] : [ 'psk2', 'sae-mixed', 'sae', 'psk-mixed', 'none', 'owe' ]).map((e) => [ e, ENC[e] ]));
 		}
 		f.input('key', _('Password'), '', { password: true,
 			show: (v) => (x ? enc : v.encryption) != 'none' && (x ? enc : v.encryption) != 'owe',
