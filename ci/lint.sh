@@ -87,6 +87,7 @@ done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/test
 # the Dynamic DNS form: what is typed, as ddns-scripts needs it
 timeout 60 sh "$TOP/ci/roam-test.sh" || { echo "== the repeater's roaming"; bad=1; }
 node "$TOP/ci/ddns-form-test.js" || { echo "== the Dynamic DNS form"; bad=1; }
+node "$TOP/ci/dash-nowan-test.js" "$TOP/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js" || { echo "== the Dashboard with no connection"; bad=1; }
 
 # Internet connections: saving them, the WAN port as a LAN port and back
 for t in run ports; do node "$TOP/packages/luci-app-cortex/tests/wan/$t.js" || { echo "== tests/wan/$t.js"; bad=1; }; done
