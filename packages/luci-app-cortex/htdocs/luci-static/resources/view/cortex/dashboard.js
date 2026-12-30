@@ -300,8 +300,8 @@ return view.extend({
 			const key = JSON.stringify([ how?.[0], text(x), x.ip, x.up, more.map((y) => [ y.proto, text(y), y.ip ]) ]);
 			return this.ipHold(slot, key, tip(x), () => E('span', { 'class': 'u-addr' }, [
 				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
-					x.ip ? E('span', { 'class': 'u-dnsa' }, [ cui.addr(x.ip) ]) :
-						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr) : text(x) ]),
+					x.ip ? E('span', { 'class': 'u-dnsa' }, [ cui.addr(x.ip, true) ]) :
+						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr, true) : text(x) ]),
 				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '',
 				/* (last: the padlocks of all rows in one column) */
 				how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]));
@@ -358,7 +358,7 @@ return view.extend({
 		const names = text ? this.sslNames(fam, iface) : [];
 		if (!text) return '-';
 		if (slot) return this.ipHold(slot, `${text} ${names.join()}`, null, () => this.addr(text, fam, iface));
-		const t = cui.addr(text);
+		const t = cui.addr(text, true);
 		if (!names.length) return t;
 		/* (at the end, under those of the DNS rows) */
 		return E('span', { 'class': 'u-addr' }, [ t,

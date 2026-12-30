@@ -384,4 +384,6 @@ span.u-dpick-logo { display: none; }
 .u-hold.six .u-addr > .u-v6, .u-hold.six .u-dnsa, .u-hold.six .u-dnsa .u-v6 { flex: 1 1 0; }
 .u-hold .u-v6 { text-overflow: ellipsis; }
 .u-hold .u-v6 > * { display: inline; }
-.u-hold .u-v6.cut { -webkit-mask-image: none; mask-image: none; }
+.u-hold .u-v6.dots { text-overflow: clip; }
+.u-hold .u-v6.dots > * { display: inline-block; overflow: hidden; vertical-align: bottom; }
+.u-hold .u-v6.dots::after { content: '..'; }

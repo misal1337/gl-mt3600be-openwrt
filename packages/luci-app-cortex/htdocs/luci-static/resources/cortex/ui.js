@@ -687,11 +687,35 @@ return baseclass.extend({
 	/* an IP address (text, or an element that follows the router): a click or
 	   Enter copies it. One too long for its place fades out at the end, and the
 	   whole of it shows in a box while the mouse or the focus is on it */
-	addr(x) {
+	/* dots: one too long ends in ".." instead, right at the end of its place */
+	addr(x, dots) {
 		const inner = x instanceof Element ? x : E('span', {}, [ x ?? '-' ]);
 		const el = E('span', { 'class': 'u-v6' }, [ inner ]);
 		const text = () => { const t = el.textContent.trim(); return ADDR.test(t) ? t : ''; };
-		const long = () => el.scrollWidth > el.clientWidth + 1;
+		const long = () => el.classList.contains('dots') || el.scrollWidth > el.clientWidth + 1;
+		/* as many characters as fit before the dots; the few pixels left over go
+		   between them. The whole address stays in the element (copy, tip) */
+		const fit = () => {
+			el.classList.remove('dots');
+			inner.style.width = inner.style.letterSpacing = '';
+			const t = text(), full = el.getBoundingClientRect().width;
+			if (!t || !full || el.scrollWidth <= el.clientWidth) return;
+			const walk = document.createTreeWalker(inner, NodeFilter.SHOW_TEXT);
+			let node = walk.nextNode();
+			while (node && !node.data.trim()) node = walk.nextNode();
+			if (!node) return;
+			const pen = document.createElement('canvas').getContext('2d'), r = document.createRange();
+			pen.font = getComputedStyle(el).font;
+			const room = full - pen.measureText('..').width;
+			const wide = (n) => { r.setStart(node, 0); r.setEnd(node, n); return r.getBoundingClientRect().width; };
+			let n = node.data.length;
+			while (n > 1 && wide(n) > room) n--;
+			if (n < 2) return;
+			const w = wide(n);
+			el.classList.add('dots');
+			inner.style.width = `${room}px`;
+			inner.style.letterSpacing = `${(room - w) / n}px`;
+		};
 		const open = () => { if (text() && long()) tipShow(el, text()); };
 		const copy = (ev) => {
 			const t = text();
@@ -702,7 +726,7 @@ return baseclass.extend({
 			copyText(t).then((ok) => {
 				if (!el.isConnected) return;
 				tipShow(el, t, ok ? _('Copied') : _('Could not copy'));
-				tip.timer = window.setTimeout(() => { const at = tip?.el; tipClose(); if (at?.isConnected && at.matches(':hover') && at.scrollWidth > at.clientWidth + 1) tipShow(at, t); }, 1500);
+				tip.timer = window.setTimeout(() => { const at = tip?.el; tipClose(); if (at?.isConnected && at.matches(':hover') && (at.classList.contains('dots') || at.scrollWidth > at.clientWidth + 1)) tipShow(at, t); }, 1500);
 			});
 		};
 		el.addEventListener('pointerenter', (ev) => { if (ev.pointerType == 'mouse') open(); });
@@ -714,7 +738,8 @@ return baseclass.extend({
 		/* (the address comes a moment after the page, and may change) */
 		const look = () => {
 			const t = text();
-			el.classList.toggle('cut', !!t && long());
+			if (dots) fit();
+			else el.classList.toggle('cut', !!t && long());
 			if (el.classList.contains('has') == !!t) return;
 			el.classList.toggle('has', !!t);
 			if (t) { el.setAttribute('role', 'button'); el.tabIndex = 0; }
@@ -723,6 +748,7 @@ return baseclass.extend({
 		const ro = new ResizeObserver(look);
 		ro.observe(el);
 		ro.observe(inner);
+		if (dots) document.fonts?.ready.then(look);
 		return el;
 	},
 
