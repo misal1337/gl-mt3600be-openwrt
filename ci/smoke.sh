@@ -223,7 +223,8 @@ done
 S 'ubus call cortex.update status' | grep -q '"installed"' || bad "cortex.update status has no 'installed'"
 
 log "ZeroTier: joining, the ranges it may use, leaving (a network's answers made up)"
-S 'apk add zerotier ip-full >/dev/null 2>&1; true'
+# (a download that fails is tried again, and said: without it every value below is empty)
+S 'for i in 1 2 3 4; do apk add zerotier ip-full >/tmp/zt.apk 2>&1 && break; sleep 8; done; [ -x /usr/bin/zerotier-one ] || { echo "zerotier was not downloaded:"; tail -n 5 /tmp/zt.apk; }'
 S 'cat > /tmp/zt.sh' <<'ZT'
 rm -f /usr/bin/zerotier-cli
 cat > /usr/bin/zerotier-cli <<'X'
@@ -540,7 +541,7 @@ uci set cortex.doh.enabled=1; uci commit cortex; $H stop >/dev/null 2>&1; $H dis
 ubus call service event "{\"type\":\"interface.smoke.up\",\"data\":{}}"; sleep 12; pgrep https-dns-proxy >/dev/null && echo DOH_RUNS
 uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 3; $H enabled && echo OFF_ENABLED; pgrep https-dns-proxy >/dev/null && echo OFF_RUNS
 # DNS over TLS: a stubby per server, dnsmasq asks only them; off: nothing left
-apk add stubby >/dev/null 2>&1; [ -x /etc/init.d/stubby ] && { /etc/init.d/stubby stop; /etc/init.d/stubby disable; } >/dev/null 2>&1
+for i in 1 2 3 4; do apk add stubby >/dev/null 2>&1 && break; sleep 8; done; [ -x /etc/init.d/stubby ] && { /etc/init.d/stubby stop; /etc/init.d/stubby disable; } >/dev/null 2>&1
 if [ -x /usr/sbin/stubby ]; then
 uci set cortex.doh.enabled=1; uci set cortex.doh.proto=dot; uci commit cortex; /etc/init.d/cortex-doh reload; n=0
 # (a slow test machine: up to 30 s, and how long it took)
