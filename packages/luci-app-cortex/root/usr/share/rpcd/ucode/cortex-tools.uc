@@ -118,6 +118,9 @@ function to_ap(c) {
 		if (type(ports) != 'array') ports = split(ports, /\s+/);
 		if (index(ports, wdev) < 0) push(ports, wdev);
 		c.set('network', br, 'ports', ports);
+		/* a WAN's own MAC address (wan.js, portMac) is not for the LAN */
+		const own = c.get('neophoenix', 'portmac', wdev);
+		if (own) c.foreach('network', 'device', (s) => { if (s.name == wdev && s.macaddr == own) c.delete('network', s['.name'], 'macaddr'); });
 	}
 	for (let w in [ 'wan', 'wan6' ])
 		if (c.get('network', w)) c.set('network', w, 'disabled', '1');

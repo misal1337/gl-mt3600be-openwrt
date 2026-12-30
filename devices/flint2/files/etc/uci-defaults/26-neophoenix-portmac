@@ -1,0 +1,50 @@
+#!/bin/sh
+# NeoPhoenix 3.7, Flint 2: LAN 1 to 5 all have the LAN's MAC address (the
+# device tree gives only the two Ethernet controllers one). Two of them as
+# WANs on the same router in front are one device to it, and only one gets a
+# connection. neophoenix.portmac holds an address of its own for each: this
+# router's, marked as locally administered, a different one per port. The
+# pages set it on a port that becomes a WAN and take it away when the port
+# goes back to the LAN (cortex/wan.js, portMac). Here: the list, and ports
+# that were WANs before this version.
+
+SYS=${SYS:-/sys/class/net}
+
+touch "${UCI_CONFIG_DIR:-/etc/config}/neophoenix"
+uci -q get neophoenix.portmac >/dev/null || uci set neophoenix.portmac=portmac
+
+for n in 1 2 3 4 5; do
+	p=lan$n
+	mac=$(uci -q get "neophoenix.portmac.$p")
+	if [ -z "$mac" ]; then
+		# eth0: the controller all the LAN ports are behind
+		mac=$(awk -F: -v n="$n" '
+			function hex(s,  i, v) { v = 0; s = tolower(s); for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
+			NF == 6 { a = hex($1); if (int(a / 2) % 2 == 0) a += 2; if (a % 2) a--
+				printf "%02x:%s:%s:%02x:%s:%s", a, $2, $3, (hex($4) + 16 * n) % 256, $5, $6 }' "$SYS/eth0/address" 2>/dev/null)
+		[ -n "$mac" ] || continue
+		uci set "neophoenix.portmac.$p=$mac"
+	fi
+
+	# a WAN on this port already (the port itself or a VLAN of it), without a
+	# MAC address set by hand?
+	wan= own=
+	for i in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=interface$/\1/p"); do
+		d=$(uci -q get "network.$i.device")
+		case "$d" in "$p"|"$p".*) ;; *) continue ;; esac
+		[ "$(uci -q get "network.$i.cortex_lan")" = 1 ] && continue
+		wan=1
+		[ -z "$(uci -q get "network.$i.macaddr")" ] || own=1
+	done
+	[ -n "$wan" ] && [ -z "$own" ] || continue
+	s=$(uci -q show network | sed -n "s/^network\.\([^.=]*\)\.name='$p'$/\1/p" | head -n 1)
+	[ -z "$s" ] || [ -z "$(uci -q get "network.$s.macaddr")" ] || continue
+	if [ -z "$s" ]; then
+		s=$(uci add network device)
+		uci set "network.$s.name=$p"
+	fi
+	uci set "network.$s.macaddr=$mac"
+done
+uci commit neophoenix
+uci commit network
+exit 0

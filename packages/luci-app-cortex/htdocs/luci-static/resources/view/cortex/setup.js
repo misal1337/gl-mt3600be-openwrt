@@ -135,7 +135,7 @@ return view.extend({
 		return Promise.all([
 			set.useStyles(),
 			set.quiet(callStatus(), null),
-			Promise.all([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd' ].map(opt)),
+			Promise.all([ 'network', 'wireless', 'dhcp', 'firewall', 'system', 'cortex', 'luci', 'dropbear', 'adblock-fast', 'upnpd', 'neophoenix' ].map(opt)),
 			set.quiet(callTimezones(), {}),
 			set.radios(),
 			set.ports(),
