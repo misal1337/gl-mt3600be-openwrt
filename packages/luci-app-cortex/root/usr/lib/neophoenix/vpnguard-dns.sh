@@ -36,10 +36,17 @@ ddns_gate() {
 # stay on the path they were opened on: restarted, they reopen through
 # the tunnel (or back on the WAN).
 dns_move() {
-	# (its "restart" is a reload that keeps the running proxies: stop + start)
+	# Its "restart" is a reload that keeps the running proxies, and its "stop"
+	# gives dnsmasq the connections' own servers back and restarts it: names
+	# went to the ISP unencrypted for some seconds, then two restarts without
+	# answers. So only the processes go (as procd's stop does it) and "start"
+	# brings them back; dnsmasq, whose settings stay the same, runs on.
+	local i
 	[ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy enabled || return 0
-	/etc/init.d/https-dns-proxy stop >/dev/null 2>&1
-	/etc/init.d/https-dns-proxy start >/dev/null 2>&1
+	ubus call service delete '{"name":"https-dns-proxy"}' >/dev/null 2>&1
+	# (their ports must be free first)
+	for i in 1 2 3 4 5; do pidof https-dns-proxy >/dev/null || break; sleep 1; done
+	/etc/init.d/https-dns-proxy start >/dev/null 2>&1 9>&-
 }
 
 # DNS without Encrypted DNS: dnsmasq asks the servers the Internet

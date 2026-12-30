@@ -41,7 +41,7 @@ function sh(cmd) {
 }
 
 function log(m) {
-	system(`logger -t neophoenix-dnsguard ${replace(m, /[^A-Za-z0-9 .,:#()\/_-]/g, '')}`);
+	system(`logger -t neophoenix-dnsguard '${replace(m, /[^A-Za-z0-9 .,:#()\/_-]/g, '')}'`);
 }
 
 /* one A query to addr:port over UDP for a name never asked before
@@ -142,7 +142,10 @@ if (ARGV[0] == 'status') {
 /* while a VPN carries all traffic (neophoenix-vpnguard): never the
    connections' own servers, the ISP would see the names; and the servers
    dnsmasq asks through the tunnel */
-const vpnOn = () => !!fs.access('/var/run/neophoenix/vpn.v6block');
+/* (the guard's file comes some seconds after the switch: until then its own
+   look at the tunnels, or names went to the ISP right after a VPN went on) */
+const vpnOn = () => !!fs.access('/var/run/neophoenix/vpn.v6block') ||
+	length(trim(sh('/usr/sbin/neophoenix-vpnguard busy - - 2>/dev/null'))) > 0;
 function vpnDns(d) {
 	const out = [];
 	for (let m in match(fs.readfile(`${d.dir}/neophoenix-vpndns.conf`) ?? '', /\nserver=([0-9.]+)@/g) ?? [])
