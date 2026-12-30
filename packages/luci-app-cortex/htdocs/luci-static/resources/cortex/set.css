@@ -630,6 +630,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-gp-us { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; vertical-align: top; white-space: nowrap; }
 /* the speed text in a fixed width and the drop-downs one size: their arrows line up */
 .u-gp-us > .u-gp-s { display: inline-block; min-width: 84px; }
+/* one width for every port: each was as wide as its longest option (WAN, WAN 2), the arrows stood apart */
+.u-stbl .u-gp-c2 .u-gp-sel { width: 76px; }
 .u-stbl .u-gp-us .u-gp-sel { width: 92px; max-width: 92px; padding-right: 18px; background-position: right 4px center; }
 .u-gp-usb2 { color: #f5c518; font-size: 12px; }
 @media (max-width: 768px) { .u-frow.u-gp-frow { grid-template-columns: minmax(0, 1fr); } }
