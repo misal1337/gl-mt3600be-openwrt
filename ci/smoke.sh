@@ -508,6 +508,16 @@ uci set cortex.doh.enabled=1; uci commit cortex; $H stop >/dev/null 2>&1; $H dis
 /etc/init.d/cortex-doh start; $H enabled && echo DOH_ENABLED
 ubus call service event "{\"type\":\"interface.smoke.up\",\"data\":{}}"; sleep 12; pgrep https-dns-proxy >/dev/null && echo DOH_RUNS
 uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 3; $H enabled && echo OFF_ENABLED; pgrep https-dns-proxy >/dev/null && echo OFF_RUNS
+# DNS over TLS: a stubby per server, dnsmasq asks only them; off: nothing left
+apk add stubby >/dev/null 2>&1; [ -x /etc/init.d/stubby ] && { /etc/init.d/stubby stop; /etc/init.d/stubby disable; } >/dev/null 2>&1
+if [ -x /usr/sbin/stubby ]; then
+uci set cortex.doh.enabled=1; uci set cortex.doh.proto=dot; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 6
+echo "DOT_PROCS=$(pidof stubby | wc -w)"; uci -q show dhcp | grep -q "127.0.0.1#5453" && echo DOT_DNSMASQ
+ubus call cortex.dns status | grep -q "\"proto\": \"dot\"" && echo DOT_SHOWN
+uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 3
+pidof stubby >/dev/null && echo DOT_LEFT; uci -q show dhcp | grep -qE "127.0.0.1#54|dot_backup" && echo DOT_LEFT; apk del stubby >/dev/null 2>&1
+uci -q delete cortex.doh.proto; uci commit cortex
+else echo DOT_NOSTUBBY; fi
 apk del https-dns-proxy >/dev/null 2>&1; cp -p /tmp/dhcp.sm /etc/config/dhcp; /etc/init.d/dnsmasq restart; sleep 3; nslookup openwrt.org 127.0.0.1 2>&1 | tail -n 3
 [ -e /etc/init.d/adblock-fast ] && echo HAVE_AB
 printf "config adblock-fast config\n\toption enabled 1\n" > /etc/config/adblock-fast
@@ -519,6 +529,8 @@ if ! grep -q '^SKIP' "$W/updon.txt"; then
 	grep -q '^UNSET_ON' "$W/updon.txt" && bad "Encrypted DNS: turned on though the switch was never used"
 	for t in DOH_ENABLED DOH_RUNS 'calls=1$'; do grep -qE "^$t" "$W/updon.txt" || bad "after an update: no '$t'"; done
 	grep -qE '^OFF_(ENABLED|RUNS)' "$W/updon.txt" && bad "Encrypted DNS: off left it on"
+	for t in 'DOT_PROCS=[1-9]' DOT_DNSMASQ DOT_SHOWN; do grep -qE "^$t" "$W/updon.txt" || bad "DNS over TLS: no '$t'"; done
+	grep -q '^DOT_LEFT' "$W/updon.txt" && bad "DNS over TLS: off left something behind"
 fi
 
 log "Exit node: the LAN stays reachable, remote access is answered by its WAN, IPv6 is translated"

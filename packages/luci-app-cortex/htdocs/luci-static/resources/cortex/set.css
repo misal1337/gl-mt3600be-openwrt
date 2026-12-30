@@ -769,3 +769,30 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-vpin.on { color: var(--u-blue, #4797ff); }
 .u-vpin.on .cx-icon { fill: currentColor; }
 .u-vpin:disabled { opacity: .35; cursor: default; }
+
+/* CyberSecure > DNS: a row per protocol (one on at a time) and per option:
+   what it is, the servers it asks at the right, its switch */
+.u-dnsl { border: 1px solid var(--u-n04); border-radius: 8px; }
+.u-dnsr { display: flex; align-items: center; gap: 24px; padding: 12px 16px; }
+.u-dnsr + .u-dnsr { border-top: 1px solid var(--u-n04); }
+.u-dnsr.on { background: var(--u-blue-tint); }
+.u-dnsl > .u-dnsr:first-child { border-radius: 7px 7px 0 0; }
+.u-dnsl > .u-dnsr:last-child { border-radius: 0 0 7px 7px; }
+.u-dnsr-t { flex: 1; min-width: 0; }
+.u-dnsr-t > strong { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--u-t1); font-weight: 600; }
+.u-dnsr-t > strong .cx-icon { width: 14px; height: 14px; color: var(--u-green); }
+.u-dnsr-t > div { margin-top: 2px; color: var(--u-t2); font-size: 12px; line-height: 18px; }
+.u-dnsr-s { flex: none; width: 210px; color: var(--u-t3); font-size: 12px; line-height: 18px; text-align: right; overflow-wrap: anywhere; }
+.u-dnsr.on .u-dnsr-s { color: var(--u-t1); }
+.u-dnsr-s > span { display: block; }
+.u-dnsr .u-ks { flex: none; }
+.u-dnsr .u-ksi { right: calc(100% + 6px); left: auto; }
+.u-dnsh { margin: 20px 0 8px; color: var(--u-t1); font-weight: 600; }
+.u-dnsh + p { margin: -4px 0 8px; }
+@media (max-width: 760px) {
+	.u-dnsr { flex-wrap: wrap; gap: 6px 16px; }
+	.u-dnsr-t { flex-basis: calc(100% - 70px); }
+	.u-dnsr-s { order: 3; width: 100%; text-align: left; }
+	.u-dnsr-s > span { display: inline; }
+	.u-dnsr-s > span + span::before { content: ', '; }
+}

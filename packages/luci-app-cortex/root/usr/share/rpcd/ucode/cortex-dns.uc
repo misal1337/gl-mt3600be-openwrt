@@ -112,12 +112,22 @@ function listeners() {
 	return out;
 }
 
+/* our stubby's server in the list of Encrypted DNS (its port there + 400:
+   /etc/init.d/cortex-doh), named as the page does: by its URL */
+function dotUrl(port) {
+	const t = read('/etc/config/https-dns-proxy');
+	for (let s in split(t, /\nconfig /))
+		if (+(match(s, /\toption listen_port '?([0-9]+)/)?.[1] ?? 0) + 400 == port && match(s, /^https-dns-proxy/))
+			return match(s, /\toption resolver_url '([^']+)'/)?.[1] ?? null;
+	return null;
+}
+
 /* a server on the router itself: what it asks, and how */
 const known = {};
 function through(s, l) {
 	const me = l[`${s.port}`];
 	if (!me) return { ...s, proto: 'local', up: false };
-	if (me.comm == 'stubby') return { ...s, proto: 'dot', name: me.comm, up: true };
+	if (me.comm == 'stubby') return { ...s, proto: 'dot', name: me.comm, url: dotUrl(s.port), up: true };
 	if (me.comm == 'dnscrypt-proxy') return { ...s, proto: 'dnscrypt', name: me.comm, up: true };
 	if (me.comm != 'https-dns-proxy') return { ...s, proto: 'local', name: me.comm, up: true };
 	const u = index(me.args, '-r'), out = filter(me.socks, (x) => x.peer[1] == 443);
@@ -168,7 +178,7 @@ function lookups() {
 }
 
 const base = (n) => replace(n ?? '', /_?6$/, '');
-let from = null;
+let asked = null;
 
 /* whose servers are asked. It stays until another's get clearly more */
 function measure(list) {
@@ -180,10 +190,10 @@ function measure(list) {
 		sum[base(s.iface)] = (sum[base(s.iface)] ?? 0) + s.use;
 	}
 	for (let k, v in sum) if (top == null || v > sum[top]) top = k;
-	if (from != null && sum[from] == null) from = null;
-	if (all >= 5 && (from == null || sum[top] > sum[from] * 1.5)) from = top;
+	if (asked != null && sum[asked] == null) asked = null;
+	if (all >= 5 && (asked == null || sum[top] > sum[asked] * 1.5)) asked = top;
 	for (let s in give) s.use = all >= 5 ? int(s.use * 100 / all + 0.5) : null;
-	return length(sum) ? from : null;
+	return length(sum) ? asked : null;
 }
 
 function status() {

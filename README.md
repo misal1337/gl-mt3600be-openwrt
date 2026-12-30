@@ -47,7 +47,7 @@ Open-source firmware for the **GL.iNet Beryl 7 (GL-MT3600BE)** travel router: Op
 
 ### Network and security
 - **Networks**: LAN, guest and IoT networks, VLANs, and every VPN tunnel by name
-- **CyberSecure**: Region Blocking by country, Parental Controls, Content Filter, encrypted DNS
+- **CyberSecure**: Region Blocking by country, Parental Controls, Content Filter, encrypted DNS (DoH, DoH3, DoT)
 - **Policy Engine**: zones, firewall policies, and routes that send chosen devices, addresses or domains through a chosen connection or VPN
 - **File Sharing** from a USB drive: Samba, DLNA and WebDAV
 
