@@ -23,7 +23,7 @@ export const DEVICES = {
 	'glinet,gl-mt3000': { name: 'Beryl AX', asset: 'berylax-neophoenix-sysupgrade.bin',
 		old: [], repo: 'misal1337/gl-mt3000-openwrt' },
 	'glinet,gl-mt6000': { name: 'Flint 2', asset: 'flint2-neophoenix-sysupgrade.bin',
-		old: [], repo: 'saptarshibarat/gl-mt6000-openwrt' },
+		old: [], repo: 'misal1337/gl-mt6000-openwrt' },
 	'glinet,gl-be10000': { name: 'Slate 7 Pro', asset: 'slate7pro-neophoenix-sysupgrade.bin',
 		old: [], repo: 'misal1337/gl-be10000-openwrt' },
 };
