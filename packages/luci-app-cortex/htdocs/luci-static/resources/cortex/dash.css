@@ -375,3 +375,13 @@ span.u-dpick-logo { display: none; }
 .u-dnsa { display: inline-flex; min-width: 0; gap: 6px; }
 .u-dnsa .u-dnsn { flex: 0 1 auto; }
 .u-dnsa .u-v6 { flex: 0 1 auto; }
+/* the IPv6 addresses all start at one line, right of the longest name; one too
+   long ends in dots, then its padlock */
+.u-kv:has(> span > .u-hold.six) { gap: 6px; }
+.u-kv:has(> span > .u-hold.six) > :first-child { flex: none; min-width: 7em; }
+.u-kv:has(> span > .u-hold.six) > :last-child { flex: 1 1 0; min-width: 0; max-width: none; text-align: left; }
+.u-hold.six .u-addr { justify-content: flex-start; }
+.u-hold.six .u-addr > .u-v6, .u-hold.six .u-dnsa, .u-hold.six .u-dnsa .u-v6 { flex: 1 1 0; }
+.u-hold .u-v6 { text-overflow: ellipsis; }
+.u-hold .u-v6 > * { display: inline; }
+.u-hold .u-v6.cut { -webkit-mask-image: none; mask-image: none; }

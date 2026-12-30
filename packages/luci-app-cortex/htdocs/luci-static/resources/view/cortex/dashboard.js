@@ -321,7 +321,7 @@ return view.extend({
 	ipHold(slot, key, tip, make) {
 		const all = this.held ??= {}, prev = all[slot];
 		if (prev?.key != key) {
-			const el = make(), box = E('span', { 'class': 'u-hold' }, [ el ]);
+			const el = make(), box = E('span', { 'class': `u-hold${/:.*:/.test(el.textContent) ? ' six' : ''}` }, [ el ]);
 			all[slot] = { key, el, box };
 			if (this.heldShown && !this.holdQuiet && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
 				if (prev) {
