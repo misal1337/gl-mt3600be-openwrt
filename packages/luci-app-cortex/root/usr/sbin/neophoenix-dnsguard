@@ -208,11 +208,12 @@ function state(s) {
 const WAKE = '/var/run/neophoenix/dnscheck';
 const woken = () => { const s = fs.stat(WAKE); return s ? `${s.mtime}.${s.inode}.${s.size}` : ''; };
 let woke = woken();
+let moved = false;	/* a connection came or went since */
 function wait(s) {
 	for (let i = 0; i < s; i++) {
 		sleep(1000);
 		const w = woken();
-		if (w != woke) { woke = w; sleep(1000); return; }
+		if (w != woke) { woke = w; moved = true; sleep(2000); return; }
 	}
 }
 
@@ -231,7 +232,8 @@ const PLAIN_AFTER = 60, REOPEN = 25;
 let bad = 0, good = 0, since = 0, opened = 0;
 
 function reopen(every) {
-	if (opened && mono() - opened < every) return;
+	if (!moved && opened && mono() - opened < every) return;
+	moved = false;
 	system('/usr/libexec/neophoenix-dohrestart >/dev/null 2>&1');
 	opened = mono();
 }

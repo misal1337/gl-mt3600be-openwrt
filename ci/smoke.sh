@@ -540,6 +540,8 @@ $H stop >/dev/null 2>&1; $H disable; uci set cortex.doh=doh; uci -q delete corte
 uci set cortex.doh.enabled=1; uci commit cortex; $H stop >/dev/null 2>&1; $H disable
 /etc/init.d/cortex-doh start; $H enabled && echo DOH_ENABLED
 ubus call service event "{\"type\":\"interface.smoke.up\",\"data\":{}}"; sleep 12; pgrep https-dns-proxy >/dev/null && echo DOH_RUNS
+A=$(pidof https-dns-proxy); /usr/libexec/neophoenix-dohrestart; sleep 3; B=$(pidof https-dns-proxy); [ -n "$B" ] && [ "$A" != "$B" ] && uci -q show dhcp | grep -q "127.0.0.1#5053" && echo DOH_REOPENED
+echo connecting > /var/run/neophoenix-dnsguard; ubus call cortex.dns status | grep -q "\"connecting\": true" && echo DOH_CONNECTING; echo ok > /var/run/neophoenix-dnsguard
 uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 3; $H enabled && echo OFF_ENABLED; pgrep https-dns-proxy >/dev/null && echo OFF_RUNS
 # DNS over TLS: a stubby per server, dnsmasq asks only them; off: nothing left
 for i in 1 2 3 4; do apk add stubby >/dev/null 2>&1 && break; sleep 8; done; [ -x /etc/init.d/stubby ] && { /etc/init.d/stubby stop; /etc/init.d/stubby disable; } >/dev/null 2>&1
@@ -562,7 +564,7 @@ ubus call service set "{\"name\":\"adblock-fast\",\"instances\":{},\"data\":{\"s
 ubus call service delete "{\"name\":\"adblock-fast\"}"; rm -f /etc/init.d/adblock-fast /etc/config/adblock-fast /tmp/ab.calls; /etc/init.d/neophoenix-dnsguard restart; sleep 2' > "$W/updon.txt" 2>&1; cat "$W/updon.txt"
 if ! grep -q '^SKIP' "$W/updon.txt"; then
 	grep -q '^UNSET_ON' "$W/updon.txt" && bad "Encrypted DNS: turned on though the switch was never used"
-	for t in DOH_ENABLED DOH_RUNS 'calls=1$'; do grep -qE "^$t" "$W/updon.txt" || bad "after an update: no '$t'"; done
+	for t in DOH_ENABLED DOH_RUNS DOH_REOPENED DOH_CONNECTING 'calls=1$'; do grep -qE "^$t" "$W/updon.txt" || bad "after an update: no '$t'"; done
 	grep -qE '^OFF_(ENABLED|RUNS)' "$W/updon.txt" && bad "Encrypted DNS: off left it on"
 	for t in 'DOT_PROCS=[1-9]' DOT_DNSMASQ DOT_SHOWN; do grep -qE "^$t" "$W/updon.txt" || bad "DNS over TLS: no '$t'"; done
 	grep -q '^DOT_LEFT' "$W/updon.txt" && bad "DNS over TLS: off left something behind"
