@@ -665,6 +665,11 @@ return view.extend({
 			if ((this.dnsSt?.connecting || this.dnsSt?.fallback) && !document.hidden) this.dnsTimer = window.setTimeout(dnsNow, 3000);
 		});
 		poll.add(dnsNow, 10);
+		/* back on this page: at once (nothing is asked while it is hidden) */
+		document.addEventListener('visibilitychange', () => { if (!document.hidden) dnsNow(); });
+		/* the browser's Back brings the page back as it was left, from memory: what it
+		   was asking then is never answered, and it stayed as it was (phones) */
+		window.addEventListener('pageshow', (ev) => { if (ev.persisted) window.location.reload(); });
 		poll.add(() => this.vpnPins?.length ? this.pinLights() : null, 10);
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */
