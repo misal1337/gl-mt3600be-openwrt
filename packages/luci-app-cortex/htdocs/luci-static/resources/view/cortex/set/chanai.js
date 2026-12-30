@@ -466,7 +466,7 @@ return view.extend({
 
 				return set.saveNow(msg, btn);
 			}).catch((e) => {
-				dom.content(msg, e.message);
+				dom.content(msg, [].concat(e.message));
 				msg.className = 'u-ebar-msg u-bad';
 			}).finally(() => { btn.disabled = false; });
 		});

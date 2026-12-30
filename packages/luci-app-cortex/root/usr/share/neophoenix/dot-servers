@@ -9,8 +9,12 @@ https://dns.quad9.net/dns-query dns.quad9.net
 https://dns.adguard-dns.com/dns-query dns.adguard-dns.com
 https://dns10.quad9.net/dns-query dns10.quad9.net
 https://family.adguard-dns.com/dns-query family.adguard-dns.com
-https://freedns.controld.com/p0 p0.freedns.controld.com 76.76.2.11,2606:1a40::11
-https://freedns.controld.com/p2 p2.freedns.controld.com 76.76.2.11,2606:1a40::11
+https://freedns.controld.com/p0 p0.freedns.controld.com 76.76.2.11,76.76.10.11,2606:1a40::11,2606:1a40:1::11
+https://freedns.controld.com/p1 p1.freedns.controld.com 76.76.2.11,76.76.10.11,2606:1a40::11,2606:1a40:1::11
+https://freedns.controld.com/p2 p2.freedns.controld.com 76.76.2.11,76.76.10.11,2606:1a40::11,2606:1a40:1::11
+https://freedns.controld.com/p3 p3.freedns.controld.com 76.76.2.11,76.76.10.11,2606:1a40::11,2606:1a40:1::11
+https://freedns.controld.com/family family.freedns.controld.com 76.76.2.11,76.76.10.11,2606:1a40::11,2606:1a40:1::11
+https://freedns.controld.com/uncensored uncensored.freedns.controld.com 76.76.2.11,76.76.10.11,2606:1a40::11,2606:1a40:1::11
 https://protective.joindns4.eu/dns-query protective.joindns4.eu
 https://noads.joindns4.eu/dns-query noads.joindns4.eu
 https://doh.cleanbrowsing.org/doh/security-filter/ security-filter-dns.cleanbrowsing.org

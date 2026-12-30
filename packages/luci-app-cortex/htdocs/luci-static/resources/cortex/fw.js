@@ -553,7 +553,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'u-zpair' }, [
 			f.node,
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [
-				E('button', { 'type': 'button', 'class': 'btn', 'click': () => save().then(() => { done(); }, (e) => { dom.content(msg, e.message); msg.className = 'u-ebar-msg u-bad'; }) }, [ _('Save') ]),
+				E('button', { 'type': 'button', 'class': 'btn', 'click': () => save().then(() => { done(); }, (e) => { dom.content(msg, [].concat(e.message)); msg.className = 'u-ebar-msg u-bad'; }) }, [ _('Save') ]),
 				msg
 			]) ])
 		]);

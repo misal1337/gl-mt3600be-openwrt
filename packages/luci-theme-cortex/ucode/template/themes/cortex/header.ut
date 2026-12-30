@@ -561,6 +561,7 @@
 			<ul id="u-railtop"></ul>
 			<ul id="u-railbot"></ul>
 		</nav>
+		<script>try { if (localStorage.getItem('u-rail-up') == '1') document.getElementById('u-rail').classList.add('up'); } catch (e) {}</script>
 
 		{% if (kind == 'set'): %}
 		<aside id="u-side" class="u-snav" aria-label="{{ _('Settings') }}">

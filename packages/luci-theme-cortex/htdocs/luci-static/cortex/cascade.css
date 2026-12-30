@@ -647,6 +647,53 @@ a[data-cx-href] { cursor: pointer; }
 	background: var(--u-n05);
 }
 
+/* the line itself is a button (menu-cortex.js railLine): 16 px from the icon
+   above and from the one below. With the pointer on it a blue arrow shows the
+   way the icons will go: up, in the free space over the line; down, under it,
+   and the icons below make room meanwhile */
+#u-rail.up { justify-content: flex-start; }
+.u-rail-line button {
+	position: relative;
+	display: block;
+	width: 40px;
+	height: 13px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--u-blue);
+	cursor: pointer;
+	transition: height .25s ease-out;
+}
+.u-rail-line button::before {
+	content: "";
+	position: absolute;
+	left: 8px;
+	right: 8px;
+	top: 4px;
+	height: 1px;
+	background: var(--u-n05);
+	transition: background-color .25s ease-out;
+}
+/* (more to point at than a line) */
+.u-rail-line button::after { content: ""; position: absolute; inset: -20px 0 0; }
+#u-rail.up .u-rail-line button::after { top: -4px; }
+.u-rail-line .cx-icon { color: var(--u-blue) !important; position: absolute; left: 13px; top: -14.5px; width: 14px; height: 14px; opacity: 0; transform: translateY(6px); transition: opacity .25s ease-out, transform .25s ease-out !important; }
+#u-rail.up .u-rail-line .cx-icon { top: 9.5px; transform: translateY(-6px) rotate(180deg); }
+.u-rail-line button:focus-visible { outline: 0; }
+.u-rail-line button:focus-visible::before { background: var(--u-blue); }
+.u-rail-line button:focus-visible .cx-icon { opacity: 1; transform: none; }
+#u-rail.up .u-rail-line button:focus-visible { height: 23px; }
+#u-rail.up .u-rail-line button:focus-visible .cx-icon { transform: rotate(180deg); }
+@media (hover: hover) {
+	.u-rail-line button:hover::before { background: var(--u-blue); }
+	.u-rail-line button:hover .cx-icon { opacity: 1; transform: none; }
+	#u-rail.up .u-rail-line button:hover { height: 23px; }
+	#u-rail.up .u-rail-line button:hover .cx-icon { transform: rotate(180deg); }
+}
+@media (min-width: 769px) { #u-railbot::before { display: none; } }
+@media (max-width: 768px) { .u-rail-line { display: none; } }
+
 .u-rail-i {
 	position: relative;
 	display: grid;

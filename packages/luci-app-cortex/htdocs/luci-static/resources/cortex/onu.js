@@ -215,7 +215,7 @@ return baseclass.extend({
 			const f = new set.Form();
 			const msg = E('span', { 'class': 'u-ebar-msg' });
 			const status = E('div', { 'role': 'status' });
-			const say = (t, cls) => { dom.content(msg, t); msg.className = `u-ebar-msg${cls ? ` ${cls}` : ''}`; };
+			const say = (t, cls) => { dom.content(msg, [].concat(t)); msg.className = `u-ebar-msg${cls ? ` ${cls}` : ''}`; };
 			const saved = (t) => { say(_('Saving…')); return set.commit({ quiet: true }).then((ok) => say(ok ? t : '', 'u-ok'), (e) => say(e.message, 'u-bad')); };
 
 			if (names.length > 1)

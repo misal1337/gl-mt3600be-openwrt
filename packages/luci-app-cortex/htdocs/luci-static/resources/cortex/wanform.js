@@ -212,7 +212,7 @@ return baseclass.extend({
 
 			const msg = o.item(x);
 
-			dom.content(fld.err, msg || '');
+			dom.content(fld.err, [].concat(msg || ''));
 			fld.row.classList.toggle('u-invalid', !!msg);
 			if (msg) return;
 			if (cur.indexOf(x) < 0) cur.push(x);

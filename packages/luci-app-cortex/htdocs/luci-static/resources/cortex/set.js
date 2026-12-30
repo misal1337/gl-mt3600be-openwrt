@@ -450,7 +450,7 @@ const Form = baseclass.extend({
 			if (!f.err)
 				return;
 
-			dom.content(f.err, msg || '');
+			dom.content(f.err, [].concat(msg || ''));
 			f.row.classList.toggle('u-invalid', !!msg);
 
 			if (msg && ok && f.adv && !this.advOpen) {
@@ -603,7 +603,7 @@ function commit(o) {
 
 /* commit() for a Save button with a message beside it; done(): after it is active */
 function saveNow(msg, btn, done) {
-	const say = (t, c) => { dom.content(msg, t); msg.className = `u-ebar-msg${c ? ` ${c}` : ''}`; };
+	const say = (t, c) => { dom.content(msg, [].concat(t)); msg.className = `u-ebar-msg${c ? ` ${c}` : ''}`; };
 
 	if (btn) btn.disabled = true;
 	say(_('Saving…'));
@@ -774,7 +774,7 @@ return baseclass.extend({
 	 */
 	editor(o) {
 		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
-		const fail = (e) => { dom.content(msg, e?.message || String(e)); msg.className = 'u-ebar-msg u-bad'; };
+		const fail = (e) => { dom.content(msg, [].concat(e?.message || String(e))); msg.className = 'u-ebar-msg u-bad'; };
 		let saving = false;
 		let creating = !!o.creating;
 		const isPending = () => creating || o.form.dirty();

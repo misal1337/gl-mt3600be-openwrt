@@ -15,6 +15,8 @@ uci set ttyd.@ttyd[0].ipv6=1
 uci set ttyd.@ttyd[0].command=/bin/login
 uci set ttyd.@ttyd[0].port=7681
 uci set ttyd.@ttyd[0].ssl=1
+# only its own page may connect, not another web site open in the browser
+uci set ttyd.@ttyd[0].check_origin=1
 uci -q get ttyd.@ttyd[0].ssl_cert >/dev/null || {
 	uci set ttyd.@ttyd[0].ssl_cert=/etc/ttyd.crt
 	uci set ttyd.@ttyd[0].ssl_key=/etc/ttyd.key

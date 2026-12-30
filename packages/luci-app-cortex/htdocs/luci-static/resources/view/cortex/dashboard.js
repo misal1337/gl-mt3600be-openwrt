@@ -252,7 +252,13 @@ return view.extend({
 	/* the DNS servers in use; true when something shown has changed */
 	dnsRead() {
 		return L.resolveDefault(callDns(), null).then((d) => {
-			const key = (x) => JSON.stringify([ x?.fallback, x?.from, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback ]) ]);
+			const key = (x) => JSON.stringify([ x?.fallback, x?.from, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback, s.addrs ]) ]);
+			/* less than before (a proxy starting again, IPv6 away for a moment): shown
+			   only when the next reading says so too, or the rows came and went */
+			const full = (x) => (x?.servers || []).reduce((n, s) => n + (s.up === false ? 0 : 1 + (s.addrs?.length || 0)), 0);
+			const less = !!this.dnsSt && !!d?.servers && !d.fallback && full(d) < full(this.dnsSt);
+			if (less && !this.dnsLess) { this.dnsLess = true; return false; }
+			this.dnsLess = false;
 			const news = key(d) != key(this.dnsSt);
 			/* (a reading that failed: what was known stays) */
 			if (d?.servers) this.dnsSt = d;
@@ -260,11 +266,13 @@ return view.extend({
 		});
 	},
 
-	/* Primary and Secondary DNS of the connection shown: its own servers (how
+	/* 1st and 2nd DNS of the connection shown: its own servers (how
 	   many of the lookups each gets: its tooltip, the router stays with the
 	   fastest), or the ones for every connection (Encrypted DNS, a VPN's, set
 	   by hand).
-	   An encrypted one has a padlock with its protocol, plain DNS has nothing. */
+	   An encrypted one has a padlock with its protocol, plain DNS has nothing,
+	   and a row for each address it is reached at (whose it is: the tooltip): with several servers the
+	   first of each, then the second of each. */
 	dnsRows(ui, onVpn) {
 		if (!this.dnsSt?.servers) return [];
 		const base = (n) => String(n || '').replace(/_?6$/, '');
@@ -272,28 +280,67 @@ return view.extend({
 		const fb = all.filter((x) => x.fallback), any = all.filter((x) => !x.iface);
 		const own = all.filter((x) => x.iface && (ui && !onVpn ? base(x.iface) == base(ui.interface) : onVpn || this.snap.uplink?.kind == 'lan'));
 		const l = fb.length ? fb : any.length ? any.concat(own) : own;
-		const uniq = l.filter((x, i) => l.findIndex((y) => y.addr == x.addr && y.port == x.port) == i);
+		const one = l.filter((x, i) => l.findIndex((y) => y.addr == x.addr && y.port == x.port) == i);
+		/* each address of an encrypted server; per server and IP version numbered, so
+		   that the second of each comes after the first of all */
+		const uniq = one.flatMap((x, i) => {
+			const n = [ 0, 0 ];
+			return x.addrs?.length && x.up !== false ? x.addrs.map((ip) => [ n[+(ip.indexOf(':') >= 0)]++, i, { ...x, ip } ]) : [ [ 0, i, x ] ];
+		}).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 		const HOW = {
 			doh: [ 'DoH', _('DNS over HTTPS') ], doh3: [ 'DoH3', _('DNS over HTTPS (HTTP/3)') ], dot: [ 'DoT', _('DNS over TLS') ],
 			dnscrypt: [ 'DNSCrypt', 'DNSCrypt' ], vpn: [ 'VPN', _('Encrypted as far as the VPN server') ]
 		};
 		const text = (x) => x.url ? doh.nameOf(x.url).replace(/ \(.*\)$/, '') : HOW[x.proto] && x.proto != 'vpn' ? x.name : x.proto == 'local' ? x.name || _('This router') : x.addr;
-		const tip = (x) => !HOW[x.proto] && x.iface && x.use != null ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
-			x.use != null ? _('%d %% of the router\'s lookups in the last minute').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
-		const cell = (x, more) => {
+		/* whose it is and the whole address, in one tip (the row may cut it off) */
+		const tip = (x) => (x.ip ? [ x.url ? doh.nameOf(x.url) : text(x), x.ip ] :
+			!HOW[x.proto] && x.iface && x.use != null ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
+				_('%d %% of the router\'s lookups in the last minute').format(x.use), x.addr ] :
+				[ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : x.proto == 'vpn' ? x.addr : null, x.peer ])
+			.filter((v, i, l) => v && l.indexOf(v) == i).join(' · ');
+		const cell = (slot, x, more) => {
 			if (!x) return '-';
 			const how = x.up !== false && HOW[x.proto];
-			return E('span', { 'class': 'u-addr' }, [
-				how ? E('span', { 'class': 'u-dnsp', 'data-tip': tip(x) }, [ cui.icon('lock'), how[0] ]) : '',
+			const key = JSON.stringify([ how?.[0], text(x), x.ip, x.up, more.map((y) => [ y.proto, text(y), y.ip ]) ]);
+			return this.ipHold(slot, key, tip(x), () => E('span', { 'class': 'u-addr' }, [
 				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
-					x.addr == text(x) ? E('span', { 'class': 'u-dnsn', 'data-tip': tip(x) || null }, [ cui.addr(x.addr) ]) : E('span', { 'class': 'u-dnsn', 'data-tip': tip(x) || null }, [ text(x) ]),
-				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y) ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '' ]);
+					x.ip ? E('span', { 'class': 'u-dnsa' }, [ cui.addr(x.ip, true) ]) :
+						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr, true) : text(x) ]),
+				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '',
+				/* (last: the padlocks of all rows in one column) */
+				how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]));
 		};
-		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(x[0], []) ] ].concat(x[1] ? [ [ b, cell(x[1], x.slice(2)) ] ] : []);
-		const six = (x) => x.addr.indexOf(':') >= 0 && !x.url;
-		if (!uniq.length) return [ [ _('Primary DNS'), '-' ] ];
-		return pair(_('Primary DNS'), _('Secondary DNS'), uniq.filter((x) => !six(x)))
-			.concat(pair(_('Primary IPv6 DNS'), _('Secondary IPv6 DNS'), uniq.filter(six)));
+		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(a, x[0], []) ] ].concat(x[1] ? [ [ b, cell(b, x[1], x.slice(2)) ] ] : []);
+		const six = (x) => (x.ip || (x.url ? '' : x.addr)).indexOf(':') >= 0;
+		if (!uniq.length) return [ [ _('1st DNS'), '-' ] ];
+		return pair(_('1st DNS'), _('2nd DNS'), uniq.filter((x) => !six(x)))
+			.concat(pair(_('1st IPv6 DNS'), _('2nd IPv6 DNS'), uniq.filter(six)));
+	},
+
+	/* a value of the connection's rows that holds an address: one element for as
+	   long as it says the same, so no redraw replaces it (it flickered: cui.addr
+	   marks its element a moment later, and it never looked the same as a new
+	   one). Another value fades in over the old one; not where the whole block
+	   fades itself (another connection chosen), nor on the first drawing. */
+	ipHold(slot, key, tip, make) {
+		const all = this.held ??= {}, prev = all[slot];
+		if (prev?.key != key) {
+			const el = make(), box = E('span', { 'class': `u-hold${/:.*:/.test(el.textContent) ? ' six' : ''}` }, [ el ]);
+			all[slot] = { key, el, box };
+			if (this.heldShown && !this.holdQuiet && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+				if (prev) {
+					const old = prev.el.cloneNode(true);
+					old.classList.add('u-hold-out');
+					old.setAttribute('aria-hidden', 'true');
+					old.animate([ { opacity: 1 }, { opacity: 0 } ], { duration: 220, easing: 'ease-out', fill: 'forwards' }).onfinish = () => old.remove();
+					box.appendChild(old);
+				}
+				el.animate([ { opacity: 0 }, { opacity: 1 } ], { duration: 320, easing: 'ease-in-out' });
+			}
+		}
+		const box = all[slot].box;
+		if (tip) box.setAttribute('data-tip', tip); else box.removeAttribute('data-tip');
+		return box;
 	},
 
 	/* DDNS names with an issued SSL certificate (Settings › Internet ›
@@ -310,15 +357,16 @@ return view.extend({
 			.filter((h, i, a) => a.indexOf(h) == i);
 	},
 
-	/* an address with the padlock before it when a certificate covers it */
-	addr(text, fam, iface) {
+	/* an address with a padlock after it when a certificate covers it */
+	addr(text, fam, iface, slot) {
 		const names = text ? this.sslNames(fam, iface) : [];
 		if (!text) return '-';
-		const t = cui.addr(text);
+		if (slot) return this.ipHold(slot, `${text} ${names.join()}`, null, () => this.addr(text, fam, iface));
+		const t = cui.addr(text, true);
 		if (!names.length) return t;
-		/* the padlock before the address, as a browser shows it before the URL */
-		return E('span', { 'class': 'u-addr' }, [
-			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);
+		/* (at the end, under those of the DNS rows) */
+		return E('span', { 'class': 'u-addr' }, [ t,
+			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]) ]);
 	},
 
 	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {
@@ -1199,7 +1247,7 @@ return view.extend({
 
 		if (dev && host && (this.usageKey != key || Date.now() - (this.usageAt || 0) > 300000)) {
 			const known = (this.usageOf ??= {})[key];
-			if (this.usageKey != key) dom.content(el, known ?? '…');
+			if (this.usageKey != key) dom.content(el, [].concat(known ?? '…'));
 			this.usageKey = key;
 			this.usageAt = Date.now();
 			chart.rrdBytes(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, since).then((b) => {
@@ -1207,7 +1255,7 @@ return view.extend({
 				const s = this.snap, nl = s.clients.some((c) => c.rx_bytes != null);
 				const t = b != null ? data.fmtBytes(b) : nl ? data.fmtBytes(s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0)) : '-';
 				this.usageOf[key] = t;
-				if (el.textContent != t) dom.content(el, t);
+				if (el.textContent != t) dom.content(el, [].concat(t));
 			});
 		}
 		return el;
@@ -2178,6 +2226,7 @@ return view.extend({
 		const tagWait = this.tagWait(ui?.interface);
 		/* (the class stays for the whole fade: a redraw meanwhile cut it short) */
 		if (fadeIn || this.kvIn) this.kvInTill = Date.now() + 250;
+		this.holdQuiet = fadeIn || this.kvIn;
 		this.uiNow = ui;
 		this.mainCard ??= E('section', { 'class': 'u-box u-console' });
 		/* only what changed is replaced (cui.patch) */
@@ -2225,8 +2274,8 @@ return view.extend({
 							/* (never empty: a row without a value is left out, and the page moved while a tunnel was 0 s old) */
 							E('span', ui?.uptime != null ? { 'data-tip': _('Connected for') } : {}, [ ui?.uptime != null ? data.fmtDuration(ui.uptime) || '0s' : '' ]) :
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
-					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, ui?.interface) ],
-					[ _('IPv6 Address'), this.addr(ip6, 6, ui?.interface) ],
+					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, ui?.interface, 'ip4') ],
+					[ _('IPv6 Address'), this.addr(ip6, 6, ui?.interface, 'ip6') ],
 					...this.dnsRows(ui, onVpn),
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						this.usageEl() ],
@@ -2239,6 +2288,7 @@ return view.extend({
 				this.speed.node
 		]);
 		this.kvEl = this.mainCard.querySelector('.u-dwan-kv');
+		this.heldShown = true;
 		cui.patch(this.console, [
 			this.vpnAlert(),
 			this.mainCard,

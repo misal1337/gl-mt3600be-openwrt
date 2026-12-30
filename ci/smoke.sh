@@ -302,6 +302,37 @@ S "/usr/sbin/openvpn --version | head -n 1
    ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] && echo STAGED_KEPT
    rm -rf /var/run/rpcd/uci-npsmoke
    ubus call cortex.ovpn status >/dev/null; [ -e /etc/openvpn/ovpn9.ovpn ] || echo SWEPT" > "$W/ovpn.txt" 2>&1; cat "$W/ovpn.txt"
+# what a hostile .ovpn tries: none of it may reach the stored file
+cat > "$W/evil.sh" <<'EVIL'
+N=0
+t() { N=$((N+1)); rm -f /etc/openvpn/ovpn7.ovpn
+	printf "client\nremote a 1\n$2" > /tmp/evil.in
+	r=$(ucode -e 'import { readfile } from "fs"; import { connect } from "ubus"; const r = connect().call("cortex.ovpn", "save", { name: "ovpn7", text: readfile("/tmp/evil.in") }); print(r?.ok ? "ok" : r?.error ? "refused" : "NOANSWER");')
+	if [ "$r" = NOANSWER ]; then echo "EVIL_BAD $1: no answer"
+	elif grep -qE "$3" /etc/openvpn/ovpn7.ovpn 2>/dev/null; then echo "EVIL_BAD $1: $(grep -E "$3" /etc/openvpn/ovpn7.ovpn)"
+	else echo "EVIL_OK $1 ($r)"; fi; }
+L=$(printf '%0300d' 0)
+t quoted '"up" /tmp/x\n"script-security" 2\n' 'up"|/tmp/x|security'
+t single "'up' /tmp/x\n" '/tmp/x'
+t backslash '\\\\up /tmp/x\n' '/tmp/x'
+t dashes '----up /tmp/x\n' '/tmp/x'
+t updown 'dns-updown /tmp/x\n' '/tmp/x'
+t engine 'engine /tmp/x\nproviders /tmp/x\n' '/tmp/x'
+t blockend '<ca>\nAA\n</ca> x\nup /tmp/x\n</ca>\n' '/tmp/x'
+t longline "verify-x509-name ${L}up /tmp/x\n" '/tmp/x'
+t proxyfile 'http-proxy 192.0.2.1 80 /etc/shadow basic\nsocks-proxy 192.0.2.1 80 /etc/shadow\n' shadow
+t inconn '<connection>\nremote b 2\nhttp-proxy 192.0.2.1 80 /etc/shadow basic\nup /tmp/x\n</connection>\n' 'shadow|/tmp/x'
+t otherblock '<up>\n/tmp/x\n</up>\n' '/tmp/x'
+# and an ordinary file keeps what it needs
+printf 'client\nremote a 1\nremote-cert-tls server\nverify-x509-name "CN=a b" subject\ncompress\ntls-auth ta.key 1\n<tls-auth>\nAA\n</tls-auth>\n<connection>\nremote b 2 tcp\n</connection>\n' > /tmp/evil.in
+ucode -e 'import { readfile } from "fs"; import { connect } from "ubus"; connect().call("cortex.ovpn", "save", { name: "ovpn7", text: readfile("/tmp/evil.in") });'
+for l in 'remote-cert-tls server' 'verify-x509-name "CN=a b" subject' compress 'key-direction 1' '<tls-auth>' AA '</tls-auth>' '<connection>' 'remote b 2 tcp' '</connection>'; do
+	grep -qxF -- "$l" /etc/openvpn/ovpn7.ovpn || echo "EVIL_BAD ordinary file lost: $l"; done
+rm -f /etc/openvpn/ovpn7.ovpn /tmp/evil.in; echo "EVIL_DONE $N"
+EVIL
+S 'sh -s' < "$W/evil.sh" > "$W/evil.txt" 2>&1; cat "$W/evil.txt"
+grep -q '^EVIL_DONE 11$' "$W/evil.txt" || bad "cortex.ovpn: the hostile files were not all tried"
+! grep -q '^EVIL_BAD' "$W/evil.txt" || bad "cortex.ovpn: $(grep '^EVIL_BAD' "$W/evil.txt" | tr '\n' ' ')"
 grep -q "^OpenVPN 2\." "$W/ovpn.txt" || bad "openvpn did not install"
 grep -q "^true$" "$W/ovpn.txt" || bad "cortex.ovpn status: not installed"
 grep -q "^true true true tcp .*script-security.*up\|^true true true tcp .*up.*script-security" "$W/ovpn.txt" || bad "cortex.ovpn parse: wrong answer"
@@ -1198,4 +1229,7 @@ EOF
 }
 sleep 45; S 'cat /tmp/lock4.txt' | grep -q timeout || bad "the lock has no end"
 
+# our ttyd (aarch64) is not in this machine: its lines, as patches/400 writes them, on
+# the lines the lock reads; and the patch is really there
+grep -q 'started process, pid: %d, client: %s' "$TOP/packages/ttyd/patches/400-same-origin-and-client-address.patch" && grep -q 'started process, pid: (\[0-9\]+), client: ' "$TOP/packages/luci-app-cortex/root/usr/sbin/neophoenix-loginguard" || bad "ttyd and the sign-in lock do not write and read the same line"
 [ $fail = 0 ] && echo "smoke: ok" || { echo "smoke: FAILED"; exit 1; }

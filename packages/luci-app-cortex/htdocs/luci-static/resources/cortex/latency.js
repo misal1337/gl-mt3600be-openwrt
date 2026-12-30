@@ -337,7 +337,7 @@ const Editor = baseclass.extend({
 
 	mark(inp, err, msg) {
 		if (inp.type == 'checkbox') return this.say(msg, !!msg);
-		dom.content(err, msg || '');
+		dom.content(err, [].concat(msg || ''));
 		inp.toggleAttribute('aria-invalid', !!msg);
 		inp.closest('.u-lat-ef')?.classList.toggle('u-invalid', !!msg);
 	},
@@ -371,7 +371,7 @@ const Editor = baseclass.extend({
 	},
 
 	say(text, bad) {
-		dom.content(this.msg, text || '');
+		dom.content(this.msg, [].concat(text || ''));
 		this.msg.className = `u-lat-emsg${bad ? ' u-bad' : text ? ' u-ok' : ''}`;
 	},
 

@@ -7,7 +7,8 @@
 //
 // The log says who failed: LuCI (user names are URL-encoded there, so nothing
 // can be forged), dropbear, and the terminal's login, which knows no address:
-// ttyd logs the client and the pid of the login it starts for it.
+// our ttyd logs the pid of the login it starts together with the client it is
+// for (patches/400: two lines, paired by their order, could name another one).
 // JSON-RPC sign-in (/ubus session.login) logs nothing and nothing here uses
 // it: it is closed (uci-defaults 90_neophoenix-loginguard).
 // Licensed to the public under the Apache License 2.0.
@@ -21,7 +22,7 @@ import * as uloop from 'uloop';
 
 const MAX = +(getenv('LG_MAX') ?? 10), SPAN = 3600, LOCK = +(getenv('LG_LOCK') ?? 3600);
 const ubus = connect();
-const fails = {}, waiting = [], pids = {};
+const fails = {}, pids = {};
 let last = -1;
 
 function log(m) { system([ 'logger', '-t', 'neophoenix', m ]); }
@@ -113,13 +114,9 @@ function line(msg) {
 		return failed(m[2]);
 	if ((m = match(msg, /^dropbear\[[0-9]+\]: (Password|Pubkey) auth succeeded for .* from ([0-9a-fA-F:.%a-z]+):[0-9]+$/)))
 		return passed(m[2]);
-	if ((m = match(msg, /^ttyd\[[0-9]+\]: .* WS +\/[^ ]* - ([0-9a-fA-F:.%a-z]+), clients: [0-9]+$/))) {
-		push(waiting, m[1]);
-		if (length(waiting) > 32) shift(waiting);
-		return;
-	}
-	if ((m = match(msg, /^ttyd\[[0-9]+\]: .* started process, pid: ([0-9]+)$/))) {
-		pids[m[1]] = shift(waiting);
+	if ((m = match(msg, /^ttyd\[[0-9]+\]: .* started process, pid: ([0-9]+), client: ([0-9a-fA-F:.%a-z]+)$/))) {
+		delete pids[m[1]];	/* (a pid used again: the newest last) */
+		pids[m[1]] = m[2];
 		if (length(pids) > 64) delete pids[keys(pids)[0]];
 		return;
 	}

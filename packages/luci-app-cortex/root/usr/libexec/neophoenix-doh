@@ -1,0 +1,15 @@
+#!/bin/sh
+# neophoenix-doh <port> https-dns-proxy ...: starts the proxy with its own
+# np-dohaddr (/usr/lib/neophoenix/doh.sh) as the bootstrap server, once that
+# listens: the proxy ends when its bootstrap server refuses it.
+p=$(($1 + 500)); shift
+h=$(printf ' 0100007F:%04X ' "$p"); i=0
+while ! grep -qF "$h" /proc/net/udp && [ $i -lt 50 ]; do ucode -e 'sleep(100)'; i=$((i + 1)); done
+n=$#; was=
+while [ "$n" -gt 0 ]; do
+	a=$1; shift; n=$((n - 1))
+	[ "$was" = -b ] && a=127.0.0.1:$p
+	was=$a
+	set -- "$@" "$a"
+done
+exec "$@"

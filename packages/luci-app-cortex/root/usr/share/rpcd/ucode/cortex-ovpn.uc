@@ -16,9 +16,9 @@
 //                        (redirect-gateway)
 //   save   { name, text } -> { ok, error? }   writes /etc/openvpn/<name>.ovpn
 //
-// A configuration runs as root: directives that start programs, write
-// files or open a management port are dropped (listed in "dropped"), and
-// files outside it (ca, cert, key... by name) are refused: providers ship
+// A configuration runs as root: only the directives in KEEP are taken over,
+// written anew from what was understood here; all others (programs, files, a
+// management port...) are left out (listed in "dropped"), and files outside it (ca, cert, key... by name) are refused: providers ship
 // them inline (<ca>...</ca>). The tunnel's device is named after its
 // interface (dev <name>, a tun device), as WireGuard's: NeoPhoenix's
 // scripts address a tunnel by its interface name.
@@ -33,27 +33,44 @@ const RUN = '/var/run/neophoenix';
 const NAME = /^[a-z][a-z0-9_]{0,14}$/;
 const MAX = 256 * 1024;
 
-/* never from an imported file: programs, files, ports, the device and the
-   routing (netifd and NeoPhoenix do those) */
-const DROP = {
-	'up': 1, 'down': 1, 'route-up': 1, 'route-pre-down': 1, 'ipchange': 1, 'learn-address': 1,
-	'tls-verify': 1, 'auth-user-pass-verify': 1, 'client-connect': 1, 'client-disconnect': 1,
-	'client-crresponse': 1, 'tls-crypt-v2-verify': 1, 'script-security': 1, 'plugin': 1,
-	'setenv': 1, 'setenv-safe': 1, 'management': 1, 'management-client': 1, 'management-hold': 1,
-	'management-query-passwords': 1, 'management-signal': 1, 'management-up-down': 1,
-	'management-client-auth': 1, 'management-external-key': 1, 'management-external-cert': 1,
-	'log': 1, 'log-append': 1, 'status': 1, 'status-version': 1, 'writepid': 1, 'cd': 1,
-	'chroot': 1, 'daemon': 1, 'syslog': 1, 'user': 1, 'group': 1, 'config': 1, 'tmp-dir': 1,
-	'dev': 1, 'dev-type': 1, 'dev-node': 1, 'iproute': 1, 'route-noexec': 1, 'ifconfig-noexec': 1,
-	'auth-user-pass': 1, 'askpass': 1, 'service': 1, 'echo': 1, 'parameter': 1, 'mlock': 1,
-	'persist-tun': 1, 'up-delay': 1, 'up-restart': 1, 'route-delay': 1, 'nobind-device': 1
-};
+/* what an imported file may set. Anything else is left out: OpenVPN has many
+   directives that start programs, load modules or read and write files, and
+   gets new ones (2.7: dns-updown). The device, the routing, the log and the
+   password file are netifd's and NeoPhoenix's */
+const KEEP = {};
+for (let w in split('client pull tls-client mode remote remote-random remote-random-hostname proto proto-force port ' +
+	'lport rport local bind nobind float multihome resolv-retry connect-retry connect-retry-max connect-timeout ' +
+	'server-poll-timeout explicit-exit-notify http-proxy http-proxy-option socks-proxy keepalive ping ping-exit ' +
+	'ping-restart ping-timer-rem inactive session-timeout persist-key persist-local-ip persist-remote-ip ' +
+	'tun-mtu tun-mtu-extra tun-mtu-max link-mtu mssfix fragment mtu-disc mtu-test sndbuf rcvbuf txqueuelen fast-io ' +
+	'shaper passtos socket-flags mark tun-ipv6 topology ifconfig ifconfig-ipv6 ifconfig-nowarn route route-ipv6 ' +
+	'route-gateway route-ipv6-gateway route-metric route-nopull redirect-gateway redirect-private ' +
+	'allow-pull-fqdn allow-recursive-routing pull-filter dhcp-option dns block-ipv6 ' +
+	'cipher data-ciphers data-ciphers-fallback ncp-ciphers ncp-disable auth keysize key-method key-direction ' +
+	'tls-cipher tls-ciphersuites tls-groups ecdh-curve tls-version-min tls-version-max tls-cert-profile tls-timeout ' +
+	'reneg-sec reneg-bytes reneg-pkts hand-window tran-window replay-window no-replay mute-replay-warnings ' +
+	'remote-cert-tls remote-cert-ku remote-cert-eku ns-cert-type verify-x509-name verify-hash peer-fingerprint ' +
+	'x509-username-field auth-nocache auth-retry static-challenge push-peer-info compat-mode ' +
+	'compress comp-lzo comp-noadapt allow-compression disable-occ disable-dco ignore-unknown-option verb mute', ' '))
+	KEEP[w] = true;
+
+/* the ones that belong in a <connection> block */
+const CONN = {};
+for (let w in split('remote proto port lport rport local bind nobind float connect-retry connect-timeout ' +
+	'explicit-exit-notify http-proxy http-proxy-option socks-proxy tun-mtu tun-mtu-extra tun-mtu-max link-mtu mssfix fragment mtu-disc key-direction', ' '))
+	CONN[w] = true;
 
 /* directives that name a file: only inline (<ca>...</ca>) is accepted */
 const FILES = {
 	'ca': 1, 'cert': 1, 'key': 1, 'tls-auth': 1, 'tls-crypt': 1, 'tls-crypt-v2': 1, 'pkcs12': 1,
 	'dh': 1, 'crl-verify': 1, 'extra-certs': 1, 'secret': 1, 'http-proxy-user-pass': 1
 };
+
+/* the blocks taken over (<connection>: its directives one by one) */
+const BLOCK = { ...FILES, 'auth-user-pass': 1, 'peer-fingerprint': 1, 'verify-hash': 1, 'connection': 1 };
+
+/* OpenVPN cuts a line after 256 characters and reads the rest as a new one */
+const LINE = 250;
 
 function sh(cmd) {
 	const p = popen(cmd, 'r');
@@ -64,28 +81,57 @@ function sh(cmd) {
 }
 
 /* the directives of a .ovpn text, inline blocks kept whole:
-   [ { word, args: [...], line, block } ] */
+   [ { word, args: [...], rest, block, body } ]; word "__bad": args[0] says
+   what is wrong. Read as OpenVPN reads it: whatever it could take for
+   something else than is seen here is refused */
 function lines(text) {
 	const out = [];
 	let block = null;
+	const bad = (e) => [ { word: '__bad', args: [ e ] } ];
+
+	if (index(text, "\u0000") >= 0) return bad('This is not a text file.');
+	if (ord(text, 0) == 0xef && ord(text, 1) == 0xbb && ord(text, 2) == 0xbf) text = substr(text, 3);
 
 	for (let l in split(replace(text, /\r/g, ''), '\n')) {
 		const t = trim(l);
 
 		if (block) {
-			push(block.body, l);
-			if (lc(t) == `</${block.word}>`) { push(out, { word: block.word, args: [], line: join('\n', block.body), block: true }); block = null; }
+			if (lc(t) == `</${block.word}>`) { push(out, block); block = null; }
+			/* "</ca> up ..." ends the block for OpenVPN */
+			else if (index(l, '</') >= 0) return bad(`The <${block.word}> block is not closed properly.`);
+			else push(block.body, l);
 			continue;
 		}
 		const open = match(t, /^<([a-z0-9-]+)>$/i);
-		if (open) { block = { word: lc(open[1]), body: [ t ] }; continue; }
+		if (open) { block = { word: lc(open[1]), args: [], rest: '', block: true, body: [] }; continue; }
 		if (t == '' || substr(t, 0, 1) == '#' || substr(t, 0, 1) == ';') continue;
 
-		const w = split(replace(t, /[ \t]+/g, ' '), ' ');
-		push(out, { word: lc(replace(w[0], /^--/, '')), args: slice(w, 1), line: t, block: false });
+		const one = replace(t, /[ \t]+/g, ' ');
+		if (match(one, /[[:cntrl:]]/)) return bad('The configuration has control characters in it.');
+		const w = split(one, ' '), word = lc(replace(w[0], /^--/, ''));
+		const args = slice(w, 1);
+		if (KEEP[word] && length(one) > LINE) return bad(`The line "${word}" is too long.`);
+		push(out, { word, args, rest: join(' ', args), block: false });
 	}
-	if (block) push(out, { word: '__open', args: [ block.word ], line: '', block: true });
+	if (block) return bad(`The <${block.word}> block is not closed.`);
 	return out;
+}
+
+/* a directive as it is written to the stored file; null: left out */
+function directive(d, set) {
+	if (!set[d.word]) return null;
+	/* their third argument is a file whose first lines go to the proxy as a password */
+	if (d.word == 'http-proxy') {
+		const a = slice(d.args, 0, 2);
+		if (d.args[2] in [ 'auto', 'auto-nct' ]) push(a, d.args[2]);
+		if (match(join(' ', a), /["'\\]/)) return null;
+		return `${d.word} ${join(' ', a)}`;
+	}
+	if (d.word == 'socks-proxy') {
+		const a = join(' ', slice(d.args, 0, 2));
+		return match(a, /["'\\]/) ? null : `${d.word} ${a}`;
+	}
+	return length(d.rest) ? `${d.word} ${d.rest}` : d.word;
 }
 
 function check(text) {
@@ -102,8 +148,16 @@ function check(text) {
 	for (let d in ls) {
 		const w = d.word;
 
-		if (w == '__open') return { ok: false, error: `The <${d.args[0]}> block is not closed.` };
-		if (d.block) continue;
+		if (w == '__bad') return { ok: false, error: d.args[0] };
+		if (d.block) {
+			if (!BLOCK[w]) dropped[w] = true;
+			if (w == 'connection')
+				for (let c in lines(join('\n', d.body))) {
+					if (c.word == '__bad') return { ok: false, error: c.args[0] };
+					if (c.block || !CONN[c.word]) dropped[match(c.word, /^[a-z0-9-]+$/) ? c.word : '?'] = true;
+				}
+			continue;
+		}
 		if (w == 'client' || w == 'tls-client' || w == 'pull') client = true;
 		if (w == 'mode' && d.args[0] == 'server') return { ok: false, error: 'This is an OpenVPN server configuration. Import the configuration for a client.' };
 		if (w == 'auth-user-pass') auth = true;
@@ -114,9 +168,10 @@ function check(text) {
 		if ((w == 'dev' || w == 'dev-type') && match(d.args[0] ?? '', /^tap/)) tap = true;
 		if (w == 'remote')
 			push(remotes, { host: d.args[0], port: d.args[1] ?? null, proto: d.args[2] ?? null });
-		if (FILES[w] && length(d.args) && !inline[w] && d.args[0] != '[inline]')
+		if (FILES[w] && length(d.args) && !inline[w])
 			return { ok: false, error: `"${w} ${d.args[0]}" names a file on another computer. Use a configuration with the ${w} inline (<${w}>...</${w}>), as providers ship them.` };
-		if (DROP[w]) dropped[w] = true;
+		/* (quotes, a stray line of a certificate: not a directive's name) */
+		if (!KEEP[w] && !FILES[w]) dropped[match(w, /^[a-z0-9-]{1,40}$/) ? w : '?'] = true;
 	}
 
 	if (tap) return { ok: false, error: 'This configuration uses a TAP (Ethernet) tunnel. Only TUN tunnels are supported.' };
@@ -135,23 +190,38 @@ function check(text) {
 function store(name, text) {
 	const out = [ `# NeoPhoenix: imported OpenVPN configuration for "${name}"`, `dev ${name}`, 'dev-type tun' ];
 
+	const ls = lines(text);
 	let cipher = null, data = false;
-	for (let d in lines(text)) {
-		if (!d.block && DROP[d.word]) continue;
-		if (!d.block && d.word == 'cipher') cipher = d.args[0];
-		if (!d.block && match(d.word, /^(data|ncp)-ciphers$/)) {
+	const dir = length(filter(ls, (d) => d.word == 'key-direction')) > 0;
+	for (let d in ls) {
+		if (d.block) {
+			if (!BLOCK[d.word]) continue;
+			const body = d.word == 'connection' ?
+				filter(map(lines(join('\n', d.body)), (c) => c.block ? null : directive(c, CONN)), (l) => l != null) : d.body;
+			push(out, `<${d.word}>`, ...body, `</${d.word}>`);
+			continue;
+		}
+		/* "tls-auth ta.key 1" beside its <tls-auth> block: only the direction counts */
+		if (FILES[d.word]) {
+			if ((d.word in [ 'tls-auth', 'secret' ]) && !dir && match(d.args[1] ?? '', /^[01]$/)) push(out, `key-direction ${d.args[1]}`);
+			continue;
+		}
+		const line = directive(d, KEEP);
+		if (line == null) continue;
+		if (d.word == 'cipher') cipher = d.args[0];
+		if (match(d.word, /^(data|ncp)-ciphers$/)) {
 			data = true;
 			/* a list without AES-GCM or ChaCha20 (older files: CBC only): those
 			   first, the file's own after them. The server picks from its list
 			   what both have, and AES-GCM is faster here (and what the Kernel
 			   Acceleration needs); a server without them takes the file's */
-			const l = d.args[0] ?? '';
-			if (length(l) && !match(l, /gcm|chacha20/i)) {
-				push(out, `${d.word} AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:${l}`);
+			const l = d.args[0] ?? '', more = `${d.word} AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:${l}`;
+			if (length(l) && !match(l, /gcm|chacha20/i) && length(more) <= LINE) {
+				push(out, more);
 				continue;
 			}
 		}
-		push(out, d.line);
+		push(out, line);
 	}
 	/* an older file names one cipher: since OpenVPN 2.6 that alone is not used
 	   with a server that does not negotiate (Private Internet Access) */

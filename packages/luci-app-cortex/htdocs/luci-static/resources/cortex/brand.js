@@ -37,7 +37,7 @@ return baseclass.extend({
 		const msg = E('span', { 'class': 'u-logo-msg' });
 		const file = E('input', { 'type': 'file', 'accept': '.svg,.png,image/svg+xml,image/png', 'hidden': '' });
 		const rm = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Remove') ]);
-		const say = (t, bad) => { dom.content(msg, t || ''); msg.className = `u-logo-msg${bad ? ' u-bad' : t ? ' u-ok' : ''}`; };
+		const say = (t, bad) => { dom.content(msg, [].concat(t || '')); msg.className = `u-logo-msg${bad ? ' u-bad' : t ? ' u-ok' : ''}`; };
 
 		const show = (cur) => {
 			const own = cur?.file;

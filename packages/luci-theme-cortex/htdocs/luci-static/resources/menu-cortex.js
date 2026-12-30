@@ -25,7 +25,7 @@
 
 /* [ menu node under admin, icon, label, group ]. The 10.6 classic rail
    order: Dashboard, Topology, Devices, Client Devices, Ports, AirView,
-   Insights, Admins, then Settings and Logs below the divider. AirView and
+   Insights, then Settings, Logs and Admins below the divider. AirView and
    Admins open the router's real counterparts (see RAIL_ALIAS). */
 const RAIL = [
 	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
@@ -35,9 +35,9 @@ const RAIL = [
 	[ 'ports', 'ethernet-port', _('Ports'), 0 ],
 	[ 'airview', 'radio-tower', _('AirView'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
-	[ 'admins', 'users-round', _('Admins'), 0 ],
 	[ 'settings', 'settings', _('Settings'), 1 ],
-	[ 'status/logs', 'scroll-text', _('Logs'), 1 ]
+	[ 'status/logs', 'scroll-text', _('Logs'), 1 ],
+	[ 'admins', 'users-round', _('Admins'), 1 ]
 ];
 
 /* Rail slots without a Cortex view of their own: the first installed page
@@ -647,6 +647,27 @@ return baseclass.extend({
 		return groups.filter((g) => g.pages.length);
 	},
 
+	/* the line above Settings, Logs and Admins: a click slides them up to the other
+	   icons, the next one back to the bottom. Kept in this browser (header.ut
+	   puts it there before the first drawing) */
+	railLine(bot) {
+		const rail = byId('u-rail');
+		const name = () => rail.classList.contains('up') ? _('Move to the bottom') : _('Move to the top');
+		const b = E('button', { 'type': 'button', 'aria-label': name(), 'click': () => {
+			const from = bot.getBoundingClientRect().top;
+			const up = rail.classList.toggle('up');
+
+			try { localStorage.setItem('u-rail-up', up ? '1' : '0'); } catch (e) {}
+			b.setAttribute('aria-label', name());
+			/* (clicked again on the way: from where it is now) */
+			bot.getAnimations().forEach((a) => a.cancel());
+			const dy = from - bot.getBoundingClientRect().top;
+			if (dy) bot.animate([ { transform: `translateY(${dy}px)` }, { transform: 'none' } ], { duration: 350, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+		} }, [ icon('chevron-up') ]);
+
+		return b;
+	},
+
 	renderRail(cats, path, firstSettings) {
 		const top = byId('u-railtop');
 		const bot = byId('u-railbot');
@@ -657,7 +678,7 @@ return baseclass.extend({
 
 		/* (the last page's, put there by header.ut) */
 		top.replaceChildren();
-		bot.replaceChildren();
+		bot.replaceChildren(E('li', { 'class': 'u-rail-line' }, [ this.railLine(bot) ]));
 
 		cats.forEach((c) => {
 			has[c.name] = c;
