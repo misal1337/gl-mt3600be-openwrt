@@ -267,7 +267,8 @@ grep -q "^after=0 clashes=$" "$W/clash.txt" || bad "same addresses: the rule sta
 log "OpenVPN: cortex.ovpn checks of an .ovpn, stored file"
 # the router's openvpn (ours, with the netifd protocol) is aarch64: the build
 # checks it is in the image (r100); here the x86 one from the feed
-S 'apk add openvpn-openssl >/dev/null 2>&1; true'
+# (a library cut off while downloading leaves an openvpn that does not start: put right, and said)
+S 'for i in 1 2 3 4; do apk add openvpn-openssl >/tmp/ov.apk 2>&1; openvpn --version 2>/dev/null | grep -q "^OpenVPN 2" && break; sleep 8; apk fix >>/tmp/ov.apk 2>&1; done; openvpn --version 2>/dev/null | grep -q "^OpenVPN 2" || tail -n 8 /tmp/ov.apk'
 cat > "$W/t.ovpn" <<'OVPN'
 client
 dev tun
