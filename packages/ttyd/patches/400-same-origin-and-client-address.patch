@@ -1,0 +1,58 @@
+diff --git a/src/protocol.c b/src/protocol.c
+index 53e65d4..09f75e4 100644
+--- a/src/protocol.c
++++ b/src/protocol.c
+@@ -47,26 +47,27 @@ static json_object *parse_window_size(const char *buf, size_t len, uint16_t *col
+   return obj;
+ }
+ 
++/*
++ * The page and its WebSocket are on the same host and port: the Origin a
++ * browser sends, without its scheme, is the Host, whatever the port and also
++ * for [IPv6] addresses. A program that is no browser sends none.
++ */
+ static bool check_host_origin(struct lws *wsi) {
+-  char buf[256];
+-  memset(buf, 0, sizeof(buf));
+-  int len = lws_hdr_copy(wsi, buf, (int)sizeof(buf), WSI_TOKEN_ORIGIN);
+-  if (len <= 0) return false;
+-
+-  const char *prot, *address, *path;
+-  int port;
+-  if (lws_parse_uri(buf, &prot, &address, &port, &path)) return false;
+-  if (port == 80 || port == 443) {
+-    sprintf(buf, "%s", address);
+-  } else {
+-    sprintf(buf, "%s:%d", address, port);
++  char origin[256], host[256];
++  memset(origin, 0, sizeof(origin));
++  memset(host, 0, sizeof(host));
++  if (lws_hdr_total_length(wsi, WSI_TOKEN_ORIGIN) <= 0) return true;
++  if (lws_hdr_copy(wsi, origin, (int)sizeof(origin), WSI_TOKEN_ORIGIN) <= 0) return false;
++  if (lws_hdr_copy(wsi, host, (int)sizeof(host), WSI_TOKEN_HOST) <= 0) {
++#if defined(LWS_ROLE_H2) || defined(LWS_HTTP_HEADERS_ALL)
++    /* HTTP/2 names the host in :authority */
++    if (lws_hdr_copy(wsi, host, (int)sizeof(host), WSI_TOKEN_HTTP_COLON_AUTHORITY) <= 0)
++#endif
++      return false;
+   }
+ 
+-  char host_buf[256];
+-  memset(host_buf, 0, sizeof(host_buf));
+-  len = lws_hdr_copy(wsi, host_buf, (int)sizeof(host_buf), WSI_TOKEN_HOST);
+-
+-  return len > 0 && strcasecmp(buf, host_buf) == 0;
++  const char *p = strstr(origin, "://");
++  return p != NULL && strcasecmp(p + 3, host) == 0;
+ }
+ 
+ static pty_ctx_t *pty_ctx_init(struct pss_tty *pss) {
+@@ -157,7 +158,7 @@ static bool spawn_process(struct pss_tty *pss, uint16_t columns, uint16_t rows)
+     process_free(process);
+     return false;
+   }
+-  lwsl_notice("started process, pid: %d\n", process->pid);
++  lwsl_notice("started process, pid: %d, client: %s\n", process->pid, pss->address);
+   pss->process = process;
+   lws_callback_on_writable(pss->wsi);
+ 

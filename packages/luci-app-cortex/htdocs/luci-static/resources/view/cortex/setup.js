@@ -1101,7 +1101,7 @@ return view.extend({
 	async next(keep, msg) {
 		const s = this.steps[this.idx];
 		const st = this.state[s.id];
-		const fail = (e) => { dom.content(msg, e?.message || String(e)); msg.className = 'u-ebar-msg u-bad'; };
+		const fail = (e) => { dom.content(msg, [].concat(e?.message || String(e))); msg.className = 'u-ebar-msg u-bad'; };
 
 		if (keep) {
 			st.kept = true;
@@ -1179,7 +1179,7 @@ return view.extend({
 		}
 		catch (e) {
 			btn.disabled = false;
-			dom.content(msg, e?.message || String(e));
+			dom.content(msg, [].concat(e?.message || String(e)));
 			msg.className = 'u-ebar-msg u-bad';
 			return;
 		}

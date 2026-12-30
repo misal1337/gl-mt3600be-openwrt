@@ -203,7 +203,7 @@ const Widget = baseclass.extend({
 	},
 
 	say(text) {
-		dom.content(this.sr, text);
+		dom.content(this.sr, [].concat(text));
 		this.spoken = Date.now();
 	},
 
@@ -244,7 +244,7 @@ const Widget = baseclass.extend({
 		const what = !l ? _('No speed test yet') : l.error ? _('Last test %s failed').format(ago(l.time)) :
 			`${_('Last tested %s').format(ago(l.time))} (${when(l.time)}) · ↓ ${short(l.down)} ↑ ${short(l.up)} Mbps`;
 
-		dom.content(this.lastLine, what);
+		dom.content(this.lastLine, [].concat(what));
 		this.button.toggleAttribute('data-tip', !this.testing);
 		if (!this.testing)
 			this.button.dataset.tip = what;
@@ -310,7 +310,7 @@ return baseclass.extend({
 
 				return set.saveNow(msg, btn, () => { init = now; });
 			}).catch((e) => {
-				dom.content(msg, e.message);
+				dom.content(msg, [].concat(e.message));
 				msg.className = 'u-ebar-msg u-bad';
 			}).finally(() => { btn.disabled = false; });
 		});

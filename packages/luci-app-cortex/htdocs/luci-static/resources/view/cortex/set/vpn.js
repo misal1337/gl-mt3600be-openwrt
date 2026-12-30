@@ -856,7 +856,7 @@ return view.extend({
 			validate: (v) => !v || wg.KEY.test(v) ? null : _('Enter a WireGuard key (44 characters).') });
 		const gen = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
 			gen.disabled = true;
-			wg.psk().then((k) => { psk.set(k); f.changed(); }, (e) => dom.content(psk.err, e.message))
+			wg.psk().then((k) => { psk.set(k); f.changed(); }, (e) => dom.content(psk.err, [].concat(e.message)))
 				.finally(() => gen.disabled = false);
 		} }, [ _('Generate Preshared Key') ]);
 		f.text('', gen);

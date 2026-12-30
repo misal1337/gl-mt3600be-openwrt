@@ -266,7 +266,7 @@ return view.extend({
 		});
 	},
 
-	/* Primary and Secondary DNS of the connection shown: its own servers (how
+	/* 1st and 2nd DNS of the connection shown: its own servers (how
 	   many of the lookups each gets: its tooltip, the router stays with the
 	   fastest), or the ones for every connection (Encrypted DNS, a VPN's, set
 	   by hand).
@@ -307,9 +307,9 @@ return view.extend({
 		};
 		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(a, x[0], []) ] ].concat(x[1] ? [ [ b, cell(b, x[1], x.slice(2)) ] ] : []);
 		const six = (x) => (x.ip || (x.url ? '' : x.addr)).indexOf(':') >= 0;
-		if (!uniq.length) return [ [ _('Primary DNS'), '-' ] ];
-		return pair(_('Primary DNS'), _('Secondary DNS'), uniq.filter((x) => !six(x)))
-			.concat(pair(_('Primary IPv6 DNS'), _('Secondary IPv6 DNS'), uniq.filter(six)));
+		if (!uniq.length) return [ [ _('1st DNS'), '-' ] ];
+		return pair(_('1st DNS'), _('2nd DNS'), uniq.filter((x) => !six(x)))
+			.concat(pair(_('1st IPv6 DNS'), _('2nd IPv6 DNS'), uniq.filter(six)));
 	},
 
 	/* a value of the connection's rows that holds an address: one element for as
@@ -1242,7 +1242,7 @@ return view.extend({
 
 		if (dev && host && (this.usageKey != key || Date.now() - (this.usageAt || 0) > 300000)) {
 			const known = (this.usageOf ??= {})[key];
-			if (this.usageKey != key) dom.content(el, known ?? '…');
+			if (this.usageKey != key) dom.content(el, [].concat(known ?? '…'));
 			this.usageKey = key;
 			this.usageAt = Date.now();
 			chart.rrdBytes(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, since).then((b) => {
@@ -1250,7 +1250,7 @@ return view.extend({
 				const s = this.snap, nl = s.clients.some((c) => c.rx_bytes != null);
 				const t = b != null ? data.fmtBytes(b) : nl ? data.fmtBytes(s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0)) : '-';
 				this.usageOf[key] = t;
-				if (el.textContent != t) dom.content(el, t);
+				if (el.textContent != t) dom.content(el, [].concat(t));
 			});
 		}
 		return el;

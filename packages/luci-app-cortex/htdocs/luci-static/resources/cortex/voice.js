@@ -142,7 +142,7 @@ function card(f, save) {
 
 			if (n) pending.set(true);
 		}, (e) => {
-			dom.content(msg, e.message);
+			dom.content(msg, [].concat(e.message));
 			msg.className = 'u-ebar-msg u-bad';
 		}).finally(() => { btn.disabled = false; });
 	});
@@ -486,7 +486,7 @@ return baseclass.extend({
 				dom.content(imsg, r?.ok ? _('Inform requested.') : (r?.error || _('The client did not accept the request.')));
 				imsg.className = `u-ebar-msg ${r?.ok ? 'u-ok' : 'u-bad'}`;
 			}).catch((error) => {
-				dom.content(imsg, error.message);
+				dom.content(imsg, [].concat(error.message));
 				imsg.className = 'u-ebar-msg u-bad';
 			}).finally(() => { inform.disabled = !c.running; });
 		};

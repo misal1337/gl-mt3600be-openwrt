@@ -647,6 +647,49 @@ a[data-cx-href] { cursor: pointer; }
 	background: var(--u-n05);
 }
 
+/* the line itself is a button (menu-cortex.js railLine), as UniFi's: with the
+   pointer on it a blue box with an arrow the way the icons will go */
+#u-rail.up { justify-content: flex-start; }
+.u-rail-line button {
+	position: relative;
+	display: block;
+	width: 40px;
+	height: 28px;
+	margin: 0;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: none;
+	color: var(--u-blue);
+	cursor: pointer;
+	transition: border-color .25s ease-out;
+}
+.u-rail-line button::before {
+	content: "";
+	position: absolute;
+	left: 7px;
+	right: 7px;
+	bottom: 7px;
+	height: 1px;
+	background: var(--u-n05);
+	transition: background-color .25s ease-out;
+}
+#u-rail.up .u-rail-line button::before { top: 7px; bottom: auto; }
+.u-rail-line .cx-icon { color: var(--u-blue) !important; position: absolute; left: 12px; top: 4px; width: 14px; height: 14px; opacity: 0; transform: translateY(5px); transition: opacity .25s ease-out, transform .25s ease-out !important; }
+#u-rail.up .u-rail-line .cx-icon { top: 9px; transform: translateY(-5px) rotate(180deg); }
+.u-rail-line button:focus-visible { outline: 0; border-color: var(--u-blue); }
+.u-rail-line button:focus-visible::before { background: var(--u-blue); }
+.u-rail-line button:focus-visible .cx-icon { opacity: 1; transform: none; }
+#u-rail.up .u-rail-line button:focus-visible .cx-icon { transform: rotate(180deg); }
+@media (hover: hover) {
+	.u-rail-line button:hover { border-color: var(--u-blue); }
+	.u-rail-line button:hover::before { background: var(--u-blue); }
+	.u-rail-line button:hover .cx-icon { opacity: 1; transform: none; }
+	#u-rail.up .u-rail-line button:hover .cx-icon { transform: rotate(180deg); }
+}
+@media (min-width: 769px) { #u-railbot::before { display: none; } }
+@media (max-width: 768px) { .u-rail-line { display: none; } }
+
 .u-rail-i {
 	position: relative;
 	display: grid;

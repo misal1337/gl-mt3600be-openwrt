@@ -417,7 +417,7 @@ return view.extend({
 				cancel.disabled = false;
 				reset.disabled = !current && !own;
 				save.disabled = unchanged();
-				dom.content(status, e.message || _('Could not save the icon.'));
+				dom.content(status, [].concat(e.message || _('Could not save the icon.')));
 				return;
 			}
 
@@ -643,7 +643,7 @@ return view.extend({
 
 			return data.load().then((s) => { this.snap = s; this.draw(); this.open(c.mac, true); });
 		};
-		const fail = (e) => { dom.content(status, e.message || String(e)); status.className = 'u-acts-msg u-bad'; };
+		const fail = (e) => { dom.content(status, [].concat(e.message || String(e))); status.className = 'u-acts-msg u-bad'; };
 
 		return [
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
@@ -681,9 +681,9 @@ return view.extend({
 		const stage = (what) => cset.commit().then((ok) => {
 			this.actMsg = [ ok ? what : '', 'u-ok' ];
 			this.panel.draw();
-		}, (e) => { dom.content(status, e.message); status.className = 'u-acts-msg u-bad'; });
+		}, (e) => { dom.content(status, [].concat(e.message)); status.className = 'u-acts-msg u-bad'; });
 
-		const bad = (text) => { dom.content(status, text); status.className = 'u-acts-msg u-bad'; };
+		const bad = (text) => { dom.content(status, [].concat(text)); status.className = 'u-acts-msg u-bad'; };
 
 		const saveIp = () => {
 			const ip = ipIn.value.trim();
