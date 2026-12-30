@@ -252,7 +252,7 @@ function look() {
 			adblock();
 			return IV;
 		}
-		if (settling()) { bad = since = 0; return 3; }
+		if (settling() && said != 'connecting') { bad = since = 0; return 3; }
 		bad++;
 		if (enc) {
 			if (bad < 2) return 1;
@@ -274,12 +274,19 @@ function look() {
 		return 5;
 	}
 
-	if (primaryOk(d) || (enc && strict())) {
-		if ((++good >= 2 || strict()) && fallbackOff(d.dir)) {
+	if (primaryOk(d)) {
+		if (++good >= 2 && fallbackOff(d.dir)) {
 			log('DNS answers again the usual way: fallback removed');
 			state('ok');
 			bad = since = opened = 0;
 		}
+		return 3;
+	}
+	if (enc && strict()) {
+		/* "Encrypted DNS Only" was turned on meanwhile */
+		if (fallbackOff(d.dir)) log('Encrypted DNS only: plain DNS removed');
+		state('connecting');
+		bad = 2;
 		return 3;
 	}
 	good = 0;
