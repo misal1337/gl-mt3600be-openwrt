@@ -271,7 +271,7 @@ return view.extend({
 	   fastest), or the ones for every connection (Encrypted DNS, a VPN's, set
 	   by hand).
 	   An encrypted one has a padlock with its protocol, plain DNS has nothing,
-	   and a row for each address it is reached at: with several servers the
+	   and a row for each address it is reached at (whose it is: the tooltip): with several servers the
 	   first of each, then the second of each. */
 	dnsRows(ui, onVpn) {
 		if (!this.dnsSt?.servers) return [];
@@ -293,7 +293,7 @@ return view.extend({
 		};
 		const text = (x) => x.url ? doh.nameOf(x.url).replace(/ \(.*\)$/, '') : HOW[x.proto] && x.proto != 'vpn' ? x.name : x.proto == 'local' ? x.name || _('This router') : x.addr;
 		const tip = (x) => !HOW[x.proto] && x.iface && x.use != null ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
-			x.use != null ? _('%d %% of the router\'s lookups in the last minute').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.ip && x.peer == x.ip ? _('In use now') : x.ip && x.peer ? _('Another address is in use now') : x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
+			x.use != null ? _('%d %% of the router\'s lookups in the last minute').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.ip && (x.peers || [ x.peer ]).includes(x.ip) ? _('In use now') : x.ip && x.peer ? _('Another address is in use now') : x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
 		const cell = (slot, x, more) => {
 			if (!x) return '-';
 			const how = x.up !== false && HOW[x.proto];
@@ -301,7 +301,7 @@ return view.extend({
 			return this.ipHold(slot, key, tip(x), () => E('span', { 'class': 'u-addr' }, [
 				how ? E('span', { 'class': 'u-dnsp' }, [ cui.icon('lock'), how[0] ]) : '',
 				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
-					x.ip ? E('span', { 'class': 'u-dnsa' }, [ x.ip.indexOf(':') < 0 ? E('span', { 'class': 'u-dnsn' }, [ text(x) ]) : '', cui.addr(x.ip) ]) :
+					x.ip ? E('span', { 'class': 'u-dnsa' }, [ cui.addr(x.ip) ]) :
 						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr) : text(x) ]),
 				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '' ]));
 		};

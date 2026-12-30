@@ -26,9 +26,9 @@ ok('the other connection', two, 'trm_wwan', false, '1st DNS=192.168.1.1; 1st IPv
 ok('each connection its own, whichever is asked most', two, 'wan', false, '1st DNS=9.9.9.9; 2nd DNS=8.8.4.4; 1st IPv6 DNS=2001:db8::1', null, 'trm_wwan');
 ok('Encrypted DNS, for every connection', [ H(5053, CF, 'doh3'), H(5054, Q9, 'doh') ], 'wan', false, '1st DNS=[lock] DoH3 Cloudflare; 2nd DNS=[lock] DoH Quad9');
 const A4 = [ '1.1.1.1', '1.0.0.1' ], A6 = [ '2606:4700:4700::1111', '2606:4700:4700::1001' ];
-ok('one server, its addresses', [ H(5053, CF, 'doh3', { addrs: [ ...A4, ...A6 ], peer: A6[0] }) ], 'wan', false, '1st DNS=[lock] DoH3 Cloudflare 1.1.1.1; 2nd DNS=[lock] DoH3 Cloudflare 1.0.0.1; 1st IPv6 DNS=[lock] DoH3 2606:4700:4700::1111; 2nd IPv6 DNS=[lock] DoH3 2606:4700:4700::1001');
-ok('no IPv6 on the router: IPv4 rows only', [ H(5053, CF, 'dot', { addrs: A4 }) ], 'wan', false, '1st DNS=[lock] DoT Cloudflare 1.1.1.1; 2nd DNS=[lock] DoT Cloudflare 1.0.0.1');
-ok('two servers: the first address of each first', [ H(5053, CF, 'doh', { addrs: [ ...A4, ...A6 ] }), H(5054, Q9, 'doh', { addrs: [ '9.9.9.9', '149.112.112.112', '2620:fe::fe' ] }) ], 'wan', false, '1st DNS=[lock] DoH Cloudflare 1.1.1.1; 2nd DNS=[lock] DoH Quad9 9.9.9.9 +2; 1st IPv6 DNS=[lock] DoH 2606:4700:4700::1111; 2nd IPv6 DNS=[lock] DoH 2620:fe::fe +1');
+ok('one server, its addresses', [ H(5053, CF, 'doh3', { addrs: [ ...A4, ...A6 ], peer: A6[0] }) ], 'wan', false, '1st DNS=[lock] DoH3 1.1.1.1; 2nd DNS=[lock] DoH3 1.0.0.1; 1st IPv6 DNS=[lock] DoH3 2606:4700:4700::1111; 2nd IPv6 DNS=[lock] DoH3 2606:4700:4700::1001');
+ok('no IPv6 on the router: IPv4 rows only', [ H(5053, CF, 'dot', { addrs: A4 }) ], 'wan', false, '1st DNS=[lock] DoT 1.1.1.1; 2nd DNS=[lock] DoT 1.0.0.1');
+ok('two servers: the first address of each first', [ H(5053, CF, 'doh', { addrs: [ ...A4, ...A6 ] }), H(5054, Q9, 'doh', { addrs: [ '9.9.9.9', '149.112.112.112', '2620:fe::fe' ] }) ], 'wan', false, '1st DNS=[lock] DoH 1.1.1.1; 2nd DNS=[lock] DoH 9.9.9.9 +2; 1st IPv6 DNS=[lock] DoH 2606:4700:4700::1111; 2nd IPv6 DNS=[lock] DoH 2620:fe::fe +1');
 ok('a server of one\'s own', [ H(5053, 'https://dns.example.net/q', 'doh') ], 'wan', false, '1st DNS=[lock] DoH dns.example.net');
 ok('its proxy is not running', [ H(5053, null, 'local', { up: false }) ], 'wan', false, '1st DNS=Not running');
 ok('fallback: plain servers, no padlock', [ P('1.1.1.1', null, { fallback: true }), P('9.9.9.9', null, { fallback: true }), H(5053, CF, 'doh') ], 'wan', false, '1st DNS=1.1.1.1; 2nd DNS=9.9.9.9');
