@@ -2,13 +2,14 @@
 'require baseclass';
 
 /*
- * The DNS over HTTPS servers NeoPhoenix knows by name: Settings > CyberSecure
- * (Encrypted DNS) offers them, the Dashboard names the ones in use.
+ * The encrypted DNS servers NeoPhoenix knows by name: Settings > CyberSecure
+ * (DNS) offers them, the Dashboard names the ones in use.
  * Licensed to the public under the Apache License 2.0.
  */
 
 /* resolver URL and the IPv4 + IPv6 addresses the proxy uses to look up the
-   resolver's own name (bootstrap), so DNS over HTTPS works on either IP version */
+   resolver's own name (bootstrap), so DNS over HTTPS works on either IP version.
+   For DNS over TLS: /usr/share/neophoenix/dot-servers has a line for each */
 const PROVIDERS = [
 	[ 'cloudflare', 'Cloudflare', 'https://cloudflare-dns.com/dns-query', '1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001' ],
 	[ 'cloudflare-security', _('Cloudflare (malware blocking)'), 'https://security.cloudflare-dns.com/dns-query', '1.1.1.2,1.0.0.2,2606:4700:4700::1112,2606:4700:4700::1002' ],

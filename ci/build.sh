@@ -116,7 +116,7 @@ IMAGE_PACKAGES=(
 	acme-acmesh acme-acmesh-dnsapi iputils-ping
 	# IPv4 over IPv6 (Internet › WAN editor): DS-Lite, MAP-E and MAP-T
 	ds-lite map kmod-nat46
-	https-dns-proxy luci-app-https-dns-proxy neophoenix-h3 adblock-fast luci-app-adblock-fast
+	https-dns-proxy luci-app-https-dns-proxy neophoenix-h3 stubby adblock-fast luci-app-adblock-fast
 	# adblock-fast works faster with these (it warns at every start without them)
 	grep sed coreutils-sort
 	# Region Blocking (CyberSecure): banIP country sets in nftables
@@ -542,7 +542,7 @@ cd "$IB"
 # services that start only when their page turns them on (neophoenix-tools);
 # the stock lighttpd never (WebDAV runs its own on port 8080, uhttpd has 80);
 # Encrypted DNS only when turned on (cortex-doh starts it then)
-DISABLED="lighttpd mwan3 ksmbd minidlna neophoenix-webdav https-dns-proxy"
+DISABLED="lighttpd mwan3 ksmbd minidlna neophoenix-webdav https-dns-proxy stubby"
 make image PROFILE="$PROFILE" PACKAGES="${IMAGE_PACKAGES[*]}" FILES="$FILES" \
 	DISABLED_SERVICES="$DISABLED" \
 	EXTRA_IMAGE_NAME=neophoenix BIN_DIR="$OUT/image" 2>&1 | tee "$WORK/image.log" | tail -n 40

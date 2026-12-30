@@ -1,0 +1,18 @@
+# DNS over TLS of the servers in luci-static/resources/cortex/doh.js, for
+# /etc/init.d/cortex-doh: URL, the name in the certificate, and the addresses
+# where they are others than bootstrap_dns
+https://cloudflare-dns.com/dns-query cloudflare-dns.com
+https://security.cloudflare-dns.com/dns-query security.cloudflare-dns.com
+https://family.cloudflare-dns.com/dns-query family.cloudflare-dns.com
+https://dns.google/dns-query dns.google
+https://dns.quad9.net/dns-query dns.quad9.net
+https://dns.adguard-dns.com/dns-query dns.adguard-dns.com
+https://dns10.quad9.net/dns-query dns10.quad9.net
+https://family.adguard-dns.com/dns-query family.adguard-dns.com
+https://freedns.controld.com/p0 p0.freedns.controld.com 76.76.2.11,2606:1a40::11
+https://freedns.controld.com/p2 p2.freedns.controld.com 76.76.2.11,2606:1a40::11
+https://protective.joindns4.eu/dns-query protective.joindns4.eu
+https://noads.joindns4.eu/dns-query noads.joindns4.eu
+https://doh.cleanbrowsing.org/doh/security-filter/ security-filter-dns.cleanbrowsing.org
+https://doh.cleanbrowsing.org/doh/family-filter/ family-filter-dns.cleanbrowsing.org
+https://doh.opendns.com/dns-query dns.opendns.com

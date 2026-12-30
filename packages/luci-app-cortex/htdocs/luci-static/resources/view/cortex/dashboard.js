@@ -260,17 +260,17 @@ return view.extend({
 		});
 	},
 
-	/* Primary and Secondary DNS in use, the same whichever connection is shown:
-	   the ones for every connection (Encrypted DNS, a VPN's, set by hand), else
-	   those of the connection whose servers the router really asks (it stays
-	   with the fastest), and the shown connection's own until that is known.
+	/* Primary and Secondary DNS of the connection shown: its own servers (how
+	   many of the lookups each gets: its tooltip, the router stays with the
+	   fastest), or the ones for every connection (Encrypted DNS, a VPN's, set
+	   by hand).
 	   An encrypted one has a padlock with its protocol, plain DNS has nothing. */
 	dnsRows(ui, onVpn) {
 		if (!this.dnsSt?.servers) return [];
 		const base = (n) => String(n || '').replace(/_?6$/, '');
 		const all = this.dnsSt.servers;
 		const fb = all.filter((x) => x.fallback), any = all.filter((x) => !x.iface);
-		const own = all.filter((x) => x.iface && (this.dnsSt.from && !onVpn ? base(x.iface) == this.dnsSt.from : ui && !onVpn ? base(x.iface) == base(ui.interface) : onVpn || this.snap.uplink?.kind == 'lan'));
+		const own = all.filter((x) => x.iface && (ui && !onVpn ? base(x.iface) == base(ui.interface) : onVpn || this.snap.uplink?.kind == 'lan'));
 		const l = fb.length ? fb : any.length ? any.concat(own) : own;
 		const uniq = l.filter((x, i) => l.findIndex((y) => y.addr == x.addr && y.port == x.port) == i);
 		const HOW = {
@@ -278,8 +278,8 @@ return view.extend({
 			dnscrypt: [ 'DNSCrypt', 'DNSCrypt' ], vpn: [ 'VPN', _('Encrypted as far as the VPN server') ]
 		};
 		const text = (x) => x.url ? doh.nameOf(x.url).replace(/ \(.*\)$/, '') : HOW[x.proto] && x.proto != 'vpn' ? x.name : x.proto == 'local' ? x.name || _('This router') : x.addr;
-		const tip = (x) => !HOW[x.proto] && x.iface && this.dnsSt.from ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
-			x.use != null ? _('%d %% of the lookups').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
+		const tip = (x) => !HOW[x.proto] && x.iface && x.use != null ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
+			x.use != null ? _('%d %% of the router\'s lookups in the last minute').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
 		const cell = (x, more) => {
 			if (!x) return '-';
 			const how = x.up !== false && HOW[x.proto];

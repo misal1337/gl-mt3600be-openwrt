@@ -9,8 +9,8 @@
 'require cortex.doh as doh';
 
 /*
- * Settings > CyberSecure (UniFi Network 11.1): Threat Management, Content
- * Filter and Traffic Logging. Ad Blocking is adblock-fast (switch staged as
+ * Settings > CyberSecure: DNS, Threat Management, Content Filter and Traffic
+ * Logging. Ad Blocking is adblock-fast (switch staged as
  * UCI, status from its rpcd plugin); features this router has no package
  * for say so and why. Licensed to the public under the Apache License 2.0.
  */
@@ -20,13 +20,14 @@ const callStatus = rpc.declare({ object: 'luci.adblock-fast', method: 'getInitSt
 const callRegion = rpc.declare({ object: 'cortex.extra', method: 'region' });
 const callRegionSet = rpc.declare({ object: 'cortex.extra', method: 'region_set', params: [ 'on', 'countries', 'both' ] });
 const callInit = rpc.declare({ object: 'rc', method: 'init', params: [ 'name', 'action' ] });
-/* procd's view of the DoH proxy: one instance per resolver */
-const callDoh = rpc.declare({ object: 'service', method: 'list', params: [ 'name' ], expect: { 'https-dns-proxy': {} } });
+/* the DNS servers in use and how each is asked; the connections' own */
+const callDns = rpc.declare({ object: 'cortex.dns', method: 'status', expect: { '': {} } });
+const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 
 /* the type of a DoH server that is switched off */
 const DOH_OFF = 'neophoenix_off';
 
-const { PROVIDERS, closed, providerOf, nameOf } = doh;
+const { PROVIDERS, closed, providerOf, nameOf, hostOf } = doh;
 const IP6 = /^[0-9a-fA-F:]+$/;
 const isIp = (a) => set.IP4.test(a) || (IP6.test(a) && a.indexOf(':') >= 0);
 
@@ -38,14 +39,15 @@ const STATUS = {
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), set.quiet(uci.load('adblock-fast'), null), set.quiet(callStatus('adblock-fast'), {}), set.quiet(uci.load('firewall'), null),
-			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDoh('https-dns-proxy'), null), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null), parental.load(), set.quiet(uci.load('dhcp'), null) ]);
+			set.quiet(uci.load('https-dns-proxy'), null), set.quiet(callDns(), {}), set.quiet(uci.load('cortex'), null), set.quiet(callRegion(), null), parental.load(), set.quiet(uci.load('dhcp'), null), set.quiet(callDump(), []) ]);
 	},
 
-	render([ , , st, , , doh, , region, pc ]) {
+	render([ , , st, , , dns, , region, pc, , dump ]) {
 		this.pc = pc;
 		this.st = st || {};
 		this.region = region || {};
-		this.doh = doh;
+		this.dns = dns || {};
+		this.dump = dump || [];
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 
@@ -79,139 +81,207 @@ return view.extend({
 		uci.remove('https-dns-proxy', s['.name']);
 	},
 
-	/* Encrypted DNS (https-dns-proxy): the switch, its state and the
-	   servers. The switch is cortex.doh.enabled, applied by
-	   /etc/init.d/cortex-doh (see there why not in https-dns-proxy). */
-	encDns() {
-		const redir = uci.get('firewall', 'cortex_dns_redirect');
-		/* dnsmasq (the router's DNS server), both off by default:
-		   - Query All DNS Servers (allservers): every query goes to all of
-		     its upstream servers at once and the first answer is used;
-		   - DNSSEC (dnssec): answers of signed domains are checked, forged
-		     or broken ones are refused (dnsmasq-full; the clock check waits
-		     for the time sync after boot). */
-		const dm = uci.sections('dhcp', 'dnsmasq')[0];
-		const dnsmasqOpts = (f) => {
-			if (!dm) return;
-			f.check('allservers', _('Query All DNS Servers'), dm.allservers == '1', _('Ask every DNS server at once and use the fastest answer'), { toggle: true,
-				help: _('The router sends each lookup to all of its DNS servers (Encrypted DNS servers, or the ones the Internet connection gives) at the same time and uses whichever answers first. Faster when one server is slow; more queries go out.') });
-			f.check('dnssec', _('DNSSEC'), dm.dnssec == '1', _('Check that DNS answers are genuine'), { toggle: true,
-				help: _('For domains that sign their records, the router checks the signatures and refuses forged or damaged answers. A DNS server that strips signatures then makes those domains fail to load.') });
-		};
-		const saveDnsmasq = (v) => {
-			if (!dm || v.allservers == null) return;
-			set.put('dhcp', dm['.name'], 'allservers', v.allservers ? '1' : null);
-			set.put('dhcp', dm['.name'], 'dnssec', v.dnssec ? '1' : null);
-			set.put('dhcp', dm['.name'], 'dnsseccheckunsigned', v.dnssec ? '1' : null);
-		};
-		const redirect = (f) => {
-			dnsmasqOpts(f);
-			if (!redir) return;
-			f.check('redirect', _('Redirect DNS'), redir.enabled == '1', _('Answer every device\'s DNS from the router'), { toggle: true,
-				help: _('Devices with a hard-coded DNS server (8.8.8.8, say) are answered by the router instead, over IPv4 and IPv6, so Encrypted DNS and Ad Blocking cover them too. DNS over TLS (port 853) is blocked so they fall back to normal DNS. Apps that use DNS over HTTPS are not affected.') });
-		};
-		const saveRedirect = (v) => {
-			saveDnsmasq(v);
-			if (!redir || v.redirect == null) return;
-			set.put('firewall', 'cortex_dns_redirect', 'enabled', v.redirect ? '1' : '0');
-			if (uci.get('firewall', 'cortex_dot_block'))
-				set.put('firewall', 'cortex_dot_block', 'enabled', v.redirect ? '1' : '0');
-		};
+	/*
+	 * DNS: how the router asks for names. One protocol at a time: the
+	 * connections' own servers, or the list below over HTTPS (DoH), HTTP/3
+	 * (DoH3) or TLS (DoT). cortex.doh.enabled and cortex.doh.proto, applied
+	 * by /etc/init.d/cortex-doh; HTTP/3 is an option of each server in
+	 * https-dns-proxy, set for all of them with the switch.
+	 */
+	proto() {
+		if (uci.get('cortex', 'doh', 'enabled') == '0' || !uci.get('https-dns-proxy', 'config')) return 'plain';
+		const p = uci.get('cortex', 'doh', 'proto');
+		if (p) return p;
+		/* set before there was a choice: HTTP/3 was a setting of each server */
+		const used = this.dohServers().filter((s) => this.dohIsOn(s));
+		return used.length && used.every((s) => s.force_http3 == '1') ? 'doh3' : 'doh';
+	},
 
-		if (!uci.get('https-dns-proxy', 'config')) {
-			const f = new set.Form();
-			f.text(_('Encrypted DNS'), this.na(_('Not installed'), _('Needs https-dns-proxy (with libcares and libev, about 0.15 MB more in the image).')));
-			redirect(f);
-			return [ redir ? set.editor({ flat: true, form: f, back: () => this.reload(), saved: () => this.reload(), save: saveRedirect }) : f.node ];
+	canDot(s) {
+		return !!providerOf(s.resolver_url) || !!(s.dot_host && s.dot_addr);
+	},
+
+	setProto(p) {
+		if (!uci.get('cortex', 'doh')) uci.add('cortex', 'doh', 'doh');
+		set.put('cortex', 'doh', 'enabled', p == 'plain' ? '0' : '1');
+		if (p == 'plain') return;
+		set.put('cortex', 'doh', 'proto', p);
+		if (p != 'dot') this.dohServers().forEach((s) => set.put('https-dns-proxy', s['.name'], 'force_http3', p == 'doh3' ? '1' : null));
+	},
+
+	/* after a switch: do the servers answer the way that was chosen? */
+	async dnsWorks(p) {
+		const names = { plain: _('without encryption'), doh: _('over HTTPS'), doh3: _('over HTTP/3'), dot: _('over TLS') };
+		let d = {};
+
+		for (let i = 0; i < 12; i++) {
+			await new Promise((ok) => window.setTimeout(ok, 1500));
+			d = await L.resolveDefault(callDns(), {});
+			const l = d.servers || [];
+			const good = l.filter((x) => x.up && (p == 'plain' ? !x.url : p == 'dot' ? x.proto == 'dot' : x.proto == 'doh' || x.proto == 'doh3'));
+			if (good.length && good.length == l.length) {
+				await this.reload();
+				return p == 'doh3' && good.every((x) => x.peer && x.proto == 'doh') ?
+					[ 'ok', _('DNS is encrypted. HTTP/3 does not get through now, so the servers are asked over HTTP/2 (DoH).') ] :
+					[ 'ok', _('DNS lookups go out %s now.').format(names[p]) ];
+			}
 		}
+		await this.reload();
+		return [ 'warn', _('Saved, but the DNS servers do not answer this way yet. If it stays so, choose another protocol: this network may block it.') ];
+	},
 
-		const on = uci.get('cortex', 'doh', 'enabled') != '0';
-		const servers = this.dohServers();
-		const all = Object.values(this.doh?.instances || {});
-		const up = all.filter((i) => i.running).length;
-		const f = new set.Form();
+	dnsRow(title, badge, text, servers, sw, on) {
+		return E('div', { 'class': `u-dnsr${on ? ' on' : ''}` }, [
+			E('div', { 'class': 'u-dnsr-t' }, [ E('strong', {}, [].concat(title, badge || '')), E('div', {}, [ text ]) ]),
+			servers ? E('div', { 'class': 'u-dnsr-s' }, servers.map((s) => E('span', {}, [ s ]))) : '',
+			sw
+		]);
+	},
 
-		f.check('doh', _('Encrypted DNS'), on, _('Send DNS lookups over HTTPS'), { toggle: true,
-			help: _('The router answers every device\'s DNS queries and forwards them encrypted (DNS over HTTPS), over IPv4 and IPv6, so the ISP cannot read or change them. Off: lookups go in plain text to the DNS servers the ISP hands out.') });
-		f.text(_('Status'), set.status(on && up > 0, !on ? _('Off') : up == 0 ? _('Stopped') :
-			up < all.length ? _('Active (%d of %d servers)').format(up, all.length) : _('Active')));
-		if (on && !servers.some((s) => this.dohIsOn(s)))
-			f.text('', set.info(_('No DoH server is configured: add one, or DNS stops working.')));
-		servers.filter((s) => closed(s.resolver_url)).forEach((s) => f.text('', set.info(_('%s has closed this DNS service, so it answers nothing any more. Add another server, then turn it off.').format(nameOf(s.resolver_url)))));
-		redirect(f);
+	dnsSection() {
+		const have = !!uci.get('https-dns-proxy', 'config');
+		const now = this.proto(), servers = this.dohServers(), used = servers.filter((s) => this.dohIsOn(s));
+		const live = this.dns.servers || [];
+		const short = (s) => nameOf(s.resolver_url).replace(/ \(.*\)$/, '');
+		const uniq = (l) => l.filter((x, i) => x && l.indexOf(x) == i);
+		/* the connections' own servers, of tunnels none */
+		const own = uniq([].concat(...this.dump.filter((i) => i.up && (i.route || []).some((r) => r.mask === 0) && !/^(wireguard|amneziawg|openvpn)$/.test(i.proto)).map((i) => i['dns-server'] || [])));
+		const names = (l) => l.length ? uniq(l.map(short)) : [ _('No server') ];
+		const vpn = now == 'plain' && live.some((x) => x.proto == 'vpn');
+		const state = (p) => {
+			if (p != now) return '';
+			if (p == 'plain') return set.chip(vpn ? _('Through the VPN') : _('In use'), vpn ? 'off' : null);
+			if (this.dns.fallback) return set.chip(_('Not answering: plain DNS meanwhile'), 'bad');
+			return live.some((x) => x.up && x.url) ? E('span', { 'class': 'u-chip' }, [ _('In use') ]) : set.chip(_('Not running'), 'bad');
+		};
+		const sw = (p, name) => set.vpnSwitch(name, p == 'plain' ? _('Use the DNS servers of your Internet connection') : _('Use %s for all DNS lookups. The other protocols turn off.').format(name),
+			() => this.proto() == p,
+			(v) => this.setProto(v ? p : 'plain'),
+			(v) => {
+				if (p == 'plain') return v ? null : _('One way has to stay on. To encrypt DNS, turn on DoH, DoH3 or DoT.');
+				if (!v) return null;
+				if (!this.dohServers().some((s) => this.dohIsOn(s))) return _('No DNS server is in use. Add one or turn one on in the list below first.');
+				if (p == 'dot' && !this.dohServers().some((s) => this.dohIsOn(s) && this.canDot(s)))
+					return _('None of the servers in use has its DNS over TLS name and addresses. Open one in the list below and enter them.');
+				return null;
+			},
+			(v) => this.dnsWorks(v ? p : 'plain'));
+		const row = (p, title, name, text, l) => this.dnsRow([ p == 'plain' ? '' : cui.icon('lock'), title ], state(p), text, l, sw(p, name), p == now);
+		const out = [
+			E('div', { 'class': 'u-dnsl' }, [
+				row('plain', _('Automatic (not encrypted)'), _('Automatic'),
+					_('The DNS servers your provider hands out, or the ones you set in Settings › Internet. Your provider can read and change every name you look up.'),
+					own.length ? own : [ _('None right now') ]),
+				...(have ? [
+					row('doh', _('DoH · DNS over HTTPS'), 'DoH', _('Encrypted, and looks like normal web traffic, so it works on almost every network. The best choice for most people.'), names(used)),
+					row('doh3', _('DoH3 · DNS over HTTP/3'), 'DoH3', _('DoH over the newer HTTP/3. Quicker on weak WiFi and mobile connections. Where HTTP/3 is blocked, or while Zapret Unblocking is on, DoH is used instead.'), names(used)),
+					row('dot', _('DoT · DNS over TLS'), 'DoT', _('Encrypted on a port of its own (853). As private as DoH, but hotels, offices and some providers block that port.'), names(used.filter((s) => this.canDot(s))))
+				] : [])
+			])
+		];
 
-		return [
-			set.editor({
-				flat: true,
-				form: f,
-				back: () => this.reload(),
-				saved: () => this.reload(),
-				save: (v) => {
-					if (!uci.get('cortex', 'doh'))
-						uci.add('cortex', 'doh', 'doh');
-					set.put('cortex', 'doh', 'enabled', v.doh ? '1' : '0');
-					saveRedirect(v);
-				}
-			}),
-			E('div', { 'class': 'u-doh-list' }, [
+		if (!have) out.push(set.info(_('Encrypted DNS needs https-dns-proxy, which is not installed.')));
+		else out.push(
+			E('div', { 'class': 'u-dnsh' }, [ _('Encrypted DNS Servers') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Used by DoH, DoH3 and DoT. With two or more, one can fail and names still open.') ]),
+			...servers.filter((s) => closed(s.resolver_url)).map((s) => set.info(_('%s has closed this DNS service, so it answers nothing any more. Add another server, then turn it off.').format(nameOf(s.resolver_url)))),
+			E('div', { 'class': 'u-doh-list', 'style': 'margin-top:0' }, [
 				set.table([
-					[ _('DoH Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), s.force_http3 == '1' ? E('span', { 'class': 'u-muted' }, [ ' · HTTP/3' ]) : '', E('div', { 'class': 'u-muted' }, [ s.resolver_url || '-' ]) ]) ],
-					[ _('Bootstrap DNS'), (s) => E('span', { 'class': 'u-addrs' }, (s.bootstrap_dns || '').split(/[\s,]+/).filter(Boolean).map((a) => E('span', {}, [ a ]))) ],
+					[ _('Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), E('div', { 'class': 'u-muted' }, [ hostOf(s.resolver_url) || '-' ]) ]) ],
 					[ _('Status'), (s) => {
-						const i = all.filter((x) => (x.command || []).indexOf(s.resolver_url) >= 0)[0];
-						return set.status(!!i?.running, !on || !this.dohIsOn(s) ? _('Off') : i?.running ? _('Running') : _('Stopped'));
+						if (now == 'plain' || !this.dohIsOn(s)) return set.status(false, _('Off'));
+						if (now == 'dot' && !this.canDot(s)) return set.status(false, _('Not with DoT'));
+						const x = live.filter((y) => y.url == s.resolver_url)[0];
+						return set.status(!!x?.up, x?.up ? _('Running') : _('Stopped'));
 					} ],
 					[ _('Use'), (s) => set.vpnSwitch(_('Use %s').format(nameOf(s.resolver_url)), _('Send DNS lookups to this server. Off: it stays in the list with its settings.'),
 						() => this.dohServers().some((x) => x.resolver_url == s.resolver_url && this.dohIsOn(x)),
 						(v) => this.dohSwitch(s.resolver_url, v),
-						(v) => !v && on && this.dohServers().filter((x) => this.dohIsOn(x)).length < 2 ?
-							_('This is the only server in use. Turn on another one first, or turn Encrypted DNS off.') : null,
 						(v) => {
-							/* the proxy restarts with the servers in use */
-							window.setTimeout(() => this.reload(), 4000);
+							const p = this.proto();
+							return !v && p != 'plain' && !this.dohServers().some((x) => x.resolver_url != s.resolver_url && this.dohIsOn(x) && (p != 'dot' || this.canDot(x))) ?
+								_('This is the only server in use. Turn on another one first, or switch to Automatic.') : null;
+						},
+						async (v) => {
+							/* the servers in use are started again */
+							await new Promise((ok) => window.setTimeout(ok, now == 'plain' ? 0 : 4000));
+							await this.reload();
 							return [ 'ok', (v ? _('%s is used for DNS lookups.') : _('%s is no longer used.')).format(nameOf(s.resolver_url)) ];
 						}) ]
-				], servers, (s) => this.editServer(s), _('No DoH servers.')),
-				E('button', { 'type': 'button', 'class': 'btn u-doh-add', 'click': () => this.editServer(null) }, [ _('Add DoH Server') ])
-			])
-		];
+				], servers, (s) => this.editServer(s), _('No servers yet.')),
+				E('button', { 'type': 'button', 'class': 'btn u-doh-add', 'click': () => this.editServer(null) }, [ _('Add DNS Server') ])
+			]));
+
+		return out.concat(this.dnsOptions());
 	},
 
-	/* one resolver section in the drawer: a known provider or a custom URL */
+	/* what goes with every protocol. Redirect DNS: firewall rules; the other two
+	   are dnsmasq's (allservers; dnssec, whose clock check waits for the time
+	   sync after boot) */
+	dnsOptions() {
+		const redir = uci.get('firewall', 'cortex_dns_redirect'), dm = uci.sections('dhcp', 'dnsmasq')[0];
+		const now = this.proto();
+		const opt = (title, text, on, put, badge) => this.dnsRow(title, badge, text, null, set.vpnSwitch(title, title, on, put, null,
+			async () => { await this.reload(); return [ 'ok', _('Saved. Your changes are active.') ]; }));
+		const rows = [];
+
+		if (redir) rows.push(opt(_('Redirect DNS'),
+			now == 'plain' ? _('Devices with a DNS server of their own (8.8.8.8, say) are answered by this router too, so Ad Blocking covers them. DNS over TLS from devices is blocked. Apps with their own DNS over HTTPS are not affected.') :
+				_('Devices with a DNS server of their own are answered by this router too. An encrypted protocol already does this; the switch keeps it on with Automatic as well.'),
+			() => uci.get('firewall', 'cortex_dns_redirect', 'enabled') == '1',
+			(v) => [ 'cortex_dns_redirect', 'cortex_dot_block' ].forEach((r) => { if (uci.get('firewall', r)) set.put('firewall', r, 'enabled', v ? '1' : '0'); })));
+		if (dm) {
+			const get = (o) => uci.sections('dhcp', 'dnsmasq')[0]?.[o] == '1';
+			rows.push(opt(_('DNSSEC'), _('Checks the signature of names that have one and refuses forged answers. With a DNS server that strips signatures those names stop opening.'),
+				() => get('dnssec'), (v) => { set.put('dhcp', dm['.name'], 'dnssec', v ? '1' : null); set.put('dhcp', dm['.name'], 'dnsseccheckunsigned', v ? '1' : null); }));
+			rows.push(opt(_('Query All DNS Servers'), _('Asks every DNS server at once and takes the first answer. Quicker when one is slow, but more queries go out.'),
+				() => get('allservers'), (v) => set.put('dhcp', dm['.name'], 'allservers', v ? '1' : null)));
+		}
+
+		return rows.length ? [ E('div', { 'class': 'u-dnsh' }, [ _('Options') ]), E('div', { 'class': 'u-dnsl' }, rows) ] : [];
+	},
+
+	/* one server in the drawer: a known provider or the user's own */
 	editServer(s) {
 		const f = new set.Form();
 		const known = s ? providerOf(s.resolver_url) : PROVIDERS[0];
 		const used = this.dohServers().filter((x) => x['.name'] != s?.['.name']).map((x) => x.resolver_url);
-		const title = s ? nameOf(s.resolver_url) : _('Add DoH Server');
+		const title = s ? nameOf(s.resolver_url) : _('Add DNS Server');
+		const own = { show: (v) => v.provider == 'custom' };
+		const ips = (v) => v.split(/[\s,]+/).filter(Boolean);
 
 		f.select('provider', _('Provider'), known ? known[0] : 'custom',
-			PROVIDERS.map((p) => [ p[0], p[1] ]).concat([ [ 'custom', _('Custom') ] ]), {
-				validate: (v) => v != 'custom' && used.indexOf(PROVIDERS.filter((p) => p[0] == v)[0][2]) >= 0 ? _('This server is already in the list.') : null
-			});
-		f.input('url', _('Server URL'), known ? '' : s?.resolver_url || '', {
+			PROVIDERS.filter((p) => used.indexOf(p[2]) < 0).map((p) => [ p[0], p[1] ]).concat([ [ 'custom', _('Custom') ] ]), {
+				help: _('These work with DoH, DoH3 and DoT.') });
+		f.input('url', _('Server URL'), known ? '' : s?.resolver_url || '', Object.assign({
 			placeholder: 'https://dns.example.com/dns-query',
-			show: (v) => v.provider == 'custom',
+			help: _('For DoH and DoH3.'),
 			validate: (v, a) => {
 				if (a.provider != 'custom') return null;
 				if (!/^https:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?\/\S*$/.test(v)) return _('Enter an https:// URL, e.g. https://dns.example.com/dns-query.');
 				return used.indexOf(v) >= 0 ? _('This server is already in the list.') : null;
 			}
-		});
-		f.input('boot', _('Bootstrap DNS'), known ? '' : s?.bootstrap_dns || '', {
+		}, own));
+		f.input('boot', _('Bootstrap DNS'), known ? '' : s?.bootstrap_dns || '', Object.assign({
 			placeholder: '9.9.9.9, 2620:fe::fe',
-			show: (v) => v.provider == 'custom',
 			help: _('IPv4 and IPv6 addresses of plain DNS servers, used only to look up the server\'s own name. Separate them with commas. Empty: Cloudflare and Google.'),
-			validate: (v, a) => a.provider != 'custom' || !v || v.split(/[\s,]+/).filter(Boolean).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
-		});
-		/* https-dns-proxy -q: libcurl asks over QUIC first and takes HTTP/2 where
-		   that gets no answer */
-		f.check('h3', _('HTTP/3'), s?.force_http3 == '1', _('Use DNS over HTTP/3 (DoH3)'), { toggle: true,
-			help: _('Lookups go over QUIC (UDP port 443), which copes better with lost packets on WiFi and mobile connections. Where the server or the network does not allow it, the router uses normal DNS over HTTPS.') });
+			validate: (v, a) => a.provider != 'custom' || !v || ips(v).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
+		}, own));
+		f.input('dhost', _('DoT Name'), known ? '' : s?.dot_host || '', Object.assign({
+			placeholder: 'dns.example.com',
+			help: _('Only for DoT: the server\'s name, as in its certificate. Leave this and the addresses empty if it has no DoT.'),
+			validate: (v, a) => a.provider != 'custom' ? null : v && !/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(v) ? _('Enter a name, e.g. dns.example.com.') : null
+		}, own));
+		f.input('daddr', _('DoT Addresses'), known ? '' : s?.dot_addr || '', Object.assign({
+			placeholder: '192.0.2.53, 2001:db8::53',
+			help: _('The server\'s own IPv4 and IPv6 addresses, separated by commas.'),
+			validate: (v, a) => a.provider != 'custom' ? null : !v != !a.dhost ? _('DoT needs both the name and the addresses.') : ips(v).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
+		}, own));
 
 		cui.drawer(title, (close) => set.editor({
 			title: title, creating: !s, applyLabel: !s ? _('Add') : null, form: f,
 			back: () => { close(); this.reload(); },
-			saved: () => { close(); this.reload(); },
+			saved: () => { close(); this.reload(); window.setTimeout(() => this.reload(), 5000); },
 			save: (v) => {
 				const p = PROVIDERS.filter((x) => x[0] == v.provider)[0];
 				let sid = s?.['.name'];
@@ -223,10 +293,12 @@ return view.extend({
 					while (ports.indexOf(port) >= 0) port++;
 					sid = uci.add('https-dns-proxy', 'https-dns-proxy');
 					set.put('https-dns-proxy', sid, 'listen_port', String(port));
+					if (this.proto() == 'doh3') set.put('https-dns-proxy', sid, 'force_http3', '1');
 				}
 				set.put('https-dns-proxy', sid, 'resolver_url', p ? p[2] : v.url);
-				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : v.boot.split(/[\s,]+/).filter(Boolean).join(',') || null);
-				set.put('https-dns-proxy', sid, 'force_http3', v.h3 ? '1' : null);
+				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : ips(v.boot).join(',') || null);
+				set.put('https-dns-proxy', sid, 'dot_host', p ? null : v.dhost || null);
+				set.put('https-dns-proxy', sid, 'dot_addr', p ? null : ips(v.daddr).join(',') || null);
 			},
 			remove: s ? () => uci.remove('https-dns-proxy', s['.name']) : null,
 			removeLabel: _('Remove Server')
@@ -234,9 +306,9 @@ return view.extend({
 	},
 
 	reload() {
-		for (const c of [ 'https-dns-proxy', 'cortex', 'firewall' ]) uci.unload(c);
-		return Promise.all([ uci.load('https-dns-proxy'), uci.load('cortex'), set.quiet(uci.load('firewall'), null), set.quiet(callDoh('https-dns-proxy'), null) ])
-			.then(([ , , , doh ]) => { this.doh = doh; this.draw(); });
+		for (const c of [ 'https-dns-proxy', 'cortex', 'firewall', 'dhcp' ]) uci.unload(c);
+		return Promise.all([ set.quiet(callDns(), {}), set.quiet(callDump(), []), uci.load('https-dns-proxy'), uci.load('cortex'), set.quiet(uci.load('firewall'), null), set.quiet(uci.load('dhcp'), null) ])
+			.then(([ dns, dump ]) => { this.dns = dns || {}; this.dump = dump || []; this.draw(); });
 	},
 
 	/*
@@ -348,13 +420,13 @@ return view.extend({
 		const installed = !!uci.get('adblock-fast', 'config');
 
 		dom.content(this.root, [
+			set.box(_('DNS'), 'lock', [
+				E('p', { 'class': 'u-muted' }, [ _('DNS finds the address of every site and app you open. Choose how this router asks for them; it answers all your devices.') ]),
+				...this.dnsSection()
+			]),
 			set.box(_('Threat Management'), 'shield', [
 				E('p', { 'class': 'u-muted' }, [ _('Block traffic from chosen countries.') ]),
 				this.threats()
-			]),
-			set.box(_('DNS'), 'lock', [
-				E('p', { 'class': 'u-muted' }, [ _('Encrypted DNS (DNS over HTTPS) for the router and every device, and DNS redirection for devices with their own DNS server.') ]),
-				...this.encDns()
 			]),
 			set.box(_('Content Filter'), 'ban', [
 				E('p', { 'class': 'u-muted' }, [ _('Block domains with DNS-level lists and Ad Blocking.') ]),

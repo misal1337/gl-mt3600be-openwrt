@@ -22,7 +22,7 @@ const CF = 'https://cloudflare-dns.com/dns-query', Q9 = 'https://dns.quad9.net/d
 const two = [ P('9.9.9.9', 'wan'), P('8.8.4.4', 'wan'), P('2001:db8::1', 'wan6'), P('192.168.1.1', 'trm_wwan'), P('2001:db8::9', 'trm_wwan6') ];
 ok('the connection shown, plain: no padlock', two, 'wan', false, 'Primary DNS=9.9.9.9; Secondary DNS=8.8.4.4; Primary IPv6 DNS=2001:db8::1');
 ok('the other connection', two, 'trm_wwan', false, 'Primary DNS=192.168.1.1; Primary IPv6 DNS=2001:db8::9');
-ok('the other connection\'s servers are the ones asked', two, 'wan', false, 'Primary DNS=192.168.1.1; Primary IPv6 DNS=2001:db8::9', null, 'trm_wwan');
+ok('each connection its own, whichever is asked most', two, 'wan', false, 'Primary DNS=9.9.9.9; Secondary DNS=8.8.4.4; Primary IPv6 DNS=2001:db8::1', null, 'trm_wwan');
 ok('Encrypted DNS, for every connection', [ H(5053, CF, 'doh3'), H(5054, Q9, 'doh') ], 'wan', false, 'Primary DNS=[lock] DoH3 Cloudflare; Secondary DNS=[lock] DoH Quad9');
 ok('a server of one\'s own', [ H(5053, 'https://dns.example.net/q', 'doh') ], 'wan', false, 'Primary DNS=[lock] DoH dns.example.net');
 ok('its proxy is not running', [ H(5053, null, 'local', { up: false }) ], 'wan', false, 'Primary DNS=Not running');
@@ -33,4 +33,11 @@ ok('four servers', [ P('1.1.1.1', 'wan'), P('1.0.0.1', 'wan'), P('8.8.8.8', 'wan
 ok('no connection', [], null, false, 'Primary DNS=-');
 ok('Access Point mode', [ P('192.168.1.1', 'lan') ], null, false, 'Primary DNS=192.168.1.1', { kind: 'lan' });
 ok('the router gives no answer: no rows', null, 'wan', false, '');
+{
+	const l = fs.readFileSync(`${R}/../../../root/usr/share/neophoenix/dot-servers`, 'utf8').split('\n').filter((x) => x && x[0] != '#').map((x) => x.split(' '));
+	const miss = doh.PROVIDERS.filter((p) => !l.some((x) => x[0] == p[2] && /^[a-z0-9.-]+$/.test(x[1]))).map((p) => p[0]);
+	const same = !miss.length && l.length == doh.PROVIDERS.length;
+	console.log(same ? 'PASS dns servers: each has its DNS over TLS line' : `FAIL dns servers: no DNS over TLS line (dot-servers): ${miss.join(', ') || 'a line too many'}`);
+	if (!same) bad = 1;
+}
 process.exit(bad);
