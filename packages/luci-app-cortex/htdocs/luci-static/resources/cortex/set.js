@@ -768,6 +768,7 @@ return baseclass.extend({
 	 * Editor page: back link, title, form and the action bar.
 	 * o: { back, title, form, creating, setup, applyLabel, save() -> promise (stages UCI), remove() }
 	 * o.untilDirty: a new form shows no action until something is entered
+ * o.noLater: no Save for Later (the rest of the page saves at once)
  * o.applied(): called once the router has applied it (or put it back); the page is not reloaded
  * o.precheck(values): false stops Save/Apply quietly (it showed its own prompt)
 	 */
@@ -788,7 +789,7 @@ return baseclass.extend({
 				if (button)
 					button.disabled = saving;
 			}
-			for (const [ b, on ] of [ [ cancel, dirty && !creating ], [ save, creating && (!!o.setup || dirty) ], [ apply, creating && !o.untilDirty || dirty ] ]) {
+			for (const [ b, on ] of [ [ cancel, dirty && !creating ], [ save, creating && !o.noLater && (!!o.setup || dirty) ], [ apply, creating && !o.untilDirty || dirty ] ]) {
 				const focused = document.activeElement === b;
 				b.hidden = !on;
 				b.disabled = saving;

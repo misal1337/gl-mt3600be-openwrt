@@ -130,6 +130,13 @@ dnsmasq_dot() {
 	done
 }
 
+# https-dns-proxy off for good. Not only when it runs: started without a server
+# it has no process, but its triggers, which start it at the next change
+hdp_off() {
+	ubus -S call service list '{"name":"https-dns-proxy"}' 2>/dev/null | grep -q https-dns-proxy && $HDP stop
+	$HDP enabled && $HDP disable
+}
+
 # is dnsmasq set for exactly these stubbys already?
 dot_same() {
 	local a b
@@ -150,8 +157,7 @@ apply() {
 			was=1
 		fi
 		# (its stop finds nothing of its own in dnsmasq's settings any more)
-		$HDP running && $HDP stop
-		$HDP enabled && $HDP disable
+		hdp_off
 		start
 		[ -n "$was" ] && /usr/libexec/neophoenix-dnsrestart
 		return 0
@@ -165,12 +171,12 @@ apply() {
 			uci commit dhcp
 		fi
 		$HDP enabled || $HDP enable
-		$HDP running || $HDP start
+		# (NP_DOH: its script starts nothing while DNS over TLS is chosen, but for us)
+		$HDP running || NP_DOH=1 $HDP start
 		start
 		return 0
 	fi
-	$HDP running && $HDP stop
-	$HDP enabled && $HDP disable
+	hdp_off
 	local changed=
 	config_load dhcp
 	_clean() { [ -n "$(dnsmasq_clean "$1")" ] && changed=1; }
@@ -257,7 +263,7 @@ L
 # dnsmasq only, never the proxy.
 prune() {
 	# (DNS over TLS: the list's servers changed, or how one is reached)
-	dot_on && { apply; return 0; }
+	[ "$(uci -q get cortex.doh.proto)" = dot ] && doh_on && { apply; return 0; }
 	sleep 5
 	. /lib/functions.sh
 	local live changed=

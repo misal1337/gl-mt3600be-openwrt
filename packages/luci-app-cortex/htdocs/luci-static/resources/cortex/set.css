@@ -794,5 +794,5 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 	.u-dnsr-t { flex-basis: calc(100% - 70px); }
 	.u-dnsr-s { order: 3; width: 100%; text-align: left; }
 	.u-dnsr-s > span { display: inline; }
-	.u-dnsr-s > span + span::before { content: ', '; }
+	.u-dnsr-s > span:not(:last-child)::after { margin-right: 4px; content: ','; }
 }

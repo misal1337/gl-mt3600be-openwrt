@@ -89,12 +89,15 @@ function sockets() {
 	return out;
 }
 
-/* the resolvers on this router: { port: { comm, args, socks } } */
-function listeners() {
-	const all = sockets(), out = {};
-	for (let c in glob(`${R}/proc/[0-9]*/comm`) ?? []) {
+/* the resolvers on this router: { port: { comm, args, socks } }. Looking at
+   every process takes most of the time: those of last time first */
+let procs = [];
+function listeners(ports, full) {
+	const all = sockets(), out = {}, hit = [];
+	for (let c in full ? glob(`${R}/proc/[0-9]*/comm`) ?? [] : procs) {
 		const comm = trim(readfile(c) ?? '');
 		if (!match(comm, /^(https-dns-proxy|stubby|dnscrypt-proxy|unbound|smartdns|AdGuardHome|dnsproxy|named|kresd)$/)) continue;
+		push(hit, c);
 		const dir = substr(c, 0, length(c) - 5), socks = [];
 		for (let fd in glob(`${dir}/fd/*`) ?? []) {
 			const i = match(readlink(fd) ?? '', /^socket:\[([0-9]+)\]$/)?.[1];
@@ -109,6 +112,8 @@ function listeners() {
 		else
 			for (let s in socks) if (s.net == 'udp' && s.peer[1] == 0) out[`${s.local[1]}`] ??= me;
 	}
+	if (!full && length(filter(ports, (p) => !out[`${p}`]))) return listeners(ports, true);
+	procs = hit;
 	return out;
 }
 
@@ -182,7 +187,9 @@ let asked = null;
 
 /* whose servers are asked. It stays until another's get clearly more */
 function measure(list) {
-	const give = filter(list, (s) => s.iface), sum = {}, n = lookups();
+	const give = filter(list, (s) => s.iface), sum = {};
+	if (!length(give)) return null;
+	const n = lookups();
 	let all = 0, top = null;
 	for (let s in give) {
 		s.use = n[norm(s.addr)] ?? 0;
@@ -204,7 +211,7 @@ function status() {
 	if (!match(c.text, /(^|\n)no-resolv[ \t]*(\n|$)/)) list = [ ...list, ...resolv(c.text) ];
 	list = [ ...fall, ...list ];
 	const loc = (a) => match(a, /^127\./) || a == '::1', seen = {}, out = [];
-	const l = length(filter(list, (s) => loc(s.addr))) ? listeners() : {};
+	const here = map(filter(list, (s) => loc(s.addr)), (s) => s.port), l = length(here) ? listeners(here, false) : {};
 	for (let s in list) {
 		const k = `${s.addr}#${s.port}@${s.dev ?? ''}/${s.iface ?? ''}`;
 		if (seen[k]) continue;
