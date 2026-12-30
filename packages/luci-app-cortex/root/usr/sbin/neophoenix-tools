@@ -726,6 +726,8 @@ tick() {
 	mw_tables
 	ts_heal
 	[ -x /usr/sbin/neophoenix-wanfollow ] && /usr/sbin/neophoenix-wanfollow vpnfw
+	# a tunnel that hung while starting (in the background: it looks twice)
+	[ -x /usr/sbin/neophoenix-wanfollow ] && ( /usr/sbin/neophoenix-wanfollow unstick </dev/null >/dev/null 2>&1 & )
 	# devices by a chosen connection or VPN (changes nothing while all is there)
 	[ -x /usr/sbin/neophoenix-routes ] && /usr/sbin/neophoenix-routes apply
 	# an outage of IPv6 alone on the connection in use

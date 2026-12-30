@@ -185,7 +185,7 @@ return view.extend({
 		f.select('clock_24h', _('Clock Format'), uci.get('cortex', 'ui', 'clock_24h') == '1' ? '1' : '0',
 			[ [ '0', _('12-hour (AM/PM)') ], [ '1', _('24-hour') ] ], { show: (v) => v.clock });
 		/* the interface font (luci-theme-cortex: html[data-cx-font]); shown at once, kept with Save */
-		const FONTS = [ [ 'inter', 'Inter' ], [ 'geist', 'Geist' ], [ 'google', 'Google Sans' ] ];
+		const FONTS = [ [ 'inter', 'Inter' ], [ 'geist', 'Geist' ], [ 'plex', 'IBM Plex Sans' ], [ 'google', 'Google Sans' ] ];
 		const fontOk = (v) => FONTS.some(([ k ]) => k == v) ? v : 'inter';
 		const fontNow = fontOk(uci.get('cortex', 'ui', 'font'));
 		const showFont = (v) => document.documentElement.setAttribute('data-cx-font', fontOk(v));

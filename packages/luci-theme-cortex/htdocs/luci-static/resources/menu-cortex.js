@@ -402,11 +402,14 @@ return baseclass.extend({
 					poll.stop();
 				}
 				ui.hideModal();
+				/* the top bar's Unsaved Changes and Paused say nothing new meanwhile (cascade.css) */
+				document.documentElement.classList.toggle('u-applying', hit[1] != 'info');
 				show(hit[1], hit[2]);
 				return;
 			}
 
 			hide();
+			document.documentElement.classList.remove('u-applying');
 			return orig.call(this, type, content);
 		};
 	},
