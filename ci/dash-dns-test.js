@@ -9,6 +9,7 @@ const doh = new Function('baseclass', '_', fs.readFileSync(`${R}/cortex/doh.js`,
 const m = /\n\tdnsRows\(ui, onVpn\) \{\n[\s\S]*?\n\t\}/.exec(fs.readFileSync(`${R}/view/cortex/dashboard.js`, 'utf8'));
 if (!m) { console.log('FAIL dns rows: dnsRows() is not where it was'); process.exit(1); }
 const v = new Function('E', '_', 'cui', 'doh', 'data', `return {${m[0]} };`)(E, (x) => x, { icon: () => '[lock]', addr: (a) => E('span', {}, [ a ]) }, doh, { wanLabel: () => '', connName: (n) => n });
+v.ipHold = (slot, key, tip, make) => make();
 let bad = 0;
 const ok = (name, servers, iface, vpn, want, up, from) => {
 	v.dnsSt = servers && { servers, from: from ?? null }; v.snap = { uplink: up ?? { kind: 'wan' } };
@@ -24,6 +25,10 @@ ok('the connection shown, plain: no padlock', two, 'wan', false, 'Primary DNS=9.
 ok('the other connection', two, 'trm_wwan', false, 'Primary DNS=192.168.1.1; Primary IPv6 DNS=2001:db8::9');
 ok('each connection its own, whichever is asked most', two, 'wan', false, 'Primary DNS=9.9.9.9; Secondary DNS=8.8.4.4; Primary IPv6 DNS=2001:db8::1', null, 'trm_wwan');
 ok('Encrypted DNS, for every connection', [ H(5053, CF, 'doh3'), H(5054, Q9, 'doh') ], 'wan', false, 'Primary DNS=[lock] DoH3 Cloudflare; Secondary DNS=[lock] DoH Quad9');
+const A4 = [ '1.1.1.1', '1.0.0.1' ], A6 = [ '2606:4700:4700::1111', '2606:4700:4700::1001' ];
+ok('one server, its addresses', [ H(5053, CF, 'doh3', { addrs: [ ...A4, ...A6 ], peer: A6[0] }) ], 'wan', false, 'Primary DNS=[lock] DoH3 Cloudflare 1.1.1.1; Secondary DNS=[lock] DoH3 Cloudflare 1.0.0.1; Primary IPv6 DNS=[lock] DoH3 2606:4700:4700::1111; Secondary IPv6 DNS=[lock] DoH3 2606:4700:4700::1001');
+ok('no IPv6 on the router: IPv4 rows only', [ H(5053, CF, 'dot', { addrs: A4 }) ], 'wan', false, 'Primary DNS=[lock] DoT Cloudflare 1.1.1.1; Secondary DNS=[lock] DoT Cloudflare 1.0.0.1');
+ok('two servers: the first address of each first', [ H(5053, CF, 'doh', { addrs: [ ...A4, ...A6 ] }), H(5054, Q9, 'doh', { addrs: [ '9.9.9.9', '149.112.112.112', '2620:fe::fe' ] }) ], 'wan', false, 'Primary DNS=[lock] DoH Cloudflare 1.1.1.1; Secondary DNS=[lock] DoH Quad9 9.9.9.9 +2; Primary IPv6 DNS=[lock] DoH 2606:4700:4700::1111; Secondary IPv6 DNS=[lock] DoH 2620:fe::fe +1');
 ok('a server of one\'s own', [ H(5053, 'https://dns.example.net/q', 'doh') ], 'wan', false, 'Primary DNS=[lock] DoH dns.example.net');
 ok('its proxy is not running', [ H(5053, null, 'local', { up: false }) ], 'wan', false, 'Primary DNS=Not running');
 ok('fallback: plain servers, no padlock', [ P('1.1.1.1', null, { fallback: true }), P('9.9.9.9', null, { fallback: true }), H(5053, CF, 'doh') ], 'wan', false, 'Primary DNS=1.1.1.1; Secondary DNS=9.9.9.9');
@@ -39,5 +44,19 @@ ok('the router gives no answer: no rows', null, 'wan', false, '');
 	const same = !miss.length && l.length == doh.PROVIDERS.length;
 	console.log(same ? 'PASS dns servers: each has its DNS over TLS line' : `FAIL dns servers: no DNS over TLS line (dot-servers): ${miss.join(', ') || 'a line too many'}`);
 	if (!same) bad = 1;
+}
+{
+	/* the addresses the router uses over HTTPS are the ones the page shows */
+	const l = fs.readFileSync(`${R}/../../../root/usr/share/neophoenix/doh-servers`, 'utf8').split('\n').filter((x) => x && x[0] != '#').map((x) => x.split(' '));
+	const miss = doh.PROVIDERS.map((p) => [ p[2], doh.addrs({ resolver_url: p[2] }, 'doh').join(), p[4]?.h3 == 'v4' ]).concat([ [ doh.OWN.url('*'), doh.OWN.addrs, false ] ])
+		.filter(([ u, a, h ]) => !l.some((x) => x[0] == u && x[1] == a && (x[2] == 'h3v4') == h)).map((x) => x[0]);
+	const dl = fs.readFileSync(`${R}/../../../root/usr/share/neophoenix/dot-servers`, 'utf8').split('\n').map((x) => x.split(' '));
+	doh.PROVIDERS.forEach((p) => { const x = dl.find((y) => y[0] == p[2]); if ((x?.[2] || p[3]) != doh.addrs({ resolver_url: p[2] }, 'dot').join()) miss.push(`DoT ${p[2]}`); });
+	const same = !miss.length && l.length == doh.PROVIDERS.length + 1;
+	console.log(same ? 'PASS dns servers: the page shows the addresses the router uses' : `FAIL dns servers: other addresses than doh-servers/dot-servers: ${miss.join(', ') || 'a line too many'}`);
+	if (!same) bad = 1;
+	const x = (s, p) => doh.addrs(s, p, s.force_ip_family).join(), q = { resolver_url: Q9 };
+	const fam = x(q, 'doh3') == '9.9.9.9,149.112.112.112' && x({ ...q, force_ip_family: 'ipv6' }, 'doh3') == '2620:fe::fe,2620:fe::9' && doh.nameOf(doh.OWN.url('abc123')).startsWith('Control D');
+	console.log(fam ? 'PASS dns servers: IP version, HTTP/3 over IPv4 only, own profile' : 'FAIL dns servers: IP version'); if (!fam) bad = 1;
 }
 process.exit(bad);

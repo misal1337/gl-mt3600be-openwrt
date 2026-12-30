@@ -27,7 +27,7 @@ const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expe
 /* the type of a DoH server that is switched off */
 const DOH_OFF = 'neophoenix_off';
 
-const { PROVIDERS, closed, providerOf, nameOf, hostOf } = doh;
+const { PROVIDERS, OWN, ownId, closed, providerOf, nameOf, hostOf } = doh;
 const IP6 = /^[0-9a-fA-F:]+$/;
 const isIp = (a) => set.IP4.test(a) || (IP6.test(a) && a.indexOf(':') >= 0);
 
@@ -192,11 +192,21 @@ return view.extend({
 		if (!have) out.push(set.info(_('Encrypted DNS needs https-dns-proxy, which is not installed.')));
 		else out.push(
 			E('div', { 'class': 'u-dnsh' }, [ _('Encrypted DNS Servers') ]),
-			E('p', { 'class': 'u-muted' }, [ _('Used by DoH, DoH3 and DoT. With two or more, one can fail and names still open.') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Used by DoH, DoH3 and DoT. Each one answers for IPv4 and IPv6 websites alike, and is reached at all the addresses shown: if one does not answer, the next is used. With two or more servers, a whole provider can fail and names still open.') ]),
 			...servers.filter((s) => closed(s.resolver_url)).map((s) => set.info(_('%s has closed this DNS service, so it answers nothing any more. Add another server, then turn it off.').format(nameOf(s.resolver_url)))),
 			E('div', { 'class': 'u-doh-list', 'style': 'margin-top:0' }, [
 				set.table([
 					[ _('Server'), (s) => E('span', {}, [ E('strong', {}, [ nameOf(s.resolver_url) ]), E('div', { 'class': 'u-muted' }, [ hostOf(s.resolver_url) || '-' ]) ]) ],
+					[ _('Addresses'), (s) => {
+						const x = now != 'plain' && this.dohIsOn(s) ? live.filter((y) => y.url == s.resolver_url)[0] : null;
+						const l = doh.addrs(s, now, s.force_ip_family);
+						if (!l.length) return E('span', { 'class': 'u-muted' }, [ x?.peer || _('Looked up by name') ]);
+						const line = (name, want) => {
+							const a = l.filter((y) => (y.indexOf(':') >= 0) == want);
+							return a.length ? E('div', { 'class': 'u-dnsad' }, [ E('span', { 'class': 'u-muted' }, [ name ]), E('span', {}, a.map((y) => E('span', x?.peer == y ? { 'class': 'on', 'data-tip': _('In use now') } : {}, [ y ]))) ]) : '';
+						};
+						return E('div', {}, [ line('IPv4', false), line('IPv6', true) ]);
+					} ],
 					[ _('Status'), (s) => {
 						if (now == 'plain' || !this.dohIsOn(s)) return set.status(false, _('Off'));
 						if (now == 'dot' && !this.canDot(s)) return set.status(false, _('Not with DoT'));
@@ -248,16 +258,42 @@ return view.extend({
 
 	/* one server in the drawer: a known provider or the user's own */
 	editServer(s) {
-		const f = new set.Form();
-		const known = s ? providerOf(s.resolver_url) : PROVIDERS[0];
+		const f = new set.Form(() => fams());
+		const known = s ? providerOf(s.resolver_url) : PROVIDERS[0], mine = s ? ownId(s.resolver_url) : null;
 		const used = this.dohServers().filter((x) => x['.name'] != s?.['.name']).map((x) => x.resolver_url);
 		const title = s ? nameOf(s.resolver_url) : _('Add DNS Server');
 		const own = { show: (v) => v.provider == 'custom' };
 		const ips = (v) => v.split(/[\s,]+/).filter(Boolean);
 
-		f.select('provider', _('Provider'), known ? known[0] : 'custom',
-			PROVIDERS.filter((p) => used.indexOf(p[2]) < 0).map((p) => [ p[0], p[1] ]).concat([ [ 'custom', _('Custom') ] ]));
-		f.input('url', _('Server URL'), known ? '' : s?.resolver_url || '', Object.assign({
+		f.select('provider', _('Provider'), known ? known[0] : mine ? 'controld-own' : 'custom',
+			PROVIDERS.filter((p) => used.indexOf(p[2]) < 0).map((p) => [ p[0], p[1] ]).concat([ [ 'controld-own', _('Control D (my profile)') ], [ 'custom', _('Custom') ] ]));
+		/* the ID alone, or the whole address as Control D shows it */
+		const idOf = (v) => (/^(?:https:\/\/dns\.controld\.com\/)?([a-z0-9]{4,32})(?:\.dns\.controld\.com)?\/?$/i.exec(v) || [])[1] || null;
+		f.input('cdid', _('Resolver ID'), mine || '', {
+			show: (v) => v.provider == 'controld-own', placeholder: 'abcd1234',
+			help: _('Shown in your Control D account at the endpoint (device) you made for this router. Its filters and rules then apply to your whole network.'),
+			validate: (v, a) => a.provider != 'controld-own' ? null : !idOf(v) ? _('Enter the resolver ID: letters and digits only.') : used.indexOf(OWN.url(idOf(v))) >= 0 ? _('This server is already in the list.') : null
+		});
+		/* IPv4 and IPv6, each with the addresses the chosen protocol uses */
+		const now = this.proto() == 'plain' ? 'doh' : this.proto(), fam0 = s?.force_ip_family;
+		const urlOf = (v) => v == 'controld-own' ? OWN.url('0000') : PROVIDERS.filter((p) => p[0] == v)[0]?.[2];
+		const fam = [ [ 'IPv4', 'ipv4' ], [ 'IPv6', 'ipv6' ] ].map(([ name, id ]) => ({ id,
+			box: E('input', { 'type': 'checkbox', 'checked': fam0 != 'ipv4' && fam0 != 'ipv6' || fam0 == id ? '' : null, 'change': () => f.changed() }), name, text: E('div', { 'class': 'u-muted' }) }));
+		const famNote = E('div', { 'class': 'u-fhelp' });
+		const famNow = () => { const l = fam.filter((x) => x.box.checked).map((x) => x.id); return l.length == 1 ? l[0] : l.length ? 'both' : ''; };
+		const fams = () => {
+			const url = urlOf(f.values().provider), h3 = providerOf(url)?.[4]?.h3 || (url && ownId(url) ? 'no' : null);
+			fam.forEach((x) => dom.content(x.text, [ url ? doh.addrs({ resolver_url: url }, now, x.id).join(', ') || _('Not offered by this server with this protocol') : '' ]));
+			dom.content(famNote, [ now != 'doh3' || !h3 ? _('Both: the router uses the one that connects first and changes over by itself. Either way names of IPv4 and IPv6 websites are found.') :
+				h3 == 'no' ? _('This server has no HTTP/3: DoH3 asks it over HTTP/2 (DoH), just as encrypted.') :
+					_('This server has HTTP/3 only over IPv4: with both ticked DoH3 uses IPv4. With IPv6 alone it is asked over HTTP/2 (DoH), just as encrypted.') ]);
+		};
+		f.add({ key: 'fam', show: (v) => v.provider != 'custom', get: famNow, set: () => {},
+			ctl: E('div', {}, [ E('div', { 'class': 'u-fradios', 'role': 'group', 'aria-label': _('Connect Over') }, fam.map((x) => E('label', { 'class': 'u-fcheck u-dnsfam' }, [ x.box, E('span', {}, [ x.name, x.text ]) ]))), famNote ]),
+			validate: (v, a) => a.provider == 'custom' ? null : !v ? _('Tick at least one.') :
+				v != 'both' && !doh.addrs({ resolver_url: urlOf(a.provider) }, now, v).length ? _('This server is not offered this way. Tick the other one too.') : null }, _('Connect Over'));
+		fams();
+		f.input('url', _('Server URL'), known || mine ? '' : s?.resolver_url || '', Object.assign({
 			placeholder: 'https://dns.example.com/dns-query',
 			help: _('For DoH and DoH3.'),
 			validate: (v, a) => {
@@ -266,17 +302,17 @@ return view.extend({
 				return used.indexOf(v) >= 0 ? _('This server is already in the list.') : null;
 			}
 		}, own));
-		f.input('boot', _('Bootstrap DNS'), known ? '' : s?.bootstrap_dns || '', Object.assign({
+		f.input('boot', _('Bootstrap DNS'), known || mine ? '' : s?.bootstrap_dns || '', Object.assign({
 			placeholder: '9.9.9.9, 2620:fe::fe',
 			help: _('IPv4 and IPv6 addresses of plain DNS servers, used only to look up the server\'s own name. Separate them with commas. Empty: Cloudflare and Google.'),
 			validate: (v, a) => a.provider != 'custom' || !v || ips(v).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
 		}, own));
-		f.input('dhost', _('DoT Name'), known ? '' : s?.dot_host || '', Object.assign({
+		f.input('dhost', _('DoT Name'), known || mine ? '' : s?.dot_host || '', Object.assign({
 			placeholder: 'dns.example.com',
 			help: _('Only for DoT: the server\'s name, as in its certificate. Leave this and the addresses empty if it has no DoT.'),
 			validate: (v, a) => a.provider != 'custom' ? null : v && !/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(v) ? _('Enter a name, e.g. dns.example.com.') : null
 		}, own));
-		f.input('daddr', _('DoT Addresses'), known ? '' : s?.dot_addr || '', Object.assign({
+		f.input('daddr', _('DoT Addresses'), known || mine ? '' : s?.dot_addr || '', Object.assign({
 			placeholder: '192.0.2.53, 2001:db8::53',
 			help: _('The server\'s own IPv4 and IPv6 addresses, separated by commas.'),
 			validate: (v, a) => a.provider != 'custom' ? null : !v != !a.dhost ? _('DoT needs both the name and the addresses.') : ips(v).every(isIp) ? null : _('Enter IPv4 or IPv6 addresses, separated by commas.')
@@ -290,7 +326,9 @@ return view.extend({
 				const p = PROVIDERS.filter((x) => x[0] == v.provider)[0];
 				let sid = s?.['.name'];
 
-				if (s && !p && !v.dhost && this.proto() == 'dot' && this.lastOne(s))
+				const id = v.provider == 'controld-own' ? idOf(v.cdid) : null;
+
+				if (s && !p && !id && !v.dhost && this.proto() == 'dot' && this.lastOne(s))
 					throw new Error(_('This is the only server in use, and DoT is on: it needs its DoT name and addresses.'));
 				if (!sid) {
 					/* the next free listener port (dnsmasq forwards to it) */
@@ -301,10 +339,11 @@ return view.extend({
 					set.put('https-dns-proxy', sid, 'listen_port', String(port));
 					if (this.proto() == 'doh3') set.put('https-dns-proxy', sid, 'force_http3', '1');
 				}
-				set.put('https-dns-proxy', sid, 'resolver_url', p ? p[2] : v.url);
-				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : ips(v.boot).join(',') || null);
-				set.put('https-dns-proxy', sid, 'dot_host', p ? null : v.dhost || null);
-				set.put('https-dns-proxy', sid, 'dot_addr', p ? null : ips(v.daddr).join(',') || null);
+				set.put('https-dns-proxy', sid, 'resolver_url', p ? p[2] : id ? OWN.url(id) : v.url);
+				set.put('https-dns-proxy', sid, 'force_ip_family', v.provider != 'custom' && v.fam != 'both' ? v.fam : null);
+				set.put('https-dns-proxy', sid, 'bootstrap_dns', p ? p[3] : id ? OWN.addrs : ips(v.boot).join(',') || null);
+				set.put('https-dns-proxy', sid, 'dot_host', p ? null : id ? OWN.dot(id) : v.dhost || null);
+				set.put('https-dns-proxy', sid, 'dot_addr', p ? null : id ? OWN.addrs : ips(v.daddr).join(',') || null);
 			},
 			remove: s ? () => {
 				const why = this.lastOne(s);

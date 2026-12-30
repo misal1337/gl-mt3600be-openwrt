@@ -368,3 +368,10 @@ span.u-dpick-logo { display: none; }
 .u-dnsp { display: inline-flex; flex: none; align-items: center; gap: 3px; color: var(--u-green); font-size: 11px; line-height: 16px; }
 .u-dnsp svg { width: 13px; height: 13px; }
 .u-dnsn { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
+/* an address among the connection's rows: kept while it stays the same, a new
+   one fades in over the old (dashboard.js, ipHold) */
+.u-hold { position: relative; display: block; min-width: 0; }
+.u-hold-out { position: absolute; inset: 0; pointer-events: none; }
+.u-dnsa { display: inline-flex; min-width: 0; gap: 6px; }
+.u-dnsa .u-dnsn { flex: 0 1 auto; }
+.u-dnsa .u-v6 { flex: 0 1 auto; }

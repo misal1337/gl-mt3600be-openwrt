@@ -36,9 +36,10 @@ doh_on() {
 	[ "$(uci -q get cortex.doh.enabled)" != 0 ]
 }
 
-# the servers in use that DNS over TLS can ask: "port name addresses"
+# the servers in use that DNS over TLS can ask: "port name version addresses"
+# (version: ipv4 or ipv6 only, - both)
 dot_list() {
-	local s p h a u l
+	local s p h a u l f
 	for s in $(uci -q show https-dns-proxy | sed -n "s/^https-dns-proxy\.\(.*\)=https-dns-proxy$/\1/p"); do
 		p=$(uci -q get "https-dns-proxy.$s.listen_port"); h=$(uci -q get "https-dns-proxy.$s.dot_host")
 		a=$(uci -q get "https-dns-proxy.$s.dot_addr")
@@ -50,7 +51,9 @@ dot_list() {
 		[ -n "$a" ] || a=$(uci -q get "https-dns-proxy.$s.bootstrap_dns")
 		case "$h" in ''|*[!A-Za-z0-9.-]*) continue ;; esac
 		a=$(echo "$a" | tr ', ' '\n\n' | grep -E '^[0-9A-Fa-f:.]+$' | tr '\n' ' ')
-		[ -n "$p" ] && [ -n "$a" ] && echo "$((p + 400)) $h $a"
+		f=$(uci -q get "https-dns-proxy.$s.force_ip_family")
+		case "$f" in ipv4|ipv6) ;; *) f=- ;; esac
+		[ -n "$p" ] && [ -n "$a" ] && echo "$((p + 400)) $h $f $a"
 	done
 }
 
@@ -190,13 +193,13 @@ apply() {
 	logger -t cortex-doh "Encrypted DNS off: dnsmasq uses the WAN's DNS servers"
 }
 
-# one stubby: port, the server's name, its addresses. While a VPN or an exit
+# one stubby: port, the server's name, IP version, its addresses. While a VPN or an exit
 # node carries all traffic (rules 991, 992) IPv4 only, as https-dns-proxy: the
 # router's own IPv6 went past the tunnel
 dot_instance() {
-	local port=$1 host=$2 a four= f="$DOTDIR/$1.yml"
-	shift 2
-	ip rule show 2>/dev/null | grep -qE "^99[12]:" && four=1
+	local port=$1 host=$2 only=$3 a f="$DOTDIR/$1.yml"
+	shift 3
+	ip rule show 2>/dev/null | grep -qE "^99[12]:" && only=ipv4
 	{
 		echo "resolution_type: GETDNS_RESOLUTION_STUB"
 		echo "dns_transport_list:"
@@ -213,7 +216,7 @@ dot_instance() {
 		echo "  - 127.0.0.1@$port"
 		echo "upstream_recursive_servers:"
 		for a in "$@"; do
-			[ -n "$four" ] && case "$a" in *:*) continue ;; esac
+			case "$only/$a" in ipv4/*:*) continue ;; ipv6/*:*) ;; ipv6/*) continue ;; esac
 			echo "  - address_data: $a"
 			echo "    tls_auth_name: \"$host\""
 		done
@@ -245,13 +248,13 @@ dot_instance() {
 }
 
 dot_start() {
-	local p h a
+	local p h f a
 	mkdir -p "$DOTDIR"
 	DOTFW=1
 	[ "$(uci -q get https-dns-proxy.config.force_dns)" = 0 ] && DOTFW=
-	while read -r p h a; do
+	while read -r p h f a; do
 		# shellcheck disable=SC2086
-		[ -n "$p" ] && dot_instance "$p" "$h" $a
+		[ -n "$p" ] && dot_instance "$p" "$h" "$f" $a
 	done <<L
 $(dot_list)
 L

@@ -15,6 +15,9 @@
 // repeater uplink does not show as an outage. Hours without a line are the
 // hours the router was off. 31 days are kept (a few kB on flash, rewritten
 // once an hour); the file is kept over firmware updates.
+//   cortex-health up          only the WANs that are up and answer: after a boot the
+//                             others (a repeater, a modem) are still on their way, and
+//                             their hour went down as an outage
 //   cortex-health [--force]   measure now (--force: even if this hour has a line)
 'use strict';
 
@@ -25,7 +28,7 @@ const LOG = '/etc/cortex/health.log';
 const KEEP = 31 * 86400;
 const now = time();
 const hour = now - now % 3600;
-const force = index(ARGV, '--force') >= 0;
+const force = index(ARGV, '--force') >= 0, upOnly = ARGV[0] == 'up';
 
 function sh(cmd) {
 	const p = fs.popen(cmd, 'r');
@@ -69,7 +72,7 @@ for (let n in wans) {
 		const m = match(out, /= *[0-9.]+\/([0-9.]+)\//);
 		if (m) ms = +m[1];
 	}
-	if (ms == null && !seen[n]) continue;
+	if (ms == null && (upOnly || !seen[n])) continue;
 	let det = [ [ 'Cloudflare', ms ] ];
 	if (dev && match(dev, /^[A-Za-z0-9_.@-]+$/)) {
 		const g = match(sh(sprintf('ping -q -c 5 -W 2 -m 3840 -I %s 8.8.8.8 2>/dev/null', dev)), /= *[0-9.]+\/([0-9.]+)\//);

@@ -51,7 +51,7 @@ dns_move() {
 	[ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy enabled || return 0
 	ubus call service delete '{"name":"https-dns-proxy"}' >/dev/null 2>&1
 	# (their ports must be free first)
-	for i in 1 2 3 4 5; do pidof https-dns-proxy >/dev/null || break; sleep 1; done
+	for i in 1 2 3 4 5; do pidof https-dns-proxy np-dohaddr >/dev/null || break; sleep 1; done
 	NP_DOH=1 /etc/init.d/https-dns-proxy start >/dev/null 2>&1 9>&-
 }
 

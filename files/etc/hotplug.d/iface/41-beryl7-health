@@ -4,4 +4,6 @@
 [ "$ACTION" = ifup ] || exit 0
 case "$INTERFACE" in lan|loopback|tailscale*|*6) exit 0 ;; esac
 [ -x /usr/libexec/cortex-health ] || exit 0
-( sleep 20; /usr/libexec/cortex-health ) >/dev/null 2>&1 &
+# First the ones that are up by then; the others get their time to connect.
+L='flock /var/lock/cortex-health.lock /usr/libexec/cortex-health'
+( sleep 20; $L up; sleep 160; $L ) >/dev/null 2>&1 &

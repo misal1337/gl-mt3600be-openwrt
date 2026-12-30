@@ -789,6 +789,14 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .u-dnsr-s { flex: none; width: 210px; color: var(--u-t3); font-size: 12px; line-height: 18px; text-align: right; overflow-wrap: anywhere; }
 .u-dnsr.on .u-dnsr-s { color: var(--u-t1); }
 .u-dnsr-s > span { display: block; }
+/* an encrypted server's addresses, the one in use now green */
+.u-dnsad { display: flex; gap: 8px; font-size: 12px; line-height: 18px; }
+.u-dnsad > :first-child { flex: none; width: 28px; }
+.u-dnsad > :last-child > span { display: block; white-space: nowrap; }
+.u-dnsad .on { color: var(--u-green); }
+.u-fcheck.u-dnsfam { align-items: flex-start; padding-block: 4px; }
+.u-fcheck.u-dnsfam > input { margin-top: 3px; }
+.u-dnsfam .u-muted { font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .u-dnsr .u-ks { flex: none; }
 .u-dnsr .u-ksi { right: calc(100% + 6px); left: auto; }
 .u-dnsh { margin: 20px 0 8px; color: var(--u-t1); font-weight: 600; }
