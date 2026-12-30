@@ -36,23 +36,7 @@ ddns_gate() {
 # stay on the path they were opened on: restarted, they reopen through
 # the tunnel (or back on the WAN).
 dns_move() {
-	# Its "restart" is a reload that keeps the running proxies, and its "stop"
-	# gives dnsmasq the connections' own servers back and restarts it: names
-	# went to the ISP unencrypted for some seconds, then two restarts without
-	# answers. So only the processes go (as procd's stop does it) and "start"
-	# brings them back; dnsmasq, whose settings stay the same, runs on.
-	local i
-	# DNS over TLS (stubby, run by cortex-doh): the same
-	if pidof stubby >/dev/null; then
-		ubus call service delete '{"name":"cortex-doh"}' >/dev/null 2>&1
-		for i in 1 2 3 4 5; do pidof stubby >/dev/null || break; sleep 1; done
-		/etc/init.d/cortex-doh start >/dev/null 2>&1 9>&-
-	fi
-	[ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy enabled || return 0
-	ubus call service delete '{"name":"https-dns-proxy"}' >/dev/null 2>&1
-	# (their ports must be free first)
-	for i in 1 2 3 4 5; do pidof https-dns-proxy np-dohaddr >/dev/null || break; sleep 1; done
-	NP_DOH=1 /etc/init.d/https-dns-proxy start >/dev/null 2>&1 9>&-
+	/usr/libexec/neophoenix-dohrestart 9>&-
 }
 
 # DNS without Encrypted DNS: dnsmasq asks the servers the Internet

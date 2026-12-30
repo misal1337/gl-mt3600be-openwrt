@@ -4,7 +4,7 @@
 // Encrypted DNS, the open connections of the running proxy.
 //
 //   status -> { servers: [ { addr, port, iface, dev, proto, url, name, peer, up } ],
-//               fallback, from }
+//               fallback, connecting, from }
 //     proto: plain | vpn (plain DNS inside a VPN tunnel) | doh | doh3 | dot |
 //            dnscrypt | local (another resolver on this router)
 //     iface: the connection that gave the server; null: used for all of them
@@ -18,6 +18,8 @@
 //     up: false: nothing listens for it now
 //     fallback: neophoenix-dnsguard added servers (each with fallback: true),
 //            the usual ones do not answer
+//     connecting: Encrypted DNS does not answer (yet), neophoenix-dnsguard opens it
+//            again; nothing is asked unencrypted meanwhile
 //     from: with several connections up dnsmasq asks the servers of all of them
 //            and stays with the fastest, whichever connection gave it: the
 //            connection (its IPv4 name) whose servers get most of the lookups,
@@ -244,7 +246,7 @@ function measure(list) {
 function status() {
 	six = null;
 	const c = config();
-	if (!c) return { servers: [], fallback: false, from: null };
+	if (!c) return { servers: [], fallback: false, connecting: false, from: null };
 	const fall = map(upstreams(c.fall), (s) => ({ ...s, fallback: true }));
 	let list = upstreams(c.text);
 	if (!match(c.text, /(^|\n)no-resolv[ \t]*(\n|$)/)) list = [ ...list, ...resolv(c.text) ];
@@ -257,7 +259,8 @@ function status() {
 		seen[k] = true;
 		push(out, loc(s.addr) ? through(s, l) : { ...s, proto: tunnel(s.dev) ? 'vpn' : 'plain', up: true });
 	}
-	return { from: measure(out), servers: out, fallback: length(fall) > 0 };
+	return { from: measure(out), servers: out, fallback: length(fall) > 0,
+		connecting: !length(fall) && length(here) > 0 && substr(read('/var/run/neophoenix-dnsguard'), 0, 10) == 'connecting' };
 }
 
 return { 'cortex.dns': { status: { call: status } } };
