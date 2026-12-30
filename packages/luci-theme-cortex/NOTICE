@@ -31,5 +31,5 @@ built-in glyph. The favicon is favicon.ico unless
 
 Fonts, all SIL Open Font License 1.1 (licence texts in
 htdocs/luci-static/cortex/fonts/): Inter (OFL-Inter.txt, the default),
-Geist (OFL-Geist.txt) and Google Sans (OFL.txt). Lucide icons (ISC): see
+Geist (OFL-Geist.txt), IBM Plex Sans (OFL-Plex.txt) and Google Sans (OFL.txt). Lucide icons (ISC): see
 LICENSE.

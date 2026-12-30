@@ -199,6 +199,28 @@ vpn_revive() {
 	done
 }
 
+# A tunnel netifd has lost track of: its connection went at the very moment the
+# tunnel reported "up" (Wi-Fi restarting at boot). netifd began to take it down
+# and then forgot that it did (proto_shell_update_link sets its state to idle
+# last): neither up nor pending for good, "ifup" is ignored, only a restart
+# helped. Seen twice, 5 seconds apart, it is told that the setup failed: it
+# finishes taking the tunnel down and brings it up again.
+is_stuck() {
+	[ "$(ifstatus "$1" 2>/dev/null | jsonfilter -e '@.up' -e '@.pending' -e '@.available' -e '@.autostart' 2>/dev/null | tr '\n' ' ')" = "false false true true " ]
+}
+
+vpn_unstick() {
+	local i t all
+	all=$(vpn_list | while read -r i t; do is_stuck "$i" && echo "$i"; done)
+	[ -n "$all" ] || return 0
+	sleep 5
+	for i in $all; do
+		is_stuck "$i" || continue
+		log "VPN $i: hung while starting, started again"
+		ubus call "network.interface.$i" notify_proto '{"action":7}' >/dev/null 2>&1
+	done
+}
+
 # a Wi-Fi repeater uplink (travelmate trm_*, or the network of any Wi-Fi
 # station, or its IPv6 half): its address is on someone else's network, so
 # a DDNS name points at it only as the last resort (repeater_for)
@@ -391,6 +413,8 @@ if [ "$1" = ip6 ]; then
 	[ -n "$p" ] && [ -x /usr/sbin/neophoenix-nat6 ] && /usr/sbin/neophoenix-nat6 apply "$p"
 	exit 0
 fi
+
+[ "$1" = unstick ] && { vpn_unstick; exit 0; }
 
 if [ "$1" = vpnfw ]; then
 	vpn_fw

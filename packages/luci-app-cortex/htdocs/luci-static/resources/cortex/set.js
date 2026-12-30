@@ -840,22 +840,32 @@ return baseclass.extend({
 			const values = o.form.values();
 			if (o.precheck && !o.precheck(values))
 				return;
+			const hideBar = (on) => document.documentElement.classList.toggle('u-applying', on);
 			return stage(async () => {
-				await o.save(values);
-				await uci.save();
-				const leave = o.saved || (creating ? o.back : null);
-				creating = false;
-				o.form.markClean(values);
-				const ready = await refreshChanges(!!leave);
+				/* applied at once: nothing to ask in the top bar meanwhile (quietApply
+				   takes over, and takes it back when LuCI has to ask something) */
+				let going = false;
+				hideBar(applyNow);
+				try {
+					await o.save(values);
+					await uci.save();
+					const leave = o.saved || (creating ? o.back : null);
+					creating = false;
+					o.form.markClean(values);
+					const ready = await refreshChanges(!!leave);
 
-				if (ready && !applyNow)
-					ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
-				leave?.();
-				/* o.applied: a page that follows its changes itself, without a reload */
-				if (ready && applyNow && o.applied)
-					commit().catch(() => null).then(o.applied);
-				else if (ready && applyNow)
-					ui.changes.apply(true);
+					if (ready && !applyNow)
+						ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
+					leave?.();
+					/* o.applied: a page that follows its changes itself, without a reload */
+					if (ready && applyNow && o.applied)
+						commit().catch(() => null).then(o.applied);
+					else if (ready && applyNow) {
+						going = true;
+						ui.changes.apply(true);
+					}
+				}
+				finally { if (!going) hideBar(false); }
 			});
 		};
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);

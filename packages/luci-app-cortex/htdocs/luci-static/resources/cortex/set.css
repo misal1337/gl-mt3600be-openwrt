@@ -492,6 +492,8 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-upd-name .cx-icon { width: 20px; height: 20px; }
 .u-upd-auto { display: inline-flex; align-items: center; gap: 8px; }
 .u-upd-hour { width: auto; height: 28px; }
+.u-upd-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 16px 1px; }
+.u-upd-now .btn, .u-upds .u-sacts .btn { min-width: 160px; }
 .u-upd-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
 .u-mgmt > .u-form + .u-form { margin-top: 8px; }
 .u-bk-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 6px; }

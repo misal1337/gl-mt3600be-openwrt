@@ -150,8 +150,8 @@
 	/* as shown: the default names Beryl7 / BerylAX as GL.iNet writes them
 	   ("Beryl 7", "Beryl AX"; a hostname cannot hold a space) */
 	const hostlabel = match(hostname, /^Flint2$/i) ? 'Flint 2' : match(hostname, /^Slate7Pro$/i) ? 'Slate 7 Pro' : ((m) => m ? `Beryl ${uc(m[1])}` : hostname)(match(hostname, /^Beryl(7|AX)$/i));
-	/* Management > Font: inter (default), geist or google */
-	const CXFONTS = { inter: "Inter-Latin.woff2?v=21", geist: "Geist-Latin.woff2?v=1", google: "GoogleSans-Latin.woff2?v=77-win" };
+	/* Management > Font: inter (default), geist, plex or google */
+	const CXFONTS = { inter: "Inter-Latin.woff2?v=21", geist: "Geist-Latin.woff2?v=1", plex: "IBMPlexSans-Latin.woff2?v=23", google: "GoogleSans-Latin.woff2?v=77-win" };
 	const cxfont = ((f) => CXFONTS[f] ? f : "inter")(require("uci").cursor().get("cortex", "ui", "font"));
 	const darkpref = (theme == 'cortex-dark' ? 'true' : (theme == 'cortex-light' ? 'false' : ''));
 

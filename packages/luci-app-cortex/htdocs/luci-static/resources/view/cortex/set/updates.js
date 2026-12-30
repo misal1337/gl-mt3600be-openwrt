@@ -71,6 +71,7 @@ return view.extend({
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.draw() }, [ _('Cancel') ]);
 		const save = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => {
 			save.disabled = true;
+			document.documentElement.classList.add('u-applying');
 			/* installing by itself needs the daily check */
 			upd.setSettings(daily.checked || auto.checked, !dev && auto.checked, time.value).then((r) => {
 				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
@@ -79,7 +80,7 @@ return view.extend({
 				this.st = Object.assign({}, st, { settings: { enabled: daily.checked || auto.checked, auto_install: !dev && auto.checked, time: time.value } });
 				this.draw();
 				ui.changes.apply(true);
-			}).catch((e) => { save.disabled = false; dom.content(msg, [ e.message ]); msg.className = 'u-ebar-msg u-bad'; });
+			}).catch((e) => { document.documentElement.classList.remove('u-applying'); save.disabled = false; dom.content(msg, [ e.message ]); msg.className = 'u-ebar-msg u-bad'; });
 		} }, [ _('Apply Changes') ]);
 		const bar = E('div', { 'class': 'u-ebar', 'hidden': '' }, [ msg, cancel, save ]);
 		const sync = () => {
@@ -115,12 +116,15 @@ return view.extend({
 					[ E('label', { 'class': `u-fcheck${dev ? ' u-fdis' : ''}` }, [ auto, E('span', {}, [ _('Daily') ]) ]), time ]) ]
 			], [ st ]),
 			E('div', { 'class': 'u-upd-foot' }, [
-				E('label', { 'class': 'u-fcheck' }, [ daily, E('span', {}, [ _('Check for new releases every day') ]) ]),
-				E('span', { 'class': 'u-muted' }, [ st.last_check ? _('Last checked %s').format(new Date(st.last_check * 1000).toLocaleString()) : _('Never checked') ]),
-				E('button', { 'type': 'button', 'class': 'u-link', 'click': (ev) => this.check(ev.currentTarget) }, [ _('Check Now') ])
+				E('label', { 'class': 'u-fcheck' }, [ daily, E('span', {}, [ _('Check for new releases every day') ]) ])
 			]),
 			E('p', { 'class': 'u-fhelp' }, [ dev ? _('Development builds are never updated automatically.') :
 				_('Auto-Update installs only newer releases, a few minutes after the chosen hour. Settings are kept, and a new firmware that does not come up healthy falls back by itself.') ]),
+			/* in one column with Upload Firmware below */
+			E('div', { 'class': 'u-upd-now' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': (ev) => this.check(ev.currentTarget) }, [ _('Check Now') ]),
+				E('span', { 'class': 'u-muted' }, [ st.last_check ? _('Last checked %s').format(new Date(st.last_check * 1000).toLocaleString()) : _('Never checked') ])
+			]),
 			bar,
 			set.box(_('Install from File'), 'upload', [
 				E('p', { 'class': 'u-muted' }, [ _('Install a firmware image you downloaded yourself, for example a NeoPhoenix release or a test build. The router checks that it is made for this model before anything is written.') ]),
