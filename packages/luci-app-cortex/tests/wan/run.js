@@ -18,7 +18,7 @@ const L = { toArray: (x) => x == null || x === '' ? [] : Array.isArray(x) ? x : 
 function world(sections, sqm) {
 	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], sqm: (sqm || []).map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
 	let nid = 0;
-	const find = (c, sid) => confs[c].filter((s) => s['.name'] == sid)[0];
+	const find = (c, sid) => (confs[c] || []).filter((s) => s['.name'] == sid)[0];
 	const uci = {
 		sections: (c, t) => confs[c].filter((s) => !t || s['.type'] == t),
 		get: (c, sid, o) => o == null ? find(c, sid) : find(c, sid)?.[o],

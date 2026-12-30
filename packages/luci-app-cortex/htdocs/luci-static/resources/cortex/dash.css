@@ -382,6 +382,14 @@ span.u-dpick-logo { display: none; }
 .u-kv:has(> span > .u-hold.six) > :last-child { flex: 1 1 0; min-width: 0; max-width: none; text-align: left; }
 .u-hold.six .u-addr { justify-content: flex-start; }
 .u-hold.six .u-addr > .u-v6, .u-hold.six .u-dnsa, .u-hold.six .u-dnsa .u-v6 { flex: 1 1 0; }
+/* phones: the IPv4 DNS servers start at the same line as the IPv6 ones below */
+@media (max-width: 768px) {
+	.u-dwan-kv:has(.u-hold.dns.six) .u-kv:has(> span > .u-hold.dns) { gap: 6px; }
+	.u-dwan-kv:has(.u-hold.dns.six) .u-kv:has(> span > .u-hold.dns) > :first-child { flex: none; min-width: 7em; }
+	.u-dwan-kv:has(.u-hold.dns.six) .u-kv:has(> span > .u-hold.dns) > :last-child { flex: 1 1 0; min-width: 0; max-width: none; text-align: left; }
+	.u-dwan-kv:has(.u-hold.dns.six) .u-hold.dns .u-addr { justify-content: flex-start; }
+	.u-dwan-kv:has(.u-hold.dns.six) .u-hold.dns .u-dnsp { margin-left: auto; }
+}
 .u-hold .u-v6 { text-overflow: ellipsis; }
 .u-hold .u-v6 > * { display: inline; }
 .u-hold .u-v6.dots { text-overflow: clip; }

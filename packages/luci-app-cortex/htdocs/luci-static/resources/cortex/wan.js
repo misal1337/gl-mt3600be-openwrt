@@ -174,6 +174,8 @@ return baseclass.extend({
 			set.put('network', k, 'cortex_lan_off', null);
 			set.put('network', k, 'cortex_lan', null);
 		});
+		/* (again: only now does a MAC address set on the connection count) */
+		this.portMac(this.portOf(n), true);
 		if (s.proto == 'pppoe' && s.mtu == '1500')
 			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, true, n));
 		uci.sections('sqm', 'queue').filter((q) => q.cortex_lan == n).forEach((q) => {
@@ -239,6 +241,9 @@ return baseclass.extend({
 
 		const used = (port) => uci.sections('network', 'interface').some((x) => x.device && x.cortex_lan != '1' && this.portOf(x['.name']) == port);
 		let list = L.toArray(b.ports).filter((x) => x != p);
+
+		this.portMac(p, true);
+		if (from) this.portMac(from, used(from));
 
 		if (from && !used(from) && (ports || []).indexOf(from) >= 0 && list.indexOf(from) < 0)
 			list = list.concat([ from ]);
@@ -545,6 +550,8 @@ return baseclass.extend({
 
 	/* the port leaves the LAN bridge */
 	leaveLan(port) {
+		this.portMac(port, true);
+
 		const b = this.bridge();
 
 		if (b && L.toArray(b.ports).indexOf(port) >= 0) {
@@ -558,6 +565,34 @@ return baseclass.extend({
 			/* and every bridge VLAN (cortex/vlan.js) */
 			if (vm?.filtering)
 				vlan.write(vui.io, vm, { ports: rest });
+		}
+	},
+
+	/* LAN ports that all have the LAN's MAC address (Flint 2): as a WAN each
+	   needs its own, or two WANs on one router in front are one device to it.
+	   neophoenix.portmac (26-neophoenix-portmac) has them; the other routers'
+	   ports have their own already, and no such section. A MAC address set by
+	   hand on the connection (MAC Address Clone) or the port wins. */
+	portMac(port, on) {
+		const mac = uci.get('neophoenix', 'portmac', port);
+
+		if (!mac) return;
+
+		const sec = uci.sections('network', 'device').filter((x) => x.name == port)[0];
+		const own = on && !uci.sections('network', 'interface').some((s) => s.macaddr && s.cortex_lan != '1' && this.portOf(s['.name']) == port);
+
+		if (own) {
+			if (sec?.macaddr) return;
+			const sid = sec?.['.name'] || uci.add('network', 'device');
+
+			if (!sec) set.put('network', sid, 'name', port);
+			set.put('network', sid, 'macaddr', mac);
+		}
+		else if (sec?.macaddr == mac) {
+			if (Object.keys(sec).some((k) => k[0] != '.' && k != 'name' && k != 'macaddr'))
+				set.put('network', sec['.name'], 'macaddr', null);
+			else
+				uci.remove('network', sec['.name']);
 		}
 	},
 
@@ -687,6 +722,8 @@ return baseclass.extend({
 	},
 
 	joinLan(port) {
+		this.portMac(port, false);
+
 		const b = this.bridge();
 
 		if (b && L.toArray(b.ports).indexOf(port) < 0) {

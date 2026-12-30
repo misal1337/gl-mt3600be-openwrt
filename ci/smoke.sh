@@ -969,6 +969,11 @@ log "an outage of IPv6 alone"
 S 'apk add ip-full kmod-veth >/dev/null 2>&1; sh -s' < "$TOP/ci/ip6check-test.sh" > "$W/ip6check.txt" 2>&1; cat "$W/ip6check.txt"
 grep -q SKIP "$W/ip6check.txt" || for t in BOTH DEADB BACK; do grep -q "^$t$" "$W/ip6check.txt" || bad "IPv6 check: no $t"; done
 
+log "Flint 2: LAN ports as WANs with their own MAC address"
+S 'cat > /tmp/portmac' < "$TOP/devices/flint2/files/etc/uci-defaults/26-neophoenix-portmac"
+S 'apk add ip-full kmod-veth >/dev/null 2>&1; S=/tmp/portmac sh -s' < "$TOP/ci/portmac-test.sh" > "$W/portmac.txt" 2>&1; cat "$W/portmac.txt"
+grep -q '^PASS.*own back' "$W/portmac.txt" || bad "port MAC: no result from netifd"; ! grep -q '^FAIL' "$W/portmac.txt" || bad "port MAC: $(grep '^FAIL' "$W/portmac.txt" | tr '\n' ' ')"
+
 log "VLAN networks: DHCP through a VLAN-filtering bridge on the base's real netifd (1.5 lost the LAN here)"
 S 'sh -s' < "$TOP/ci/vlan-dhcp-test.sh" > "$W/vlandhcp.txt" 2>&1; cat "$W/vlandhcp.txt"
 grep -q '^L1 yes' "$W/vlandhcp.txt" || bad "VLAN DHCP test: no lease even on a plain bridge (test setup broken)"

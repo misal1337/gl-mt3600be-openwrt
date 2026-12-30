@@ -308,7 +308,7 @@ return view.extend({
 						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr, true) : text(x) ]),
 				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '',
 				/* (last: the padlocks of all rows in one column) */
-				how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]));
+				how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]), 'dns');
 		};
 		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(a, x[0], []) ] ].concat(x[1] ? [ [ b, cell(b, x[1], x.slice(2)) ] ] : []);
 		const six = (x) => (x.ip || (x.url ? '' : x.addr)).indexOf(':') >= 0;
@@ -322,10 +322,10 @@ return view.extend({
 	   marks its element a moment later, and it never looked the same as a new
 	   one). Another value fades in over the old one; not where the whole block
 	   fades itself (another connection chosen), nor on the first drawing. */
-	ipHold(slot, key, tip, make) {
+	ipHold(slot, key, tip, make, cls) {
 		const all = this.held ??= {}, prev = all[slot];
 		if (prev?.key != key) {
-			const el = make(), box = E('span', { 'class': `u-hold${/:.*:/.test(el.textContent) ? ' six' : ''}` }, [ el ]);
+			const el = make(), box = E('span', { 'class': `u-hold${/:.*:/.test(el.textContent) ? ' six' : ''}${cls ? ` ${cls}` : ''}` }, [ el ]);
 			all[slot] = { key, el, box };
 			if (this.heldShown && !this.holdQuiet && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
 				if (prev) {
