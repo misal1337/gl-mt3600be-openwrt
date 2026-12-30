@@ -1,0 +1,148 @@
+// rpcd ucode plugin: object "cortex.dns", the DNS servers really in use, for
+// the Dashboard. Not the settings: what dnsmasq runs with now (its generated
+// configuration, its conf-dir and the servers of the connections) and, for
+// Encrypted DNS, the open connections of the running proxy.
+//
+//   status -> { servers: [ { addr, port, iface, dev, proto, url, name, peer, up } ],
+//               fallback }
+//     proto: plain | vpn (plain DNS inside a VPN tunnel) | doh | doh3 | dot |
+//            dnscrypt | local (another resolver on this router)
+//     iface: the connection that gave the server; null: used for all of them
+//     url, peer: DNS over HTTPS: its address, and the server's IP address while
+//            a connection is open. doh3 only while it is not on HTTP/2: a server
+//            set to HTTP/3 that cannot be reached over QUIC says doh
+//     up: false: nothing listens for it now
+//     fallback: neophoenix-dnsguard added servers (each with fallback: true),
+//            the usual ones do not answer
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import { readfile, readlink, glob, access, basename } from 'fs';
+
+/* (tests: another root) */
+const R = getenv('NP_DNS_ROOT') ?? '';
+const TUNNEL = /^(tailscale|awg|wg|pia|tun|ovpn|nord|proton|mullvad)/;
+
+const read = (f) => readfile(R + f) ?? '';
+
+/* the first dnsmasq's configuration with its conf-dir's files */
+function config() {
+	for (let f in glob(`${R}/var/etc/dnsmasq.conf.*`) ?? []) {
+		const t = readfile(f) ?? '', dir = match(t, /(^|\n)conf-dir=([^\n,]+)/)?.[2];
+		if (!dir) continue;
+		let extra = '', fall = '';
+		for (let c in sort(glob(`${R}${dir}/*`) ?? []))
+			if (basename(c) == 'neophoenix-dnsfallback.conf') fall = readfile(c) ?? '';
+			else extra += '\n' + (readfile(c) ?? '');
+		return { text: `${t}\n${extra}`, fall };
+	}
+	return null;
+}
+
+/* "server=" lines for every name (not "/domain/..."): address[#port][@device] */
+function upstreams(text) {
+	const out = [];
+	for (let l in split(text, '\n')) {
+		const m = match(trim(l), /^server=([0-9A-Fa-f:.]+)(%[^#@]+)?(#([0-9]+))?(@([^@#]+))?/);
+		if (m) push(out, { addr: m[1], port: +(m[4] ?? 53), dev: m[6] ?? null, iface: null });
+	}
+	return out;
+}
+
+/* the connections' servers ("# Interface wan", "nameserver ...") */
+function resolv(text) {
+	const f = match(text, /(^|\n)resolv-file=([^\n]+)/)?.[2], out = [];
+	let iface = null;
+	for (let l in split(f ? read(f) : '', '\n')) {
+		let m = match(l, /^# Interface (.+)$/);
+		if (m) { iface = trim(m[1]); continue; }
+		m = match(l, /^nameserver[ \t]+([0-9A-Fa-f:.]+)/);
+		if (m) push(out, { addr: m[1], port: 53, dev: null, iface });
+	}
+	return out;
+}
+
+/* "0100007F:13BD" of /proc/net/{tcp,udp}[6] -> [ address, port ] */
+function sock(h) {
+	const p = split(h, ':'), b = [];
+	for (let w = 0; w < length(p[0]); w += 8)
+		for (let i = 6; i >= 0; i -= 2) push(b, hex(substr(p[0], w + i, 2)));
+	let a = arrtoip(b) ?? '';
+	return [ replace(a, /^::ffff:([0-9.]+)$/, '$1'), hex(p[1]) ];
+}
+
+/* every socket: { inode: { net, local: [a, p], peer: [a, p] } } */
+function sockets() {
+	const out = {};
+	for (let n in [ 'tcp', 'tcp6', 'udp', 'udp6' ])
+		for (let l in slice(split(read(`/proc/net/${n}`), '\n'), 1)) {
+			const f = split(trim(l), /[ ]+/);
+			/* tcp: established only (01) */
+			if (length(f) < 10 || (substr(n, 0, 3) == 'tcp' && f[3] != '01')) continue;
+			out[f[9]] = { net: substr(n, 0, 3), local: sock(f[1]), peer: sock(f[2]) };
+		}
+	return out;
+}
+
+/* the resolvers on this router: { port: { comm, args, socks } } */
+function listeners() {
+	const all = sockets(), out = {};
+	for (let c in glob(`${R}/proc/[0-9]*/comm`) ?? []) {
+		const comm = trim(readfile(c) ?? '');
+		if (!match(comm, /^(https-dns-proxy|stubby|dnscrypt-proxy|unbound|smartdns|AdGuardHome|dnsproxy|named|kresd)$/)) continue;
+		const dir = substr(c, 0, length(c) - 5), socks = [];
+		for (let fd in glob(`${dir}/fd/*`) ?? []) {
+			const i = match(readlink(fd) ?? '', /^socket:\[([0-9]+)\]$/)?.[1];
+			if (i && all[i]) push(socks, all[i]);
+		}
+		const args = split(readfile(`${dir}/cmdline`) ?? '', '\0');
+		const me = { comm, args, socks };
+		if (comm == 'https-dns-proxy') {
+			const i = index(args, '-p');
+			if (i >= 0) out[args[i + 1]] = me;
+		}
+		else
+			for (let s in socks) if (s.net == 'udp' && s.peer[1] == 0) out[`${s.local[1]}`] ??= me;
+	}
+	return out;
+}
+
+/* a server on the router itself: what it asks, and how */
+const known = {};
+function through(s, l) {
+	const me = l[`${s.port}`];
+	if (!me) return { ...s, proto: 'local', up: false };
+	if (me.comm == 'stubby') return { ...s, proto: 'dot', name: me.comm, up: true };
+	if (me.comm == 'dnscrypt-proxy') return { ...s, proto: 'dnscrypt', name: me.comm, up: true };
+	if (me.comm != 'https-dns-proxy') return { ...s, proto: 'local', name: me.comm, up: true };
+	const u = index(me.args, '-r'), out = filter(me.socks, (x) => x.peer[1] == 443);
+	const quic = filter(out, (x) => x.net == 'udp')[0], tcp = filter(out, (x) => x.net == 'tcp')[0];
+	/* (no connection open now: as it was last) */
+	const want = index(me.args, '-q') >= 0, h3 = want && (length(out) ? !!quic || !tcp : known[s.port] ?? true);
+	if (length(out) || !want) known[s.port] = want ? h3 : null;
+	return { ...s, proto: h3 ? 'doh3' : 'doh', url: u >= 0 ? me.args[u + 1] : null, peer: ((h3 ? quic : tcp) ?? quic)?.peer?.[0] ?? null, up: true };
+}
+
+/* is this device a VPN tunnel: its kind, else its name */
+const tunnel = (dev) => !!dev && (!!match(read(`/sys/class/net/${dev}/uevent`), /DEVTYPE=(wireguard|amneziawg)/) ||
+	access(`${R}/sys/class/net/${dev}/tun_flags`) || !!match(dev, TUNNEL));
+
+function status() {
+	const c = config();
+	if (!c) return { servers: [], fallback: false };
+	const fall = map(upstreams(c.fall), (s) => ({ ...s, fallback: true }));
+	let list = upstreams(c.text);
+	if (!match(c.text, /(^|\n)no-resolv[ \t]*(\n|$)/)) list = [ ...list, ...resolv(c.text) ];
+	list = [ ...fall, ...list ];
+	const loc = (a) => match(a, /^127\./) || a == '::1', seen = {}, out = [];
+	const l = length(filter(list, (s) => loc(s.addr))) ? listeners() : {};
+	for (let s in list) {
+		const k = `${s.addr}#${s.port}@${s.dev ?? ''}/${s.iface ?? ''}`;
+		if (seen[k]) continue;
+		seen[k] = true;
+		push(out, loc(s.addr) ? through(s, l) : { ...s, proto: tunnel(s.dev) ? 'vpn' : 'plain', up: true });
+	}
+	return { servers: out, fallback: length(fall) > 0 };
+}
+
+return { 'cortex.dns': { status: { call: status } } };
