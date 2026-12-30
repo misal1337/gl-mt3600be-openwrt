@@ -209,10 +209,16 @@ const WAKE = '/var/run/neophoenix/dnscheck';
 const woken = () => { const s = fs.stat(WAKE); return s ? `${s.mtime}.${s.inode}.${s.size}` : ''; };
 let woke = woken();
 let moved = false;	/* a connection came or went since */
+/* another connection carries the traffic (neophoenix-wanfollow writes it only
+   then): the proxies go with it at once. Left on the old one they were silent
+   for 15 seconds */
+const primary = () => trim(fs.readfile('/var/run/neophoenix/primary') ?? '');
+let prim = primary(), follow = false;
 function wait(s) {
 	for (let i = 0; i < s; i++) {
 		sleep(1000);
-		const w = woken();
+		const w = woken(), p = primary();
+		if (p != prim) { follow = length(prim) > 0 && length(p) > 0; prim = p; return; }
 		if (w != woke) { woke = w; moved = true; sleep(2000); return; }
 	}
 }
@@ -243,6 +249,11 @@ function look() {
 	const d = dnsmasq();
 	if (!d) return 5;
 	const enc = length(d.doh) > 0 && d.noresolv;
+	if (follow) {
+		follow = false;
+		moved = true;
+		if (enc) reopen(0);
+	}
 
 	if (!fs.access(FILE(d.dir))) {
 		if (query('127.0.0.1', 53, 3000)) {
