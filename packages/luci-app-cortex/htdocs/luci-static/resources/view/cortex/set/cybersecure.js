@@ -192,7 +192,7 @@ return view.extend({
 		if (!have) out.push(set.info(_('Encrypted DNS needs https-dns-proxy, which is not installed.')));
 		else out.push(
 			E('div', { 'class': 'u-dnsh' }, [ _('Encrypted DNS Servers') ]),
-			E('p', { 'class': 'u-muted' }, [ _('Used by DoH, DoH3 and DoT. Each one answers for IPv4 and IPv6 websites alike, and is reached at all the addresses shown: if one does not answer, the next is used. With two or more servers, a whole provider can fail and names still open.') ]),
+			E('p', { 'class': 'u-muted' }, [ _('Used by DoH, DoH3 and DoT. Each one answers for IPv4 and IPv6 websites alike, and is reached at all the addresses shown: if one does not answer, the next is used. Green: connected now. The others are backups. With two or more servers, a whole provider can fail and names still open.') ]),
 			...servers.filter((s) => closed(s.resolver_url)).map((s) => set.info(_('%s has closed this DNS service, so it answers nothing any more. Add another server, then turn it off.').format(nameOf(s.resolver_url)))),
 			E('div', { 'class': 'u-doh-list', 'style': 'margin-top:0' }, [
 				set.table([
@@ -203,7 +203,7 @@ return view.extend({
 						if (!l.length) return E('span', { 'class': 'u-muted' }, [ x?.peer || _('Looked up by name') ]);
 						const line = (name, want) => {
 							const a = l.filter((y) => (y.indexOf(':') >= 0) == want);
-							return a.length ? E('div', { 'class': 'u-dnsad' }, [ E('span', { 'class': 'u-muted' }, [ name ]), E('span', {}, a.map((y) => E('span', x?.peer == y ? { 'class': 'on', 'data-tip': _('In use now') } : {}, [ y ]))) ]) : '';
+							return a.length ? E('div', { 'class': 'u-dnsad' }, [ E('span', { 'class': 'u-muted' }, [ name ]), E('span', {}, a.map((y) => E('span', (x?.peers || [ x?.peer ]).includes(y) ? { 'class': 'on', 'data-tip': _('Connected now') } : {}, [ y ]))) ]) : '';
 						};
 						return E('div', {}, [ line('IPv4', false), line('IPv6', true) ]);
 					} ],

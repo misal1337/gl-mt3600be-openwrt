@@ -10,6 +10,7 @@
 //     iface: the connection that gave the server; null: used for all of them
 //     url, peer: DNS over HTTPS: its address, and the server's IP address while
 //            a connection is open (DNS over TLS too).
+//     peers: every address it has a connection open to now
 //     addrs: the addresses an encrypted server is reached at, IPv4 and IPv6 (the
 //            IPv6 ones only while the router has a way out over IPv6); null for
 //            a server of the user's own over HTTPS. doh3 only while it is not on HTTP/2: a server
@@ -153,6 +154,13 @@ function reach(list, four) {
 	return length(out) ? out : null;
 }
 
+/* the addresses these sockets lead to, each once */
+function peersOf(socks) {
+	const out = [];
+	for (let x in socks) if (!(x.peer[0] in out)) push(out, x.peer[0]);
+	return out;
+}
+
 /* a server on the router itself: what it asks, and how */
 const known = {};
 function through(s, l) {
@@ -160,6 +168,7 @@ function through(s, l) {
 	if (!me) return { ...s, proto: 'local', up: false };
 	if (me.comm == 'stubby') return { ...s, proto: 'dot', name: me.comm, url: dotUrl(s.port), up: true,
 		peer: filter(me.socks, (x) => x.net == 'tcp' && x.peer[1] == 853)[0]?.peer?.[0] ?? null,
+		peers: peersOf(filter(me.socks, (x) => x.net == 'tcp' && x.peer[1] == 853)),
 		addrs: reach(map(match(read(`/var/etc/neophoenix-dot/${s.port}.yml`), /address_data: [0-9A-Fa-f:.]+/g) ?? [], (m) => substr(m[0], 14)), false) };
 	if (me.comm == 'dnscrypt-proxy') return { ...s, proto: 'dnscrypt', name: me.comm, up: true };
 	if (me.comm != 'https-dns-proxy') return { ...s, proto: 'local', name: me.comm, up: true };
@@ -168,7 +177,7 @@ function through(s, l) {
 	/* (no connection open now: as it was last) */
 	const want = index(me.args, '-q') >= 0, h3 = want && (length(out) ? !tcp : known[s.port] ?? true);
 	if (length(out) || !want) known[s.port] = want ? h3 : null;
-	return { ...s, proto: h3 ? 'doh3' : 'doh', url: u >= 0 ? me.args[u + 1] : null, peer: ((h3 ? quic : tcp) ?? quic)?.peer?.[0] ?? null, up: true,
+	return { ...s, proto: h3 ? 'doh3' : 'doh', url: u >= 0 ? me.args[u + 1] : null, peer: ((h3 ? quic : tcp) ?? quic)?.peer?.[0] ?? null, peers: peersOf(out), up: true,
 		addrs: reach(split(trim(read(`/var/etc/neophoenix-doh/${s.port}`)), ' '), index(me.args, '-4') >= 0) };
 }
 
