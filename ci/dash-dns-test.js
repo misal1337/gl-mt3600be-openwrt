@@ -9,7 +9,8 @@ const doh = new Function('baseclass', '_', fs.readFileSync(`${R}/cortex/doh.js`,
 const m = /\n\tdnsRows\(ui, onVpn\) \{\n[\s\S]*?\n\t\}/.exec(fs.readFileSync(`${R}/view/cortex/dashboard.js`, 'utf8'));
 if (!m) { console.log('FAIL dns rows: dnsRows() is not where it was'); process.exit(1); }
 const v = new Function('E', '_', 'cui', 'doh', 'data', `return {${m[0]} };`)(E, (x) => x, { icon: () => '[lock]', addr: (a) => E('span', {}, [ a ]) }, doh, { wanLabel: () => '', connName: (n) => n });
-v.ipHold = (slot, key, tip, make) => make();
+const tips = {};
+v.ipHold = (slot, key, tip, make) => { tips[slot] = tip; return make(); };
 let bad = 0;
 const ok = (name, servers, iface, vpn, want, up, from) => {
 	v.dnsSt = servers && { servers, from: from ?? null }; v.snap = { uplink: up ?? { kind: 'wan' } };
@@ -27,6 +28,11 @@ ok('each connection its own, whichever is asked most', two, 'wan', false, '1st D
 ok('Encrypted DNS, for every connection', [ H(5053, CF, 'doh3'), H(5054, Q9, 'doh') ], 'wan', false, '1st DNS=Cloudflare DoH3 [lock]; 2nd DNS=Quad9 DoH [lock]');
 const A4 = [ '1.1.1.1', '1.0.0.1' ], A6 = [ '2606:4700:4700::1111', '2606:4700:4700::1001' ];
 ok('one server, its addresses', [ H(5053, CF, 'doh3', { addrs: [ ...A4, ...A6 ], peer: A6[0] }) ], 'wan', false, '1st DNS=1.1.1.1 DoH3 [lock]; 2nd DNS=1.0.0.1 DoH3 [lock]; 1st IPv6 DNS=2606:4700:4700::1111 DoH3 [lock]; 2nd IPv6 DNS=2606:4700:4700::1001 DoH3 [lock]');
+{
+	const got = tips['1st IPv6 DNS'], want = 'Cloudflare · 2606:4700:4700::1111';
+	console.log(got === want ? 'PASS dns rows: one tip, provider and whole address' : `FAIL dns rows: tip ${got}, not ${want}`);
+	if (got !== want) bad = 1;
+}
 ok('no IPv6 on the router: IPv4 rows only', [ H(5053, CF, 'dot', { addrs: A4 }) ], 'wan', false, '1st DNS=1.1.1.1 DoT [lock]; 2nd DNS=1.0.0.1 DoT [lock]');
 ok('two servers: the first address of each first', [ H(5053, CF, 'doh', { addrs: [ ...A4, ...A6 ] }), H(5054, Q9, 'doh', { addrs: [ '9.9.9.9', '149.112.112.112', '2620:fe::fe' ] }) ], 'wan', false, '1st DNS=1.1.1.1 DoH [lock]; 2nd DNS=9.9.9.9 +2 DoH [lock]; 1st IPv6 DNS=2606:4700:4700::1111 DoH [lock]; 2nd IPv6 DNS=2620:fe::fe +1 DoH [lock]');
 ok('a server of one\'s own', [ H(5053, 'https://dns.example.net/q', 'doh') ], 'wan', false, '1st DNS=dns.example.net DoH [lock]');

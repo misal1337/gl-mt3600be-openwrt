@@ -552,6 +552,7 @@ function tipClose() {
 	if (!tip) return;
 	window.clearTimeout(tip.timer);
 	tip.box.remove();
+	tip.el.classList.remove('tipped');
 	tip = null;
 	document.removeEventListener('pointermove', tipGone, true);
 	document.removeEventListener('pointerdown', tipGone, true);
@@ -565,8 +566,10 @@ function tipGone(ev) {
 }
 
 function tipShow(el, text, said) {
-	if (tip && tip.text == text && !said) { tip.el = el; return; }
+	if (tip && tip.text == text && !said) { tip.el.classList.remove('tipped'); tip.el = el; el.classList.add('tipped'); return; }
 	tipClose();
+	/* (a tip around it, [data-tip], stays away meanwhile: dash.css) */
+	el.classList.add('tipped');
 	const box = E('div', { 'class': 'u-v6box', 'role': 'status' }, [ said ? `${text} · ${said}` : text ]);
 	document.body.appendChild(box);
 	const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
@@ -704,9 +707,10 @@ return baseclass.extend({
 			let node = walk.nextNode();
 			while (node && !node.data.trim()) node = walk.nextNode();
 			if (!node) return;
-			const pen = document.createElement('canvas').getContext('2d'), r = document.createRange();
-			pen.font = getComputedStyle(el).font;
-			const room = full - pen.measureText('..').width;
+			/* (the dots as drawn, and a pixel more: the last was cut off) */
+			const r = document.createRange(), two = el.appendChild(E('span', {}, [ '..' ]));
+			const room = Math.floor(full - two.getBoundingClientRect().width - 1);
+			two.remove();
 			const wide = (n) => { r.setStart(node, 0); r.setEnd(node, n); return r.getBoundingClientRect().width; };
 			let n = node.data.length;
 			while (n > 1 && wide(n) > room) n--;
@@ -716,7 +720,9 @@ return baseclass.extend({
 			inner.style.width = `${room}px`;
 			inner.style.letterSpacing = `${(room - w) / n}px`;
 		};
-		const open = () => { if (text() && long()) tipShow(el, text()); };
+		/* (under the mouse, a tip around it that has the address is enough) */
+		const told = () => !!el.closest('[data-tip]')?.getAttribute('data-tip').includes(text());
+		const open = (key) => { if (text() && long() && (key || !told())) tipShow(el, text()); };
 		const copy = (ev) => {
 			const t = text();
 			if (!t) return;
@@ -726,12 +732,12 @@ return baseclass.extend({
 			copyText(t).then((ok) => {
 				if (!el.isConnected) return;
 				tipShow(el, t, ok ? _('Copied') : _('Could not copy'));
-				tip.timer = window.setTimeout(() => { const at = tip?.el; tipClose(); if (at?.isConnected && at.matches(':hover') && (at.classList.contains('dots') || at.scrollWidth > at.clientWidth + 1)) tipShow(at, t); }, 1500);
+				tip.timer = window.setTimeout(() => { const at = tip?.el; tipClose(); if (!told() && at?.isConnected && at.matches(':hover') && (at.classList.contains('dots') || at.scrollWidth > at.clientWidth + 1)) tipShow(at, t); }, 1500);
 			});
 		};
 		el.addEventListener('pointerenter', (ev) => { if (ev.pointerType == 'mouse') open(); });
 		el.addEventListener('pointerleave', () => { if (tip?.el == el && !tip.timer) tipClose(); });
-		el.addEventListener('focus', () => { if (el.matches(':focus-visible')) open(); });
+		el.addEventListener('focus', () => { if (el.matches(':focus-visible')) open(true); });
 		el.addEventListener('blur', () => { if (tip?.el == el && !tip.timer) tipClose(); });
 		el.addEventListener('click', copy);
 		el.addEventListener('keydown', (ev) => { if (ev.key == 'Enter' || ev.key == ' ') copy(ev); });

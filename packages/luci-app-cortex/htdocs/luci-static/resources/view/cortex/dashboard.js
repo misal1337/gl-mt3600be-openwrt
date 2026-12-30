@@ -292,8 +292,12 @@ return view.extend({
 			dnscrypt: [ 'DNSCrypt', 'DNSCrypt' ], vpn: [ 'VPN', _('Encrypted as far as the VPN server') ]
 		};
 		const text = (x) => x.url ? doh.nameOf(x.url).replace(/ \(.*\)$/, '') : HOW[x.proto] && x.proto != 'vpn' ? x.name : x.proto == 'local' ? x.name || _('This router') : x.addr;
-		const tip = (x) => !HOW[x.proto] && x.iface && x.use != null ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
-			x.use != null ? _('%d %% of the router\'s lookups in the last minute').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.ip && (x.peers || [ x.peer ]).includes(x.ip) ? _('In use now') : x.ip && x.peer ? _('Another address is in use now') : x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
+		/* whose it is and the whole address, in one tip (the row may cut it off) */
+		const tip = (x) => (x.ip ? [ x.url ? doh.nameOf(x.url) : text(x), x.ip ] :
+			!HOW[x.proto] && x.iface && x.use != null ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
+				_('%d %% of the router\'s lookups in the last minute').format(x.use), x.addr ] :
+				[ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : x.proto == 'vpn' ? x.addr : null, x.peer ])
+			.filter((v, i, l) => v && l.indexOf(v) == i).join(' · ');
 		const cell = (slot, x, more) => {
 			if (!x) return '-';
 			const how = x.up !== false && HOW[x.proto];

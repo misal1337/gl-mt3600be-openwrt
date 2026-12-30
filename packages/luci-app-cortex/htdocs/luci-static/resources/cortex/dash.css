@@ -387,3 +387,5 @@ span.u-dpick-logo { display: none; }
 .u-hold .u-v6.dots { text-overflow: clip; }
 .u-hold .u-v6.dots > * { display: inline-block; overflow: hidden; vertical-align: bottom; }
 .u-hold .u-v6.dots::after { content: '..'; }
+/* one tip at a time: "Copied" and that of "+2" instead of the row's */
+.u-hold[data-tip]:has(.tipped, [data-tip]:hover):hover::after { display: none !important; }
