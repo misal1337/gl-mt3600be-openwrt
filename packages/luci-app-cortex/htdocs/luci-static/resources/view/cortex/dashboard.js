@@ -16,6 +16,7 @@
 'require cortex.hw as hw';
 'require cortex.update as update';
 'require cortex.vpnlogos as vpnlogos';
+'require cortex.doh as doh';
 
 /*
  * Cortex dashboard (UniFi Network 11.1 layout): the console column (this
@@ -45,6 +46,8 @@ const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { 
 /* the VPN carrying all traffic (neophoenix-vpnguard), and the dashboard's switch to turn it off */
 const callVpn = rpc.declare({ object: 'cortex.extra', method: 'vpn', expect: { '': {} } });
 const callIspServer = rpc.declare({ object: 'cortex.isp', method: 'server', params: [ 'addr' ], expect: { '': {} } });
+/* the DNS servers really in use, and how they are asked */
+const callDns = rpc.declare({ object: 'cortex.dns', method: 'status', expect: { '': {} } });
 /* the pace of the connection row's animation (strip): times the durations there */
 const SLOW = 1.9;
 /* a VPN switch is being applied (cortex.set vpnSwitch) */
@@ -240,10 +243,54 @@ return view.extend({
 			L.resolveDefault(uci.load('sqm'), null).then((r) => L.resolveDefault(uci.load('neophoenix'), null).then(() => r)),
 			L.resolveDefault(callIsp(), null), L.resolveDefault(data.deviceIcons(), false),
 			L.resolveDefault(uci.load('ddns'), null),
-			L.resolveDefault(callVpn(), null).then((v) => { this.vpnSt = v; }),
+			Promise.all([ L.resolveDefault(callVpn(), null).then((v) => { this.vpnSt = v; }), this.dnsRead() ]),
 			/* VPN Route All card: pinned tunnels; the VPN switches (cortex.set) only then */
 			this.pinsNow(),
 			css.sheet ? null : new Promise((r) => { css.addEventListener('load', r); css.addEventListener('error', r); }) ]);
+	},
+
+	/* the DNS servers in use; true when something shown has changed */
+	dnsRead() {
+		return L.resolveDefault(callDns(), null).then((d) => {
+			const key = (x) => JSON.stringify([ x?.fallback, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback ]) ]);
+			const news = key(d) != key(this.dnsSt);
+			/* (a reading that failed: what was known stays) */
+			if (d?.servers) this.dnsSt = d;
+			return !!d?.servers && news;
+		});
+	},
+
+	/* Primary and Secondary DNS of the connection shown: its own servers, or
+	   the ones used for every connection (Encrypted DNS, a VPN's, set by hand).
+	   An encrypted one has a padlock with its protocol, plain DNS has nothing. */
+	dnsRows(ui, onVpn) {
+		if (!this.dnsSt?.servers) return [];
+		const base = (n) => String(n || '').replace(/_?6$/, '');
+		const all = this.dnsSt.servers;
+		const fb = all.filter((x) => x.fallback), any = all.filter((x) => !x.iface);
+		const own = all.filter((x) => x.iface && (ui && !onVpn ? base(x.iface) == base(ui.interface) : onVpn || this.snap.uplink?.kind == 'lan'));
+		const l = fb.length ? fb : any.length ? any.concat(own) : own;
+		const uniq = l.filter((x, i) => l.findIndex((y) => y.addr == x.addr && y.port == x.port) == i);
+		const HOW = {
+			doh: [ 'DoH', _('DNS over HTTPS') ], doh3: [ 'DoH3', _('DNS over HTTPS (HTTP/3)') ], dot: [ 'DoT', _('DNS over TLS') ],
+			dnscrypt: [ 'DNSCrypt', 'DNSCrypt' ], vpn: [ 'VPN', _('Encrypted as far as the VPN server') ]
+		};
+		const text = (x) => x.url ? doh.nameOf(x.url).replace(/ \(.*\)$/, '') : HOW[x.proto] && x.proto != 'vpn' ? x.name : x.proto == 'local' ? x.name || _('This router') : x.addr;
+		const tip = (x) => [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
+		const cell = (x, more) => {
+			if (!x) return '-';
+			const how = x.up !== false && HOW[x.proto];
+			return E('span', { 'class': 'u-addr' }, [
+				how ? E('span', { 'class': 'u-dnsp', 'data-tip': tip(x) }, [ cui.icon('lock'), how[0] ]) : '',
+				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
+					x.addr == text(x) ? cui.addr(x.addr) : E('span', { 'class': 'u-dnsn', 'data-tip': tip(x) || null }, [ text(x) ]),
+				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y) ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '' ]);
+		};
+		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(x[0], []) ] ].concat(x[1] ? [ [ b, cell(x[1], x.slice(2)) ] ] : []);
+		const six = (x) => x.addr.indexOf(':') >= 0 && !x.url;
+		if (!uniq.length) return [ [ _('Primary DNS'), '-' ] ];
+		return pair(_('Primary DNS'), _('Secondary DNS'), uniq.filter((x) => !six(x)))
+			.concat(pair(_('Primary IPv6 DNS'), _('Secondary IPv6 DNS'), uniq.filter(six)));
 	},
 
 	/* DDNS names with an issued SSL certificate (Settings › Internet ›
@@ -546,6 +593,7 @@ return view.extend({
 			return reading;
 		};
 		poll.add(vpnNow, 10);
+		poll.add(() => this.dnsRead().then((news) => { if (news && !this.vpnWait) this.draw(); }), 10);
 		poll.add(() => this.vpnPins?.length ? this.pinLights() : null, 10);
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */
@@ -2171,6 +2219,7 @@ return view.extend({
 							E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), noNet ? E('span', { 'class': 'u-bad', 'data-tip': _('The exit node is connected, but no Internet traffic gets through it. Check that it may forward traffic to its own Internet connection, or pick another one in Settings › VPN › Tailscale.') }, [ _('No Internet through it') ]) : this.addr(ip4, 4, ui?.interface) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, ui?.interface) ],
+					...this.dnsRows(ui, onVpn),
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						this.usageEl() ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
