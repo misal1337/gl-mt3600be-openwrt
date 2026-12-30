@@ -678,17 +678,17 @@ a[data-cx-href] { cursor: pointer; }
 /* (more to point at than a line) */
 .u-rail-line button::after { content: ""; position: absolute; inset: -20px 0 0; }
 #u-rail.up .u-rail-line button::after { top: -4px; }
-.u-rail-line .cx-icon { color: var(--u-blue) !important; position: absolute; left: 13px; top: -17px; width: 14px; height: 14px; opacity: 0; transform: translateY(6px); transition: opacity .25s ease-out, transform .25s ease-out !important; }
-#u-rail.up .u-rail-line .cx-icon { top: 12px; transform: translateY(-6px) rotate(180deg); }
+.u-rail-line .cx-icon { color: var(--u-blue) !important; position: absolute; left: 13px; top: -14.5px; width: 14px; height: 14px; opacity: 0; transform: translateY(6px); transition: opacity .25s ease-out, transform .25s ease-out !important; }
+#u-rail.up .u-rail-line .cx-icon { top: 9.5px; transform: translateY(-6px) rotate(180deg); }
 .u-rail-line button:focus-visible { outline: 0; }
 .u-rail-line button:focus-visible::before { background: var(--u-blue); }
 .u-rail-line button:focus-visible .cx-icon { opacity: 1; transform: none; }
-#u-rail.up .u-rail-line button:focus-visible { height: 25px; }
+#u-rail.up .u-rail-line button:focus-visible { height: 23px; }
 #u-rail.up .u-rail-line button:focus-visible .cx-icon { transform: rotate(180deg); }
 @media (hover: hover) {
 	.u-rail-line button:hover::before { background: var(--u-blue); }
 	.u-rail-line button:hover .cx-icon { opacity: 1; transform: none; }
-	#u-rail.up .u-rail-line button:hover { height: 25px; }
+	#u-rail.up .u-rail-line button:hover { height: 23px; }
 	#u-rail.up .u-rail-line button:hover .cx-icon { transform: rotate(180deg); }
 }
 @media (min-width: 769px) { #u-railbot::before { display: none; } }
