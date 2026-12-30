@@ -460,7 +460,9 @@ snapshot) OWRT="SNAPSHOT $SNAP"; FLAV=dev ;;
 esac
 printf 'RELEASE=%s\nFLAVOUR=%s\nOPENWRT=%s\n' "$RELEASE" "$FLAV" "$OWRT" > "$FILES/etc/cortex-release"
 
-# Encrypted DNS: the feed's init script of https-dns-proxy, with two lines more:
+# Encrypted DNS: the feed's init script of https-dns-proxy, with three lines more:
+# - it starts nothing while cortex-doh has it off or DNS over TLS on (its own
+#   triggers started it beside the stubbys);
 # - HTTP/3: an instance with -q loads the libcurl of packages/neophoenix-h3;
 # - while a VPN or an exit node carries all traffic (neophoenix-vpnguard's rules
 #   991 and 992; it restarts the proxies then), only IPv4 is used: that goes
@@ -473,6 +475,7 @@ mkdir -p "$FILES/etc/init.d"
 awk -v v="$HDPV" '
 	/^readonly PKG_VERSION=/ { print "readonly PKG_VERSION=\047" v "\047"; next }
 	{ print }
+	/^start_service\(\) \{$/ { print "\t[ \"$(uci -q get cortex.doh.enabled)\" != 0 ] && { [ \"$(uci -q get cortex.doh.proto)\" != dot ] || [ -n \"$NP_DOH\" ]; } || return 0" }
 	/^\tprocd_set_param command \$PROG \$PROG_param$/ {
 		print "\tcase \" $PROG_param \" in *\" -q \"*) procd_set_param env LD_LIBRARY_PATH=/usr/lib/neophoenix/h3 ;; esac"
 	}
@@ -480,7 +483,7 @@ awk -v v="$HDPV" '
 		print "\tip rule show 2>/dev/null | grep -qE \"^99[12]:\" && force_ip_family=ipv4"
 	}' "$HDP/files/etc/init.d/https-dns-proxy" > "$FILES/etc/init.d/https-dns-proxy"
 chmod 755 "$FILES/etc/init.d/https-dns-proxy"
-[ "$(grep -c 'neophoenix/h3' "$FILES/etc/init.d/https-dns-proxy")$(grep -c 'force_ip_family=ipv4$' "$FILES/etc/init.d/https-dns-proxy")" = 11 ] || { echo "https-dns-proxy's init script has changed: no place for our lines"; exit 1; }
+[ "$(grep -c 'neophoenix/h3' "$FILES/etc/init.d/https-dns-proxy")$(grep -c 'force_ip_family=ipv4$' "$FILES/etc/init.d/https-dns-proxy")$(grep -c 'NP_DOH' "$FILES/etc/init.d/https-dns-proxy")" = 111 ] || { echo "https-dns-proxy's init script has changed: no place for our lines"; exit 1; }
 sh -n "$FILES/etc/init.d/https-dns-proxy"
 
 log "Image Builder $VER"

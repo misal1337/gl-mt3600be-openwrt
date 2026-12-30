@@ -101,6 +101,14 @@ return view.extend({
 		return !!providerOf(s.resolver_url) || !!(s.dot_host && s.dot_addr);
 	},
 
+	/* why server s must stay as it is: without it nothing in use could be asked
+	   the way chosen, and DNS went out unencrypted (the DNS guard's fallback) */
+	lastOne(s) {
+		const p = this.proto();
+		return p != 'plain' && this.dohIsOn(s) && !this.dohServers().some((x) => x['.name'] != s['.name'] && this.dohIsOn(x) && (p != 'dot' || this.canDot(x))) ?
+			_('This is the only server in use. Turn on another one first, or switch to Automatic.') : null;
+	},
+
 	setProto(p) {
 		if (!uci.get('cortex', 'doh')) uci.add('cortex', 'doh', 'doh');
 		set.put('cortex', 'doh', 'enabled', p == 'plain' ? '0' : '1');
@@ -151,6 +159,7 @@ return view.extend({
 		const state = (p) => {
 			if (p != now) return '';
 			if (p == 'plain') return set.chip(vpn ? _('Through the VPN') : _('In use'), vpn ? 'off' : null);
+			if (!used.length) return set.chip(_('No server: plain DNS meanwhile'), 'bad');
 			if (this.dns.fallback) return set.chip(_('Not answering: plain DNS meanwhile'), 'bad');
 			return live.some((x) => x.up && x.url) ? E('span', { 'class': 'u-chip' }, [ _('In use') ]) : set.chip(_('Not running'), 'bad');
 		};
@@ -197,11 +206,7 @@ return view.extend({
 					[ _('Use'), (s) => set.vpnSwitch(_('Use %s').format(nameOf(s.resolver_url)), _('Send DNS lookups to this server. Off: it stays in the list with its settings.'),
 						() => this.dohServers().some((x) => x.resolver_url == s.resolver_url && this.dohIsOn(x)),
 						(v) => this.dohSwitch(s.resolver_url, v),
-						(v) => {
-							const p = this.proto();
-							return !v && p != 'plain' && !this.dohServers().some((x) => x.resolver_url != s.resolver_url && this.dohIsOn(x) && (p != 'dot' || this.canDot(x))) ?
-								_('This is the only server in use. Turn on another one first, or switch to Automatic.') : null;
-						},
+						(v) => v ? null : this.lastOne(this.dohServers().filter((x) => x.resolver_url == s.resolver_url)[0] || s),
 						async (v) => {
 							/* the servers in use are started again */
 							await new Promise((ok) => window.setTimeout(ok, now == 'plain' ? 0 : 4000));
@@ -251,8 +256,7 @@ return view.extend({
 		const ips = (v) => v.split(/[\s,]+/).filter(Boolean);
 
 		f.select('provider', _('Provider'), known ? known[0] : 'custom',
-			PROVIDERS.filter((p) => used.indexOf(p[2]) < 0).map((p) => [ p[0], p[1] ]).concat([ [ 'custom', _('Custom') ] ]), {
-				help: _('These work with DoH, DoH3 and DoT.') });
+			PROVIDERS.filter((p) => used.indexOf(p[2]) < 0).map((p) => [ p[0], p[1] ]).concat([ [ 'custom', _('Custom') ] ]));
 		f.input('url', _('Server URL'), known ? '' : s?.resolver_url || '', Object.assign({
 			placeholder: 'https://dns.example.com/dns-query',
 			help: _('For DoH and DoH3.'),
@@ -279,13 +283,15 @@ return view.extend({
 		}, own));
 
 		cui.drawer(title, (close) => set.editor({
-			title: title, creating: !s, applyLabel: !s ? _('Add') : null, form: f,
+			title: title, creating: !s, noLater: true, applyLabel: !s ? _('Add') : null, form: f,
 			back: () => { close(); this.reload(); },
 			saved: () => { close(); this.reload(); window.setTimeout(() => this.reload(), 5000); },
 			save: (v) => {
 				const p = PROVIDERS.filter((x) => x[0] == v.provider)[0];
 				let sid = s?.['.name'];
 
+				if (s && !p && !v.dhost && this.proto() == 'dot' && this.lastOne(s))
+					throw new Error(_('This is the only server in use, and DoT is on: it needs its DoT name and addresses.'));
 				if (!sid) {
 					/* the next free listener port (dnsmasq forwards to it) */
 					const ports = this.dohServers().map((x) => +x.listen_port).filter(Boolean);
@@ -300,7 +306,11 @@ return view.extend({
 				set.put('https-dns-proxy', sid, 'dot_host', p ? null : v.dhost || null);
 				set.put('https-dns-proxy', sid, 'dot_addr', p ? null : ips(v.daddr).join(',') || null);
 			},
-			remove: s ? () => uci.remove('https-dns-proxy', s['.name']) : null,
+			remove: s ? () => {
+				const why = this.lastOne(s);
+				if (why) throw new Error(why);
+				uci.remove('https-dns-proxy', s['.name']);
+			} : null,
 			removeLabel: _('Remove Server')
 		}));
 	},
