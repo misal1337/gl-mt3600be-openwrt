@@ -9,17 +9,28 @@
 # answers. So only the processes go (as procd's stop does it) and "start"
 # brings them back; dnsmasq, whose settings stay the same, runs on.
 # One at a time (the VPN guard and the DNS guard both call it).
+# until they are gone (their ports must be free first). One that waits for a
+# connection that is no more does not end when told to: procd gave it 5 seconds
+gone() {
+	local i
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		pidof "$@" >/dev/null || return 0
+		# shellcheck disable=SC2046
+		[ $i = 2 ] && kill -9 $(pidof "$@") 2>/dev/null
+		ucode -e 'sleep(300)'
+	done
+}
+
 exec 8>/var/lock/neophoenix-dohrestart.lock
 flock 8
 # DNS over TLS (stubby, run by cortex-doh)
 if pidof stubby >/dev/null; then
 	ubus call service delete '{"name":"cortex-doh"}' >/dev/null 2>&1
-	for i in 1 2 3 4 5; do pidof stubby >/dev/null || break; sleep 1; done
+	gone stubby
 	/etc/init.d/cortex-doh start >/dev/null 2>&1 8>&-
 fi
 [ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy enabled || exit 0
 ubus call service delete '{"name":"https-dns-proxy"}' >/dev/null 2>&1
-# (their ports must be free first)
-for i in 1 2 3 4 5; do pidof https-dns-proxy np-dohaddr >/dev/null || break; sleep 1; done
+gone https-dns-proxy np-dohaddr
 NP_DOH=1 /etc/init.d/https-dns-proxy start >/dev/null 2>&1 8>&-
 exit 0
