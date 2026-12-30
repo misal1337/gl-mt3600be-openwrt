@@ -1055,7 +1055,7 @@ return view.extend({
 	   empty (4 s at most), then comes the ISP, or the globe and the name. The
 	   globe first and the ISP a moment later read as a glitch. */
 	tagWait(iface) {
-		if (this.tagIf?.name != iface) {
+		if (!this.tagIf || this.tagIf.name != iface) {
 			/* (not on the first drawing: the page opens with what is known) */
 			this.tagIf = { name: iface, till: this.tagIf ? Date.now() + 4000 : 0 };
 			if (this.tagIf.till) window.setTimeout(() => { if (this.tagIf.name == iface) this.draw(); }, 4050);
