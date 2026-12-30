@@ -542,7 +542,9 @@ uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; 
 # DNS over TLS: a stubby per server, dnsmasq asks only them; off: nothing left
 apk add stubby >/dev/null 2>&1; [ -x /etc/init.d/stubby ] && { /etc/init.d/stubby stop; /etc/init.d/stubby disable; } >/dev/null 2>&1
 if [ -x /usr/sbin/stubby ]; then
-uci set cortex.doh.enabled=1; uci set cortex.doh.proto=dot; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 6
+uci set cortex.doh.enabled=1; uci set cortex.doh.proto=dot; uci commit cortex; /etc/init.d/cortex-doh reload; n=0
+# (a slow test machine: up to 30 s, and how long it took)
+while [ $n -lt 30 ] && ! pidof stubby >/dev/null; do sleep 1; n=$((n+1)); done; echo "DOT_AFTER=${n}s"; sleep 4
 echo "DOT_PROCS=$(pidof stubby | wc -w)"; uci -q show dhcp | grep -q "127.0.0.1#5453" && echo DOT_DNSMASQ
 ubus call cortex.dns status | grep -q "\"proto\": \"dot\"" && echo DOT_SHOWN
 uci set cortex.doh.enabled=0; uci commit cortex; /etc/init.d/cortex-doh reload; sleep 3
