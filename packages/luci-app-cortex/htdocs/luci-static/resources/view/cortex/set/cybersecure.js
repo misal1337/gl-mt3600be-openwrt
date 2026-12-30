@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require dom';
+'require poll';
 'require rpc';
 'require uci';
 'require cortex.set as set';
@@ -50,8 +51,25 @@ return view.extend({
 		this.dump = dump || [];
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
+		/* the state of the DNS servers follows by itself. Only that box, and not
+		   while a switch is being applied: the rest may hold unsaved input */
+		poll.add(() => set.quiet(callDns(), null).then((d) => {
+			if (!d?.servers || document.documentElement.classList.contains('u-switching') || this.dnsEl?.querySelector('.u-spin')) return;
+			if (this.dnsKey(d) == this.dnsKey(this.dns)) return;
+			this.dns = d;
+			this.dnsDraw();
+		}), 5);
 
 		return this.root;
+	},
+
+	dnsKey: (d) => JSON.stringify([ d?.fallback, d?.connecting, (d?.servers || []).map((s) => [ s.url, s.proto, s.up, s.addr, s.peers ]) ]),
+
+	/* what has the keyboard focus keeps it */
+	dnsDraw() {
+		const all = () => [ ...this.dnsEl.querySelectorAll('input, button') ], at = all().indexOf(document.activeElement);
+		dom.content(this.dnsEl, this.dnsSection());
+		if (at >= 0) all()[at]?.focus({ preventScroll: true });
 	},
 
 	na(text, why) {
@@ -126,7 +144,7 @@ return view.extend({
 			await new Promise((ok) => window.setTimeout(ok, 1500));
 			d = await L.resolveDefault(callDns(), {});
 			const l = d.servers || [];
-			const good = l.filter((x) => x.up && (p == 'plain' ? !x.url : p == 'dot' ? x.proto == 'dot' : x.proto == 'doh' || x.proto == 'doh3'));
+			const good = d.connecting ? [] : l.filter((x) => x.up && (p == 'plain' ? !x.url : p == 'dot' ? x.proto == 'dot' : x.proto == 'doh' || x.proto == 'doh3'));
 			if (good.length && good.length == l.length) {
 				await this.reload();
 				return p == 'doh3' && good.every((x) => x.peer && x.proto == 'doh') ?
@@ -160,6 +178,7 @@ return view.extend({
 			if (p != now) return '';
 			if (p == 'plain') return set.chip(vpn ? _('Through the VPN') : _('In use'), vpn ? 'off' : null);
 			if (!used.length) return set.chip(_('No server: plain DNS meanwhile'), 'bad');
+			if (this.dns.connecting) return set.chip(_('Connecting…'), 'off');
 			if (this.dns.fallback) return set.chip(_('Not answering: plain DNS meanwhile'), 'bad');
 			return live.some((x) => x.up && x.url) ? E('span', { 'class': 'u-chip' }, [ _('In use') ]) : set.chip(_('Not running'), 'bad');
 		};
@@ -245,6 +264,9 @@ return view.extend({
 				_('Devices with a DNS server of their own are answered by this router too. An encrypted protocol already does this; the switch keeps it on with Automatic as well.'),
 			() => uci.get('firewall', 'cortex_dns_redirect', 'enabled') == '1',
 			(v) => [ 'cortex_dns_redirect', 'cortex_dot_block' ].forEach((r) => { if (uci.get('firewall', r)) set.put('firewall', r, 'enabled', v ? '1' : '0'); })));
+		if (now != 'plain') rows.push(opt(_('Encrypted DNS Only'),
+			_('Never uses plain DNS: until the encrypted servers answer, no names open. Off: after a minute without an answer the servers of your connection are asked meanwhile, and at once where a hotel or café shows its login page. With this on, such a login page may not open.'),
+			() => uci.get('cortex', 'doh', 'strict') == '1', (v) => set.put('cortex', 'doh', 'strict', v ? '1' : null)));
 		if (dm) {
 			const get = (o) => uci.sections('dhcp', 'dnsmasq')[0]?.[o] == '1';
 			rows.push(opt(_('DNSSEC'), _('Checks the signature of names that have one and refuses forged answers. With a DNS server that strips signatures those names stop opening.'),
@@ -471,7 +493,7 @@ return view.extend({
 		dom.content(this.root, [
 			set.box(_('DNS'), 'lock', [
 				E('p', { 'class': 'u-muted' }, [ _('DNS finds the address of every site and app you open. Choose how this router asks for them; it answers all your devices.') ]),
-				...this.dnsSection()
+				this.dnsEl = E('div', { 'style': 'display:contents' }, this.dnsSection())
 			]),
 			set.box(_('Threat Management'), 'shield', [
 				E('p', { 'class': 'u-muted' }, [ _('Block traffic from chosen countries.') ]),

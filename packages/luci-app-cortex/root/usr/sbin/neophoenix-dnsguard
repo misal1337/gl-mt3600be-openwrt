@@ -8,14 +8,18 @@
 // boot so TLS fails, the provider down), every name lookup fails, for the
 // router and, with DNS forced to the router, for every device.
 //
-// Every 15 s this asks dnsmasq for a name. After two failures in a row it
-// adds the connections' own DNS servers (what each WAN, the repeater or a
-// manual setting gives) and public ones as further dnsmasq servers, in
-// dnsmasq's conf-dir, and restarts dnsmasq: names resolve again within
-// about 30 s. While that fallback is on it asks the DNS-over-HTTPS
-// listeners themselves; once they answer twice, the fallback is removed and
-// DNS is encrypted only again. A change of the connections' servers while
-// the fallback is on rewrites it. Without Encrypted DNS, the other way:
+// Every 15 s, and at once when a connection comes or goes, this asks dnsmasq
+// for a name. With Encrypted DNS, no answer first means "connecting": the
+// proxies' sessions may still wait on a connection that is gone, so they are
+// opened again. Names stay encrypted meanwhile; the pages say "Connecting...".
+// Only after a minute without an answer (at once where a network shows its
+// login page first) the connections' own DNS servers (what each WAN, the
+// repeater or a manual setting gives) and public ones are added as further
+// dnsmasq servers, in dnsmasq's conf-dir. Never with "Encrypted DNS Only"
+// (cortex.doh.strict). While that fallback is on the encrypted listeners are
+// asked themselves; once they answer twice, it is removed and DNS is
+// encrypted only again. A change of the connections' servers while the
+// fallback is on rewrites it. Without Encrypted DNS, the other way:
 // the connection hands out DNS servers that do not answer (dnsmasq has
 // nothing else); then public servers are added until one of the
 // connection's own answers again. Logged with the tag neophoenix-dnsguard.
@@ -190,44 +194,103 @@ function adblock() {
 /* dnsmasq was just restarted (a VPN switched): a short silence is no failure */
 const settling = () => time() - (fs.stat('/var/run/neophoenix/dnsrestart')?.mtime ?? 0) < 20;
 
-let bad = 0, good = 0;
-while (true) {
-	const d = dnsmasq();
-	if (d) {
-		const on = !!fs.access(FILE(d.dir));
-		if (!on) {
-			if (query('127.0.0.1', 53, 3000)) {
-				bad = 0;
-				fs.writefile(STATE, 'ok');
-				adblock();
-			}
-			else if (settling())
-				bad = 0;
-			else if (++bad >= 2) {
-				const srv = fallbackServers(d);
-				if (fallbackOn(d.dir, srv))
-					log(`DNS not answering${length(d.doh) && d.noresolv ? ' (Encrypted DNS)' : ''}: falling back to ${join(' ', srv)}`);
-				fs.writefile(STATE, 'fallback: DNS was not answering');
-				good = 0;
-			}
-		}
-		else if (primaryOk(d)) {
-			if (++good >= 2 && fallbackOff(d.dir)) {
-				log('DNS answers again the usual way: fallback removed');
-				fs.writefile(STATE, 'ok');
-				bad = 0;
-			}
-		}
-		else {
-			good = 0;
-			/* follow the connections (another WAN took over, the repeater
-			   joined another network, Encrypted DNS was switched) */
-			const srv = fallbackServers(d);
-			if (fallbackOn(d.dir, srv))
-				log(`fallback servers now ${join(' ', srv)}`);
-			/* names resolve over the fallback: good enough for the lists */
-			if (query('127.0.0.1', 53, 3000)) adblock();
-		}
-	}
-	sleep(IV * 1000);
+/* seconds that no clock change moves */
+const mono = () => clock(true)[0];
+
+let said = null;
+function state(s) {
+	if (s != said) fs.writefile(STATE, s);
+	said = s;
 }
+
+/* until the next look; a connection that came or went ends the wait
+   (hotplug.d/iface/42-neophoenix-wanfollow touches WAKE) */
+const WAKE = '/var/run/neophoenix/dnscheck';
+const woken = () => { const s = fs.stat(WAKE); return s ? `${s.mtime}.${s.inode}.${s.size}` : ''; };
+let woke = woken();
+function wait(s) {
+	for (let i = 0; i < s; i++) {
+		sleep(1000);
+		const w = woken();
+		if (w != woke) { woke = w; sleep(1000); return; }
+	}
+}
+
+/* a login page answers in place of 1.1.1.1 (which sends every request on to
+   its own address, encrypted): only plain DNS leads there */
+function portal() {
+	const r = trim(sh("curl -s -m 4 -o /dev/null -w '%{http_code} %{redirect_url}' http://1.1.1.1/ 2>/dev/null"));
+	return !!match(r, /^[1-9]/) && !match(r, /^30[1278] https:\/\/1\.1\.1\.1\//);
+}
+
+const strict = () => cursor().get('cortex', 'doh', 'strict') == '1';
+const PLAIN_AFTER = 60, REOPEN = 25;
+
+/* bad, good: looks in a row; since: the first without an answer; opened: when
+   the proxies were last opened again */
+let bad = 0, good = 0, since = 0, opened = 0;
+
+function reopen(every) {
+	if (opened && mono() - opened < every) return;
+	system('/usr/libexec/neophoenix-dohrestart >/dev/null 2>&1');
+	opened = mono();
+}
+
+/* one look; the seconds until the next */
+function look() {
+	const d = dnsmasq();
+	if (!d) return 5;
+	const enc = length(d.doh) > 0 && d.noresolv;
+
+	if (!fs.access(FILE(d.dir))) {
+		if (query('127.0.0.1', 53, 3000)) {
+			if (said == 'connecting') log('Encrypted DNS answers again');
+			bad = since = opened = 0;
+			state('ok');
+			adblock();
+			return IV;
+		}
+		if (settling()) { bad = since = 0; return 3; }
+		bad++;
+		if (enc) {
+			if (bad < 2) return 1;
+			if (said != 'connecting') log('Encrypted DNS is not answering: connecting again');
+			state('connecting');
+			/* no connection: nothing to ask, and no time to count */
+			if (!length(uplinkDns())) { since = 0; return 3; }
+			since ||= mono();
+			reopen(REOPEN);
+			if (query('127.0.0.1', 53, 3000)) return 1;
+			if (strict() || (mono() - since < PLAIN_AFTER && !portal())) return 3;
+		}
+		else if (bad < 2) return IV;
+		const srv = fallbackServers(d);
+		if (fallbackOn(d.dir, srv))
+			log(`DNS not answering${enc ? ' (Encrypted DNS)' : ''}: falling back to ${join(' ', srv)}`);
+		state('fallback: DNS was not answering');
+		good = 0;
+		return 5;
+	}
+
+	if (primaryOk(d) || (enc && strict())) {
+		if ((++good >= 2 || strict()) && fallbackOff(d.dir)) {
+			log('DNS answers again the usual way: fallback removed');
+			state('ok');
+			bad = since = opened = 0;
+		}
+		return 3;
+	}
+	good = 0;
+	state('fallback: DNS was not answering');
+	if (enc) reopen(60);
+	/* follow the connections (another WAN took over, the repeater
+	   joined another network, Encrypted DNS was switched) */
+	const srv = fallbackServers(d);
+	if (fallbackOn(d.dir, srv))
+		log(`fallback servers now ${join(' ', srv)}`);
+	/* names resolve over the fallback: good enough for the lists */
+	if (query('127.0.0.1', 53, 3000)) adblock();
+	return enc ? 5 : IV;
+}
+
+while (true) wait(look());

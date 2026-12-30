@@ -252,14 +252,18 @@ return view.extend({
 	/* the DNS servers in use; true when something shown has changed */
 	dnsRead() {
 		return L.resolveDefault(callDns(), null).then((d) => {
-			const key = (x) => JSON.stringify([ x?.fallback, x?.from, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback, s.addrs ]) ]);
+			const key = (x) => JSON.stringify([ x?.fallback, x?.connecting, x?.from, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback, s.addrs ]) ]);
 			/* less than before (a proxy starting again, IPv6 away for a moment): shown
 			   only when the next reading says so too, or the rows came and went */
 			const full = (x) => (x?.servers || []).reduce((n, s) => n + (s.up === false ? 0 : 1 + (s.addrs?.length || 0)), 0);
-			const less = !!this.dnsSt && !!d?.servers && !d.fallback && full(d) < full(this.dnsSt);
+			/* connecting again: its proxy is started anew, the rows stay */
+			if (d?.connecting && this.dnsSt && !this.dnsSt.fallback && full(d) < full(this.dnsSt)) d = { ...d, servers: this.dnsSt.servers };
+			/* (not after the fallback: its plain servers going is the news) */
+			const less = !!this.dnsSt && !this.dnsSt.fallback && !!d?.servers && !d.fallback && full(d) < full(this.dnsSt);
 			if (less && !this.dnsLess) { this.dnsLess = true; return false; }
 			this.dnsLess = false;
 			const news = key(d) != key(this.dnsSt);
+			if (d?.servers && news) this.dnsNew = true;
 			/* (a reading that failed: what was known stays) */
 			if (d?.servers) this.dnsSt = d;
 			return !!d?.servers && news;
@@ -300,15 +304,18 @@ return view.extend({
 			.filter((v, i, l) => v && l.indexOf(v) == i).join(' · ');
 		const cell = (slot, x, more) => {
 			if (!x) return '-';
-			const how = x.up !== false && HOW[x.proto];
-			const key = JSON.stringify([ how?.[0], text(x), x.ip, x.up, more.map((y) => [ y.proto, text(y), y.ip ]) ]);
+			/* Encrypted DNS on its way: the row stays, the padlock comes with the first answer */
+			const wait = this.dnsSt.connecting && (x.url || x.proto == 'local' || HOW[x.proto]);
+			const how = !wait && x.up !== false && HOW[x.proto];
+			const key = JSON.stringify([ !!wait, how?.[0], text(x), x.ip, x.up, more.map((y) => [ y.proto, text(y), y.ip ]) ]);
 			return this.ipHold(slot, key, tip(x), () => E('span', { 'class': 'u-addr' }, [
-				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
+				wait && x.up === false ? '' : x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
 					x.ip ? E('span', { 'class': 'u-dnsa' }, [ cui.addr(x.ip, true) ]) :
 						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr, true) : text(x) ]),
 				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '',
 				/* (last: the padlocks of all rows in one column) */
-				how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]), 'dns');
+				wait ? E('span', { 'class': 'u-dnsp wait' }, [ _('Connecting…') ]) :
+					how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]), 'dns');
 		};
 		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(a, x[0], []) ] ].concat(x[1] ? [ [ b, cell(b, x[1], x.slice(2)) ] ] : []);
 		const six = (x) => (x.ip || (x.url ? '' : x.addr)).indexOf(':') >= 0;
@@ -645,11 +652,19 @@ return view.extend({
 		};
 		poll.add(vpnNow, 10);
 		/* (a connection came or went: its addresses change together with its servers) */
-		poll.add(() => this.dnsRead().then((news) => news && !this.vpnWait ? L.resolveDefault(data.load(true), null).then((n) => {
+		/* (news that could not be drawn, a VPN was starting, is drawn next time) */
+		this.dnsNew = false;
+		const dnsNow = () => this.dnsRead().then(() => this.dnsNew && !this.vpnWait ? L.resolveDefault(data.load(true), null).then((n) => {
 			if (this.vpnWait) return;
+			this.dnsNew = false;
 			if (n) { this.snap = n; this.snapAt = Date.now(); }
 			this.draw();
-		}) : null), 10);
+		}) : null).then(() => {
+			/* Encrypted DNS connects, or plain DNS stands in: soon over */
+			window.clearTimeout(this.dnsTimer);
+			if ((this.dnsSt?.connecting || this.dnsSt?.fallback) && !document.hidden) this.dnsTimer = window.setTimeout(dnsNow, 3000);
+		});
+		poll.add(dnsNow, 10);
 		poll.add(() => this.vpnPins?.length ? this.pinLights() : null, 10);
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */

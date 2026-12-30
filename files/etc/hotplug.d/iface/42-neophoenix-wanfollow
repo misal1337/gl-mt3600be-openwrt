@@ -12,6 +12,9 @@ case "$(uci -q get "network.$INTERFACE.proto")" in
 		[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ) >/dev/null 2>&1 &
 		exit 0 ;;
 esac
+# the DNS guard looks at once whether Encrypted DNS still gets through
+mkdir -p /var/run/neophoenix; echo "$ACTION $INTERFACE" >> /var/run/neophoenix/dnscheck
+[ "$(wc -c < /var/run/neophoenix/dnscheck)" -gt 4000 ] && echo > /var/run/neophoenix/dnscheck
 [ -x /usr/sbin/neophoenix-wanfollow ] || exit 0
 # the connection is back: its IPv6 counts as back with it (neophoenix-ip6check
 # looks again within a minute)
