@@ -4,7 +4,7 @@
 // Encrypted DNS, the open connections of the running proxy.
 //
 //   status -> { servers: [ { addr, port, iface, dev, proto, url, name, peer, up } ],
-//               fallback }
+//               fallback, from }
 //     proto: plain | vpn (plain DNS inside a VPN tunnel) | doh | doh3 | dot |
 //            dnscrypt | local (another resolver on this router)
 //     iface: the connection that gave the server; null: used for all of them
@@ -14,10 +14,15 @@
 //     up: false: nothing listens for it now
 //     fallback: neophoenix-dnsguard added servers (each with fallback: true),
 //            the usual ones do not answer
+//     from: with several connections up dnsmasq asks the servers of all of them
+//            and stays with the fastest, whichever connection gave it: the
+//            connection (its IPv4 name) whose servers get most of the lookups,
+//            counted in the kernel's connection table (about the last minute);
+//            null: not known. use: a server's share of them in per cent
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
-import { readfile, readlink, glob, access, basename } from 'fs';
+import { readfile, readlink, glob, access, basename, popen } from 'fs';
 
 /* (tests: another root) */
 const R = getenv('NP_DNS_ROOT') ?? '';
@@ -127,9 +132,63 @@ function through(s, l) {
 const tunnel = (dev) => !!dev && (!!match(read(`/sys/class/net/${dev}/uevent`), /DEVTYPE=(wireguard|amneziawg)/) ||
 	access(`${R}/sys/class/net/${dev}/tun_flags`) || !!match(dev, TUNNEL));
 
+/* one spelling per address (the connection table writes IPv6 out in full) */
+const norm = (a) => join('.', iptoarr(a) ?? []);
+
+/* this router's own addresses: a device's lookups past the router do not count */
+function mine() {
+	const out = {};
+	for (let l in split(read('/proc/net/if_inet6'), '\n')) {
+		const h = split(l, ' ')[0], b = [];
+		if (length(h) != 32) continue;
+		for (let i = 0; i < 32; i += 2) push(b, hex(substr(h, i, 2)));
+		out[join('.', b)] = true;
+	}
+	let a = null;
+	for (let l in split(read('/proc/net/fib_trie'), '\n')) {
+		const m = match(l, /\|-- ([0-9.]+)/);
+		if (m) a = m[1];
+		else if (a && match(l, /host LOCAL/)) out[a] = true;
+	}
+	return out;
+}
+
+/* lookups per server ({ address: count }) in the connection table: each has
+   a source port of its own, so an entry of its own */
+function lookups() {
+	const p = popen(`grep -F ' dport=53 ' '${R}/proc/net/nf_conntrack' 2>/dev/null`, 'r'), out = {};
+	if (!p) return out;
+	const me = mine();
+	for (let l in split(p.read('all') ?? '', '\n')) {
+		const m = match(l, / src=([^ ]+) dst=([^ ]+) sport=[0-9]+ dport=53 /);
+		if (m && me[norm(m[1])]) { const d = norm(m[2]); out[d] = (out[d] ?? 0) + 1; }
+	}
+	p.close();
+	return out;
+}
+
+const base = (n) => replace(n ?? '', /_?6$/, '');
+let from = null;
+
+/* whose servers are asked. It stays until another's get clearly more */
+function measure(list) {
+	const give = filter(list, (s) => s.iface), sum = {}, n = lookups();
+	let all = 0, top = null;
+	for (let s in give) {
+		s.use = n[norm(s.addr)] ?? 0;
+		all += s.use;
+		sum[base(s.iface)] = (sum[base(s.iface)] ?? 0) + s.use;
+	}
+	for (let k, v in sum) if (top == null || v > sum[top]) top = k;
+	if (from != null && sum[from] == null) from = null;
+	if (all >= 5 && (from == null || sum[top] > sum[from] * 1.5)) from = top;
+	for (let s in give) s.use = all >= 5 ? int(s.use * 100 / all + 0.5) : null;
+	return length(sum) ? from : null;
+}
+
 function status() {
 	const c = config();
-	if (!c) return { servers: [], fallback: false };
+	if (!c) return { servers: [], fallback: false, from: null };
 	const fall = map(upstreams(c.fall), (s) => ({ ...s, fallback: true }));
 	let list = upstreams(c.text);
 	if (!match(c.text, /(^|\n)no-resolv[ \t]*(\n|$)/)) list = [ ...list, ...resolv(c.text) ];
@@ -142,7 +201,7 @@ function status() {
 		seen[k] = true;
 		push(out, loc(s.addr) ? through(s, l) : { ...s, proto: tunnel(s.dev) ? 'vpn' : 'plain', up: true });
 	}
-	return { servers: out, fallback: length(fall) > 0 };
+	return { from: measure(out), servers: out, fallback: length(fall) > 0 };
 }
 
 return { 'cortex.dns': { status: { call: status } } };

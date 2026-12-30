@@ -252,7 +252,7 @@ return view.extend({
 	/* the DNS servers in use; true when something shown has changed */
 	dnsRead() {
 		return L.resolveDefault(callDns(), null).then((d) => {
-			const key = (x) => JSON.stringify([ x?.fallback, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback ]) ]);
+			const key = (x) => JSON.stringify([ x?.fallback, x?.from, (x?.servers || []).map((s) => [ s.addr, s.port, s.iface, s.proto, s.url, s.up, s.fallback ]) ]);
 			const news = key(d) != key(this.dnsSt);
 			/* (a reading that failed: what was known stays) */
 			if (d?.servers) this.dnsSt = d;
@@ -260,15 +260,17 @@ return view.extend({
 		});
 	},
 
-	/* Primary and Secondary DNS of the connection shown: its own servers, or
-	   the ones used for every connection (Encrypted DNS, a VPN's, set by hand).
+	/* Primary and Secondary DNS in use, the same whichever connection is shown:
+	   the ones for every connection (Encrypted DNS, a VPN's, set by hand), else
+	   those of the connection whose servers the router really asks (it stays
+	   with the fastest), and the shown connection's own until that is known.
 	   An encrypted one has a padlock with its protocol, plain DNS has nothing. */
 	dnsRows(ui, onVpn) {
 		if (!this.dnsSt?.servers) return [];
 		const base = (n) => String(n || '').replace(/_?6$/, '');
 		const all = this.dnsSt.servers;
 		const fb = all.filter((x) => x.fallback), any = all.filter((x) => !x.iface);
-		const own = all.filter((x) => x.iface && (ui && !onVpn ? base(x.iface) == base(ui.interface) : onVpn || this.snap.uplink?.kind == 'lan'));
+		const own = all.filter((x) => x.iface && (this.dnsSt.from && !onVpn ? base(x.iface) == this.dnsSt.from : ui && !onVpn ? base(x.iface) == base(ui.interface) : onVpn || this.snap.uplink?.kind == 'lan'));
 		const l = fb.length ? fb : any.length ? any.concat(own) : own;
 		const uniq = l.filter((x, i) => l.findIndex((y) => y.addr == x.addr && y.port == x.port) == i);
 		const HOW = {
@@ -276,14 +278,15 @@ return view.extend({
 			dnscrypt: [ 'DNSCrypt', 'DNSCrypt' ], vpn: [ 'VPN', _('Encrypted as far as the VPN server') ]
 		};
 		const text = (x) => x.url ? doh.nameOf(x.url).replace(/ \(.*\)$/, '') : HOW[x.proto] && x.proto != 'vpn' ? x.name : x.proto == 'local' ? x.name || _('This router') : x.addr;
-		const tip = (x) => [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
+		const tip = (x) => !HOW[x.proto] && x.iface && this.dnsSt.from ? [ _('From %s').format(data.wanLabel(base(x.iface)) || data.connName(base(x.iface))),
+			x.use != null ? _('%d %% of the lookups').format(x.use) : null ].filter(Boolean).join(' · ') : [ HOW[x.proto]?.[1], x.url ? doh.nameOf(x.url) : null, x.url ? doh.hostOf(x.url) : null, x.peer ].filter((v, i, a) => v && a.indexOf(v) == i).join(' · ');
 		const cell = (x, more) => {
 			if (!x) return '-';
 			const how = x.up !== false && HOW[x.proto];
 			return E('span', { 'class': 'u-addr' }, [
 				how ? E('span', { 'class': 'u-dnsp', 'data-tip': tip(x) }, [ cui.icon('lock'), how[0] ]) : '',
 				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
-					x.addr == text(x) ? cui.addr(x.addr) : E('span', { 'class': 'u-dnsn', 'data-tip': tip(x) || null }, [ text(x) ]),
+					x.addr == text(x) ? E('span', { 'class': 'u-dnsn', 'data-tip': tip(x) || null }, [ cui.addr(x.addr) ]) : E('span', { 'class': 'u-dnsn', 'data-tip': tip(x) || null }, [ text(x) ]),
 				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y) ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '' ]);
 		};
 		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(x[0], []) ] ].concat(x[1] ? [ [ b, cell(x[1], x.slice(2)) ] ] : []);
@@ -593,7 +596,12 @@ return view.extend({
 			return reading;
 		};
 		poll.add(vpnNow, 10);
-		poll.add(() => this.dnsRead().then((news) => { if (news && !this.vpnWait) this.draw(); }), 10);
+		/* (a connection came or went: its addresses change together with its servers) */
+		poll.add(() => this.dnsRead().then((news) => news && !this.vpnWait ? L.resolveDefault(data.load(true), null).then((n) => {
+			if (this.vpnWait) return;
+			if (n) { this.snap = n; this.snapAt = Date.now(); }
+			this.draw();
+		}) : null), 10);
 		poll.add(() => this.vpnPins?.length ? this.pinLights() : null, 10);
 		/* a switch of the VPN Route All card was applied: the Internet card
 		   follows now, not at the next poll */
