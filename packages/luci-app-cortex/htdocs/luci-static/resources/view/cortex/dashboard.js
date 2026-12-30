@@ -299,11 +299,12 @@ return view.extend({
 			const how = x.up !== false && HOW[x.proto];
 			const key = JSON.stringify([ how?.[0], text(x), x.ip, x.up, more.map((y) => [ y.proto, text(y), y.ip ]) ]);
 			return this.ipHold(slot, key, tip(x), () => E('span', { 'class': 'u-addr' }, [
-				how ? E('span', { 'class': 'u-dnsp' }, [ cui.icon('lock'), how[0] ]) : '',
 				x.up === false ? E('span', { 'class': 'u-bad' }, [ _('Not running') ]) :
 					x.ip ? E('span', { 'class': 'u-dnsa' }, [ cui.addr(x.ip) ]) :
 						E('span', { 'class': 'u-dnsn' }, [ x.addr == text(x) ? cui.addr(x.addr) : text(x) ]),
-				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '' ]));
+				more.length ? E('span', { 'class': 'u-muted', 'data-tip': more.map((y) => [ HOW[y.proto]?.[0], text(y), y.ip ].filter(Boolean).join(' ')).join(', ') }, [ `+${more.length}` ]) : '',
+				/* (last: the padlocks of all rows in one column) */
+				how ? E('span', { 'class': 'u-dnsp' }, [ how[0], cui.icon('lock') ]) : '' ]));
 		};
 		const pair = (a, b, x) => !x.length ? [] : [ [ a, cell(a, x[0], []) ] ].concat(x[1] ? [ [ b, cell(b, x[1], x.slice(2)) ] ] : []);
 		const six = (x) => (x.ip || (x.url ? '' : x.addr)).indexOf(':') >= 0;
@@ -352,16 +353,16 @@ return view.extend({
 			.filter((h, i, a) => a.indexOf(h) == i);
 	},
 
-	/* an address with the padlock before it when a certificate covers it */
+	/* an address with a padlock after it when a certificate covers it */
 	addr(text, fam, iface, slot) {
 		const names = text ? this.sslNames(fam, iface) : [];
 		if (!text) return '-';
 		if (slot) return this.ipHold(slot, `${text} ${names.join()}`, null, () => this.addr(text, fam, iface));
 		const t = cui.addr(text);
 		if (!names.length) return t;
-		/* the padlock before the address, as a browser shows it before the URL */
-		return E('span', { 'class': 'u-addr' }, [
-			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]), t ]);
+		/* (at the end, under those of the DNS rows) */
+		return E('span', { 'class': 'u-addr' }, [ t,
+			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]) ]);
 	},
 
 	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {
