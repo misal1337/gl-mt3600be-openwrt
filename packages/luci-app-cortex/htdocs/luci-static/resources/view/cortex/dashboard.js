@@ -2256,11 +2256,13 @@ return view.extend({
 		this.holdQuiet = fadeIn || this.kvIn;
 		this.uiNow = ui;
 		this.mainCard ??= E('section', { 'class': 'u-box u-console' });
+		const tall = (/MT6000/).test(b.model || '');
 		/* only what changed is replaced (cui.patch) */
 		cui.patch(this.mainCard, [
 				E('div', { 'class': 'u-dident' }, [ /MT3600BE|MT3000|MT6000|BE10000/.test(b.model || '')
-					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture) */
-					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 62, 'height': 18 })
+					/* the Beryl 7 seen from the front, as UniFi shows its gateways (the login page keeps its own picture);
+					   the Flint 2 with its antennas: taller */
+					? E('img', { 'class': tall ? 'u-dphoto tall' : 'u-dphoto', 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': tall ? 58 : 62, 'height': tall ? 48 : 18 })
 					: cui.glyph('gateway'), E('strong', {}, [ b.label || b.hostname || '?' ]), this.wolBtn(), this.zapBtn() ]),
 				E('div', { 'class': 'u-chain' }, [
 					chainItem('router', 1, _('Gateway')),
