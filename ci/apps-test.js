@@ -146,6 +146,17 @@ F.add(bf, [ 'o', 'A', 'B', '6', '1', '0', '1', '0' ], '#6/1', T);
 F.explain(bf, (...a) => a.join() == 'o,A,B,6,1' ? 7 : assert.fail(a.join()));
 assert(/ B 6 1 0 1 0 #6\/1 - - 7$/.test(F.overview(bf).open));
 
+/* rules younger than the trace: known by their number only */
+const yy = Y.create();
+Y.read(yy, [ pk('d1', 'inet np_blocked', 'lan', 'br-lan', '192.168.8.7', '1.1.1.1', 'ip protocol tcp tcp sport 5 tcp dport 443'), 'trace id d1 inet neophoenix_ks forward unknown rule handle 8 (verdict drop)',
+	pk('d2', 'inet np_blocked', 'lan', 'br-lan', '192.168.8.8', '1.1.1.1', 'ip protocol tcp tcp sport 5 tcp dport 443'), 'trace id d2 inet neophoenix_pc forward unknown rule handle 3 (verdict drop)', 'x' ].join('\n'));
+assert.strictEqual(yy.texts[Y.why(yy, 'o', '192.168.8.7', '1.1.1.1', '6', '443')], 'neophoenix_ks|forward||');
+assert.strictEqual(yy.texts[Y.why(yy, 'o', '192.168.8.8', '1.1.1.1', '6', '443')], 'neophoenix_pc|forward||');
+assert(!yy.again);
+Y.read(yy, [ pk('d3', 'inet np_blocked', 'lan', 'br-lan', '192.168.8.9', '1.1.1.1', 'ip protocol tcp tcp sport 5 tcp dport 443'), 'trace id d3 inet fw4 forward unknown rule handle 900 (verdict jump handle_reject)', 'trace id d3 inet fw4 handle_reject unknown rule handle 901 (verdict drop)', 'x' ].join('\n'));
+assert(Y.why(yy, 'o', '192.168.8.9', '1.1.1.1', '6', '443') == null);
+assert(yy.again);
+
 /* a full list still fits into an answer over ubus (1 MB) */
 const big = F.create(), bigb = F.create(20), long = 'x'.repeat(60) + '.' + 'y'.repeat(60) + '.' + 'z'.repeat(60) + '.example.com';
 for (const [ fl2, n ] of [ [ big, 8000 ], [ bigb, 8000 ] ])

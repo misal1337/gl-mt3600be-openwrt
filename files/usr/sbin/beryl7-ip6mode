@@ -234,7 +234,7 @@ fi
 # one's /64s are remembered for its own turn
 R6=/usr/libexec/neophoenix-relay6
 if [ -x "$R6" ]; then
-	[ -z "$want" ] || $R6 note "$want"
+	[ -z "$want" ] || ( $R6 note "$want" >/dev/null 2>&1 & )
 	[ -n "$old" ] && [ "$old" != "$want" ] && ( $R6 deprecate "$old" >/dev/null 2>&1 & )
 fi
 exit 0

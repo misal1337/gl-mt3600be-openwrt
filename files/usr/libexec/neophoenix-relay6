@@ -9,7 +9,9 @@
 // host accepts, RFC 4862 5.5.3), from the router's own link-local address,
 // like the relayed RAs. Hosts then pick the new uplink's address at once.
 //
-//   note IFACE        remember IFACE's /64s (the uplink being relayed)
+//   note IFACE        remember IFACE's /64s (the uplink being relayed); those
+//                     it had before and has no more (the provider or a modem
+//                     changed them) are withdrawn, if still gone 5 s later
 //   deprecate IFACE   withdraw IFACE's remembered /64s on every network that
 //                     takes the relay (ra=relay, not a master), 3 times 1 s
 //                     apart; /64s the current master also has are kept
@@ -37,7 +39,7 @@ const status = (i) => bus?.call(`network.interface.${i}`, 'status') ?? {};
 function prefixes(i) {
 	let out = [];
 	for (let a in status(i)['ipv6-address'] ?? []) {
-		if (a.mask != 64) continue;
+		if (a.mask != 64 || (a.preferred != null && a.preferred <= 0)) continue;
 		const b = iptoarr(a.address);
 		if (length(b) != 16 || (b[0] & 0xe0) != 0x20) continue;
 		const p = join(':', map([ 0, 2, 4, 6 ], (k) => sprintf('%02x%02x', b[k], b[k + 1])));
@@ -46,14 +48,25 @@ function prefixes(i) {
 	return out;
 }
 
+let noted = null;
+
 function logmsg(m) { system([ 'logger', '-t', 'neophoenix', m ]); }
 
 if (cmd == 'note') {
 	const p = prefixes(ifc);
 	if (!length(p)) exit(0); // not up yet: keep what was noted before
+	const F = `${RUN}/relay6-${ifc}`;
+	const had = filter(split(trim(fs.readfile(F) ?? ''), '\n'), length);
 	fs.mkdir(RUN);
-	fs.writefile(`${RUN}/relay6-${ifc}`, join('\n', p) + '\n');
-	exit(0);
+	fs.writefile(F, join('\n', p) + '\n');
+	if (!length(filter(had, (x) => !(x in p)))) exit(0);
+	// (after a reconnect they come back one by one)
+	system('sleep 5');
+	const q = prefixes(ifc);
+	if (!length(q)) { fs.writefile(F, join('\n', had) + '\n'); exit(0); }
+	fs.writefile(F, join('\n', q) + '\n');
+	noted = filter(had, (x) => !(x in q));
+	if (!length(noted)) exit(0);
 }
 
 function u32(v) { return chr((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
@@ -114,12 +127,12 @@ if (cmd == 'stale') {
 	exit(0);
 }
 
-const noted = filter(split(trim(fs.readfile(`${RUN}/relay6-${ifc}`) ?? ''), '\n'), length);
+noted ??= filter(split(trim(fs.readfile(`${RUN}/relay6-${ifc}`) ?? ''), '\n'), length);
 const uci = cursor();
 let keep = [], nets = [];
 uci.foreach('dhcp', 'dhcp', (s) => {
 	if (!s.interface) return;
-	if (s.master == '1') { if (s.interface != ifc) keep = [ ...keep, ...prefixes(s.interface) ]; }
+	if (s.master == '1') { if (cmd == 'note' || s.interface != ifc) keep = [ ...keep, ...prefixes(s.interface) ]; }
 	else if (s.ra == 'relay') push(nets, s.interface);
 });
 const gone = filter(noted, (p) => !(p in keep));
@@ -132,11 +145,11 @@ for (let n in nets) {
 }
 if (!length(sent)) exit(0);
 
-logmsg(`IPv6: relay left ${ifc}, deprecating ${join(' ', map(gone, (p) => p + '::/64'))} on ${join(' ', map(sent, (x) => x.dev))}`);
+logmsg(`IPv6: ${cmd == 'note' ? 'new addresses on' : 'relay left'} ${ifc}, deprecating ${join(' ', map(gone, (p) => p + '::/64'))} on ${join(' ', map(sent, (x) => x.dev))}`);
 for (let i = 0; i < 3; i++) {
 	if (i) system('sleep 1');
 	for (let x in sent)
 		x.s.send(x.pkt, 0, { family: socket.AF_INET6, address: 'ff02::1', port: 0 });
 }
 for (let x in sent) x.s.close();
-fs.unlink(`${RUN}/relay6-${ifc}`);
+if (cmd == 'deprecate') fs.unlink(`${RUN}/relay6-${ifc}`);

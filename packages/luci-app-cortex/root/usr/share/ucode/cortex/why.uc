@@ -80,7 +80,7 @@ export function read(w, text) {
 
 	for (let i = 0; i < length(lines); i++) {
 		const l = lines[i];
-		const m = match(l, /^trace id ([0-9a-f]+) ([a-z0-9]+) ([^ ]+) ([^ ]+) (packet:|rule|policy|verdict) ?(.*)$/);
+		const m = match(l, /^trace id ([0-9a-f]+) ([a-z0-9]+) ([^ ]+) ([^ ]+) (packet:|rule|unknown rule|policy|verdict) ?(.*)$/);
 
 		if (!m)
 			continue;
@@ -129,6 +129,17 @@ export function read(w, text) {
 
 				p.drop = text_of(r[0], r[1], r[2]);
 				p.own = match(r[2], /(saddr|daddr|@)/) != null;
+			}
+		}
+		else if (m[5] == 'unknown rule') {
+			// made after nft monitor started, which then knows only its number. A
+			// table of its own says enough (Kill Switch, Parental Controls); about
+			// one in fw4 the next trace has to tell
+			if (m[3] == 'fw4')
+				w.again = true;
+			else if (match(m[6], /\(verdict drop\)/)) {
+				p.drop = text_of(m[3], m[4], '');
+				p.own = true;
 			}
 		}
 		else if (match(m[6], /^drop/))
