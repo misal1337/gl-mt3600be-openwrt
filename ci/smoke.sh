@@ -135,6 +135,10 @@ grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 
 S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
 
+log "Top Apps: a DNS answer to a device, then traffic for it (cortex-apps)"
+S 'cat > /tmp/apps-send.uc; ucode /tmp/apps-send.uc; sleep 1; ubus call cortex.apps status "{\"ubus_rpc_session\":\"x\"}"; /etc/init.d/cortex-apps restart' < "$TOP/ci/apps-send.uc" | tee "$W/apps.txt"
+for x in YouTube JioHotstar; do grep -q "\"name\": \"$x\"" "$W/apps.txt" || bad "Top Apps: $x not recognised"; done
+
 log "IPv6: DHCPv6 on a new router; an upgrade keeps Passthrough (beryl7-ip6mode)"
 S 'cat > /usr/sbin/beryl7-ip6mode; chmod +x /usr/sbin/beryl7-ip6mode' < "$TOP/files/usr/sbin/beryl7-ip6mode"
 S 'uci -q get network.wan6 >/dev/null || { uci set network.wan6=interface; uci set network.wan6.proto=dhcpv6; uci set network.wan6.device=@wan; uci commit network; }  # the x86 VM has no WAN of its own

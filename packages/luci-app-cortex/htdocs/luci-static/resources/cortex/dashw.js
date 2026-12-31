@@ -75,9 +75,12 @@ function gen(c) {
 	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
 }
 
-/* an app's logo, else its first letter */
+/* an app's logo; a plain protocol (no app known) has an icon */
+const PROTO_ICON = [ [ /^(HTTPS|QUIC|IPsec|ESP|OpenVPN|WireGuard)/i, 'lock' ], [ /^HTTP/i, 'globe' ], [ /^m?DNS|^LLMNR/i, 'waypoints' ], [ /^ICMP/i, 'activity' ],
+	[ /^IGMP/i, 'radio-tower' ], [ /^NTP/i, 'clock' ], [ /^(SSH|Telnet)/i, 'square-terminal' ], [ /^(SMB|FTP|NFS|AFP|rsync)/i, 'hard-drive' ], [ /^SIP/i, 'phone-call' ] ];
+
 function appGlyph(a) {
-	return (a.id && applogos.logo(a.id)) || E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]);
+	return (a.id && applogos.logo(a.id)) || E('span', { 'class': 'u-dapp' }, [ cui.icon(PROTO_ICON.find((x) => x[0].test(a.name))?.[1] || 'network') ]);
 }
 
 /* the ring around an app's tile: its share of all traffic */
