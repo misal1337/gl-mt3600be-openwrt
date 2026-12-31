@@ -1,0 +1,40 @@
+#!/bin/sh
+# Two holes in Linux's IPv6 conntrack let fragments from outside past the
+# firewall: CVE-2026-139281 (a long chain of extension headers) and
+# CVE-2026-157642, "BunkerBuster" (an extension header before the fragment
+# header: firewall and service read different ports). On a kernel without both
+# fixes this drops IPv6 fragments coming in from anywhere but the LAN, before
+# the kernel reassembles them (priority -450, reassembly is -400). Real IPv6
+# traffic is rarely fragmented (some large DNS answers).
+# Checked after every flash: gone once the kernel has the fixes.
+F=/usr/share/nftables.d/table-post/30-neophoenix-frag6.nft
+v=$(uname -r | cut -d- -f1); IFS=. read -r a b c <<EOV
+$v
+EOV
+# the first fixed release of each series; one not named here counts as open
+fixed() {
+	case "$a.$b" in
+	6.6) [ "${c:-0}" -ge 166 ] ;;
+	6.12) [ "${c:-0}" -ge 123 ] ;;
+	6.18) [ "${c:-0}" -ge 69 ] ;;
+	7.3) [ "${c:-0}" -ge 10 ] ;;
+	*) [ "$a" -gt 7 ] || { [ "$a" = 7 ] && [ "$b" -ge 4 ]; } ;;
+	esac
+}
+if ! fixed; then
+	mkdir -p "${F%/*}"
+	cat > "$F" <<'NFT'
+# NeoPhoenix: stopgap for CVE-2026-139281 and CVE-2026-157642
+chain neophoenix_frag6 {
+	type filter hook prerouting priority -450; policy accept;
+	iifname "lo" accept
+	iifname "br-lan*" accept
+	exthdr frag exists counter drop comment "IPv6 fragments from outside (CVE-2026-157642)"
+}
+NFT
+	logger -t neophoenix "kernel $v: IPv6 fragments from outside the LAN are dropped (CVE-2026-157642)"
+else
+	rm -f "$F"
+fi
+fw4 -q reload 2>/dev/null
+exit 0
