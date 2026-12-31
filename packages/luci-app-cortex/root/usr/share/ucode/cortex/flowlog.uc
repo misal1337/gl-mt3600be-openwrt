@@ -2,9 +2,11 @@
 // tested by ci/apps-test.js). Only while it is turned on, only in memory: the
 // newest CHUNKS * CHUNK finished ones and those still open.
 //
-// A line: "last first dir local remote proto port from in out app name", dir
+// A line: "last first dir local remote proto port from in out app name via why", dir
 // "o" (a device opened it) or "i" (somebody on the Internet did), app as in
-// cortex.appcount, name "-" when the device did not ask the router for one.
+// cortex.appcount, name "-" when the device did not ask the router for one;
+// via: the interface it left or came by, why: the number of the reason it was
+// blocked for (cortex.why), "-" when not known.
 //
 // Licensed to the public under the Apache License 2.0.
 'use strict';
@@ -15,10 +17,11 @@ export const CHUNKS = 100;
 const IDLE = 180;           // no traffic for so long: finished
 const MAX_OPEN = 8000;
 const MAX_NAMES = 4000;     // per generation, two are kept
+const MAX_VIAS = 4000;      // the same
 
 // max: how many full chunks are kept
 export function create(max) {
-	return { max: max ?? CHUNKS, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {} };
+	return { max: max ?? CHUNKS, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
 };
 
 // what a device asked for: its own lookup first, then anybody's
@@ -50,14 +53,39 @@ function name_of(fl, client, ip) {
 	return fl.names[own] ?? fl.old[own] ?? fl.names[ip] ?? fl.old[ip] ?? '-';
 }
 
-function line(key, f) {
-	return f[1] + ' ' + f[0] + ' ' + key + ' ' + f[2] + ' ' + f[3] + ' ' + f[4] + ' ' + f[5];
+// the interface of a new connection: "o local remote proto port", or "i
+// remote" (what was opened from outside goes back the way it came)
+export function via(fl, key, dev) {
+	if (fl.nv >= MAX_VIAS) {
+		fl.vold = fl.vias;
+		fl.vias = {};
+		fl.nv = 0;
+	}
+
+	if (fl.vias[key] == null)
+		fl.nv++;
+
+	fl.vias[key] = dev;
+};
+
+function via_of(fl, w) {
+	const k = w[0] == 'o' ? w[0] + ' ' + w[1] + ' ' + w[2] + ' ' + w[3] + ' ' + w[4] : 'i ' + w[2];
+
+	return fl.vias[k] ?? fl.vold[k] ?? '-';
+}
+
+function line(fl, key, f) {
+	// (the kernel's note is read after the first bytes were counted)
+	if (f[6] == '-')
+		f[6] = via_of(fl, split(key, ' '));
+
+	return f[1] + ' ' + f[0] + ' ' + key + ' ' + f[2] + ' ' + f[3] + ' ' + f[4] + ' ' + f[5] + ' ' + f[6] + ' ' + f[7];
 }
 
 function finish(fl, key) {
 	const f = fl.open[key];
 
-	push(fl.cur, line(key, f));
+	push(fl.cur, line(fl, key, f));
 	fl.from = fl.from == null ? f[1] : min(fl.from, f[1]);
 	delete fl.open[key];
 	fl.n--;
@@ -72,6 +100,18 @@ function finish(fl, key) {
 	}
 }
 
+// reasons that became known later: fn(dir, local, remote, proto, port)
+export function explain(fl, fn) {
+	const k = keys(fl.open);
+
+	for (let i = 0; i < length(k); i++)
+		if (fl.open[k[i]][7] == '-') {
+			const w = split(k[i], ' ');
+
+			fl.open[k[i]][7] = fn(w[0], w[1], w[2], w[3], w[4]) ?? '-';
+		}
+};
+
 // those without traffic for `idle` seconds are finished
 export function sweep(fl, now, idle) {
 	const k = keys(fl.open), limit = idle ?? IDLE;
@@ -82,21 +122,28 @@ export function sweep(fl, now, idle) {
 };
 
 // w: the fields of the traffic monitor's line (cortex.appcount)
-export function add(fl, w, app, now) {
+// why: the number of a reason, for a blocked one. Returns whether it is a new one
+export function add(fl, w, app, now, why) {
 	const key = w[0] + ' ' + w[1] + ' ' + w[2] + ' ' + w[3] + ' ' + w[4] + ' ' + w[5];
 	let f = fl.open[key];
+	const fresh = f == null;
 
-	if (f == null) {
+	if (fresh) {
 		for (let idle = 60; fl.n >= MAX_OPEN && idle >= 0; idle -= 30)
 			sweep(fl, now, idle);
 
-		f = fl.open[key] = [ now, now, 0, 0, app, name_of(fl, w[1], w[2]) ];
+		f = fl.open[key] = [ now, now, 0, 0, app, name_of(fl, w[1], w[2]), '-', '-' ];
 		fl.n++;
 	}
 
 	f[1] = now;
 	f[2] += +w[6];
 	f[3] += +w[7];
+
+	if (why != null)
+		f[7] = why;
+
+	return fresh;
 };
 
 // what a page needs to know: the finished ones by chunk (an unchanged chunk
@@ -109,7 +156,7 @@ export function overview(fl) {
 
 	// (an answer over ubus has at most 1 MB)
 	for (let i = max(0, length(k) - 3000); i < length(k); i++)
-		push(o, line(k[i], fl.open[k[i]]));
+		push(o, line(fl, k[i], fl.open[k[i]]));
 
 	return { max: CHUNK * fl.max, chunks: c, cur: join('\n', fl.cur), open: join('\n', o) };
 };

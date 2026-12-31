@@ -36,7 +36,7 @@ return view.extend({
 	render([ , snap, periods, protos ]) {
 		this.snap = snap;
 		this.period = '';
-		this.view = cui.store('cortex.ins.view') == 'flows' ? 'flows' : 'activity';
+		this.view = /(?:^#|&)client=/.test(location.hash) || cui.store('cortex.ins.view') == 'flows' ? 'flows' : 'activity';
 		this.mode = cui.store('cortex.ins.mode') == 'clients' ? 'clients' : 'apps';
 		this.stats = cui.store('cortex.ins.stats') ?? true;
 		this.range = cui.store('cortex.ins.range') || '1d';
@@ -73,6 +73,12 @@ return view.extend({
 		this.table = new cui.Table([], { id: 'ins' });
 		this.chartBox = E('div', { 'class': 'u-ins-chart', 'style': this.stats === false ? '' : `min-height:${+h.chart || 280}px` });
 		this.fl = new flows.Flows(this);
+
+		/* from a device's page: its flows */
+		const mac = /(?:^#|&)client=([0-9A-Fa-f:]{17})(?:&|$)/.exec(location.hash)?.[1];
+
+		if (mac)
+			this.fl.filters.client = [ snap.clients.filter((c) => c.mac == mac.toUpperCase())[0]?.display || mac ];
 		this.flows = this.fl.node;
 		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 

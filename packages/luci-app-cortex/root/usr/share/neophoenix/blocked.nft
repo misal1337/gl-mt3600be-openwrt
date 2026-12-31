@@ -1,8 +1,13 @@
-# Insights > Flows, blocked connections (cortex-apps loads this only while
-# Flows is on). A new connection is noted when it comes in and the note taken
-# away when it gets through to the router or out again: what stays was
-# blocked, by whichever rule. Only new connections come here; the sets have an
-# end, so a scan cannot fill the memory. o: from the LAN, i: from outside.
+# Insights > Flows, what the firewall says about new connections (cortex-apps
+# loads this only while Flows is on). Only new connections come here; the sets
+# have an end, so a scan cannot fill the memory. o: from the LAN, i: from outside.
+#
+# o4..i6: a new connection is noted when it comes in and the note taken away
+# when it gets through to the router or out again: what stays was blocked, by
+# whichever rule. wo, wi: the interface it left or came by. t: the way of a few
+# of them through the rules is shown to cortex-apps (nftrace), once per address
+# and port in ten minutes: from outside any, from the LAN one that was blocked
+# before. That names the rule that blocked it.
 table inet np_blocked
 delete table inet np_blocked
 table inet np_blocked {
@@ -10,11 +15,26 @@ table inet np_blocked {
 	set o6 { type ipv6_addr . ipv6_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 5m; size 1024; counter; }
 	set i4 { type ipv4_addr . ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 5m; size 1024; counter; }
 	set i6 { type ipv6_addr . ipv6_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 5m; size 1024; counter; }
+	set wo4 { type ipv4_addr . ipv4_addr . inet_proto . inet_service . ifname; flags dynamic,timeout; timeout 2m; size 2048; }
+	set wo6 { type ipv6_addr . ipv6_addr . inet_proto . inet_service . ifname; flags dynamic,timeout; timeout 2m; size 2048; }
+	set wi4 { type ipv4_addr . ifname; flags dynamic,timeout; timeout 2m; size 1024; }
+	set wi6 { type ipv6_addr . ifname; flags dynamic,timeout; timeout 2m; size 1024; }
+	set t4 { type ipv4_addr . ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 10m; size 256; }
+	set t6 { type ipv6_addr . ipv6_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 10m; size 256; }
 	chain note {
-		iifname "br-*" meta nfproto ipv4 update @o4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst } return
-		iifname "br-*" update @o6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst } return
+		iifname "br-*" goto lan
+		meta nfproto ipv4 add @wi4 { ct original ip saddr . iifname }
+		meta nfproto ipv6 add @wi6 { ct original ip6 saddr . iifname }
+		meta nfproto ipv4 ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst != @t4 limit rate 40/minute burst 5 packets add @t4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst } meta nftrace set 1
+		meta nfproto ipv6 ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst != @t6 limit rate 40/minute burst 5 packets add @t6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst } meta nftrace set 1
 		meta nfproto ipv4 update @i4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst } return
 		update @i6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst }
+	}
+	chain lan {
+		meta nfproto ipv4 ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst @o4 ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst != @t4 limit rate 40/minute burst 5 packets add @t4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst } meta nftrace set 1
+		meta nfproto ipv6 ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst @o6 ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst != @t6 limit rate 40/minute burst 5 packets add @t6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst } meta nftrace set 1
+		meta nfproto ipv4 update @o4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst } return
+		update @o6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst }
 	}
 	chain through {
 		meta nfproto ipv4 delete @o4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst }
@@ -22,7 +42,11 @@ table inet np_blocked {
 		meta nfproto ipv6 delete @o6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst }
 		meta nfproto ipv6 delete @i6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst }
 	}
+	chain by {
+		meta nfproto ipv4 add @wo4 { ct original ip saddr . ct original ip daddr . meta l4proto . ct original proto-dst . oifname }
+		meta nfproto ipv6 add @wo6 { ct original ip6 saddr . ct original ip6 daddr . meta l4proto . ct original proto-dst . oifname }
+	}
 	chain pre { type filter hook prerouting priority -190; policy accept; ct state new iifname != "lo" meta pkttype host jump note; }
 	chain in { type filter hook input priority 300; policy accept; ct state new iifname != "lo" jump through; }
-	chain post { type filter hook postrouting priority 300; policy accept; ct state new jump through; }
+	chain post { type filter hook postrouting priority 300; policy accept; ct state new iifname "br-*" oifname != "br-*" jump by; ct state new jump through; }
 }

@@ -490,6 +490,12 @@
 					push(cxNotes, { id: key, icon: 'ethernet-port', title: _('USB Ethernet adapter connected'), text: [
 						sprintf(_('%s is connected by USB, as %s.'), trim(fs.readfile(ud + '/product') ?? '') || _('A USB Ethernet adapter'), ifn) ] });
 				}
+				/* somebody keeps trying on an open port (cortex-apps; Insights > Flows) */
+				for (let x in reverse(type(nj?.notes) == 'array' ? nj.notes : []))
+					if (x?.kind == 'knock' && type(x.id) == 'string')
+						push(cxNotes, { id: x.id, t: x.t, icon: 'shield', title: sprintf(_('Repeated attempts: %s'), x.service ?? x.port ?? '?'), text: [
+							sprintf(_('%s connected to %s (%s) %d times within an hour. That is how passwords are guessed.'), x.remote ?? '?', x.service ?? '?', x.local ?? '?', x.n ?? 0),
+							_('If you do not know this address: use a long password there, or close the port forward and connect by VPN.') ] });
 				for (let x in reverse(type(nj?.notes) == 'array' ? nj.notes : []))
 					if (x?.kind == 'isp' && type(x.id) == 'string')
 						push(cxNotes, { id: x.id, t: x.t, icon: 'globe', title: _('Primary WAN: ISP changed'), text: [
