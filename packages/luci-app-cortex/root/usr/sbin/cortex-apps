@@ -149,7 +149,8 @@ const conn = ubus.connect();
 if (!conn)
 	die('cortex-apps: no ubus connection');
 
-const obj = conn.publish('cortex.apps', { status: { call: () => status(st, time()) } });
+// (uhttpd adds the session to every call; not declared, ubus refuses it)
+const obj = conn.publish('cortex.apps', { status: { args: { ubus_rpc_session: '' }, call: () => status(st, time()) } });
 
 if (!obj)
 	die(`cortex-apps: publish failed: ${ubus.error()}`);
