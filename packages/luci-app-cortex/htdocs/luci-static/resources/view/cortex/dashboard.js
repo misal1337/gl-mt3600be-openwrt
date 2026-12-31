@@ -1317,11 +1317,11 @@ return view.extend({
 	},
 
 	/* Top Apps and the Application card: the last 24 hours per app from the
-	   app counter (cortex-apps); while it has nothing yet, the bandwidth
+	   app counter (cortex-apps), devices only; without it the bandwidth
 	   monitor's totals per protocol and port */
 	loadApps() {
 		return L.resolveDefault(callApps(), null).then((r) => {
-			if (!r?.updated || !r.apps?.length)
+			if (!r || !('apps' in r))
 				return this.loadPorts();
 
 			const by = {};
@@ -1337,7 +1337,7 @@ return view.extend({
 				e.tx += a.tx;
 			});
 			this.apps = this.appList(by);
-			this.apps.span = [ r.since * 1000, r.updated * 1000 ];
+			this.apps.span = r.updated ? [ r.since * 1000, r.updated * 1000 ] : null;
 		});
 	},
 

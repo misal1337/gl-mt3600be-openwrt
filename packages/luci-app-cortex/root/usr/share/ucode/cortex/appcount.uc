@@ -202,9 +202,11 @@ export function classify(st, client, remote, proto, port, now) {
 	return '#' + proto + '/' + port;
 };
 
-// One datagram of the traffic monitor: "local remote proto port in out" per
-// line, the bytes since it last read that connection
-export function count(st, data, now) {
+// One datagram of the traffic monitor, a line per connection: "o" or "i" (who
+// opened it), local, remote, protocol, port, the opener's port, bytes in and
+// out since it last read it. own: the router's addresses, not counted; each:
+// called with the fields and the app
+export function count(st, data, now, own, each) {
 	const lines = split(data, '\n');
 	const h = now - now % 3600;
 	let seen = 0;
@@ -224,15 +226,18 @@ export function count(st, data, now) {
 	for (let i = 0; i < length(lines); i++) {
 		const w = split(lines[i], ' ');
 
-		if (length(w) != 6)
+		if (length(w) != 8 || own?.[w[1]] || own?.[w[2]])
 			continue;
 
-		const id = classify(st, w[0], w[1], w[2], w[3], now);
+		const id = classify(st, w[1], w[2], w[3], w[4], now);
 		const s = sums[id] ?? (sums[id] = [ 0, 0 ]);
 
-		s[0] += +w[4];
-		s[1] += +w[5];
+		s[0] += +w[6];
+		s[1] += +w[7];
 		seen++;
+
+		if (each)
+			each(w, id);
 	}
 
 	if (seen) {

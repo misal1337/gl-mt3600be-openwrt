@@ -7,3 +7,9 @@
 	logger -t nlbwmon "Reloading nlbwmon due to $ACTION of $INTERFACE ($DEVICE)"
 }
 
+# NeoPhoenix: a new prefix on a connection whose /64 the devices share (the
+# service restarts only when its addresses changed)
+[ "$ACTION" = ifupdate ] && grep -qxF "$INTERFACE" /tmp/run/nlbwmon.shared6 2>/dev/null &&
+	/etc/init.d/nlbwmon enabled && /etc/init.d/nlbwmon reload
+exit 0
+
