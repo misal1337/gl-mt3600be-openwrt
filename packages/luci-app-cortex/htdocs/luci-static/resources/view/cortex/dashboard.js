@@ -17,6 +17,7 @@
 'require cortex.update as update';
 'require cortex.vpnlogos as vpnlogos';
 'require cortex.doh as doh';
+'require cortex.ddns as ddns';
 
 /*
  * Cortex dashboard (UniFi Network 11.1 layout): the console column (this
@@ -350,7 +351,8 @@ return view.extend({
 		return box;
 	},
 
-	/* DDNS names with an issued SSL certificate (Settings › Internet ›
+	/* per DDNS name with an issued SSL certificate the logo of who issued it, and
+	   its tip: the name, its Dynamic DNS service, the issuer (Settings › Internet ›
 	   Dynamic DNS), per address family (v4 = A records, v6 = AAAA), of the
 	   connection shown only (its IPv6 half included: wan and wan6) */
 	sslNames(fam, iface) {
@@ -358,22 +360,27 @@ return view.extend({
 		const b = base(iface);
 		if (!b)
 			return [];
-		const have = new Set(this.certs.filter((c) => c.exists && (c.enabled || c.manual)).map((c) => c.domain));
+		const have = new Map(this.certs.filter((c) => c.exists && (c.enabled || c.manual)).map((c) => [ c.domain, c ]));
 		return uci.sections('ddns', 'service').filter((d) => d.enabled == '1' && (fam == 6) == (d.use_ipv6 == '1') && base(d.ip_network || d.interface) == b)
-			.map((d) => d.lookup_host).filter((h) => h && have.has(h))
-			.filter((h, i, a) => a.indexOf(h) == i);
+			.filter((d, i, a) => have.has(d.lookup_host) && a.findIndex((x) => x.lookup_host == d.lookup_host) == i)
+			.map((d) => {
+				const c = have.get(d.lookup_host), ca = ddns.ca(c);
+				return { logo: ddns.caLogo(c), tip: [ d.lookup_host, _('DDNS: %s').format(ddns.service(d.service_name)), ca ? _('SSL: %s').format(ca) : '' ].filter(Boolean).join('\n') };
+			});
 	},
 
-	/* an address with a padlock after it when a certificate covers it */
+	/* an address with the logo of the certificate's issuer after it when one covers
+	   it (a padlock for an issuer without a logo) */
 	addr(text, fam, iface, slot) {
 		const names = text ? this.sslNames(fam, iface) : [];
 		if (!text) return '-';
-		if (slot) return this.ipHold(slot, `${text} ${names.join()}`, null, () => this.addr(text, fam, iface));
+		if (slot) return this.ipHold(slot, `${text} ${names.map((x) => x.tip).join()}`, null, () => this.addr(text, fam, iface));
 		const t = cui.addr(text, true);
 		if (!names.length) return t;
 		/* (at the end, under those of the DNS rows) */
 		return E('span', { 'class': 'u-addr' }, [ t,
-			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.join(', ') }, [ cui.icon('lock') ]) ]);
+			E('a', { 'class': 'u-ssl', 'href': L.url('admin/settings/internet'), 'data-tip': names.map((x) => x.tip).join('\n\n') },
+				Array.from(new Set(names.map((x) => x.logo))).map((l) => l ? vpnlogos.logo(l, 'u-calogo') : cui.icon('lock'))) ]);
 	},
 
 	render([ , snap, st, periods, interval, chanai, upd, lat, protos, sqm, isp, devIcons ]) {

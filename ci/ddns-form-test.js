@@ -4,6 +4,7 @@
 'use strict';
 const fs = require('fs'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js'), 'utf8');
+const names = new Function('baseclass', '_', fs.readFileSync(path.join(__dirname, '../packages/luci-app-cortex/htdocs/luci-static/resources/cortex/ddns.js'), 'utf8'))({ extend: (o) => o }, (s) => s);
 let bad = 0;
 const ok = (name, got, want) => {
 	const a = JSON.stringify(got), b = JSON.stringify(want);
@@ -35,8 +36,8 @@ function run(entries, act, addr = '198.51.100.7') {
 		put: (c, s, o, v) => { if (v == null || v === '') delete db[c][s][o]; else db[c][s][o] = v; } };
 	const ui = { showModal: (t, n) => { }, hideModal() {}, addNotification() {} };
 	const E2 = (tag, attr, kids) => { if (tag == 'button' && attr?.click) buttons.push([ String(kids), attr.click ]); return E(tag, attr); };
-	const M = new Function('baseclass', 'dom', 'fs', 'uci', 'ui', 'data', 'set', 'wan', 'rpc', 'E', '_', 'L', 'window', 'document', src)(
-		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: () => () => Promise.resolve([]) }, E2, (s) => s,
+	const M = new Function('baseclass', 'dom', 'fs', 'uci', 'ui', 'data', 'set', 'wan', 'rpc', 'ddns', 'E', '_', 'L', 'window', 'document', src)(
+		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: () => () => Promise.resolve([]) }, names, E2, (s) => s,
 		{ toArray: (x) => x == null ? [] : Array.isArray(x) ? x : [ x ], resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, { clearTimeout() {}, setTimeout() {} }, {});
 	M.have = { ddns: true, acme: true };
 	M.providers = [ 'desec.io', 'duckdns.org', 'dynv6.com', 'he.net', 'no-ip.com', 'cloudflare.com-v4' ];

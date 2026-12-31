@@ -265,6 +265,9 @@ span.u-dpick-logo { display: none; }
 .u-addr .u-v6 { min-width: 0; }
 .u-ssl { display: inline-flex; flex: none; color: var(--u-green); }
 .u-ssl svg { width: 14px; height: 14px; }
+.u-ssl { gap: 3px; }
+/* its tip has a line each for the name, the DDNS service and the SSL provider */
+.u-ssl[data-tip]:not(input):not(select):not(textarea):hover::after { white-space: pre-line; }
 
 /* ISP panel (dashboard ispPanel): SLA target status dot, a gap between targets */
 .u-sla-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--u-green); vertical-align: 1px; }
