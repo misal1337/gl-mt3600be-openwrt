@@ -6,10 +6,15 @@
 // which address is which app; the traffic monitor (nlbwmon, patched) sends
 // what each connection carried to SOCK. Both meet in cortex.appcount. A
 // device with encrypted DNS of its own, or in a VPN of its own, is counted by
-// protocol only.
+// protocol only. The router's own traffic is left out.
+//
+// Insights > Flows, off unless turned on there: the devices' connections with
+// the names they looked up, in memory only (cortex.flowlog).
 //
 // ubus: cortex.apps status -> { since, updated, apps: [ { id, name, rx, tx } ] }
 //   (id "#6/443": no app known, protocol/port). Off: uci cortex.apps.enabled=0
+//   flows -> { on, max, names, chunks, cur, open }, flow_chunk { seq } -> { text }
+//   flows_set { on }: uci cortex.apps.flows; off forgets them all. flows_clear
 //
 // Licensed to the public under the Apache License 2.0.
 'use strict';
@@ -17,8 +22,10 @@
 import * as socket from 'socket';
 import * as uloop from 'uloop';
 import * as ubus from 'ubus';
-import { readfile, lsdir, unlink } from 'fs';
+import { readfile, lsdir, unlink, popen } from 'fs';
+import { cursor } from 'uci';
 import { create, answer, learn, count, status } from 'cortex.appcount';
+import * as flowlog from 'cortex.flowlog';
 
 const SOCK = '/var/run/cortex-apps.sock';
 const CATALOG = '/usr/share/neophoenix/apps.json';
@@ -65,6 +72,7 @@ if (!cat?.apps)
 	die(`cortex-apps: ${CATALOG} is missing or broken`);
 
 const st = create(cat);
+let flows = cursor().get('cortex', 'apps', 'flows') == '1' ? flowlog.create() : null;
 
 uloop.init();
 
@@ -84,8 +92,15 @@ function on_dns(s) {
 		const udp = v4 ? (ord(p, 0) & 15) * 4 : 40;
 		const a = length(p) > udp + 8 ? answer(substr(p, udp + 8)) : null;
 
-		if (a)
-			learn(st, v4 ? addr_at(p, 16, 4) : addr_at(p, 24, 16), a.name, a.ips, time());
+		if (!a)
+			continue;
+
+		const client = v4 ? addr_at(p, 16, 4) : addr_at(p, 24, 16);
+
+		learn(st, client, a.name, a.ips, time());
+
+		if (flows)
+			flowlog.learn(flows, client, a.name, a.ips);
 	}
 }
 
@@ -123,24 +138,53 @@ function tap() {
 	}
 }
 
-tap();
-uloop.interval(60000, tap);
+// the router's own addresses: its probes and updates are nobody's app
+let own = {};
+
+function own_addrs() {
+	const p = popen('ip -o addr show 2>/dev/null');
+	const a = {};
+
+	for (let l = p?.read('line'); length(l); l = p.read('line')) {
+		const m = match(l, /inet6? ([0-9a-f.:]+)/);
+
+		if (m)
+			a[m[1]] = true;
+	}
+
+	p?.close();
+
+	if (length(a))
+		own = a;
+}
+
+function minute() {
+	tap();
+	own_addrs();
+}
+
+minute();
+uloop.interval(60000, minute);
+uloop.interval(30000, () => { if (flows) flowlog.sweep(flows, time()); });
 
 unlink(SOCK);
 
-const flows = socket.create(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
+const inbox = socket.create(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
 
-if (!flows || !flows.bind({ family: socket.AF_UNIX, path: SOCK }))
+if (!inbox || !inbox.bind({ family: socket.AF_UNIX, path: SOCK }))
 	die(`cortex-apps: ${SOCK}: ${socket.error()}`);
 
-uloop.handle(flows, () => {
+uloop.handle(inbox, () => {
+	const now = time();
+	const each = flows ? (w, id) => flowlog.add(flows, w, id, now) : null;
+
 	for (let i = 0; i < 64; i++) {
-		const d = flows.recv(32768);
+		const d = inbox.recv(32768);
 
 		if (d == null || !length(d))
 			break;
 
-		count(st, d, time());
+		count(st, d, now, own, each);
 	}
 }, uloop.ULOOP_READ);
 
@@ -150,7 +194,31 @@ if (!conn)
 	die('cortex-apps: no ubus connection');
 
 // (uhttpd adds the session to every call; not declared, ubus refuses it)
-const obj = conn.publish('cortex.apps', { status: { args: { ubus_rpc_session: '' }, call: () => status(st, time()) } });
+const S = { ubus_rpc_session: '' };
+const names = {};
+
+for (let id, a in cat.apps)
+	names[id] = a.name;
+
+const obj = conn.publish('cortex.apps', {
+	status: { args: S, call: () => status(st, time()) },
+	flows: { args: S, call: () => flows ? { on: true, names: names, ...flowlog.overview(flows) } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
+	flow_chunk: { args: { ...S, seq: 0 }, call: (req) => flows ? flowlog.chunk(flows, req.args.seq) : { text: null } },
+	flows_clear: { args: S, call: () => { if (flows) flows = flowlog.create(); return { on: flows != null }; } },
+	flows_set: {
+		args: { ...S, on: false },
+		call: (req) => {
+			const on = req.args.on == true, c = cursor();
+
+			c.set('cortex', 'apps', 'apps');
+			c.set('cortex', 'apps', 'flows', on ? '1' : '0');
+			c.commit('cortex');
+			flows = on ? (flows ?? flowlog.create()) : null;
+
+			return { on: on };
+		}
+	}
+});
 
 if (!obj)
 	die(`cortex-apps: publish failed: ${ubus.error()}`);

@@ -5,11 +5,12 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
+'require cortex.flows as flows';
 
 /*
  * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),
  * per client and per application (protocol/port), for the current or a
- * stored accounting period. Licensed to the public under the Apache
+ * stored accounting period; Flows is cortex/flows.js. Licensed to the public under the Apache
  * License 2.0.
  */
 
@@ -63,18 +64,24 @@ return view.extend({
 				cui.store('cortex.ins.view', v);
 				this.drawSide();
 				this.draw();
+				if (v == 'flows') this.fl.fetch();
+				else this.fl.panel.close();
 			}),
 			this.sideBox
 		]);
 
 		this.table = new cui.Table([], { id: 'ins' });
 		this.chartBox = E('div', { 'class': 'u-ins-chart', 'style': this.stats === false ? '' : `min-height:${+h.chart || 280}px` });
-		this.flows = E('div', { 'class': 'u-ins-flows' });
+		this.fl = new flows.Flows(this);
+		this.flows = this.fl.node;
 		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 
 		this.drawSide();
 		this.fetch();
-		data.poll(() => this.period ? Promise.resolve() : this.fetch(), 30);
+		if (this.view == 'flows') this.fl.fetch();
+		data.poll(() => this.view == 'flows' ? this.fl.fetch() : this.period ? Promise.resolve() : this.fetch(), 30);
+		/* (a device's new addresses) */
+		data.poll(() => this.view == 'flows' ? data.load().then((s) => { this.snap = s; this.fl.clientsOf(); }) : Promise.resolve(), 120);
 
 		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flows, this.body ]);
 	},
@@ -83,8 +90,7 @@ return view.extend({
 	 * The side column of the selected view. Activity (10.6): Stats with the
 	 * Internet Activity metric, the 30m..1M range, Anchor by, the anchor's
 	 * filter list and Clear Filters; the nlbwmon accounting period is a
-	 * separate, labelled choice because it is not a sliding window. Flows:
-	 * the flow filters, disabled because fw4 keeps no flow log.
+	 * separate, labelled choice because it is not a sliding window.
 	 */
 	drawSide() {
 		const flows = this.view == 'flows';
@@ -93,42 +99,7 @@ return view.extend({
 		this.body.hidden = flows;
 
 		if (flows) {
-			const noFlows = _('The firewall does not log flows on this router.');
-			const off = (id, title, keys) => cui.group(`ins.f.${id}`, title, keys.map((k) => {
-				const box = cui.check(k, null, false, () => {});
-
-				box.classList.add('u-fdis');
-				box.setAttribute('data-tip', noFlows);
-				box.querySelector('input').disabled = true;
-
-				return box;
-			}));
-
-			/* IN02: the per-field source and destination filters, folded
-			   and disabled like the rest of this view */
-			const field = (title) => E('section', { 'class': 'u-fgrp shut u-fdis', 'data-tip': noFlows }, [
-				E('button', { 'type': 'button', 'class': 'u-fgrp-head', 'disabled': '', 'aria-expanded': 'false' }, [ E('span', {}, [ title ]), data.icon('chevron-up') ]) ]);
-			/* G07: Flows opens on Blocked, as in 10.6 */
-			const kind = cui.group('ins.f.kind', _('Flows'), [ E('div', { 'class': 'u-fradios', 'data-tip': noFlows }, [ [ _('Blocked'), true ], [ _('Threats'), false ] ].map(([ label, on ]) =>
-				E('label', { 'class': 'u-fcheck u-fdis' }, [ E('input', { 'type': 'radio', 'name': 'ins-fkind', 'disabled': '', 'checked': on ? '' : null }), E('span', {}, [ label ]) ]))) ]);
-
-			dom.content(this.sideBox, [
-				this.search,
-				E('div', { 'class': 'u-ins-ranges', 'data-tip': noFlows }, [ cui.cap([ '1h', '1D', '1W', '1M' ].map((id) => ({ id, label: id })), '1D', () => {}, 'u-cap-sm u-cap-off') ]),
-				off('risk', _('Risk'), [ _('Low'), _('Suspicious'), _('Concerning'), _('High') ]),
-				kind,
-				off('dir', _('Direction'), [ _('Incoming'), _('Outgoing'), _('Internal') ]),
-				off('src', _('Source'), [ _('Clients'), _('Zones'), _('IP Address') ]),
-				...[ _('Source Zone'), _('Source Network'), _('Source MAC'), _('Source IP'), _('Source Port'), _('Source Region') ].map(field),
-				off('dst', _('Destination'), [ _('Applications'), _('Regions'), _('Domains') ]),
-				...[ _('Destination Zone'), _('Destination Network'), _('Destination MAC'), _('Destination IP'), _('Destination Port'), _('Destination Region') ].map(field),
-				/* IN05: the list actions, disabled while there is no flow list */
-				cui.links([ [ _('Clear Filters'), null, true ], [ _('Download'), null, true, noFlows ], [ _('Customize Columns'), null, true, noFlows ] ])
-			]);
-			dom.content(this.flows, E('div', { 'class': 'u-ins-fempty' }, [
-				E('strong', {}, [ _('No Blocked Flows') ]),
-				E('span', {}, [ _('This router does not log firewall flows, so blocked connections are not recorded here. Traffic totals are under Activity.') ])
-			]));
+			dom.content(this.sideBox, this.fl.side());
 			return;
 		}
 
