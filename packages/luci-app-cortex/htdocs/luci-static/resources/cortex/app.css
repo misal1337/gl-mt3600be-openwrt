@@ -528,7 +528,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-empty.sm { padding: 16px; }
 .u-empty.sm .cx-icon { width: 28px; height: 28px; margin-bottom: 2px; }
 
-@media (max-width: 1000px) {
+@media (max-width: 860px) {
 	.u-dash { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -971,7 +971,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wtech-l { display: flex; align-items: center; gap: 8px; color: var(--u-t2); font-size: 11px; line-height: 20px; }
 .u-wtech-l > i { width: 8px; height: 8px; border-radius: 2px; }
 .u-wtech-l > :last-child { margin-left: auto; color: var(--u-t3); }
-@media (max-width: 1000px) {
+@media (max-width: 860px) {
 	.u-dgrid { grid-template-columns: minmax(0, 1fr); }
 }
 .u-cgrid { position: relative; }
