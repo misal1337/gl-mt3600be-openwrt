@@ -608,12 +608,22 @@ span.u-logo, span.u-login-logo {
 /* Blur IPs (blur.ut marks the addresses). A field: its text only, and
    readable while it is being edited. Safari does not filter parts of a
    drawing: left out there. */
-np-ip, [data-np-ip]:not(input):not(select):not(textarea) { transition: filter .2s var(--u-ease); }
+/* (only while the switch is moved, [data-cx-blurring]: an address that comes
+   later is blurred from the first moment) */
+[data-cx-blurring] :is(np-ip, [data-np-ip], .u-v6) { transition: filter .6s ease-in-out, color .6s ease-in-out, text-shadow .6s ease-in-out; }
 [data-cx-blur] np-ip, [data-cx-blur] [data-np-ip]:not(input):not(select):not(textarea) { filter: blur(.42em); }
+/* an address in a box that cuts it off (cui.addr): the box is blurred, not the
+   text in it, or the blur ends in a hard edge. No fade at its end then: the
+   mask would cut too */
+[data-cx-blur] .u-v6:has(np-ip, [data-np-ip]) { filter: blur(.42em); -webkit-mask-image: none; mask-image: none; }
+[data-cx-blur] .u-v6 :is(np-ip, [data-np-ip]) { filter: none; }
+/* (under a device's name: a few pixels past the cell's narrow edge) */
+[data-cx-blur] .u-tbl td.u-c-name:has(np-ip, [data-np-ip]) { overflow: clip; overflow-clip-margin: 10px; }
 [data-cx-blur] :is(input, select, textarea)[data-np-ip]:not(:focus) { color: transparent !important; text-shadow: 0 0 .7em var(--u-t1); }
 [data-cx-blur] :is(input, textarea)[data-np-ip]:not(:focus)::placeholder { color: transparent; text-shadow: 0 0 .7em var(--u-t3); }
 [data-cx-blur] [data-np-tip]:not(input):not(select):not(textarea):hover::after { color: transparent; text-shadow: 0 0 .7em var(--u-tip-fg); }
 @supports (font: -apple-system-body) { [data-cx-blur] svg [data-np-ip] { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { [data-cx-blurring] :is(np-ip, [data-np-ip], .u-v6) { transition: none; } }
 .u-um-ver { padding: 8px 8px 2px; border-top: 1px solid var(--u-div); margin-top: 4px; }
 
 /* rail */

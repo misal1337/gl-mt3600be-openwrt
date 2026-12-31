@@ -141,12 +141,24 @@
 		document.querySelectorAll(INPUT).forEach(field);
 	}
 
-	function set(on) {
+	/* slow: by the switch, seen to happen (not when a page opens). The marks are
+	   made and drawn sharp first, or there is nothing to fade from */
+	var timer = 0;
+	function set(on, slow) {
 		if (on == !!obs) return;
+		if (slow) {
+			root.setAttribute('data-cx-blurring', '');
+			clearTimeout(timer);
+			timer = setTimeout(function() { root.removeAttribute('data-cx-blurring'); }, 700);
+		}
 		if (on) {
-			root.setAttribute('data-cx-blur', '');
+			if (!slow) root.setAttribute('data-cx-blur', '');
 			scan(document);
 			document.querySelectorAll(INPUT).forEach(field);
+			if (slow) {
+				document.querySelectorAll('np-ip, [data-np-ip], .u-v6').forEach(function(e) { getComputedStyle(e).filter; });
+				root.setAttribute('data-cx-blur', '');
+			}
 			obs = new MutationObserver(seen);
 			obs.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [ 'title', 'data-tip' ] });
 		}
@@ -167,7 +179,7 @@
 
 	window.cortexSetBlur = function(on) {
 		try { document.cookie = 'cx_blur=' + (on ? '1; max-age=31536000' : '; max-age=0') + '; path=/; SameSite=Lax'; } catch (e) {}
-		set(on);
+		set(on, true);
 	};
 	set(root.hasAttribute('data-cx-blur'));
 })();
