@@ -16,8 +16,9 @@ const IDLE = 180;           // no traffic for so long: finished
 const MAX_OPEN = 8000;
 const MAX_NAMES = 4000;     // per generation, two are kept
 
-export function create() {
-	return { open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {} };
+// max: how many full chunks are kept
+export function create(max) {
+	return { max: max ?? CHUNKS, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {} };
 };
 
 // what a device asked for: its own lookup first, then anybody's
@@ -66,7 +67,7 @@ function finish(fl, key) {
 		fl.cur = [];
 		fl.from = null;
 
-		if (length(fl.chunks) > CHUNKS)
+		if (length(fl.chunks) > fl.max)
 			shift(fl.chunks);
 	}
 }
@@ -110,7 +111,7 @@ export function overview(fl) {
 	for (let i = max(0, length(k) - 3000); i < length(k); i++)
 		push(o, line(k[i], fl.open[k[i]]));
 
-	return { max: CHUNK * CHUNKS, chunks: c, cur: join('\n', fl.cur), open: join('\n', o) };
+	return { max: CHUNK * fl.max, chunks: c, cur: join('\n', fl.cur), open: join('\n', o) };
 };
 
 export function chunk(fl, seq) {

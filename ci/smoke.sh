@@ -136,10 +136,11 @@ grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
 
 log "Top Apps: a DNS answer to a device, then traffic for it (cortex-apps)"
-S 'cat > /tmp/apps-send.uc; ubus call cortex.apps flows; ubus call cortex.apps flows_set "{\"on\":true}"; ucode /tmp/apps-send.uc; sleep 1; ubus call cortex.apps status "{\"ubus_rpc_session\":\"x\"}"; echo FLOWS; ubus call cortex.apps flows "{\"ubus_rpc_session\":\"x\"}"; ubus call cortex.apps flows_set "{\"on\":false}"; ubus call cortex.apps flows; /etc/init.d/cortex-apps restart' < "$TOP/ci/apps-send.uc" | tee "$W/apps.txt"
+S 'cat > /tmp/apps-send.uc; ubus call cortex.apps flows; ubus call cortex.apps flows_set "{\"on\":true}"; nft list table inet np_blocked >/dev/null 2>&1 && echo BLOCKED-NOTED; ucode /tmp/apps-send.uc; sleep 1; ubus call cortex.apps status "{\"ubus_rpc_session\":\"x\"}"; echo FLOWS; ubus call cortex.apps flows "{\"ubus_rpc_session\":\"x\"}"; ubus call cortex.apps flows_set "{\"on\":false}"; ubus call cortex.apps flows; nft list table inet np_blocked >/dev/null 2>&1 || echo BLOCKED-GONE; /etc/init.d/cortex-apps restart' < "$TOP/ci/apps-send.uc" | tee "$W/apps.txt"
 for x in YouTube JioHotstar; do grep -q "\"name\": \"$x\"" "$W/apps.txt" || bad "Top Apps: $x not recognised"; done
 grep -q '203.0.113.9 17 443 50001 1000 10 youtube r1.googlevideo.com' "$W/apps.txt" || bad "Flows: a connection is not listed with its name"
 [ "$(grep -c '"on": false' "$W/apps.txt")" = 3 ] || bad "Flows: not off by default, or not turned off again"
+[ "$(grep -c "^BLOCKED-" "$W/apps.txt")" = 2 ] || bad "Flows: the firewall does not note blocked connections, or still does when off"
 
 log "IPv6: DHCPv6 on a new router; an upgrade keeps Passthrough (beryl7-ip6mode)"
 S 'cat > /usr/sbin/beryl7-ip6mode; chmod +x /usr/sbin/beryl7-ip6mode' < "$TOP/files/usr/sbin/beryl7-ip6mode"
