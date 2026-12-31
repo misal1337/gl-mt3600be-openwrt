@@ -3,6 +3,7 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require cortex.applogos as applogos';
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
@@ -72,6 +73,68 @@ function gen(c) {
 	const s = c.wireless?.sta || {}, f = (k) => s.rx?.[k] || s.tx?.[k];
 
 	return f('eht') ? 7 : f('he') ? (/^6/.test(c.wireless.iface?.radio?.band) ? '6e' : 6) : f('vht') ? 5 : f('ht') ? 4 : 0;
+}
+
+/* an app's logo, else its first letter */
+function appGlyph(a) {
+	return (a.id && applogos.logo(a.id)) || E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]);
+}
+
+/* the ring around an app's tile: its share of all traffic */
+function appRing(share) {
+	const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+
+	svg.setAttribute('viewBox', '0 0 40 40');
+	svg.setAttribute('class', 'u-aring');
+	svg.setAttribute('aria-hidden', 'true');
+
+	[ [ 'bg', 100 ], [ 'on', Math.max(2, Math.min(100, share * 100)) ] ].forEach(([ cls, len ]) => {
+		const p = document.createElementNS(ns, 'path');
+
+		/* from the middle of the top edge, clockwise */
+		p.setAttribute('d', 'M20 1h10a9 9 0 0 1 9 9v20a9 9 0 0 1-9 9H10a9 9 0 0 1-9-9V10a9 9 0 0 1 9-9z');
+		p.setAttribute('pathLength', '100');
+		p.setAttribute('class', cls);
+		p.setAttribute('stroke-dasharray', `${len.toFixed(1)} 100`);
+		svg.appendChild(p);
+	});
+
+	return svg;
+}
+
+/* the card over an app's tile: logo and name, the time it covers, traffic */
+let appCard = null;
+
+function cardClose() {
+	appCard?.remove();
+	appCard = null;
+	window.removeEventListener('scroll', cardClose, true);
+	document.removeEventListener('pointermove', cardGone, true);
+}
+
+/* (the tiles were drawn again under the pointer: no pointerleave came) */
+function cardGone(ev) {
+	if (!ev.target.closest?.('.u-atile')) cardClose();
+}
+
+function cardShow(el, a, span) {
+	const at = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+	const row = (label, cls, arrow, n) => E('div', {}, [ E('span', {}, [ label ]), E('b', { 'class': cls }, [ arrow ? `${arrow} ` : '', data.fmtBytes(n) ]) ]);
+
+	cardClose();
+	appCard = E('div', { 'class': 'u-acard', 'role': 'status' }, [
+		E('div', { 'class': 'u-acard-h' }, [ appGlyph(a), E('strong', {}, [ a.name ]) ]),
+		span ? E('div', { 'class': 'u-acard-t' }, [ span.map((t) => at.format(t)).join(' - ') ]) : '',
+		row(_('Download'), 'u-down', '↓', a.rx), row(_('Upload'), 'u-up', '↑', a.tx), row(_('Traffic'), '', '', a.bytes)
+	]);
+	document.body.appendChild(appCard);
+
+	const r = el.getBoundingClientRect(), b = appCard.getBoundingClientRect();
+
+	appCard.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, document.documentElement.clientWidth - b.width - 8))}px`;
+	appCard.style.top = `${r.top - b.height - 8 > 4 ? r.top - b.height - 8 : r.bottom + 8}px`;
+	window.addEventListener('scroll', cardClose, true);
+	document.addEventListener('pointermove', cardGone, true);
 }
 
 function box(title, body, extra, cls) {
@@ -182,7 +245,7 @@ return baseclass.extend({
 					E('table', { 'class': 'u-dring-t' }, [
 						E('tr', {}, [ E('th', {}, [ N.traffic ]), E('th', {}, [ _('Down') ]), E('th', {}, [ _('Up') ]), E('th', { 'class': 'on' }, [ _('Traffic') ]), E('th', {}, [ more ]) ]),
 						...top.map((a, i) => E('tr', {}, [
-							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), E('span', {}, [ a.name ]) ]),
+							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), appGlyph(a), E('span', {}, [ a.name ]) ]),
 							E('td', { 'class': 'u-down' }, [ data.fmtBytes(a.rx) ]), E('td', { 'class': 'u-up' }, [ data.fmtBytes(a.tx) ]),
 							E('td', {}, [ data.fmtBytes(a.bytes) ]), E('td') ])) ]) ]) :
 					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
@@ -274,6 +337,7 @@ return baseclass.extend({
 		const tile = (href, tip, glyph, label) => E(href ? 'a' : 'span', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip },
 			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
 		const empty = (t) => E('div', { 'class': 'u-wempty' }, [ t ]);
+		const total = (v.apps || []).reduce((n, a) => n + a.bytes, 0) || 1;
 		const col = {
 			aps: () => radios.length ? radios.map((r) => tile(L.url('admin/settings/wifi'), `${r.band} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`,
 				cui.icon('wifi'), r.band)) : empty(s.radios.length ? _('All radios are off') : _('No Access Points')),
@@ -283,8 +347,13 @@ return baseclass.extend({
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
 					cui.client(c, 24), c.display)) : empty(_('No Active Clients'));
 			},
-			apps: () => v.apps?.length ? v.apps.slice(0, 7).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
-				E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name)) :
+			apps: () => v.apps?.length ? v.apps.slice(0, 7).map((a) => {
+				const el = E('a', { 'class': 'u-tile-i u-atile', 'href': L.url('admin/insights'), 'aria-label': `${a.name} · ${data.fmtBytes(a.bytes)}`,
+					'pointerenter': () => cardShow(el, a, v.apps.span), 'pointerleave': cardClose, 'focus': () => { if (el.matches(':focus-visible')) cardShow(el, a, v.apps.span); }, 'blur': cardClose },
+					[ E('span', { 'class': 'u-tile-g' }, [ appRing(a.bytes / total), appGlyph(a) ]), E('span', { 'class': 'u-tile-l' }, [ a.name ]) ]);
+
+				return el;
+			}) :
 				empty(v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running'))
 		};
 
