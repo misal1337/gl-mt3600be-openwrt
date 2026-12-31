@@ -1,0 +1,158 @@
+#!/usr/bin/ucode -S
+// cortex-apps: the traffic per app (YouTube, Hotstar, ...) of the last 24
+// hours, for the Dashboard's Top Apps.
+//
+// The router's own DNS answers to the devices, seen on the LAN bridges, tell
+// which address is which app; the traffic monitor (nlbwmon, patched) sends
+// what each connection carried to SOCK. Both meet in cortex.appcount. A
+// device with encrypted DNS of its own, or in a VPN of its own, is counted by
+// protocol only.
+//
+// ubus: cortex.apps status -> { since, updated, apps: [ { id, name, rx, tx } ] }
+//   (id "#6/443": no app known, protocol/port). Off: uci cortex.apps.enabled=0
+//
+// Licensed to the public under the Apache License 2.0.
+'use strict';
+
+import * as socket from 'socket';
+import * as uloop from 'uloop';
+import * as ubus from 'ubus';
+import { readfile, lsdir, unlink } from 'fs';
+import { create, answer, learn, count, status } from 'cortex.appcount';
+
+const SOCK = '/var/run/cortex-apps.sock';
+const CATALOG = '/usr/share/neophoenix/apps.json';
+
+// UDP from port 53, IPv4 (not a fragment) or IPv6; everything else stays in the kernel
+const BPF = [
+	[ 0x30, 0, 0, 0 ],         //  0 ldb [0]
+	[ 0x54, 0, 0, 0xf0 ],      //  1 and #0xf0           IP version
+	[ 0x15, 0, 7, 0x40 ],      //  2 IPv4, else 10
+	[ 0x30, 0, 0, 9 ],         //  3 ldb [9]
+	[ 0x15, 0, 10, 17 ],       //  4 UDP, else drop
+	[ 0x28, 0, 0, 6 ],         //  5 ldh [6]
+	[ 0x45, 8, 0, 0x1fff ],    //  6 a later fragment: drop
+	[ 0xb1, 0, 0, 0 ],         //  7 ldxb 4*([0]&0xf)
+	[ 0x48, 0, 0, 0 ],         //  8 ldh [x+0]           source port
+	[ 0x15, 6, 5, 53 ],        //  9 accept, drop
+	[ 0x15, 0, 4, 0x60 ],      // 10 IPv6, else drop
+	[ 0x30, 0, 0, 6 ],         // 11 ldb [6]
+	[ 0x15, 0, 2, 17 ],        // 12 UDP, else drop
+	[ 0x28, 0, 0, 40 ],        // 13 ldh [40]            source port
+	[ 0x15, 1, 0, 53 ],        // 14 accept, drop
+	[ 0x06, 0, 0, 0 ],         // 15 drop
+	[ 0x06, 0, 0, 4096 ]       // 16 accept
+];
+
+function log(...args) {
+	warn('cortex-apps: ', join(' ', args), '\n');
+}
+
+function addr_at(p, off, len) {
+	const b = [];
+
+	for (let i = 0; i < len; i++)
+		push(b, ord(p, off + i));
+
+	return arrtoip(b);
+}
+
+let cat = null;
+
+try { cat = json(readfile(CATALOG)); } catch (e) { log(e); }
+
+if (!cat?.apps)
+	die(`cortex-apps: ${CATALOG} is missing or broken`);
+
+const st = create(cat);
+
+uloop.init();
+
+function on_dns(s) {
+	for (let i = 0; i < 64; i++) {
+		const from = {};
+		const p = s.recv(4096, 0, from);
+
+		if (p == null || !length(p))
+			break;
+
+		// only what the router itself sends: a device cannot name an address
+		if (from.packet_type != 4)
+			continue;
+
+		const v4 = (ord(p, 0) >> 4) == 4;
+		const udp = v4 ? (ord(p, 0) & 15) * 4 : 40;
+		const a = length(p) > udp + 8 ? answer(substr(p, udp + 8)) : null;
+
+		if (a)
+			learn(st, v4 ? addr_at(p, 16, 4) : addr_at(p, 24, 16), a.name, a.ips, time());
+	}
+}
+
+// a bridge that comes later (a new network) is picked up within a minute, one
+// that was made again too: its socket reports an error, or its number changed
+const taps = {};
+
+function tap() {
+	for (let dev in lsdir('/sys/class/net') ?? []) {
+		if (!match(dev, /^br-[^.]+$/))
+			continue;
+
+		const n = trim(readfile(`/sys/class/net/${dev}/ifindex`) ?? '');
+
+		if (taps[dev]?.n == n)
+			continue;
+
+		if (taps[dev]) {
+			taps[dev].handle.delete();
+			taps[dev].sock.close();
+			delete taps[dev];
+		}
+
+		const s = socket.create(socket.AF_PACKET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
+
+		// 3: all protocols, the only way to see what the router sends
+		if (!s || !s.setopt(socket.SOL_SOCKET, socket.SO_ATTACH_FILTER, { filter: BPF }) ||
+		    !s.bind({ family: socket.AF_PACKET, protocol: 3, interface: dev, address: '' })) {
+			log(dev, socket.error());
+			s?.close();
+			continue;
+		}
+
+		taps[dev] = { n: n, sock: s, handle: uloop.handle(s, () => on_dns(s), uloop.ULOOP_READ) };
+	}
+}
+
+tap();
+uloop.interval(60000, tap);
+
+unlink(SOCK);
+
+const flows = socket.create(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 0);
+
+if (!flows || !flows.bind({ family: socket.AF_UNIX, path: SOCK }))
+	die(`cortex-apps: ${SOCK}: ${socket.error()}`);
+
+uloop.handle(flows, () => {
+	for (let i = 0; i < 64; i++) {
+		const d = flows.recv(32768);
+
+		if (d == null || !length(d))
+			break;
+
+		count(st, d, time());
+	}
+}, uloop.ULOOP_READ);
+
+const conn = ubus.connect();
+
+if (!conn)
+	die('cortex-apps: no ubus connection');
+
+const obj = conn.publish('cortex.apps', { status: { call: () => status(st, time()) } });
+
+if (!obj)
+	die(`cortex-apps: publish failed: ${ubus.error()}`);
+
+uloop.run();
+unlink(SOCK);

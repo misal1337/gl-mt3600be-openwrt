@@ -40,6 +40,7 @@
 
 const callChanai = rpc.declare({ object: 'cortex.chanai', method: 'status', expect: { '': {} } });
 /* the hourly Cloudflare latency per WAN (/usr/libexec/cortex-health) */
+const callApps = rpc.declare({ object: 'cortex.apps', method: 'status', expect: { '': {} } });
 const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expect: { '': {} } });
 const callLatHist = rpc.declare({ object: 'cortex.latency', method: 'history', params: [ 'target', 'range' ], expect: { '': {} } });
 const callDev = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ], expect: { '': {} } });
@@ -1310,9 +1311,42 @@ return view.extend({
 		});
 	},
 
-	/* Top Apps and the Application card: the bandwidth monitor's totals per
-	   protocol and port, download (rx of the local hosts) and upload */
+	/* a protocol and port, by the name the bandwidth monitor has for it */
+	portName(proto, port) {
+		return this.names[`${PROTO[String(proto).toUpperCase()] ?? proto} ${port}`] || [ proto, port || null ].filter(Boolean).join('/');
+	},
+
+	/* Top Apps and the Application card: the last 24 hours per app from the
+	   app counter (cortex-apps); while it has nothing yet, the bandwidth
+	   monitor's totals per protocol and port */
 	loadApps() {
+		return L.resolveDefault(callApps(), null).then((r) => {
+			if (!r?.updated || !r.apps?.length)
+				return this.loadPorts();
+
+			const by = {};
+
+			r.apps.forEach((a) => {
+				/* "#6/443": no app known */
+				const [ proto, port ] = a.id[0] == '#' ? a.id.slice(1).split('/') : [];
+				const num = { 6: 'TCP', 17: 'UDP', 1: 'ICMP', 58: 'ICMPv6', 47: 'GRE', 50: 'ESP', 2: 'IGMP' }[proto] || proto;
+				const name = a.name || (this.names[`${proto} ${port}`] ? this.portName(num, port) : `${_('Other')} ${num}`);
+				const e = by[name] ||= { name, id: a.name ? a.id : null, rx: 0, tx: 0 };
+
+				e.rx += a.rx;
+				e.tx += a.tx;
+			});
+			this.apps = this.appList(by);
+			this.apps.span = [ r.since * 1000, r.updated * 1000 ];
+		});
+	},
+
+	appList(by) {
+		return Object.values(by).map((a) => Object.assign(a, { bytes: a.rx + a.tx })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+	},
+
+	/* download (rx of the local hosts) and upload */
+	loadPorts() {
 		return L.resolveDefault(fs.exec_direct('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ], 'json'), null).then((j) => {
 			if (!j || !Array.isArray(j.columns)) {
 				this.apps = null;
@@ -1323,15 +1357,13 @@ return view.extend({
 
 			j.columns.forEach((c, i) => col[c] = i);
 			(j.data || []).forEach((r) => {
-				const proto = r[col.proto], port = r[col.port];
-				const name = this.names[`${PROTO[String(proto).toUpperCase()] ?? proto} ${port}`] || [ proto, port || null ].filter(Boolean).join('/');
-
+				const name = this.portName(r[col.proto], r[col.port]);
 				const a = by[name] ||= { name, rx: 0, tx: 0 };
 
 				a.rx += r[col.rx_bytes] || 0;
 				a.tx += r[col.tx_bytes] || 0;
 			});
-			this.apps = Object.values(by).map((a) => Object.assign(a, { bytes: a.rx + a.tx })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+			this.apps = this.appList(by);
 		});
 	},
 

@@ -170,6 +170,19 @@ span.u-dpick-logo { display: none; }
 .u-dtop .u-tile-g { width: 40px; height: 40px; border: 2px solid var(--u-blue); border-radius: 10px; background: var(--u-n02); }
 .u-dtop .u-tile-l { max-width: 48px; font-size: 10px; }
 .u-dapp { color: var(--u-t1); font-size: 15px; line-height: 1; }
+.u-applogo { display: flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; }
+.u-applogo > svg { width: 68%; height: 68%; }
+/* an app: the ring is its share of all traffic */
+.u-dtop .u-atile .u-tile-g { position: relative; border: 0; }
+.u-aring { position: absolute; inset: 0; width: 100%; height: 100%; }
+.u-aring path { fill: none; stroke: var(--u-tint-2); stroke-width: 2; }
+.u-aring .on { stroke: var(--u-blue); }
+.u-acard { position: fixed; z-index: 1000; min-width: 180px; padding: 12px; border-radius: 8px; background: var(--u-tip-bg); box-shadow: var(--u-sh-low); color: var(--u-tip-fg); font-size: 12px; line-height: 20px; pointer-events: none; }
+.u-acard-h { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.u-acard-h .u-dapp { color: inherit; }
+.u-acard-t { margin: 4px 0; font-size: 11px; opacity: .75; white-space: nowrap; }
+.u-acard > div:not([class]) { display: flex; justify-content: space-between; gap: 16px; }
+.u-acard b { font-weight: 400; font-variant-numeric: tabular-nums; }
 .u-dtop .u-wempty { padding: 10px 0; color: var(--u-t3); font-size: 11px; text-align: left; }
 
 /* band, TX retries, connectivity, AP density */
@@ -224,6 +237,7 @@ span.u-dpick-logo { display: none; }
 .u-dring-t td:first-child { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .u-dring-t td:first-child > * { vertical-align: middle; }
 .u-dring-t td:first-child > i { display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; }
+.u-dring-t .u-applogo { display: inline-flex; width: 16px; height: 16px; margin-right: 6px; border-radius: 4px; }
 .u-dring-t .u-dapp { display: inline-block; width: 16px; margin-right: 6px; font-size: 11px; text-align: center; }
 .u-dring-t th:last-child, .u-dring-t td:last-child { width: 16px; padding-left: 4px; }
 .u-dring-t th:last-child .cx-icon { width: 16px; height: 16px; color: var(--u-t2); }
