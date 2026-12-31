@@ -1,0 +1,123 @@
+--- a/nfnetlink.c
++++ b/nfnetlink.c
+@@ -20,6 +20,11 @@
+ #include <stdio.h>
+ #include <stdbool.h>
+ #include <errno.h>
++#include <poll.h>
++#include <string.h>
++#include <arpa/inet.h>
++#include <sys/socket.h>
++#include <sys/un.h>
+ 
+ #include <netlink/netlink.h>
+ #include <netlink/genl/genl.h>
+@@ -70,6 +75,75 @@
+ };
+ 
+ 
++/* NeoPhoenix: what each connection carried since it was last read goes to the
++ * app counter as well ("local remote proto port in out" per line, addresses
++ * and bytes only). This program resets the kernel's counters while it reads
++ * them, so nothing else can read them. Nobody listening: nothing is sent. */
++#define FLOWS_PATH "/var/run/cortex-apps.sock"
++
++static char flows_buf[24576];
++static size_t flows_len;
++static int flows_fd = -1;
++
++static void
++flows_flush(void)
++{
++	static const struct sockaddr_un to = { .sun_family = AF_UNIX, .sun_path = FLOWS_PATH };
++	struct pollfd pfd = { .events = POLLOUT };
++	int saved = errno; /* callers report their own result through it */
++
++	if (!flows_len)
++		return;
++
++	if (flows_fd < 0)
++		flows_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++
++	if (flows_fd >= 0 && connect(flows_fd, (const struct sockaddr *)&to, sizeof(to)) == 0) {
++		if (send(flows_fd, flows_buf, flows_len, MSG_NOSIGNAL) < 0 && errno == EAGAIN) {
++			/* its queue is full: a moment, no longer */
++			pfd.fd = flows_fd;
++			if (poll(&pfd, 1, 50) > 0)
++				send(flows_fd, flows_buf, flows_len, MSG_NOSIGNAL);
++		}
++	}
++
++	flows_len = 0;
++	errno = saved;
++}
++
++static void
++flows_add(const struct record *r, const struct in6_addr *remote, uint8_t proto, uint16_t port)
++{
++	char l[INET6_ADDRSTRLEN], p[INET6_ADDRSTRLEN];
++	int n;
++
++	if (!r->in_bytes && !r->out_bytes)
++		return;
++
++	/* (IPv4 addresses are in the host's byte order here) */
++	if (r->family == AF_INET) {
++		uint32_t a = htobe32(((const struct in_addr *)&r->src_addr.in6)->s_addr);
++		uint32_t b = htobe32(((const struct in_addr *)remote)->s_addr);
++
++		inet_ntop(AF_INET, &a, l, sizeof(l));
++		inet_ntop(AF_INET, &b, p, sizeof(p));
++	}
++	else {
++		inet_ntop(AF_INET6, &r->src_addr.in6, l, sizeof(l));
++		inet_ntop(AF_INET6, remote, p, sizeof(p));
++	}
++
++	if (flows_len + 160 > sizeof(flows_buf))
++		flows_flush();
++
++	n = snprintf(flows_buf + flows_len, sizeof(flows_buf) - flows_len, "%s %s %u %u %llu %llu\n",
++	             l, p, proto, be16toh(port),
++	             (unsigned long long)be64toh(r->in_bytes), (unsigned long long)be64toh(r->out_bytes));
++
++	if (n > 0 && (size_t)n < sizeof(flows_buf) - flows_len)
++		flows_len += n;
++}
++
+ struct delayed_record {
+ 	struct uloop_timeout timeout;
+ 	struct record record;
+@@ -247,6 +321,7 @@
+ 			r.out_pkts = orig_pkts;
+ 			r.out_bytes = orig_bytes;
+ 			r.src_addr.in6 = orig_saddr;
++			flows_add(&r, &orig_daddr, orig_proto, orig_port);
+ 		}
+ 
+ 		/* remote -> local */
+@@ -258,6 +333,7 @@
+ 			r.out_pkts = reply_pkts;
+ 			r.out_bytes = reply_bytes;
+ 			r.src_addr.in6 = reply_saddr;
++			flows_add(&r, &reply_daddr, reply_proto, reply_port);
+ 		}
+ 
+ 		/* local -> local or remote -> remote */
+@@ -306,6 +382,8 @@
+ 		parse_event(msg, len, is_new, is_new);
+ 		free(msg);
+ 	}
++
++	flows_flush();
+ }
+ 
+ static int
+@@ -504,6 +582,7 @@
+ 	}
+ 
+ 	errno = -err;
++	flows_flush();
+ 
+ err:
+ 	if (cb)

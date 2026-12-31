@@ -1,0 +1,15 @@
+import * as socket from 'socket';
+const w = (n) => chr(n >> 8) + chr(n & 255);
+const name = (s) => join('', map(split(s, '.'), (l) => chr(length(l)) + l)) + chr(0);
+const by = (a) => join('', map(iptoarr(a), (b) => chr(b)));
+const dns = (n, t, ip) => w(7) + w(0x8180) + w(1) + w(1) + w(0) + w(0) + name(n) + w(t) + w(1) + w(0xc00c) + w(t) + w(1) + w(0) + w(60) + w(length(by(ip))) + by(ip);
+const udp = (d) => w(53) + w(40000) + w(8 + length(d)) + w(0) + d;
+const v4 = (d) => chr(0x45) + chr(0) + w(20 + length(d)) + w(1) + w(0) + chr(64) + chr(17) + w(0) + by('192.168.8.1') + by('192.168.8.250') + d;
+const v6 = (d) => chr(0x60) + chr(0) + w(0) + w(length(d)) + chr(17) + chr(64) + by('fd00::1') + by('fd00::250') + d;
+const s = socket.create(socket.AF_PACKET, socket.SOCK_DGRAM, 0);
+const to = (p) => ({ family: socket.AF_PACKET, interface: 'br-lan', address: '02:00:00:00:02:50', protocol: p });
+print('v4 ', s.send(v4(udp(dns('r1.googlevideo.com', 1, '203.0.113.9'))), 0, to(0x0800)), ' v6 ', s.send(v6(udp(dns('live.hotstar.com', 28, '2001:db8::9'))), 0, to(0x86dd)), ' ', socket.error(), '\n');
+sleep(300);
+const u = socket.create(socket.AF_UNIX, socket.SOCK_DGRAM, 0);
+u.connect({ family: socket.AF_UNIX, path: '/var/run/cortex-apps.sock' });
+print('flows ', u.send('192.168.8.250 203.0.113.9 17 443 1000 10\nfd00::250 2001:db8::9 6 443 2000 20\n192.168.8.250 203.0.113.77 6 443 5 5\n'), ' ', socket.error(), '\n');
