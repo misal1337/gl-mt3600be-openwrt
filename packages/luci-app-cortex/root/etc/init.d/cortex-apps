@@ -18,6 +18,12 @@ start_service() {
 	procd_close_instance
 }
 
+# (loaded by cortex-apps while Insights > Flows is on)
+service_stopped() {
+	nft delete table inet np_blocked 2>/dev/null
+	return 0
+}
+
 service_triggers() {
 	procd_add_reload_trigger cortex
 }

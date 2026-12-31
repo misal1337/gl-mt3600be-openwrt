@@ -13,7 +13,8 @@
 //
 // ubus: cortex.apps status -> { since, updated, apps: [ { id, name, rx, tx } ] }
 //   (id "#6/443": no app known, protocol/port). Off: uci cortex.apps.enabled=0
-//   flows -> { on, max, names, chunks, cur, open }, flow_chunk { seq } -> { text }
+//   flows -> { on, max, names, own, chunks, cur, open, blocked: { chunks, cur, open } }
+//   flow_chunk { seq, blocked } -> { text }
 //   flows_set { on }: uci cortex.apps.flows; off forgets them all. flows_clear
 //
 // Licensed to the public under the Apache License 2.0.
@@ -24,7 +25,7 @@ import * as uloop from 'uloop';
 import * as ubus from 'ubus';
 import { readfile, lsdir, unlink, popen } from 'fs';
 import { cursor } from 'uci';
-import { create, answer, learn, count, status } from 'cortex.appcount';
+import { create, answer, learn, classify, count, status } from 'cortex.appcount';
 import * as flowlog from 'cortex.flowlog';
 
 const SOCK = '/var/run/cortex-apps.sock';
@@ -72,7 +73,63 @@ if (!cat?.apps)
 	die(`cortex-apps: ${CATALOG} is missing or broken`);
 
 const st = create(cat);
-let flows = cursor().get('cortex', 'apps', 'flows') == '1' ? flowlog.create() : null;
+// Insights > Flows: the connections, and those the firewall blocked (what the
+// kernel notes in blocked.nft, read every 30 s; "in" is the number of tries)
+const NFT = '/usr/share/neophoenix/blocked.nft';
+const BLOCKED_CHUNKS = 20;
+const PROTO = { tcp: '6', udp: '17', icmp: '1', 'ipv6-icmp': '58', icmpv6: '58' };
+let flows = null, blocked = null;
+
+function flows_on(on) {
+	flows = on ? flowlog.create() : null;
+	blocked = on ? flowlog.create(BLOCKED_CHUNKS) : null;
+	system(on ? `nft -f ${NFT}` : 'nft delete table inet np_blocked 2>/dev/null');
+}
+
+if (cursor().get('cortex', 'apps', 'flows') == '1')
+	flows_on(true);
+
+function read_blocked() {
+	const p = popen('nft -j list table inet np_blocked 2>/dev/null && nft "flush set inet np_blocked o4; flush set inet np_blocked o6; flush set inet np_blocked i4; flush set inet np_blocked i6"');
+	const text = p?.read('all');
+	let list = null;
+
+	p?.close();
+
+	try { list = json(text).nftables; } catch (e) {}
+
+	// (gone after a "flush ruleset")
+	if (!list) {
+		system(`nft -f ${NFT}`);
+		return;
+	}
+
+	const now = time();
+
+	for (let o in list) {
+		const s = o.set;
+
+		for (let e in s?.elem ?? []) {
+			const v = e.elem?.val?.concat, age = s.timeout - e.elem?.expires;
+
+			// (one just now may still be on its way through)
+			if (!v || age < 2)
+				continue;
+
+			const out = substr(s.name, 0, 1) == 'o';
+			const local = v[out ? 0 : 1], remote = v[out ? 1 : 0];
+
+			if (match(local, /^fe80:/) || match(remote, /^(fe80|ff)/))
+				continue;
+
+			const proto = PROTO[v[2]] ?? `${v[2]}`;
+			const port = proto in [ '1', '58' ] ? '0' : `${v[3]}`;
+
+			flowlog.add(blocked, [ out ? 'o' : 'i', local, remote, proto, port, '0', `${e.elem.counter?.packets ?? 1}`, '0' ],
+				classify(st, local, remote, proto, port, now) ?? `#${proto}/${port}`, now - age);
+		}
+	}
+}
 
 uloop.init();
 
@@ -100,7 +157,8 @@ function on_dns(s) {
 		learn(st, client, a.name, a.ips, time());
 
 		if (flows)
-			flowlog.learn(flows, client, a.name, a.ips);
+			for (let f in [ flows, blocked ])
+				flowlog.learn(f, client, a.name, a.ips);
 	}
 }
 
@@ -165,7 +223,14 @@ function minute() {
 
 minute();
 uloop.interval(60000, minute);
-uloop.interval(30000, () => { if (flows) flowlog.sweep(flows, time()); });
+uloop.interval(30000, () => {
+	if (!flows)
+		return;
+
+	read_blocked();
+	flowlog.sweep(flows, time());
+	flowlog.sweep(blocked, time());
+});
 
 unlink(SOCK);
 
@@ -202,9 +267,9 @@ for (let id, a in cat.apps)
 
 const obj = conn.publish('cortex.apps', {
 	status: { args: S, call: () => status(st, time()) },
-	flows: { args: S, call: () => flows ? { on: true, names: names, ...flowlog.overview(flows) } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
-	flow_chunk: { args: { ...S, seq: 0 }, call: (req) => flows ? flowlog.chunk(flows, req.args.seq) : { text: null } },
-	flows_clear: { args: S, call: () => { if (flows) flows = flowlog.create(); return { on: flows != null }; } },
+	flows: { args: S, call: () => flows ? { on: true, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked) } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
+	flow_chunk: { args: { ...S, seq: 0, blocked: false }, call: (req) => flows ? flowlog.chunk(req.args.blocked ? blocked : flows, req.args.seq) : { text: null } },
+	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); } return { on: flows != null }; } },
 	flows_set: {
 		args: { ...S, on: false },
 		call: (req) => {
@@ -213,7 +278,9 @@ const obj = conn.publish('cortex.apps', {
 			c.set('cortex', 'apps', 'apps');
 			c.set('cortex', 'apps', 'flows', on ? '1' : '0');
 			c.commit('cortex');
-			flows = on ? (flows ?? flowlog.create()) : null;
+
+			if (on != (flows != null))
+				flows_on(on);
 
 			return { on: on };
 		}

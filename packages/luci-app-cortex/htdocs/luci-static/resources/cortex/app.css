@@ -924,6 +924,10 @@ button.u-fl-row:hover { --b-bg: none; background: none; color: var(--u-blue); }
 .u-applogo { display: flex; flex: none; align-items: center; justify-content: center; }
 .u-applogo > svg { width: 68%; height: 68%; }
 .u-fl-row .u-applogo, .u-fl-app .u-applogo { width: 16px; height: 16px; border-radius: 4px; }
+.u-fl-row .u-flag, .u-name .u-flag, .u-fl-app .u-flag { flex: none; display: block; width: 16px; height: 16px; object-fit: cover; }
+.u-fl-row > span[data-tip], .u-name > span[data-tip] { flex: none; }
+.u-fl-blocked { color: var(--u-red, #f0383b); }
+.u-fl-opt { margin: 8px 0; }
 .u-fl-app { display: inline-flex; align-items: center; gap: 8px; }
 @media (max-width: 1100px) { .u-fl-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .u-ins-fempty strong { color: var(--u-t1); font-weight: 600; }
