@@ -7,6 +7,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.wan as wan';
+'require cortex.ddns as ddns';
 'require rpc';
 
 /*
@@ -54,9 +55,7 @@ const duckHost = (h) => {
    errors; dnsomatic.com closed in November 2026; dyndns.org is dyn.com again, and
    afraid.org's two old ways have a newer one */
 const DD_HIDE = [ 'duiadns.net', 'dnsomatic.com', 'dyndns.org', 'afraid.org-basicauth', 'afraid.org-keyauth' ];
-const DD_NAME = { 'cloudflare.com-v4': 'Cloudflare', 'hetzner.cloud': 'Hetzner', 'gandi.net-v2': 'Gandi', 'porkbun.com-v3': 'Porkbun', 'no-ip.com': 'No-IP',
-	'duckdns.org': 'Duck DNS', 'afraid.org-v2-basic': _('FreeDNS (afraid.org), user name'), 'afraid.org-v2-token': _('FreeDNS (afraid.org), token'), 'dyn.com': 'Dyn (DynDNS)',
-	'apertodns.com-token': _('apertodns.com, token'), 'mythic-beasts.com-v2': 'mythic-beasts.com (v2)', 'netcup.com-v2': 'netcup.com', 'desec.io': 'deSEC', 'dynv6.com': 'dynv6', 'custom': _('Custom update URL') };
+const DD_NAME = ddns.NAMES;
 const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': [ 'dns_duckdns', 'DuckDNS_Token' ], 'dynv6.com': [ 'dns_dynv6', 'DYNV6_TOKEN' ] };
 const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });

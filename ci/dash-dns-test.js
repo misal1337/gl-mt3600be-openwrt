@@ -85,4 +85,23 @@ const reads = (async () => {
 	const fam = x(q, 'doh3') == '9.9.9.9,149.112.112.112' && x({ ...q, force_ip_family: 'ipv6' }, 'doh3') == '2620:fe::fe,2620:fe::9' && doh.nameOf(doh.OWN.url('abc123')).startsWith('Control D');
 	console.log(fam ? 'PASS dns servers: IP version, HTTP/3 over IPv4 only, own profile' : 'FAIL dns servers: IP version'); if (!fam) bad = 1;
 }
+/* the address padlock's tip: DDNS name, its service, the SSL provider */
+{
+	const names = new Function('baseclass', '_', fs.readFileSync(`${R}/cortex/ddns.js`, 'utf8'))({ extend: (x) => x }, (x) => x);
+	const f = /\n\tsslNames\(fam, iface\) \{\n[\s\S]*?\n\t\}/.exec(fs.readFileSync(`${R}/view/cortex/dashboard.js`, 'utf8'));
+	const S = (host, service, o) => ({ enabled: '1', interface: 'wan6', use_ipv6: '1', lookup_host: host, service_name: service, ...o });
+	const C = (domain, issuer, o) => ({ domain, issuer, server: 'letsencrypt', exists: true, enabled: true, ...o });
+	const tip = (name, svcs, certs, fam, want) => {
+		const d = new Function('_', 'uci', 'ddns', `return {${f[0]} };`)((x) => x, { sections: () => svcs }, names); d.certs = certs;
+		const got = d.sslNames(fam, 'wan').map((x) => `${x.logo ?? 'lock'}: ${x.tip}`).join('|');
+		console.log(got === want ? `PASS padlock tip: ${name}` : `FAIL padlock tip: ${name}: ${JSON.stringify(got)}`); if (got !== want) bad = 1;
+	};
+	const cf = 'cloudflare.com-v4';
+	tip('name, service, issuer', [ S('a.example.com', cf) ], [ C('a.example.com', 'ZeroSSL GmbH') ], 6, 'zerossl: a.example.com\nDDNS: Cloudflare\nSSL: ZeroSSL');
+	tip('the file\'s issuer before the one set', [ S('a.example.com', 'duckdns.org') ], [ C('a.example.com', "Let's Encrypt", { server: 'zerossl' }) ], 6, "letsencrypt: a.example.com\nDDNS: Duck DNS\nSSL: Let's Encrypt");
+	tip('Google', [ S('a.example.com', 'afraid.org-v2-token') ], [ C('a.example.com', 'Google Trust Services') ], 6, 'google: a.example.com\nDDNS: FreeDNS (afraid.org)\nSSL: Google Trust Services');
+	tip('uploaded, own update URL', [ S('a.example.com', undefined) ], [ C('a.example.com', 'DigiCert Inc', { enabled: false, manual: true }) ], 6, 'lock: a.example.com\nDDNS: Custom update URL\nSSL: DigiCert Inc');
+	tip('two names, one twice', [ S('a.example.com', cf), S('a.example.com', cf), S('b.example.com', 'he.net') ], [ C('a.example.com', 'ZeroSSL'), C('b.example.com', null) ], 6, "zerossl: a.example.com\nDDNS: Cloudflare\nSSL: ZeroSSL|letsencrypt: b.example.com\nDDNS: he.net\nSSL: Let's Encrypt");
+	tip('no certificate, other family, off', [ S('a.example.com', cf), S('b.example.com', cf, { use_ipv6: '0' }), S('c.example.com', cf, { enabled: '0' }) ], [ C('b.example.com', 'x'), C('c.example.com', 'x') ], 6, '');
+}
 reads.then(() => process.exit(bad));
