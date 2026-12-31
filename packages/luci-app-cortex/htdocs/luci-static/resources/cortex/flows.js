@@ -5,30 +5,36 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.applogos as applogos';
+'require cortex.geo as geo';
 
 /*
  * Insights > Flows: the devices' connections as the router saw them, from
  * cortex-apps (ubus cortex.apps; off until turned on here, in memory only).
  * Finished ones come in chunks that never change, each fetched once; the
  * newest and the open ones with every reading. Filters, totals and sorting
- * are done here. Licensed to the public under the Apache License 2.0.
+ * are done here. What the firewall blocked comes the same way, with the
+ * number of tries instead of bytes. Countries are looked up in the browser
+ * (cortex/geo.js); names of addresses only if the checkbox is on, for the
+ * rows on screen (rpcd's reverse lookup). Licensed to the public under the Apache License 2.0.
  */
 
 const S = { '': {} };
 const callFlows = rpc.declare({ object: 'cortex.apps', method: 'flows', expect: S });
-const callChunk = rpc.declare({ object: 'cortex.apps', method: 'flow_chunk', params: [ 'seq' ], expect: S });
+const callChunk = rpc.declare({ object: 'cortex.apps', method: 'flow_chunk', params: [ 'seq', 'blocked' ], expect: S });
 const callSet = rpc.declare({ object: 'cortex.apps', method: 'flows_set', params: [ 'on' ], expect: S });
+const callNames = rpc.declare({ object: 'network.rrdns', method: 'lookup', params: [ 'addrs', 'timeout', 'limit' ], expect: S });
 const callClear = rpc.declare({ object: 'cortex.apps', method: 'flows_clear', expect: S });
 
 const PROTO = { 1: 'ICMP', 2: 'IGMP', 6: 'TCP', 17: 'UDP', 47: 'GRE', 50: 'ESP', 58: 'ICMPv6', 132: 'SCTP' };
 const RANGES = { '1h': 3600, '6h': 21600, '1D': 86400, 'all': 0 };
 
-function parse(text, open) {
+function parse(text, open, blocked) {
 	return String(text || '').split('\n').filter(Boolean).map((l) => {
 		const w = l.split(' ');
+		const rx = blocked ? 0 : +w[8], tx = blocked ? 0 : +w[9];
 
-		return { id: `${w[1]} ${w.slice(2, 8).join(' ')}`, last: +w[0], first: +w[1], dir: w[2], local: w[3], remote: w[4], proto: +w[5], port: +w[6], from: +w[7],
-			rx: +w[8], tx: +w[9], total: +w[8] + +w[9], app: w[10], host: w[11] == '-' ? '' : w[11], open };
+		return { id: `${blocked ? 'b' : ''}${w[1]} ${w.slice(2, 8).join(' ')}`, last: +w[0], first: +w[1], dir: w[2], local: w[3], remote: w[4], proto: +w[5], port: +w[6], from: +w[7],
+			rx, tx, total: rx + tx, tries: blocked ? +w[8] : 0, blocked: !!blocked, app: w[10], host: w[11] == '-' ? '' : w[11], open };
 	});
 }
 
@@ -41,6 +47,9 @@ const Flows = baseclass.extend({
 	__init__(view) {
 		this.view = view;
 		this.cache = new Map();
+		this.rnames = new Map();
+		this.want = new Set();
+		this.lookup = cui.store('cortex.flows.names') === true;
 		this.filters = {};
 		this.query = '';
 		this.range = RANGES[cui.store('cortex.flows.range')] != null ? cui.store('cortex.flows.range') : '1h';
@@ -60,6 +69,8 @@ const Flows = baseclass.extend({
 	clientsOf() {
 		this.clients = {};
 		(this.view.snap.clients || []).forEach((c) => [ ...(c.ipaddrs || []), ...(c.ip6addrs || []) ].forEach((ip) => this.clients[ip] = c));
+		/* the router's own addresses (tries from outside) */
+		(this.state?.own || []).forEach((ip) => this.clients[ip] ??= { display: this.view.snap.board?.label || this.view.snap.board?.hostname || _('This router'), kind: 'gateway' });
 	},
 
 	/* the side column */
@@ -75,6 +86,8 @@ const Flows = baseclass.extend({
 				this.draw();
 			}, 'u-cap-sm') ]),
 			this.groups,
+			E('div', { 'class': 'u-fl-opt', 'data-tip': _('Asks your DNS server for the name of every address on screen that the device itself did not look up.') },
+				[ cui.check(_('Look up names of addresses'), null, this.lookup, (x) => { this.lookup = x; cui.store('cortex.flows.names', x); this.draw(); }) ]),
 			cui.links([
 				[ _('Clear Filters'), () => { this.filters = {}; this.query = ''; this.search.querySelector('input').value = ''; this.draw(); } ],
 				[ _('Customize Columns'), () => this.table.customize() ],
@@ -95,6 +108,7 @@ const Flows = baseclass.extend({
 			const was = this.state === undefined ? null : !!this.state?.on;
 
 			this.state = s && 'on' in s ? s : null;
+			this.clientsOf();
 
 			if (was !== !!this.state?.on || !this.drawn)
 				this.view.drawSide();
@@ -102,38 +116,39 @@ const Flows = baseclass.extend({
 			if (!this.state?.on)
 				return this.draw();
 
-			const live = new Set(this.state.chunks.map((c) => c[0]));
+			geo.load().then(() => { if (!this.flags) { this.flags = true; this.draw(); } });
 
-			for (const seq of this.cache.keys())
-				if (!live.has(seq)) this.cache.delete(seq);
+			const b = this.state.blocked;
+			const live = new Set(this.chunks().map((c) => c.key));
 
-			this.fresh = parse(this.state.open, true).concat(parse(this.state.cur));
+			for (const k of this.cache.keys())
+				if (!live.has(k)) this.cache.delete(k);
+
+			this.fresh = parse(this.state.open, true).concat(parse(this.state.cur), parse(b?.open, true, true), parse(b?.cur, false, true));
 			this.draw();
 
 			return this.older().then((n) => { if (n) this.draw(); });
 		});
 	},
 
-	/* chunks as far back as the range goes, newest first, four at a time */
+	/* the finished ones by chunk, newest first */
+	chunks() {
+		const list = (s, blocked) => (s?.chunks || []).map((c) => ({ key: `${blocked ? 'b' : ''}${c[0]}`, seq: c[0], from: c[1], blocked })).reverse();
+
+		return [ ...list(this.state, false), ...list(this.state?.blocked, true) ];
+	},
+
+	/* chunks as far back as the range goes, four at a time */
 	older() {
-		const start = this.start(), want = [];
-		const chunks = (this.state?.chunks || []).slice().reverse();
-
-		for (let i = 0; i < chunks.length; i++) {
-			/* (finished in this order, give or take the time one is idle first) */
-			if (i && chunks[i - 1][1] < start - 600)
-				break;
-
-			if (!this.cache.has(chunks[i][0]))
-				want.push(chunks[i][0]);
-		}
-
+		const start = this.start(), all = this.chunks();
+		/* (finished in this order, give or take the time one is idle first) */
+		const want = all.filter((c, i) => !this.cache.has(c.key) && !(i && all[i - 1].blocked == c.blocked && all[i - 1].from < start - 600));
 		const n = want.length;
 		const next = () => {
-			const seq = want.shift();
+			const c = want.shift();
 
-			return seq == null ? null : L.resolveDefault(callChunk(seq), null).then((c) => {
-				if (c?.text) this.cache.set(seq, parse(c.text));
+			return c == null ? null : L.resolveDefault(callChunk(c.seq, c.blocked), null).then((r) => {
+				if (r?.text) this.cache.set(c.key, parse(r.text, false, c.blocked));
 				return next();
 			});
 		};
@@ -163,22 +178,81 @@ const Flows = baseclass.extend({
 		return this.day.format(t * 1000);
 	},
 
+	action(r) {
+		return r.blocked ? _('Blocked') : _('Allowed');
+	},
+
+	country(r) {
+		const cc = geo.country(r.remote);
+
+		return cc ? this.countryName(cc) : '';
+	},
+
+	/* the other side's name: what the device looked up, else the address's own */
+	remoteName(r) {
+		return r.host || (this.lookup && this.rnames.get(r.remote)) || '';
+	},
+
+	countryName(cc) {
+		try { return (this.regions ??= new Intl.DisplayNames(undefined, { type: 'region' })).of(cc) || cc; } catch (e) { return cc; }
+	},
+
+	flag(ip, name) {
+		const cc = geo.country(ip);
+
+		if (!cc)
+			return '';
+
+		const img = E('img', { 'class': 'u-flag', 'width': 16, 'height': 16, 'alt': name ? '' : this.countryName(cc), 'src': L.resource(`cortex/flags/${cc.toLowerCase()}.svg`), 'error': (ev) => ev.target.remove() });
+
+		return name ? E('span', { 'class': 'u-fl-app' }, [ img, this.countryName(cc) ]) : E('span', { 'data-tip': this.countryName(cc) }, [ img ]);
+	},
+
+	/* the names of the rows just drawn, asked for once each */
+	names() {
+		const ips = this.lookup ? [ ...this.want ].filter((ip) => !this.rnames.has(ip)).slice(0, 100) : [];
+
+		this.want.clear();
+
+		if (!ips.length)
+			return;
+
+		ips.forEach((ip) => this.rnames.set(ip, ''));
+		L.resolveDefault(callNames(ips, 5000, 100), {}).then((n) => {
+			const got = ips.filter((ip) => n[ip]);
+
+			got.forEach((ip) => this.rnames.set(ip, n[ip]));
+			if (got.length) this.draw();
+		});
+	},
+
 	columns() {
 		const two = (glyph, a, b) => E('span', { 'class': 'u-name' }, [ glyph, E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ a ]), b ? E('span', { 'class': 'u-sub' }, [ b ]) : '' ]) ]);
 
-		return [
-			{ key: 'src', title: _('Source'), fixed: true, phone: true, action: true, cls: 'u-c-name', value: (r) => this.clientName(r.local), render: (r) => {
-				const c = this.clients[r.local];
+		const device = (r) => {
+			const c = this.clients[r.local];
 
-				return two(c ? cui.client(c, 20) : cui.glyph('generic'), c ? c.display : cui.addr(r.local), c ? cui.addr(r.local) : null);
-			} },
-			{ key: 'dst', title: _('Destination'), fixed: true, phone: true, cls: 'u-c-name', value: (r) => r.host || r.remote,
-				render: (r) => two('', r.host || cui.addr(r.remote), r.host ? cui.addr(r.remote) : null) },
-			{ key: 'service', title: _('Service'), value: (r) => this.service(r) },
+			return two(c ? cui.client(c, 20) : cui.glyph('generic'), c ? c.display : cui.addr(r.local), c ? cui.addr(r.local) : null);
+		};
+		const other = (r) => {
+			const n = this.remoteName(r);
+
+			if (!n) this.want.add(r.remote);
+
+			return two(this.flag(r.remote), n || cui.addr(r.remote), n ? cui.addr(r.remote) : null);
+		};
+		const otherName = (r) => this.remoteName(r) || r.remote;
+
+		return [
+			{ key: 'src', title: _('Source'), fixed: true, phone: true, cls: 'u-c-name', value: (r) => r.dir == 'i' ? otherName(r) : this.clientName(r.local), render: (r) => r.dir == 'i' ? other(r) : device(r) },
+			{ key: 'dst', title: _('Destination'), fixed: true, phone: true, cls: 'u-c-name', value: (r) => r.dir == 'i' ? this.clientName(r.local) : otherName(r), render: (r) => r.dir == 'i' ? device(r) : other(r) },
+			{ key: 'service', title: _('Service'), action: true, value: (r) => this.service(r) },
 			{ key: 'appname', title: _('Application'), value: (r) => this.appName(r), render: (r) => E('span', { 'class': 'u-fl-app' }, [ applogos.logo(r.app) || '', this.appName(r) ]) },
 			{ key: 'dir', title: _('Direction'), value: (r) => r.dir == 'i' ? _('Incoming') : _('Outgoing') },
-			{ key: 'rx', title: _('Download'), render: (r) => E('span', { 'class': 'u-down' }, [ data.fmtBytes(r.rx) ]) },
-			{ key: 'tx', title: _('Upload'), render: (r) => E('span', { 'class': 'u-up' }, [ data.fmtBytes(r.tx) ]) },
+			{ key: 'action', title: _('Action'), value: (r) => this.action(r), render: (r) => E('span', { 'class': r.blocked ? 'u-fl-blocked' : '' }, [ this.action(r) ]) },
+			{ key: 'country', title: _('Country'), hidden: true, value: (r) => this.country(r) },
+			{ key: 'rx', title: _('Download'), render: (r) => r.blocked ? '-' : E('span', { 'class': 'u-down' }, [ data.fmtBytes(r.rx) ]) },
+			{ key: 'tx', title: _('Upload'), render: (r) => r.blocked ? '-' : E('span', { 'class': 'u-up' }, [ data.fmtBytes(r.tx) ]) },
 			{ key: 'dur', title: _('Duration'), hidden: true, value: (r) => r.last - r.first, render: (r) => duration(r.last - r.first) },
 			{ key: 'proto', title: _('Protocol'), hidden: true, value: (r) => PROTO[r.proto] || String(r.proto) },
 			{ key: 'port', title: _('Port'), hidden: true },
@@ -197,10 +271,12 @@ const Flows = baseclass.extend({
 
 	/* what Forget, a filter or a click on a card acts on */
 	facets() {
-		return [ [ 'dir', _('Direction'), (r) => r.dir == 'i' ? _('Incoming') : _('Outgoing') ],
-			[ 'client', _('Source'), (r) => this.clientName(r.local) ],
+		return [ [ 'action', _('Action'), (r) => this.action(r) ],
+			[ 'dir', _('Direction'), (r) => r.dir == 'i' ? _('Incoming') : _('Outgoing') ],
+			[ 'client', _('Clients'), (r) => this.clientName(r.local) ],
 			[ 'app', _('Applications'), (r) => this.appName(r) ],
-			[ 'service', _('Service'), (r) => this.service(r) ] ];
+			[ 'service', _('Service'), (r) => this.service(r) ],
+			[ 'country', _('Country'), (r) => this.country(r) || _('Unknown') ] ];
 	},
 
 	pick(id, v, on) {
@@ -222,7 +298,7 @@ const Flows = baseclass.extend({
 			this.shape = null;
 			dom.content(this.node, E('div', { 'class': 'u-ins-fempty' }, [
 				E('strong', {}, [ _('Flows are off') ]),
-				E('span', {}, [ _('Turned on, the router lists every connection of your devices: which device, where to, which app, how much and when. Everybody who can sign in here can see it, so it is off until you want it.') ]),
+				E('span', {}, [ _('Turned on, the router lists every connection of your devices: which device, where to, which app, how much and when, and what the firewall blocked. Everybody who can sign in here can see it, so it is off until you want it.') ]),
 				E('span', {}, [ _('The newest %s are kept, in memory only: a restart or turning it off forgets them.').format(this.state.max.toLocaleString()) ]),
 				E('div', {}, [ E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => { ev.currentTarget.disabled = true; this.turn(true); } }, [ _('Turn On Flows') ]) ])
 			]));
@@ -235,7 +311,7 @@ const Flows = baseclass.extend({
 		}
 
 		const q = this.query, facets = this.facets(), all = this.rows();
-		const found = all.filter((r) => !q || [ r.local, r.remote, r.host, this.clientName(r.local), this.appName(r), this.service(r), String(r.port) ].some((v) => v.toLowerCase().includes(q)));
+		const found = all.filter((r) => !q || [ r.local, r.remote, this.remoteName(r), this.clientName(r.local), this.appName(r), this.service(r), String(r.port) ].some((v) => v.toLowerCase().includes(q)));
 		const rows = found.filter((r) => facets.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].includes(fn(r))));
 
 		dom.content(this.groups, facets.map(([ id, title, fn ]) => {
@@ -251,6 +327,7 @@ const Flows = baseclass.extend({
 
 		this.drawCards(rows);
 		this.table.update(rows, q || Object.keys(this.filters).length);
+		this.names();
 	},
 
 	drawCards(rows) {
@@ -259,6 +336,8 @@ const Flows = baseclass.extend({
 			const by = new Map();
 
 			rows.forEach((r) => {
+				if (r.blocked) return;
+
 				const k = fn(r), e = by.get(k) || { k, r, n: 0 };
 
 				e.n += r.total;
@@ -274,9 +353,9 @@ const Flows = baseclass.extend({
 		const kv = (k, v, cls) => E('div', { 'class': 'u-fl-row' }, [ E('span', {}, [ k ]), E('b', { 'class': cls || '' }, [ v ]) ]);
 
 		dom.content(this.cards, [
-			card(_('Flow Summary'), [ kv(_('Flows'), String(rows.length)), kv(_('Open now'), String(rows.filter((r) => r.open).length)),
+			card(_('Flow Summary'), [ kv(_('Flows'), String(rows.length)), kv(_('Open now'), String(rows.filter((r) => r.open && !r.blocked).length)), kv(_('Blocked'), String(rows.filter((r) => r.blocked).length)),
 				kv(_('Download'), `↓ ${data.fmtBytes(sum('rx'))}`, 'u-down'), kv(_('Upload'), `↑ ${data.fmtBytes(sum('tx'))}`, 'u-up') ]),
-			card(_('Top Destinations'), top((r) => r.host || r.remote, null, (k) => {
+			card(_('Top Destinations'), top((r) => this.remoteName(r) || r.remote, (r) => this.flag(r.remote), (k) => {
 				this.query = k.toLowerCase();
 				this.search.querySelector('input').value = k;
 				this.draw();
@@ -292,41 +371,45 @@ const Flows = baseclass.extend({
 		const inward = r.dir == 'i';
 
 		this.table.select(r.id);
-		this.panel.open(r.host || r.remote, [ { id: 'flow', icon: 'info', label: _('Flow'), render: () => [
+		this.panel.open(this.remoteName(r) || r.remote, [ { id: 'flow', icon: 'info', label: _('Flow'), render: () => [
 			cui.section(_('Source'), cui.kv([
 				[ _('Device'), inward ? null : c?.display ],
 				[ _('IP Address'), cui.addr(inward ? r.remote : r.local) ],
-				[ _('Host name'), inward ? r.host : null ],
+				[ _('Host name'), inward ? this.remoteName(r) : null ],
+				[ _('Country'), inward ? this.flag(r.remote, true) : null ],
 				[ _('MAC Address'), inward ? null : c?.mac ],
 				[ _('Port'), r.from ? String(r.from) : null ]
 			])),
 			cui.section(_('Destination'), cui.kv([
 				[ _('Device'), inward ? c?.display : null ],
-				[ _('Host name'), inward ? null : r.host ],
+				[ _('Host name'), inward ? null : this.remoteName(r) ],
+				[ _('Country'), inward ? null : this.flag(r.remote, true) ],
 				[ _('IP Address'), cui.addr(inward ? r.local : r.remote) ],
 				[ _('Port'), r.port ? String(r.port) : null ],
 				[ _('Service'), this.service(r) ],
 				[ _('Application'), r.app[0] == '#' ? null : E('span', { 'class': 'u-fl-app' }, [ logo || '', this.appName(r) ]) ]
 			])),
 			cui.section(_('Traffic Info'), cui.kv([
+				[ _('Action'), E('span', { 'class': r.blocked ? 'u-fl-blocked' : '' }, [ this.action(r) ]) ],
+				[ _('Tries'), r.blocked ? String(r.tries) : null ],
 				[ _('Direction'), inward ? _('Incoming') : _('Outgoing') ],
 				[ _('Protocol'), PROTO[r.proto] || String(r.proto) ],
-				[ _('Download'), E('span', { 'class': 'u-down' }, [ `↓ ${data.fmtBytes(r.rx)}` ]) ],
-				[ _('Upload'), E('span', { 'class': 'u-up' }, [ `↑ ${data.fmtBytes(r.tx)}` ]) ],
-				[ _('Traffic'), data.fmtBytes(r.total) ],
+				[ _('Download'), r.blocked ? null : E('span', { 'class': 'u-down' }, [ `↓ ${data.fmtBytes(r.rx)}` ]) ],
+				[ _('Upload'), r.blocked ? null : E('span', { 'class': 'u-up' }, [ `↑ ${data.fmtBytes(r.tx)}` ]) ],
+				[ _('Traffic'), r.blocked ? null : data.fmtBytes(r.total) ],
 				[ _('First seen'), this.when(r.first) ],
 				[ _('Last seen'), this.when(r.last) ],
-				[ _('State'), r.open ? _('Open') : _('Finished') ]
+				[ _('State'), r.blocked ? null : r.open ? _('Open') : _('Finished') ]
 			])),
-			c ? cui.section('', [ cui.cardAction('monitor-smartphone', _('Open Device'), () => { location.href = L.url('admin/clients') + `#client=${c.mac}`; }) ]) : ''
+			c?.mac ? cui.section('', [ cui.cardAction('monitor-smartphone', _('Open Device'), () => { location.href = L.url('admin/clients') + `#client=${c.mac}`; }) ]) : ''
 		] } ]);
 	},
 
 	download() {
-		cui.downloadCSV('neophoenix-flows.csv', [ [ _('First seen'), _('Last seen'), _('Direction'), _('Source'), _('Source address'), _('Destination'), _('Destination address'),
-			_('Protocol'), _('Port'), _('Application'), _('Download bytes'), _('Upload bytes') ] ].concat((this.table.rows || []).map((r) => [
-			new Date(r.first * 1000).toISOString(), new Date(r.last * 1000).toISOString(), r.dir == 'i' ? _('Incoming') : _('Outgoing'), this.clientName(r.local), r.local,
-			r.host, r.remote, PROTO[r.proto] || r.proto, r.port, this.appName(r), r.rx, r.tx ])));
+		cui.downloadCSV('neophoenix-flows.csv', [ [ _('First seen'), _('Last seen'), _('Action'), _('Direction'), _('Device'), _('Device address'), _('Other side'), _('Other address'), _('Country'),
+			_('Protocol'), _('Port'), _('Application'), _('Download bytes'), _('Upload bytes'), _('Tries') ] ].concat((this.table.rows || []).map((r) => [
+			new Date(r.first * 1000).toISOString(), new Date(r.last * 1000).toISOString(), this.action(r), r.dir == 'i' ? _('Incoming') : _('Outgoing'), this.clientName(r.local), r.local,
+			this.remoteName(r), r.remote, this.country(r), PROTO[r.proto] || r.proto, r.port, this.appName(r), r.rx, r.tx, r.blocked ? r.tries : '' ])));
 	}
 });
 

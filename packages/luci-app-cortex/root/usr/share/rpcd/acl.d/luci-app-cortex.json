@@ -19,6 +19,7 @@
 				"cortex.dns": [ "status" ],
 				"cortex.brand": [ "logo" ],
 				"cortex.apps": [ "status", "flows", "flow_chunk" ],
+				"network.rrdns": [ "lookup" ],
 				"cortex.extra": [ "certs", "leds", "region", "health", "vpn", "vpn_lights", "vpn_where", "vpn_ips", "thermal", "hints", "usbports", "usbtether", "wanping", "ip6", "portchips", "streams", "onu", "modem", "pppoe", "wanlog", "vpn_pins" ],
 				"luci.ddns": [ "get_services_status", "get_ddns_state", "get_env" ],
 				"luci.upnp": [ "get_status" ],
