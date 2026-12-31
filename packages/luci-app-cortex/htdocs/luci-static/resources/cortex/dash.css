@@ -118,7 +118,7 @@ span.u-dpick-logo { display: none; }
 /* chart card */
 .u-dash .u-chart-card { padding: 12px; }
 /* its height from the start (CARD_H in dashboard.js), or the cards below move when the chart arrives */
-@media (min-width: 1001px) { .u-dash .u-chart-card { min-height: 447px; } }
+@media (min-width: 861px) { .u-dash .u-chart-card { min-height: 447px; } }
 .u-dash .u-chart-card .u-chart-bar { gap: 8px; margin-bottom: 12px; }
 .u-dash .u-chart-card .u-chart-bar > select { flex: 1 1 120px; width: auto; min-width: 0; max-width: 240px; }
 .u-dash .u-chart-card .u-cx-chip { height: 32px; }
@@ -242,8 +242,8 @@ span.u-dpick-logo { display: none; }
 .u-dchan-s .s i { background: rgba(var(--u-green-rgb), .45); }
 .u-dchan-s span { color: var(--u-t1); font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1000px) {
-	.u-dchan { grid-template-columns: minmax(0, 1fr) !important; }
+@media (max-width: 1100px) { .u-dchan { grid-template-columns: minmax(0, 1fr) !important; } }
+@media (max-width: 860px) {
 	.u-dring { flex-wrap: wrap; justify-content: center; }
 	.u-dash .u-chart-box { min-height: 300px; }
 	.u-dash .u-chart-card .u-chart-wrap { height: 300px !important; }
@@ -388,13 +388,13 @@ span.u-dpick-logo { display: none; }
 .u-kv:has(> span > .u-hold.six) > :last-child { flex: 1 1 0; min-width: 0; max-width: none; text-align: left; }
 .u-hold.six .u-addr { justify-content: flex-start; }
 .u-hold.six .u-addr > .u-v6, .u-hold.six .u-dnsa, .u-hold.six .u-dnsa .u-v6 { flex: 1 1 0; }
-/* phones: the IPv4 DNS servers start at the same line as the IPv6 ones below */
+/* phones: the IPv4 address and DNS servers start at the same line as the IPv6 ones */
 @media (max-width: 768px) {
-	.u-dwan-kv:has(.u-hold.dns.six) .u-kv:has(> span > .u-hold.dns) { gap: 6px; }
-	.u-dwan-kv:has(.u-hold.dns.six) .u-kv:has(> span > .u-hold.dns) > :first-child { flex: none; min-width: 7em; }
-	.u-dwan-kv:has(.u-hold.dns.six) .u-kv:has(> span > .u-hold.dns) > :last-child { flex: 1 1 0; min-width: 0; max-width: none; text-align: left; }
-	.u-dwan-kv:has(.u-hold.dns.six) .u-hold.dns .u-addr { justify-content: flex-start; }
-	.u-dwan-kv:has(.u-hold.dns.six) .u-hold.dns .u-dnsp { margin-left: auto; }
+	.u-dwan-kv:has(.u-hold.six) .u-kv:has(> span > .u-hold) { gap: 6px; }
+	.u-dwan-kv:has(.u-hold.six) .u-kv:has(> span > .u-hold) > :first-child { flex: none; min-width: 7em; }
+	.u-dwan-kv:has(.u-hold.six) .u-kv:has(> span > .u-hold) > :last-child { flex: 1 1 0; min-width: 0; max-width: none; text-align: left; }
+	.u-dwan-kv:has(.u-hold.six) .u-hold .u-addr { justify-content: flex-start; }
+	.u-dwan-kv:has(.u-hold.six) .u-hold .u-dnsp { margin-left: auto; }
 }
 .u-hold .u-v6 { text-overflow: ellipsis; }
 .u-hold .u-v6 > * { display: inline; }

@@ -1506,7 +1506,7 @@ return view.extend({
 		const cur = el.getBoundingClientRect().height;
 		let h;
 
-		if (window.matchMedia('(max-width: 1000px)').matches)
+		if (window.matchMedia('(max-width: 860px)').matches)
 			h = 260;
 		else {
 			const card = el.closest('.u-chart-card');
