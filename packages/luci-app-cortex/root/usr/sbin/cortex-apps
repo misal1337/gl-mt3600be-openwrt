@@ -119,6 +119,12 @@ function read_trace() {
 	why.read(reasons, readfile(TRACE) ?? '');
 	unlink(TRACE);
 	trace_start();
+
+	// blocked by a rule it did not know yet: the next try is looked at again
+	if (reasons.again) {
+		reasons.again = false;
+		system(`nft "${join('; ', map([ 't4', 't6', 'tl4', 'tl6' ], (s) => `flush set inet np_blocked ${s}`))}" 2>/dev/null`);
+	}
 }
 
 // the connections there are already when Flows is turned on: the router's
