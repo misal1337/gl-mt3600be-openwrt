@@ -75,7 +75,8 @@
 </section>
 <aside class="u-login-hero" aria-hidden="true">
 	{% if (photo): %}
-	<img class="u-login-photo" src="{{ photo }}" width="296" height="241" alt="" decoding="async">
+	{% const tall = match(board.model ?? '', /MT6000/); %}
+	<img class="u-login-photo{{ tall ? ' tall' : '' }}" src="{{ photo }}" width="{{ tall ? 426 : 296 }}" height="{{ tall ? 355 : 241 }}" alt="" decoding="async">
 	{% endif %}
 	<p class="u-login-name">{{ striptags(hostlabel) }}</p>
 </aside>

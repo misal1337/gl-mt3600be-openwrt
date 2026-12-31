@@ -446,7 +446,7 @@ function toast(st, board) {
 
 	const node = E('div', { 'class': 'u-utoast', 'role': 'status', 'aria-live': 'polite' }, [
 		E('div', { 'class': 'u-utoast-g' }, [ beryl
-			? E('img', { 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': 16 })
+			? E('img', { 'src': `${L.resource('cortex/router-front.png')}?v=${L.env.resource_version}`, 'alt': '', 'width': 56, 'height': beryl == 'Flint 2' ? 47 : 16 })
 			: E('span', { 'class': 'u-utoast-i' }) ]),
 		E('div', { 'class': 'u-utoast-b' }, [
 			E('strong', {}, [ beryl ? _('%s update available').format(beryl) : _('Firmware update available') ]),
