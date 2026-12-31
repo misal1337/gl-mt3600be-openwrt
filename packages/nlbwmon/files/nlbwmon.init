@@ -76,6 +76,26 @@ parse_config() {
 	add_bool "$cfg" -Z database_compress 1
 
 	config_list_foreach "$cfg" local_network add_subnet
+	add_shared6
+}
+
+# NeoPhoenix: with IPv6 Passthrough (or a shared /64) the devices have
+# addresses of the connection's own /64: local ones too
+add_shared6() {
+	local net range ranges
+
+	for net in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.cortex_\(v6pass\|ip6share\)='1'$/\1/p") \
+	           $(uci -q show dhcp | sed -n "s/^dhcp\.\([^.]*\)\.master='1'$/\1/p" | while read -r s; do uci -q get "dhcp.$s.interface"; done); do
+		echo "$net"
+	done | sort -u > /tmp/run/nlbwmon.shared6
+
+	while read -r net; do
+		ranges=
+		network_get_subnets6 ranges "$net" || continue
+		for range in $ranges; do
+			case "$range" in f[cde]*) ;; */64) procd_append_param command '-s' "$range" ;; esac
+		done
+	done < /tmp/run/nlbwmon.shared6
 }
 
 start_service() {

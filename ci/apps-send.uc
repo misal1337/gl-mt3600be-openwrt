@@ -12,4 +12,4 @@ print('v4 ', s.send(v4(udp(dns('r1.googlevideo.com', 1, '203.0.113.9'))), 0, to(
 sleep(300);
 const u = socket.create(socket.AF_UNIX, socket.SOCK_DGRAM, 0);
 u.connect({ family: socket.AF_UNIX, path: '/var/run/cortex-apps.sock' });
-print('flows ', u.send('192.168.8.250 203.0.113.9 17 443 1000 10\nfd00::250 2001:db8::9 6 443 2000 20\n192.168.8.250 203.0.113.77 6 443 5 5\n'), ' ', socket.error(), '\n');
+print('flows ', u.send('o 192.168.8.250 203.0.113.9 17 443 50001 1000 10\no fd00::250 2001:db8::9 6 443 50002 2000 20\no 192.168.8.250 203.0.113.77 6 443 50003 5 5\n'), ' ', socket.error(), '\n');

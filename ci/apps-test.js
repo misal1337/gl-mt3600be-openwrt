@@ -1,15 +1,18 @@
-// The app counter (cortex/appcount.uc) and its catalogue, run by node: the
-// module uses only what ucode and JavaScript share, plus the shims below.
+// The app counter (cortex/appcount.uc), its catalogue and the flow list
+// (cortex/flowlog.uc), run by node: the modules use only what ucode and JavaScript share, plus the shims below.
 'use strict';
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const R = path.join(__dirname, '../packages/luci-app-cortex/root/usr/share/');
-const src = fs.readFileSync(R + 'ucode/cortex/appcount.uc', 'utf8');
-const names = [...src.matchAll(/^export function (\w+)/gm)].map((m) => m[1]);
 const shim = `const keys = Object.keys, length = (x) => x == null ? null : x.length, push = (a, v) => a.push(v), lc = (s) => s.toLowerCase(),
 	rtrim = (s, c) => { while (s.endsWith(c)) s = s.slice(0, -1); return s; }, index = (s, x) => s.indexOf(x), substr = (s, o, n) => s.substr(o, n),
-	ord = (s, o) => o < s.length ? s.charCodeAt(o) : null, split = (s, x) => s.split(x), join = (x, a) => a.join(x), max = Math.max,
+	ord = (s, o) => o < s.length ? s.charCodeAt(o) : null, split = (s, x) => s.split(x), join = (x, a) => a.join(x), max = Math.max, min = Math.min, match = (s, r) => s.match(r), shift = (a) => a.shift(),
 	arrtoip = (b) => b.length == 4 ? b.join('.') : b.reduce((a, v, i) => i % 2 ? a : a.concat(((v << 8) | b[i + 1]).toString(16)), []).join(':');`;
-const m = new Function(shim + src.replace(/^export /gm, '') + `\nreturn { ${names.join(', ')} };`)();
+const load = (f) => {
+	const src = fs.readFileSync(R + 'ucode/cortex/' + f, 'utf8');
+	const names = [...src.matchAll(/^export (?:function|const) (\w+)/gm)].map((m) => m[1]);
+	return new Function(shim + src.replace(/^export /gm, '') + `\nreturn { ${names.join(', ')} };`)();
+};
+const m = load('appcount.uc');
 const cat = JSON.parse(fs.readFileSync(R + 'neophoenix/apps.json', 'utf8'));
 
 // every app has a name; every domain is written as it is looked up, once
@@ -46,12 +49,12 @@ for (let i = 0; i < 20000; i++) m.answer(Array.from({ length: i % 90 }, () => St
 
 const T = 1000 * 3600;
 m.learn(st, '192.168.8.2', 'i.ytimg.com', [ '1.2.3.4' ], T);
-assert.strictEqual(m.count(st, '192.168.8.2 1.2.3.4 6 443 100 10\nfd00::2 1.2.3.4 17 443 5 1\n192.168.8.2 9.9.9.9 6 443 7 7\nbad line\n192.168.8.2 9.9.9.9 6 3389 1 1\n192.168.8.2 17.5.7.8 6 443 2 2\n', T), 5);
+assert.strictEqual(m.count(st, 'o 192.168.8.2 1.2.3.4 6 443 50001 100 10\no fd00::2 1.2.3.4 17 443 50002 5 1\no 192.168.8.2 9.9.9.9 6 443 50003 7 7\nbad line\no 192.168.8.2 9.9.9.9 6 3389 50004 1 1\no 192.168.8.2 17.5.7.8 6 443 50005 2 2\no 192.168.8.1 1.2.3.4 6 443 50006 9 9\ni fd00::2 fe80::1 58 0 0 9 9\n', T, { '192.168.8.1': true, 'fe80::1': true }), 5, 'the router itself is left out');
 const by = (now) => Object.fromEntries(m.status(st, now).apps.map((a) => [ a.id, [ a.rx, a.tx ] ]));
 assert.deepStrictEqual(by(T), { youtube: [ 105, 11 ], '#6/443': [ 7, 7 ], rdp: [ 1, 1 ], apple: [ 2, 2 ] });
 /* the same address asked for under a name that is no app: this device only */
 m.learn(st, '192.168.8.2', 'shop.example.com', [ '1.2.3.4' ], T);
-m.count(st, '192.168.8.2 1.2.3.4 6 443 50 0\n192.168.8.3 1.2.3.4 6 443 50 0', T + 3600);
+m.count(st, 'o 192.168.8.2 1.2.3.4 6 443 1 50 0\no 192.168.8.3 1.2.3.4 6 443 1 50 0', T + 3600);
 assert.deepStrictEqual(by(T + 3600).youtube, [ 155, 11 ]);
 assert.deepStrictEqual(by(T + 3600)['#6/443'], [ 57, 7 ]);
 /* 24 hours, then gone */
@@ -63,4 +66,29 @@ m.learn(s2, 'c', 'private.example.org', [ '5.5.5.5' ], T);
 assert.strictEqual(s2.n, 0);
 for (let i = 0; i < 20000; i++) m.learn(s2, 'c', 'youtube.com', [ `10.${i >> 16}.${(i >> 8) & 255}.${i & 255}` ], T + i);
 assert(s2.n <= 6000 && s2.n == Object.keys(s2.addr).length, String(s2.n));
+
+/* the flow list: one connection is one line, with the name its device asked for */
+const F = load('flowlog.uc'), fl = F.create();
+F.learn(fl, 'A', 'WWW.Example.com', [ '1.1.1.1' ]);
+F.learn(fl, 'B', 'other.example.com', [ '1.1.1.1' ]);
+F.learn(fl, 'A', 'bad name\nx', [ '2.2.2.2' ]);
+const add = (l, app, now) => m.count(m.create(cat), l, now, {}, (w) => F.add(fl, w, app, now));
+add('o A 1.1.1.1 6 443 5000 10 1', '#6/443', T);
+add('o A 1.1.1.1 6 443 5000 20 2\no B 1.1.1.1 6 443 5000 1 1\ni A 2.2.2.2 17 53 77 3 4', '#6/443', T + 30);
+let o = F.overview(fl);
+assert.deepStrictEqual(o.open.split('\n'), [ `${T + 30} ${T} o A 1.1.1.1 6 443 5000 30 3 #6/443 www.example.com`,
+	`${T + 30} ${T + 30} o B 1.1.1.1 6 443 5000 1 1 #6/443 other.example.com`, `${T + 30} ${T + 30} i A 2.2.2.2 17 53 77 3 4 #6/443 -` ]);
+F.sweep(fl, T + 100); assert.strictEqual(fl.n, 3);
+F.sweep(fl, T + 300); o = F.overview(fl);
+assert.strictEqual(fl.n, 0); assert.strictEqual(o.open, ''); assert.strictEqual(o.cur.split('\n').length, 3);
+/* it has an end: the newest 50,000 finished ones, the open ones and the names too */
+for (let i = 0; i < 60000; i++) { F.add(fl, [ 'o', 'A', '3.3.3.3', '6', '443', String(i), '1', '1' ], 'x', T + 400 + (i >> 5)); if (i % 1000 == 0) F.sweep(fl, T + 400 + (i >> 5)); }
+F.sweep(fl, T + 9e5); o = F.overview(fl);
+assert.strictEqual(o.max, 50000); assert.strictEqual(o.chunks.length, 100); assert.strictEqual(fl.n, 0);
+assert(o.chunks.every((c, i) => c[2] == 500 && (!i || c[0] == o.chunks[i - 1][0] + 1)));
+assert.strictEqual(F.chunk(fl, o.chunks[0][0]).text.split('\n').length, 500); assert.strictEqual(F.chunk(fl, 0).text, null);
+for (let i = 0; i < 9000; i++) F.add(fl, [ 'o', 'A', '4.4.4.4', '6', '443', String(i), '1', '1' ], 'x', T + 1e6);
+assert(fl.n <= 8000);
+for (let i = 0; i < 30000; i++) F.learn(fl, 'A', 'n.example.com', [ `9.${i >> 16}.${(i >> 8) & 255}.${i & 255}` ]);
+assert(Object.keys(fl.names).length + Object.keys(fl.old).length <= 8010);
 console.log(`apps: ${Object.keys(cat.apps).length} apps, ${Object.keys(seen).length} domains, ok`);
