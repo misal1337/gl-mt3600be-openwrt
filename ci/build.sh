@@ -63,7 +63,7 @@ JOBS=$(nproc)
 OURS=(wireless-regdb amneziawg-tools kmod-amneziawg cortex-amneziawg cortex-tailscale cortex-repeater
 	luci-theme-cortex luci-app-cortex cortex-chanai cortex-clientid
 	cortex-latency cortex-speedtest cortex-update zapret-nfqws kmod-r8152-vendor
-	ustream-ssl ttyd openvpn collectd neophoenix-h3)
+	ustream-ssl ttyd openvpn collectd nlbwmon neophoenix-h3)
 
 # what goes into the image besides the device defaults
 IMAGE_PACKAGES=(
@@ -248,8 +248,9 @@ cd "$SDK"
 rm -rf package/beryl7 package/beryl7-snapshot && ln -s "$TOP/packages" package/beryl7
 # our wireless-regdb (India DFS) replaces the SDK's own copy, and so do our
 # ustream-ssl and ttyd (a certificate per Dynamic DNS name: /etc/ssl/sni),
-# openvpn (master's, with its netifd protocol) and collectd (packages/collectd)
-for p in wireless-regdb ustream-ssl ttyd openvpn collectd; do
+# openvpn (master's, with its netifd protocol), collectd (packages/collectd) and
+# nlbwmon (hands its counts to Top Apps)
+for p in wireless-regdb ustream-ssl ttyd openvpn collectd nlbwmon; do
 	find package -maxdepth 3 -name "$p" ! -path "package/beryl7/*" -exec rm -rf {} + 2>/dev/null || true
 done
 rm -rf package/beryl7-backport
@@ -415,7 +416,7 @@ log "collect packages"
 mkdir -p "$OUT/packages"
 find bin -name '*.apk' \( -name 'cortex-*' -o -name 'luci-theme-cortex*' -o -name 'luci-app-cortex*' \
 	-o -name 'kmod-cortex-speedtest*' -o -name 'kmod-amneziawg*' -o -name 'amneziawg-tools*' -o -name 'wireless-regdb*' -o -name 'zapret-nfqws*' -o -name 'kmod-usb-net-rtl8152-vendor*' \
-	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' -o -name 'collectd*' -o -name 'neophoenix-h3-*' \
+	-o -name 'libustream-mbedtls*' -o -name 'ttyd-*' -o -name 'openvpn-openssl*' -o -name 'collectd*' -o -name 'nlbwmon-*' -o -name 'neophoenix-h3-*' \
 	-o -name 'kmod-mt7*' -o -name 'kmod-mt76*' -o -name 'kmod-cfg80211*' -o -name 'kmod-mac80211*' \) \
 	-exec cp {} "$OUT/packages/" \;
 if [ -n "$WIFI_STORE" ]; then
@@ -577,8 +578,9 @@ esac
 # our regulatory database (India: DFS-ETSI, so DFS channels work)
 grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 	echo "the image does not have our wireless-regdb:"; grep '^wireless-regdb' "$OUT"/*.manifest; exit 1; }
-# our web server TLS and web terminal (a certificate per name, /etc/ssl/sni)
-for p in libustream-mbedtls20201210 ttyd openvpn-openssl; do
+# our web server TLS and web terminal (a certificate per name, /etc/ssl/sni),
+# OpenVPN and the traffic monitor
+for p in libustream-mbedtls20201210 ttyd openvpn-openssl nlbwmon; do
 	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
 		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
 done

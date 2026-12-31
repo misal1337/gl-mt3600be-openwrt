@@ -179,6 +179,8 @@ span.u-dpick-logo { display: none; }
 .u-aring .on { stroke: var(--u-blue); }
 .u-acard { position: fixed; z-index: 1000; min-width: 180px; padding: 12px; border-radius: 8px; background: var(--u-tip-bg); box-shadow: var(--u-sh-low); color: var(--u-tip-fg); font-size: 12px; line-height: 20px; pointer-events: none; }
 .u-acard-h { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.u-dtop .u-dapp .cx-icon, .u-acard .u-dapp .cx-icon { display: block; width: 20px; height: 20px; }
+.u-dring-t .u-dapp .cx-icon { width: 14px; height: 14px; vertical-align: middle; }
 .u-acard-h .u-dapp { color: inherit; }
 .u-acard-t { margin: 4px 0; font-size: 11px; opacity: .75; white-space: nowrap; }
 .u-acard > div:not([class]) { display: flex; justify-content: space-between; gap: 16px; }
