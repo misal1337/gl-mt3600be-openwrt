@@ -22,7 +22,7 @@ start_service() {
 service_stopped() {
 	nft delete table inet np_blocked 2>/dev/null
 	local pid=$(cat /var/run/cortex-apps-trace.pid 2>/dev/null)
-	[ -n "$pid" ] && [ "$(cat /proc/$pid/comm 2>/dev/null)" = nft ] && kill "$pid"
+	[ -n "$pid" ] && tr '\0' ' ' 2>/dev/null < /proc/$pid/cmdline | grep -q 'nft monitor trace' && kill "$pid"
 	rm -f /var/run/cortex-apps-trace.pid /tmp/cortex-apps.trace
 	return 0
 }

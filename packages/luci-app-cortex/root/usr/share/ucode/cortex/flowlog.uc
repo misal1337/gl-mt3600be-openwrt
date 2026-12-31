@@ -14,6 +14,11 @@
 export const CHUNK = 500;
 export const CHUNKS = 100;
 
+// an answer over ubus has at most 1 MB: so much of it for the open ones
+const BYTES = 350000;
+const BYTES_BLOCKED = 250000;
+const MAX_NAME = 100;
+
 const IDLE = 180;           // no traffic for so long: finished
 const MAX_OPEN = 8000;
 const MAX_NAMES = 4000;     // per generation, two are kept
@@ -21,13 +26,16 @@ const MAX_VIAS = 4000;      // the same
 
 // max: how many full chunks are kept
 export function create(max) {
-	return { max: max ?? CHUNKS, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
+	return { max: max ?? CHUNKS, bytes: max ? BYTES_BLOCKED : BYTES, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
 };
 
 // what a device asked for: its own lookup first, then anybody's
 export function learn(fl, client, name, ips) {
 	if (length(name) > 253 || !match(name, /^[A-Za-z0-9_.-]+$/))
 		return;
+
+	if (length(name) > MAX_NAME)
+		name = substr(name, length(name) - MAX_NAME);
 
 	if (fl.nn >= MAX_NAMES) {
 		fl.old = fl.names;
@@ -122,13 +130,12 @@ export function sweep(fl, now, idle) {
 };
 
 // w: the fields of the traffic monitor's line (cortex.appcount)
-// why: the number of a reason, for a blocked one. Returns whether it is a new one
+// why: the number of a reason, for a blocked one. Returns the bytes received so far
 export function add(fl, w, app, now, why) {
 	const key = w[0] + ' ' + w[1] + ' ' + w[2] + ' ' + w[3] + ' ' + w[4] + ' ' + w[5];
 	let f = fl.open[key];
-	const fresh = f == null;
 
-	if (fresh) {
+	if (f == null) {
 		for (let idle = 60; fl.n >= MAX_OPEN && idle >= 0; idle -= 30)
 			sweep(fl, now, idle);
 
@@ -143,20 +150,28 @@ export function add(fl, w, app, now, why) {
 	if (why != null)
 		f[7] = why;
 
-	return fresh;
+	return f[2];
 };
 
 // what a page needs to know: the finished ones by chunk (an unchanged chunk
 // is fetched once), the newest and the open ones as text
 export function overview(fl) {
-	const c = [], o = [], k = keys(fl.open);
+	const c = [], back = [], o = [], k = keys(fl.open);
+	let size = 0;
 
 	for (let i = 0; i < length(fl.chunks); i++)
 		push(c, [ fl.chunks[i].seq, fl.chunks[i].from, fl.chunks[i].n ]);
 
-	// (an answer over ubus has at most 1 MB)
-	for (let i = max(0, length(k) - 3000); i < length(k); i++)
-		push(o, line(fl, k[i], fl.open[k[i]]));
+	// the newest
+	for (let i = length(k) - 1; i >= 0 && size < fl.bytes; i--) {
+		const l = line(fl, k[i], fl.open[k[i]]);
+
+		push(back, l);
+		size += length(l) + 2;
+	}
+
+	for (let i = length(back) - 1; i >= 0; i--)
+		push(o, back[i]);
 
 	return { max: CHUNK * fl.max, chunks: c, cur: join('\n', fl.cur), open: join('\n', o) };
 };
