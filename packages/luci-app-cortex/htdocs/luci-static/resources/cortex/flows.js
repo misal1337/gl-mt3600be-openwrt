@@ -100,7 +100,7 @@ const Flows = baseclass.extend({
 			E('div', { 'class': 'u-fl-opt', 'data-tip': _('What one address tried again and again is one row with the number of tries.') },
 				[ cui.check(_('Group repeated attempts'), null, this.grouped, (x) => { this.grouped = x; cui.store('cortex.flows.group', x); this.draw(); }) ]),
 			E('div', { 'class': 'u-fl-opt', 'data-tip': _('A notice in the bell when an address from the Internet connects 20 times within an hour to a service that asks for a password, like Remote Desktop or SSH, through a port you opened. Only while Flows is on.') },
-				[ cui.check(_('Notify me about password guessing'), null, !!this.state.notify, (x) => callNotify(x).then((r) => { this.state.notify = !!r?.on; })) ]),
+				[ cui.check(_('Notify me about password guessing'), null, !!this.state.notify, (x) => L.resolveDefault(callNotify(x), null).then((r) => { if (r) this.state.notify = !!r.on; else this.view.drawSide(); })) ]),
 			cui.links([
 				[ _('Clear Filters'), () => { this.filters = {}; this.query = ''; this.search.querySelector('input').value = ''; this.draw(); } ],
 				[ _('Customize Columns'), () => this.table.customize() ],
@@ -132,7 +132,7 @@ const Flows = baseclass.extend({
 			/* names of the connections and of the firewall rules */
 			if (!this.isp || Date.now() - this.ispAt > 60000) {
 				this.ispAt = Date.now();
-				Promise.all([ L.resolveDefault(callIsp(), {}), L.resolveDefault(uci.load([ 'firewall', 'network' ]), null), data.labels() ]).then(([ isp ]) => { this.isp = isp || {}; this.vias = null; this.draw(); });
+				Promise.all([ L.resolveDefault(callIsp(), {}), L.resolveDefault(uci.load([ 'firewall', 'network' ]), null), data.labels() ]).then(([ isp ]) => { this.isp = isp || {}; this.vias = this.whys = null; this.draw(); });
 			}
 
 			geo.load().then(() => { if (!this.flags) { this.flags = true; this.draw(); } });
@@ -152,7 +152,7 @@ const Flows = baseclass.extend({
 
 	/* the finished ones by chunk, newest first */
 	chunks() {
-		const list = (s, blocked) => (s?.chunks || []).map((c) => ({ key: `${blocked ? 'b' : ''}${c[0]}`, seq: c[0], from: c[1], blocked })).reverse();
+		const list = (s, blocked) => (s?.chunks || []).map((c) => ({ key: `${this.state?.gen} ${blocked ? 'b' : ''}${c[0]}`, seq: c[0], from: c[1], blocked })).reverse();
 
 		return [ ...list(this.state, false), ...list(this.state?.blocked, true) ];
 	},
@@ -258,7 +258,9 @@ const Flows = baseclass.extend({
 			return { by: _('Parental Controls'), text: _('The device is paused, or this is outside its hours.') };
 		if (table == 'neophoenix_vpnacc')
 			return { by: _('VPN Server'), text: _('This VPN client may only use the Internet, not your network.'), href: VPN };
-		if (/^kill switch/.test(name) || table == 'np_vpn6')
+		if (table == 'np_vpn6')
+			return { by: _('VPN without IPv6'), text: _('The VPN carries all traffic but has no IPv6, so IPv6 is held back: it would leave beside the VPN. Devices use IPv4 instead.'), href: VPN };
+		if (/^kill switch/.test(name) || table == 'neophoenix_ks')
 			return { by: _('VPN Kill Switch'), text: _('The VPN this device has to use is down, so nothing leaves without it.'), href: VPN };
 		if (/^NeoPhoenix: by a VPN too/.test(name))
 			return { by: _('Internet access rule'), text: _('This network may not use the Internet, not by a VPN either.'), href: FW };
@@ -270,16 +272,16 @@ const Flows = baseclass.extend({
 			return { by: _('SYN flood protection'), text: _('Too many new connections at once.') };
 		if (/^ubus:https-dns-proxy/.test(name))
 			return { by: _('Encrypted DNS'), text: _('Devices use the DNS of the router; asking another DNS server directly is blocked.') };
-		if (zone && /_from_/.test(chain) || !note && !rule && chain == 'input')
+		if (zone && /_from_/.test(chain) || table == 'fw4' && !note && !rule && chain == 'input')
 			return { by: _('Firewall default'), text: r.dir == 'i' ? _('Nothing is open to the Internet on this port, so the router turned it away. That is normal: such tries come all day.') :
 				_('Devices of this network may not reach the router on this port.'), href: FW };
-		if (zone && /_to_/.test(chain) || chain == 'forward' && !note)
+		if (zone && /_to_/.test(chain) || table == 'fw4' && !note && (!rule || rule == 'jump handle_reject') && chain == 'forward')
 			return { by: _('Firewall default'), text: r.dir == 'i' ? _('No port forward or rule lets it through to your devices. That is normal: such tries come all day.') :
 				zone ? _('This network may not connect to: %s.').format(zoneName(zone[1])) : _('No rule lets this network connect there.'), href: FW };
 
 		/* a rule of the user, or of an app */
 		if (table == 'fw4' && name) {
-			const own = uci.sections('firewall', 'rule').some((x) => x.name == name);
+			const own = uci.sections('firewall', 'rule').some((x) => String(x.name || '').replace(/[|\n]/g, ' ') == name);
 
 			return { by: name, text: own ? _('A rule in your firewall.') : _('A firewall rule of the router.'), href: FW };
 		}

@@ -13,7 +13,7 @@
 //
 // ubus: cortex.apps status -> { since, updated, apps: [ { id, name, rx, tx } ] }
 //   (id "#6/443": no app known, protocol/port). Off: uci cortex.apps.enabled=0
-//   flows -> { on, max, names, own, chunks, cur, open, blocked: { chunks, cur, open }, why, notify }
+//   flows -> { on, gen, max, names, own, chunks, cur, open, blocked: { chunks, cur, open }, why, notify }
 //   flow_chunk { seq, blocked } -> { text }
 //   flows_set { on }: uci cortex.apps.flows; off forgets them all. flows_clear
 //   flows_notify { on }: uci cortex.apps.flows_notify, a notice in the bell when
@@ -81,8 +81,15 @@ const st = create(cat);
 // kernel notes in blocked.nft, read every 30 s; "in" is the number of tries)
 const NFT = '/usr/share/neophoenix/blocked.nft';
 const BLOCKED_CHUNKS = 20;
-const PROTO = { tcp: '6', udp: '17', icmp: '1', 'ipv6-icmp': '58', icmpv6: '58' };
+const PROTO = { tcp: '6', udp: '17', icmp: '1', igmp: '2', gre: '47', esp: '50', ah: '51', 'ipv6-icmp': '58', icmpv6: '58', sctp: '132' };
 let flows = null, blocked = null, reasons = null, knocks = null;
+
+// another list than before: a page must not mix the two
+let gen = '0-0';
+
+function new_list() {
+	gen = `${time()}-${+split(gen, '-')[1] + 1}`;
+}
 
 // which rule blocked it: nft tells the way of the connections blocked.nft
 // picked. A new nft for every reading: one knows the rules it was started with
@@ -92,14 +99,19 @@ const TRACE_PID = '/var/run/cortex-apps-trace.pid';
 function trace_stop() {
 	const pid = trim(readfile(TRACE_PID) ?? '');
 
-	if (match(pid, /^[0-9]+$/) && trim(readfile(`/proc/${pid}/comm`) ?? '') == 'nft')
+	// (just started it is still a shell)
+	if (match(pid, /^[0-9]+$/) && match(join(' ', split(readfile(`/proc/${pid}/cmdline`) ?? '', chr(0))), /nft monitor trace/))
 		system(`kill ${pid}`);
 
 	unlink(TRACE_PID);
 }
 
 function trace_start() {
-	system(`start-stop-daemon -S -q -b -m -p ${TRACE_PID} -x /bin/sh -- -c 'exec nft monitor trace >${TRACE} 2>/dev/null'`);
+	system(`start-stop-daemon -S -q -b -m -p ${TRACE_PID} -x /bin/sh -- -c 'ulimit -f 8192; exec nft monitor trace >${TRACE} 2>/dev/null'`);
+
+	// (its number is written after start-stop-daemon came back)
+	for (let i = 0; i < 20 && !length(readfile(TRACE_PID)); i++)
+		sleep(10);
 }
 
 function read_trace() {
@@ -135,6 +147,7 @@ function flows_on(on) {
 	flows = on ? flowlog.create() : null;
 	blocked = on ? flowlog.create(BLOCKED_CHUNKS) : null;
 	reasons = on ? why.create() : null;
+	new_list();
 	system(on ? `nft -f ${NFT}` : 'nft delete table inet np_blocked 2>/dev/null');
 	trace_stop();
 	unlink(TRACE);
@@ -158,10 +171,20 @@ function notice(n) {
 	try { all = json(readfile(F) ?? 'null'); } catch (e) {}
 
 	all = type(all) == 'object' ? all : {};
-	all.notes = slice([ ...(type(all.notes) == 'array' ? all.notes : []), n ], -20);
+	// (at most 5 of this kind: it must not push the others out)
+	const old = type(all.notes) == 'array' ? all.notes : [];
+	const same = filter(old, (x) => x?.kind == 'knock');
+
+	all.notes = slice([ ...filter(old, (x) => x?.kind != 'knock' || index(slice(same, -4), x) >= 0), n ], -20);
 	mkdir('/etc/cortex');
-	writefile(`${F}.apps`, sprintf('%J\n', all));
-	rename(`${F}.apps`, F);
+
+	const text = sprintf('%J\n', all);
+
+	if (writefile(`${F}.apps`, text) == length(text))
+		rename(`${F}.apps`, F);
+	else
+		unlink(`${F}.apps`);
+
 	log(n.remote, 'keeps trying', n.service, 'of', n.local);
 }
 
@@ -185,7 +208,7 @@ function read_blocked() {
 	for (let o in list) {
 		const s = o.set, by = substr(s?.name ?? '', 0, 2);
 
-		if (by == 't4' || by == 't6')
+		if (substr(by, 0, 1) == 't')
 			continue;
 
 		// the interfaces: wo4, wo6 by connection, wi4, wi6 by address
@@ -210,8 +233,7 @@ function read_blocked() {
 		for (let e in s?.elem ?? []) {
 			const v = e.elem?.val?.concat, age = s.timeout - e.elem?.expires;
 
-			// (one just now may still be on its way through)
-			if (!v || age < 2)
+			if (!v)
 				continue;
 
 			const out = substr(s.name, 0, 1) == 'o';
@@ -343,7 +365,8 @@ if (!inbox || !inbox.bind({ family: socket.AF_UNIX, path: SOCK }))
 uloop.handle(inbox, () => {
 	const now = time();
 	const each = flows ? (w, id) => {
-		const n = flowlog.add(flows, w, id, now) && knocks ? knock.tried(knocks, w, now) : null;
+		const rx = flowlog.add(flows, w, id, now);
+		const n = knocks ? knock.tried(knocks, w, now, rx) : null;
 
 		if (n)
 			notice(n);
@@ -373,9 +396,9 @@ for (let id, a in cat.apps)
 
 const obj = conn.publish('cortex.apps', {
 	status: { args: S, call: () => status(st, time()) },
-	flows: { args: S, call: () => flows ? { on: true, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked), why: reasons.texts, notify: knocks != null } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
+	flows: { args: S, call: () => flows ? { on: true, gen: gen, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked), why: reasons.texts, notify: knocks != null } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
 	flow_chunk: { args: { ...S, seq: 0, blocked: false }, call: (req) => flows ? flowlog.chunk(req.args.blocked ? blocked : flows, req.args.seq) : { text: null } },
-	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); } return { on: flows != null }; } },
+	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); new_list(); } return { on: flows != null }; } },
 	flows_notify: {
 		args: { ...S, on: false },
 		call: (req) => {
