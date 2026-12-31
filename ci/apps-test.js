@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const R = path.join(__dirname, '../packages/luci-app-cortex/root/usr/share/');
 const shim = `const keys = Object.keys, length = (x) => x == null ? null : x.length, push = (a, v) => a.push(v), lc = (s) => s.toLowerCase(),
 	rtrim = (s, c) => { while (s.endsWith(c)) s = s.slice(0, -1); return s; }, index = (s, x) => s.indexOf(x), substr = (s, o, n) => s.substr(o, n),
-	ord = (s, o) => o < s.length ? s.charCodeAt(o) : null, split = (s, x) => s.split(x), join = (x, a) => a.join(x), max = Math.max, min = Math.min, match = (s, r) => s.match(r), shift = (a) => a.shift(),
+	ord = (s, o) => o < s.length ? s.charCodeAt(o) : null, split = (s, x) => s.split(x), join = (x, a) => a.join(x), max = Math.max, min = Math.min, match = (s, r) => s.match(r), replace = (s, a, b) => s.replace(a, b), shift = (a) => a.shift(),
 	arrtoip = (b) => b.length == 4 ? b.join('.') : b.reduce((a, v, i) => i % 2 ? a : a.concat(((v << 8) | b[i + 1]).toString(16)), []).join(':');`;
 const load = (f) => {
 	const src = fs.readFileSync(R + 'ucode/cortex/' + f, 'utf8');
@@ -76,8 +76,14 @@ const add = (l, app, now) => m.count(m.create(cat), l, now, {}, (w) => F.add(fl,
 add('o A 1.1.1.1 6 443 5000 10 1', '#6/443', T);
 add('o A 1.1.1.1 6 443 5000 20 2\no B 1.1.1.1 6 443 5000 1 1\ni A 2.2.2.2 17 53 77 3 4', '#6/443', T + 30);
 let o = F.overview(fl);
-assert.deepStrictEqual(o.open.split('\n'), [ `${T + 30} ${T} o A 1.1.1.1 6 443 5000 30 3 #6/443 www.example.com`,
-	`${T + 30} ${T + 30} o B 1.1.1.1 6 443 5000 1 1 #6/443 other.example.com`, `${T + 30} ${T + 30} i A 2.2.2.2 17 53 77 3 4 #6/443 -` ]);
+assert.deepStrictEqual(o.open.split('\n'), [ `${T + 30} ${T} o A 1.1.1.1 6 443 5000 30 3 #6/443 www.example.com - -`,
+	`${T + 30} ${T + 30} o B 1.1.1.1 6 443 5000 1 1 #6/443 other.example.com - -`, `${T + 30} ${T + 30} i A 2.2.2.2 17 53 77 3 4 #6/443 - - -` ]);
+/* the interface it left or came by is told a little later */
+F.via(fl, 'o A 1.1.1.1 6 443', 'eth0'); F.via(fl, 'i 2.2.2.2', 'phy0.1-sta0');
+assert(/www\.example\.com eth0 -\n.*other\.example\.com - -\n.* phy0\.1-sta0 -$/.test(F.overview(fl).open), F.overview(fl).open);
+for (let i = 0; i < 9000; i++) F.via(fl, `i 8.${i}`, 'eth0');
+assert(fl.nv <= 4000);
+fl.vias = {}; fl.vold = {}; fl.nv = 0;
 F.sweep(fl, T + 100); assert.strictEqual(fl.n, 3);
 F.sweep(fl, T + 300); o = F.overview(fl);
 assert.strictEqual(fl.n, 0); assert.strictEqual(o.open, ''); assert.strictEqual(o.cur.split('\n').length, 3);
@@ -91,4 +97,57 @@ for (let i = 0; i < 9000; i++) F.add(fl, [ 'o', 'A', '4.4.4.4', '6', '443', Stri
 assert(fl.n <= 8000);
 for (let i = 0; i < 30000; i++) F.learn(fl, 'A', 'n.example.com', [ `9.${i >> 16}.${(i >> 8) & 255}.${i & 255}` ]);
 assert(Object.keys(fl.names).length + Object.keys(fl.old).length <= 8010);
+
+/* which rule blocked it, from the kernel's own account (nft monitor trace) */
+const Y = load('why.uc'), y = Y.create();
+const pk = (id, tab, ch, iif, a, b, l4) => `trace id ${id} ${tab} ${ch} packet: iif "${iif}" ether saddr c6:6e:4d:03:8a:1f ether daddr 94:83:c4:c9:a7:49 ${a.includes(':') ? 'ip6' : 'ip'} saddr ${a} ${b.includes(':') ? 'ip6' : 'ip'} daddr ${b} ip dscp cs0 ip ttl 64 ${l4} `;
+const tr = [
+	/* rejected by the default of the wan zone; the address changes on the way */
+	pk('a1', 'inet np_blocked', 'note', 'eth0', '5.6.7.8', '10.0.0.2', 'ip protocol tcp ip length 60 tcp sport 4000 tcp dport 206 tcp flags == syn'),
+	pk('a1', 'inet fw4', 'input', 'eth0', '5.6.7.8', '192.168.1.206', 'ip protocol tcp tcp sport 4000 tcp dport 3389'),
+	'trace id a1 inet fw4 input rule iifname { "usb0", "eth0" } jump input_wan comment "!fw4: Handle wan IPv4/IPv6 input traffic" (verdict jump input_wan)',
+	'trace id a1 inet fw4 reject_from_wan rule iifname { "usb0", "eth0" } counter packets 1454 bytes 235521 jump handle_reject comment "!fw4: reject wan IPv4/IPv6 traffic" (verdict jump handle_reject)',
+	'trace id a1 inet fw4 handle_reject rule meta l4proto tcp reject with tcp reset comment "!fw4: Reject TCP traffic" (verdict drop)',
+	/* a rule for one address, no comment, a pipe in it */
+	pk('b2', 'inet np_blocked', 'note', 'eth0', '9.9.9.9', '10.0.0.2', 'ip protocol udp udp sport 1 udp dport 53'),
+	'trace id b2 inet mine in rule ip saddr 9.9.9.9 counter packets 1 bytes 2 fwmark | x drop (verdict drop)',
+	/* no rule: no route */
+	pk('c3', 'inet np_blocked', 'lan', 'br-lan', '2409:40c0:f::1', '2a07:a8c0::61:2634', 'ip6 nexthdr tcp ip6 length 44 tcp sport 5 tcp dport 443'),
+	'trace id c3 inet fw4 prerouting policy accept ', 'trace id c3 inet fw4 dstnat verdict continue ',
+	/* a policy; ping has no port */
+	pk('d4', 'inet np_blocked', 'lan', 'br-lan', '192.168.8.2', '1.1.1.1', 'ip protocol icmp ip length 84 icmp type echo-request icmp code 0'),
+	'trace id d4 inet fw4 forward policy drop ', 'noise', '' ];
+assert.strictEqual(Y.read(y, tr.join('\n')), 4);
+const w4 = (...a) => { const n = Y.why(y, ...a); return n == null ? null : y.texts[n]; };
+assert.strictEqual(w4('i', '10.0.0.2', '5.6.7.8', '6', '206'), 'fw4|reject_from_wan|!fw4: reject wan IPv4/IPv6 traffic|');
+assert.strictEqual(w4('i', '10.0.0.2', '77.7.7.7', '6', '206'), 'fw4|reject_from_wan|!fw4: reject wan IPv4/IPv6 traffic|', 'the same port, somebody else');
+assert.strictEqual(w4('i', '10.0.0.2', '77.7.7.7', '6', '207'), null);
+assert.strictEqual(w4('i', '10.0.0.2', '9.9.9.9', '17', '53'), 'mine|in||ip saddr 9.9.9.9 fwmark   x drop');
+assert.strictEqual(w4('i', '10.0.0.2', '9.9.9.8', '17', '53'), null, 'a rule for one address says nothing about others');
+assert.strictEqual(w4('o', '2409:40c0:f::1', '2a07:a8c0::61:2634', '6', '443'), 'route');
+assert.strictEqual(w4('o', '2409:40c0:f::2', '2a07:a8c0::61:2634', '6', '443'), null);
+assert.strictEqual(w4('o', '2409:40c0:f::1', '2600::1', '17', '3478'), 'route', 'the same old address, anywhere');
+assert.strictEqual(w4('o', '2409:40c0:f::1', 'fd00::1', '17', '3478'), null);
+assert.strictEqual(w4('o', '192.168.8.2', '1.1.1.1', '1', '0'), 'fw4|forward||');
+for (let i = 0; i < 5000; i++) Y.read(y, pk('e' + i, 'inet x', 'y', 'eth0', '5.5.' + (i >> 8) + '.' + (i & 255), '10.0.0.2', 'ip protocol tcp tcp sport 1 tcp dport 1') + '\ntrace id e' + i + ' inet x y rule ip saddr 1.1.1.1 meta mark ' + i + ' drop (verdict drop)');
+assert(y.texts.length <= 200 && y.n <= 1001);
+const bf = F.create(20);
+assert.strictEqual(F.add(bf, [ 'i', 'R', '5.6.7.8', '6', '206', '0', '3', '0' ], '#6/206', T, null), true);
+assert.strictEqual(F.add(bf, [ 'i', 'R', '5.6.7.8', '6', '206', '0', '2', '0' ], '#6/206', T, 0), false);
+assert.strictEqual(F.overview(bf).open, `${T} ${T} i R 5.6.7.8 6 206 0 5 0 #6/206 - - 0`);
+F.add(bf, [ 'o', 'A', 'B', '6', '1', '0', '1', '0' ], '#6/1', T);
+F.explain(bf, (...a) => a.join() == 'o,A,B,6,1' ? 7 : assert.fail(a.join()));
+assert(/ B 6 1 0 1 0 #6\/1 - - 7$/.test(F.overview(bf).open));
+
+/* somebody guessing passwords on an open port */
+const K = load('knock.uc'), kn = K.create();
+const hit = (ip, port, t, dir = 'i') => K.tried(kn, [ dir, '192.168.1.206', ip, '6', port, '1', '0', '0' ], t);
+for (let i = 1; i < 20; i++) assert.strictEqual(hit('5.6.7.8', '3389', T + i), null);
+const note = hit('5.6.7.8', '3389', T + 20);
+assert(note.kind == 'knock' && note.service == 'Remote Desktop' && note.n == 20 && note.remote == '5.6.7.8');
+for (let i = 0; i < 100; i++) assert.strictEqual(hit('5.6.7.8', '3389', T + 21 + i), null, 'once a day');
+for (let i = 0; i < 100; i++) for (const [ ip, port, d ] of [ [ '9.9.9.9', '443' ], [ '192.168.1.9', '3389' ], [ '100.100.1.206', '3389' ], [ 'fe80::1', '22' ], [ '5.5.5.5', '3389', 'o' ] ]) assert.strictEqual(hit(ip, port, T, d), null, ip);
+for (let i = 0; i < 100; i++) assert.strictEqual(hit('7.7.7.7', '22', T + i * 300), null, 'now and then is no guessing');
+for (let i = 0; i < 5000; i++) hit(`8.8.${i >> 8}.${i & 255}`, '22', T);
+assert(kn.n <= 1001 && kn.n == Object.keys(kn.by).length, String(kn.n));
 console.log(`apps: ${Object.keys(cat.apps).length} apps, ${Object.keys(seen).length} domains, ok`);

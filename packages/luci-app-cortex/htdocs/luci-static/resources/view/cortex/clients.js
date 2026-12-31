@@ -352,7 +352,8 @@ return view.extend({
 					sub: c.mac, title: c.display,
 					link: via ? [ c.online ? _('Connected to') : _('Last Connected to'), ' ', via, c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : '' ] : null,
 					when: c.uptime ? _('Connected for %s').format(data.fmtDuration(c.uptime)) : (c.online ? null : _('Offline')),
-					action: cui.cardAction('eye', _('Open Observability'), () => { this.panel.active = 'insights'; this.panel.draw(); })
+					action: E('div', { 'class': 'u-pacts' }, [ cui.cardAction('eye', _('Open Observability'), () => { this.panel.active = 'insights'; this.panel.draw(); }),
+						c.gateway ? '' : cui.cardAction('arrow-down-up', _('Show Flows'), () => { location.href = L.url('admin/insights') + `#client=${c.mac}`; }) ])
 				}),
 				...cui.kv([
 					[ _('IPv4 Address'), addrs(c.ipaddrs) || _('Unknown') ],

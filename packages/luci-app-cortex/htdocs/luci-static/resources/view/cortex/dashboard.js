@@ -1367,15 +1367,17 @@ return view.extend({
 		});
 	},
 
-	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
-	history() {
+	/* Throughput history from collectd (RAM-backed, empty after a reboot).
+	   short: a day has a value every 5 minutes; a connection that is new
+	   (after a restart or a change of the WAN) shows its minutes meanwhile */
+	history(short) {
 		const allMode = this.sourceMenu.value == ALL && this.chartView != 'wifi';
 		this.showLegend(allMode);
 		/* the rows under the chart follow its grid (All ISPs has no second scale) */
 		this.healthEl.classList.toggle('all', allMode);
 		if (allMode) return this.historyAll();
 		const host = this.snap.board?.hostname;
-		const range = this.range, R = chart.RANGES[range] ?? {};
+		const range = short === true && this.range == '1d' ? '1h' : this.range, R = chart.RANGES[range] ?? {};
 		const source = this.chartDev();
 		const metric = this.metricMenu.value;
 		const request = ++this.historyRequest;
@@ -1397,6 +1399,10 @@ return view.extend({
 			if (request !== this.historyRequest)
 				return;
 			const current = metric == 'peak' ? maximum : average;
+
+			if (short !== true && range == '1d' && !((current?.cols[0] || []).filter((v) => v != null).length >= 5))
+				return this.history(true);
+
 			const times = current?.times || [];
 			const valuesFor = (sample) => {
 				const indices = new Map(sample?.times.map((time, i) => [ time, i ]));
@@ -1420,7 +1426,7 @@ return view.extend({
 					this.drawHealth(times, h);
 			});
 
-			if (values[0].filter((v) => v != null).length < 5) {
+			if (values[0].filter((v) => v != null).length < 2) {
 				this.hist = null;
 				this.chart.hide();
 				dom.content(this.chartBody, chartEmpty(this.chart, _('Needs More Data'),
@@ -1503,7 +1509,7 @@ return view.extend({
 					this.drawHealth(times, h);
 			});
 
-			if (!values.some((v) => v.filter((x) => x != null).length >= 5)) {
+			if (!values.some((v) => v.filter((x) => x != null).length >= 2)) {
 				c.hide();
 				dom.content(this.chartBody, chartEmpty(c, _('Needs More Data'),
 					_('The statistics service keeps available history in RAM and starts again after each reboot.')));

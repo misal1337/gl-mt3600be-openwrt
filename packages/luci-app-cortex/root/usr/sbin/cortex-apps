@@ -13,9 +13,11 @@
 //
 // ubus: cortex.apps status -> { since, updated, apps: [ { id, name, rx, tx } ] }
 //   (id "#6/443": no app known, protocol/port). Off: uci cortex.apps.enabled=0
-//   flows -> { on, max, names, own, chunks, cur, open, blocked: { chunks, cur, open } }
+//   flows -> { on, max, names, own, chunks, cur, open, blocked: { chunks, cur, open }, why, notify }
 //   flow_chunk { seq, blocked } -> { text }
 //   flows_set { on }: uci cortex.apps.flows; off forgets them all. flows_clear
+//   flows_notify { on }: uci cortex.apps.flows_notify, a notice in the bell when
+//   somebody keeps trying on an open port (cortex.knock)
 //
 // Licensed to the public under the Apache License 2.0.
 'use strict';
@@ -23,10 +25,12 @@
 import * as socket from 'socket';
 import * as uloop from 'uloop';
 import * as ubus from 'ubus';
-import { readfile, lsdir, unlink, popen } from 'fs';
+import { readfile, writefile, rename, mkdir, lsdir, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import { create, answer, learn, classify, count, status } from 'cortex.appcount';
 import * as flowlog from 'cortex.flowlog';
+import * as why from 'cortex.why';
+import * as knock from 'cortex.knock';
 
 const SOCK = '/var/run/cortex-apps.sock';
 const CATALOG = '/usr/share/neophoenix/apps.json';
@@ -78,19 +82,91 @@ const st = create(cat);
 const NFT = '/usr/share/neophoenix/blocked.nft';
 const BLOCKED_CHUNKS = 20;
 const PROTO = { tcp: '6', udp: '17', icmp: '1', 'ipv6-icmp': '58', icmpv6: '58' };
-let flows = null, blocked = null;
+let flows = null, blocked = null, reasons = null, knocks = null;
+
+// which rule blocked it: nft tells the way of the connections blocked.nft
+// picked. A new nft for every reading: one knows the rules it was started with
+const TRACE = '/tmp/cortex-apps.trace';
+const TRACE_PID = '/var/run/cortex-apps-trace.pid';
+
+function trace_stop() {
+	const pid = trim(readfile(TRACE_PID) ?? '');
+
+	if (match(pid, /^[0-9]+$/) && trim(readfile(`/proc/${pid}/comm`) ?? '') == 'nft')
+		system(`kill ${pid}`);
+
+	unlink(TRACE_PID);
+}
+
+function trace_start() {
+	system(`start-stop-daemon -S -q -b -m -p ${TRACE_PID} -x /bin/sh -- -c 'exec nft monitor trace >${TRACE} 2>/dev/null'`);
+}
+
+function read_trace() {
+	trace_stop();
+	why.read(reasons, readfile(TRACE) ?? '');
+	unlink(TRACE);
+	trace_start();
+}
+
+// the connections there are already when Flows is turned on: the router's
+// address the answers go to tells the interface (IPv4; IPv6 has none)
+function via_before() {
+	const p = popen('ip -4 -o addr show 2>/dev/null; cat /proc/net/nf_conntrack 2>/dev/null'), dev = {};
+
+	for (let l = p?.read('line'); length(l); l = p.read('line')) {
+		const a = match(l, /^[0-9]+: ([^ ]+) +inet ([0-9.]+)/);
+
+		if (a) {
+			dev[a[2]] = a[1];
+			continue;
+		}
+
+		const c = match(l, /^ipv4 +2 [a-z]+ +([0-9]+) .*src=([0-9.]+) dst=([0-9.]+) (sport=[0-9]+ dport=([0-9]+) )?.*src=[0-9.]+ dst=([0-9.]+) /);
+
+		if (c && dev[c[6]] && !match(dev[c[6]], /^(br-|lo$)/) && !dev[c[2]])
+			flowlog.via(flows, `o ${c[2]} ${c[3]} ${c[1]} ${c[5] ?? '0'}`, dev[c[6]]);
+	}
+
+	p?.close();
+}
 
 function flows_on(on) {
 	flows = on ? flowlog.create() : null;
 	blocked = on ? flowlog.create(BLOCKED_CHUNKS) : null;
+	reasons = on ? why.create() : null;
 	system(on ? `nft -f ${NFT}` : 'nft delete table inet np_blocked 2>/dev/null');
+	trace_stop();
+	unlink(TRACE);
+
+	if (on) {
+		via_before();
+		trace_start();
+	}
 }
 
-if (cursor().get('cortex', 'apps', 'flows') == '1')
-	flows_on(true);
+if (cursor().get('cortex', 'apps', 'flows_notify') == '1')
+	knocks = knock.create();
+
+flows_on(cursor().get('cortex', 'apps', 'flows') == '1');
+
+// (/etc/cortex/notes.json, as cortex-isp keeps it)
+function notice(n) {
+	const F = '/etc/cortex/notes.json';
+	let all = null;
+
+	try { all = json(readfile(F) ?? 'null'); } catch (e) {}
+
+	all = type(all) == 'object' ? all : {};
+	all.notes = slice([ ...(type(all.notes) == 'array' ? all.notes : []), n ], -20);
+	mkdir('/etc/cortex');
+	writefile(`${F}.apps`, sprintf('%J\n', all));
+	rename(`${F}.apps`, F);
+	log(n.remote, 'keeps trying', n.service, 'of', n.local);
+}
 
 function read_blocked() {
-	const p = popen('nft -j list table inet np_blocked 2>/dev/null && nft "flush set inet np_blocked o4; flush set inet np_blocked o6; flush set inet np_blocked i4; flush set inet np_blocked i6"');
+	const p = popen('nft -j list table inet np_blocked 2>/dev/null && nft "' + join('; ', map([ 'o4', 'o6', 'i4', 'i6', 'wo4', 'wo6', 'wi4', 'wi6' ], (s) => `flush set inet np_blocked ${s}`)) + '"');
 	const text = p?.read('all');
 	let list = null;
 
@@ -107,7 +183,29 @@ function read_blocked() {
 	const now = time();
 
 	for (let o in list) {
-		const s = o.set;
+		const s = o.set, by = substr(s?.name ?? '', 0, 2);
+
+		if (by == 't4' || by == 't6')
+			continue;
+
+		// the interfaces: wo4, wo6 by connection, wi4, wi6 by address
+		if (by == 'wo' || by == 'wi') {
+			for (let e in s.elem ?? []) {
+				const v = e.elem?.val?.concat;
+
+				if (v && by == 'wi') {
+					for (let f in [ flows, blocked ])
+						flowlog.via(f, `i ${v[0]}`, v[1]);
+				}
+				else if (v) {
+					const proto = PROTO[v[2]] ?? `${v[2]}`;
+
+					flowlog.via(flows, `o ${v[0]} ${v[1]} ${proto} ${proto in [ '1', '58' ] ? '0' : v[3]}`, v[4]);
+				}
+			}
+
+			continue;
+		}
 
 		for (let e in s?.elem ?? []) {
 			const v = e.elem?.val?.concat, age = s.timeout - e.elem?.expires;
@@ -126,7 +224,8 @@ function read_blocked() {
 			const port = proto in [ '1', '58' ] ? '0' : `${v[3]}`;
 
 			flowlog.add(blocked, [ out ? 'o' : 'i', local, remote, proto, port, '0', `${e.elem.counter?.packets ?? 1}`, '0' ],
-				classify(st, local, remote, proto, port, now) ?? `#${proto}/${port}`, now - age);
+				classify(st, local, remote, proto, port, now) ?? `#${proto}/${port}`, now - age,
+				why.why(reasons, out ? 'o' : 'i', local, remote, proto, port));
 		}
 	}
 }
@@ -227,7 +326,9 @@ uloop.interval(30000, () => {
 	if (!flows)
 		return;
 
+	read_trace();
 	read_blocked();
+	flowlog.explain(blocked, (...a) => why.why(reasons, ...a));
 	flowlog.sweep(flows, time());
 	flowlog.sweep(blocked, time());
 });
@@ -241,7 +342,12 @@ if (!inbox || !inbox.bind({ family: socket.AF_UNIX, path: SOCK }))
 
 uloop.handle(inbox, () => {
 	const now = time();
-	const each = flows ? (w, id) => flowlog.add(flows, w, id, now) : null;
+	const each = flows ? (w, id) => {
+		const n = flowlog.add(flows, w, id, now) && knocks ? knock.tried(knocks, w, now) : null;
+
+		if (n)
+			notice(n);
+	} : null;
 
 	for (let i = 0; i < 64; i++) {
 		const d = inbox.recv(32768);
@@ -267,9 +373,22 @@ for (let id, a in cat.apps)
 
 const obj = conn.publish('cortex.apps', {
 	status: { args: S, call: () => status(st, time()) },
-	flows: { args: S, call: () => flows ? { on: true, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked) } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
+	flows: { args: S, call: () => flows ? { on: true, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked), why: reasons.texts, notify: knocks != null } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
 	flow_chunk: { args: { ...S, seq: 0, blocked: false }, call: (req) => flows ? flowlog.chunk(req.args.blocked ? blocked : flows, req.args.seq) : { text: null } },
-	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); } return { on: flows != null }; } },
+	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); } return { on: flows != null }; } },
+	flows_notify: {
+		args: { ...S, on: false },
+		call: (req) => {
+			const on = req.args.on == true, c = cursor();
+
+			c.set('cortex', 'apps', 'apps');
+			c.set('cortex', 'apps', 'flows_notify', on ? '1' : '0');
+			c.commit('cortex');
+			knocks = on ? knocks ?? knock.create() : null;
+
+			return { on: on };
+		}
+	},
 	flows_set: {
 		args: { ...S, on: false },
 		call: (req) => {
@@ -291,4 +410,5 @@ if (!obj)
 	die(`cortex-apps: publish failed: ${ubus.error()}`);
 
 uloop.run();
+trace_stop();
 unlink(SOCK);

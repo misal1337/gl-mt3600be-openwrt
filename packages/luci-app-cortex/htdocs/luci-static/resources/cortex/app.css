@@ -928,6 +928,11 @@ button.u-fl-row:hover { --b-bg: none; background: none; color: var(--u-blue); }
 .u-fl-row > span[data-tip], .u-name > span[data-tip] { flex: none; }
 .u-fl-blocked { color: var(--u-red, #f0383b); }
 .u-fl-opt { margin: 8px 0; }
+.u-fl-act { display: inline-flex; flex-direction: column; min-width: 0; }
+.u-fl-why { margin: 8px 0 0; font-size: 12px; line-height: 18px; }
+.u-pacts { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.u-dv-id .u-pacts { margin-top: 12px; }
+.u-dv-id .u-pacts .u-pact { margin-top: 0; }
 .u-fl-app { display: inline-flex; align-items: center; gap: 8px; }
 @media (max-width: 1100px) { .u-fl-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .u-ins-fempty strong { color: var(--u-t1); font-weight: 600; }
