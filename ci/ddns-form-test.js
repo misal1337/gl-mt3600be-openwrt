@@ -36,8 +36,8 @@ function run(entries, act, addr = '198.51.100.7') {
 		put: (c, s, o, v) => { if (v == null || v === '') delete db[c][s][o]; else db[c][s][o] = v; } };
 	const ui = { showModal: (t, n) => { }, hideModal() {}, addNotification() {} };
 	const E2 = (tag, attr, kids) => { if (tag == 'button' && attr?.click) buttons.push([ String(kids), attr.click ]); return E(tag, attr); };
-	const M = new Function('baseclass', 'dom', 'fs', 'uci', 'ui', 'data', 'set', 'wan', 'rpc', 'ddns', 'E', '_', 'L', 'window', 'document', src)(
-		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: () => () => Promise.resolve([]) }, names, E2, (s) => s,
+	const M = new Function('baseclass', 'dom', 'fs', 'uci', 'ui', 'data', 'set', 'wan', 'rpc', 'ddns', 'vpnlogos', 'E', '_', 'L', 'window', 'document', src)(
+		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: () => () => Promise.resolve([]) }, names, { logo: (n) => n }, E2, (s) => s,
 		{ toArray: (x) => x == null ? [] : Array.isArray(x) ? x : [ x ], resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, { clearTimeout() {}, setTimeout() {} }, {});
 	M.have = { ddns: true, acme: true };
 	M.providers = [ 'desec.io', 'duckdns.org', 'dynv6.com', 'he.net', 'no-ip.com', 'cloudflare.com-v4' ];

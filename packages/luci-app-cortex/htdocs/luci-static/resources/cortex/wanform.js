@@ -8,6 +8,7 @@
 'require cortex.set as set';
 'require cortex.wan as wan';
 'require cortex.ddns as ddns';
+'require cortex.vpnlogos as vpnlogos';
 'require rpc';
 
 /*
@@ -152,9 +153,11 @@ return baseclass.extend({
 
 	sslLock(i) {
 		const st = this.sslState(i);
-		const tip = { ok: _('SSL certificate installed'), run: _('Getting the SSL certificate…'), fail: _('The SSL certificate request failed') }[st];
+		/* installed: the logo of who issued it, as on the Dashboard */
+		const c = st == 'ok' ? this.sslCert(i) : null, logo = c ? ddns.caLogo(c) : null, ca = c ? ddns.ca(c) : '';
+		const tip = { ok: ca ? _('SSL certificate installed: %s').format(ca) : _('SSL certificate installed'), run: _('Getting the SSL certificate…'), fail: _('The SSL certificate request failed') }[st];
 
-		return st ? E('span', { 'class': `u-wssl ${st}`, 'data-tip': tip, 'aria-label': tip }, [ data.icon('lock'),
+		return st ? E('span', { 'class': `u-wssl ${st}`, 'data-tip': tip, 'aria-label': tip }, [ logo ? vpnlogos.logo(logo, 'cx-icon') : data.icon('lock'),
 			st == 'run' ? E('span', { 'class': 'u-wssl-dots', 'aria-hidden': 'true' }, [ E('i'), E('i'), E('i') ]) : '' ]) : '';
 	},
 
