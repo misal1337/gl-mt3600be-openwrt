@@ -71,7 +71,11 @@ for i in $(seq 1 90); do S true 2>/dev/null && break; sleep 3; done
 S true || { tail -n 60 "$W/console.log"; echo "FAIL: OpenWrt did not come up"; exit 1; }
 
 log "install"
-S 'apk update >/dev/null && apk add luci luci-theme-bootstrap >/dev/null && apk add --allow-untrusted /root/pkgs/*.apk' 2>&1 | tail -n 25 ||
+# (a download that breaks off is tried again, and said: apk fix puts a half-written package right)
+S 'for i in 1 2 3 4; do
+	apk update >/dev/null && apk add luci luci-theme-bootstrap >/dev/null && apk add --allow-untrusted /root/pkgs/*.apk && exit 0
+	echo "install, try $i failed"; sleep 10; apk fix >/dev/null 2>&1
+done; exit 1' 2>&1 | tail -n 25 ||
 	bad "package install"
 # OVERLAY=1: put the repository's current ucode, templates and web files
 # over the installed ones, to check source changes without a firmware build
