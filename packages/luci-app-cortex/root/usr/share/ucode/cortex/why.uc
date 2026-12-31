@@ -2,7 +2,8 @@
 // tested by ci/apps-test.js): reads what `nft monitor trace` wrote about the
 // connections blocked.nft picked. A packet's way ends at the rule or policy
 // that dropped it. One whose way ends after the last chain before routing had
-// no route; about any other nothing is said.
+// no route (from the LAN: one from outside came before the router had its
+// address); about any other nothing is said.
 //
 // A reason is "table|chain|comment|rule": the comment of the rule (fw4 puts
 // the name there), else the rule itself. "route": no route.
@@ -53,7 +54,7 @@ function put(w, key, n) {
 // one packet's way: p = { key, any, from, last, jump, drop, own }; cut: the
 // last one read, maybe not to its end
 function done(w, p, cut) {
-	if (!p.key || (!p.drop && (cut || p.last != 'fw4 prerouting policy')))
+	if (!p.key || (!p.drop && (cut || p.last != 'fw4 prerouting policy' || substr(p.key, 0, 2) != 'o ')))
 		return;
 
 	const n = number(w, p.drop ?? 'route');
