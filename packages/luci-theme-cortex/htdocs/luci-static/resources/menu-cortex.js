@@ -662,7 +662,15 @@ return baseclass.extend({
 			/* (clicked again on the way: from where it is now) */
 			bot.getAnimations().forEach((a) => a.cancel());
 			const dy = from - bot.getBoundingClientRect().top;
-			if (dy) bot.animate([ { transform: `translateY(${dy}px)` }, { transform: 'none' } ], { duration: 350, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+			/* the arrow's place is now on the line's other side: gone at once, not seen
+			   there while it fades; back when the line has arrived */
+			b.classList.add('moved');
+			const back = () => {
+				if (b.matches(':hover')) b.addEventListener('pointerleave', () => b.classList.remove('moved'), { once: true });
+				else b.classList.remove('moved');
+			};
+			const go = dy ? bot.animate([ { transform: `translateY(${dy}px)` }, { transform: 'none' } ], { duration: 350, easing: 'cubic-bezier(.4, 0, .2, 1)' }) : null;
+			if (go) go.onfinish = back; else back();
 		} }, [ icon('chevron-up') ]);
 
 		return b;
