@@ -11,6 +11,7 @@
 'require cortex.ui as cui';
 'require cortex.vpnlogos as vpnlogos';
 'require cortex.zerotier as zerotier';
+'require cortex.wg as wg';
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the
@@ -84,10 +85,17 @@ return view.extend({
 		this.devs = devs || {};
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
+		/* (for the free subnet of a new network) */
+		wg.live = ifaces;
+		wg.zt = zerotier.s?.live?.address ? `${String(zerotier.s.live.address).split('/')[0]}/${String(zerotier.s.live.address).split('/')[1] || 24}` : null;
 		this.leases = leases.dhcp_leases || [];
 		this.root = E('div', { 'class': 'u-set' });
+		const hash = location.hash;
 		this.list();
-		if (location.hash == '#new') this.edit(null);
+		if (hash == '#new') this.edit(null);
+		/* #edit=<network>: its pane (from Overview) */
+		const ed = uci.get('network', /^#edit=([\w.-]+)$/.exec(hash)?.[1] || '-');
+		if (ed && set.lans().some((s) => s['.name'] == ed['.name'])) this.edit(ed);
 
 		return this.root;
 	},
@@ -320,7 +328,7 @@ return view.extend({
 		}
 
 		f.head(_('IPv4'));
-		f.input('cidr', _('Gateway IP/Subnet'), sb ? `${sb.ip}/${sb.bits}` : '', { placeholder: '192.168.10.1/24', validate: (v) => set.vCidr(v),
+		f.input('cidr', _('Gateway IP/Subnet'), sb ? `${sb.ip}/${sb.bits}` : n ? '' : wg.freeNet(), { placeholder: '192.168.10.1/24', validate: (v) => set.vCidr(v),
 			helpPopover: true, help: _('The address of this router on the network, with the subnet size.') });
 
 		/* the 10.6 summary under the address: computed from the field, read-only */

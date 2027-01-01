@@ -56,7 +56,8 @@ function router({ ap, wifi = true, macs = true } = {}) {
 	const wan = load('cortex/wan.js', { baseclass: { extend: (o) => o }, uci, set, vlan: { model: () => null }, vui, L, _: (s) => s });
 	let modal = null, note = null;
 	const ui = { showModal: (t, b) => { modal = { t, b }; }, hideModal: () => { modal = null; }, addNotification: () => { note = true; } };
-	const page = load('view/cortex/set/internet.js', { view: { extend: (o) => o }, uci, set, ui, wan, vui, L, E, _: (s) => s, confirm: () => true,
+	const inet = load('cortex/inet.js', { baseclass: { extend: (o) => o }, uci, set, wan, L, E, _: (s) => s, rpc: { declare: () => () => new Promise(() => {}) } });
+	const page = load('view/cortex/set/internet.js', { view: { extend: (o) => o }, inet, uci, set, ui, wan, vui, L, E, _: (s) => s, confirm: () => true,
 		wanform: { removeExtras: () => {} }, data: { icon: () => '', portLabel: () => 'LAN', portTile: () => '' },
 		rpc: { declare: () => () => new Promise(() => {}) } });
 

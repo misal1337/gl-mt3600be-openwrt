@@ -514,7 +514,7 @@ return baseclass.extend({
 		this.exitNow = null;
 		const s = this.s, p = s.prefs || {}, exits = (s.backend?.peers || []).filter((x) => x.exit_node_option);
 		if (!up || !exits.length)
-			return [ E('span', { 'class': 'u-muted' }, [ _('None offered in your tailnet') ]), '' ];
+			return [ E('span', { 'class': 'u-muted u-ts-none' }, [ _('None offered in your tailnet') ]), '' ];
 
 		const isOn = (x) => !!(x?.exit_node_id || x?.exit_node_ip);
 		let on = isOn(p);

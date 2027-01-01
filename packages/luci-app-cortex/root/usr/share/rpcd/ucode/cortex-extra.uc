@@ -1148,6 +1148,21 @@ const methods = {
 				'0424:7800': 'Microchip LAN7800', '0424:7850': 'Microchip LAN7850', '0424:7500': 'Microchip LAN7500',
 				'0424:ec00': 'Microchip LAN9512/9514', '0424:9e00': 'Microchip LAN9500A'
 			};
+			/* a switch port (Flint 2: LAN 1 to 5) has no phydev link. Its PHY is the one its
+			   device tree node points to, else the one with its number on the switch's own bus */
+			const MDIO = '/sys/bus/mdio_bus/devices';
+			const switch_phy = function(n, dev) {
+				const port = match(trim(readfile(`/sys/class/net/${n}/phys_port_name`) ?? ''), /^p([0-9]+)$/);
+				if (!port) return null;
+				const want = readfile(`/sys/class/net/${n}/of_node/phy-handle`);
+				for (let p in lsdir(MDIO) ?? []) {
+					const addr = match(p, /:([0-9a-f]+)$/);
+					if (want ? readfile(`${MDIO}/${p}/of_node/phandle`) == want
+						: addr && hex(addr[1]) == +port[1] && index(realpath(`${MDIO}/${p}`) ?? '', `${dev}/`) == 0)
+						return realpath(`${MDIO}/${p}/driver`);
+				}
+				return null;
+			};
 			const out = {};
 			for (let n in lsdir('/sys/class/net') ?? []) {
 				if (!match(n, DEV) || !access(`/sys/class/net/${n}/device`)) continue;
@@ -1160,7 +1175,7 @@ const methods = {
 					chip = USB[id] ?? trim(readfile(`${u}/product`) ?? '');
 				}
 				else {
-					const phy = replace(realpath(`/sys/class/net/${n}/phydev/driver`) ?? '', /^.*\//, '');
+					const phy = replace(realpath(`/sys/class/net/${n}/phydev/driver`) ?? switch_phy(n, dev) ?? '', /^.*\//, '');
 					chip = trim(replace(replace(phy, /\s*\(C45\)$/, ''),
 						/\s+(\d+(\.\d+)?\s*(Gbps|GbE|Gb|Mbps)\s+)?(Gigabit\s+)?(Ethernet\s+)?PHY$/i, ''));
 					/* "Generic PHY" and friends say nothing: the MAC's driver then */
@@ -1173,6 +1188,45 @@ const methods = {
 				out[n] = { chip: chip || null, driver: drv || null, drops: length(dc) ? +dc : null };
 			}
 			return { ports: out };
+		}
+	},
+
+	/* a radio's channels and what each may do, from the kernel, in the form of
+	   rpcd's "iwinfo freqlist". That one keeps the flags of earlier calls: after
+	   a 2.4 GHz list the first 13 channels of 5 GHz are "no_80mhz" and "no_160mhz"
+	   too, until rpcd restarts. ok is false when the radio cannot be read. */
+	freqlist: {
+		args: { device: 'radio0' },
+		call: function(req) {
+			const dev = `${req.args?.device ?? ''}`;
+			if (!match(dev, /^[A-Za-z0-9_]+$/)) return { ok: false, results: [] };
+			const p = popen(`iwinfo nl80211 phyname ${dev} 2>/dev/null`, 'r');
+			const phy = trim(p?.read('all') ?? '');
+			p?.close();
+			const out = [];
+			try {
+				const nl = require('nl80211'), C = nl.const;
+				const w = filter(nl.request(C.NL80211_CMD_GET_WIPHY, C.NLM_F_DUMP, { split_wiphy_dump: true }) ?? [], (x) => x?.wiphy_name == phy)[0];
+				if (!w) return { ok: false, results: [] };
+				const now = map(filter(nl.request(C.NL80211_CMD_GET_INTERFACE, C.NLM_F_DUMP, {}) ?? [], (x) => x?.wiphy == w.wiphy), (x) => x.wiphy_freq);
+				for (let b in w.wiphy_bands ?? [])
+					for (let f in b?.freqs ?? []) {
+						const m = f.freq;
+						if (f.disabled || !m) continue;
+						const flags = [];
+						if (f.no_ir) push(flags, 'no_ir');
+						if (f.no_ht40_minus) push(flags, 'no_ht40-');
+						if (f.no_ht40_plus) push(flags, 'no_ht40+');
+						if (f.no_80mhz) push(flags, 'no_80mhz');
+						if (f.no_160mhz) push(flags, 'no_160mhz');
+						push(out, { band: m < 3000 ? 2 : m < 5925 ? 5 : 6,
+							channel: m == 2484 ? 14 : m == 5935 ? 2 : m < 3000 ? (m - 2407) / 5 : m < 5925 ? (m - 5000) / 5 : (m - 5950) / 5,
+							mhz: m, restricted: !!f.no_ir && !f.radar, flags, active: index(now, m) >= 0 });
+					}
+			} catch (e) {
+				return { ok: false, results: [] };
+			}
+			return { ok: length(out) > 0, results: out };
 		}
 	},
 
