@@ -1,5 +1,5 @@
 #!/bin/sh
-# Repeater priorities: travelmate's f_main goes by np_queue and np_next
+# Repeater priorities and bands: travelmate's f_main goes by np_queue and np_next
 # (/usr/lib/neophoenix-repeater.sh). After 64-cortex-repeater-visible, in the
 # image's own file after every flash; a file without the expected lines is
 # left as it is, and logged. $1: a folder with the file, for tests.
@@ -11,7 +11,7 @@ log() { logger -t cortex-repeater "$*"; }
 awk '
 $0 == "\t\t# radio loop" {
 	print "\t\t# NeoPhoenix: the priorities of the saved networks"
-	print "\t\tnp_prio=\"\" np_radios=\"${trm_radiolist}\" np_tries=\"${trm_maxretry}\""
+	print "\t\tnp_prio=\"\" np_min=\"\" np_radios=\"${trm_radiolist}\" np_tries=\"${trm_maxretry}\""
 	print "\t\t[ -r /usr/lib/neophoenix-repeater.sh ] && . /usr/lib/neophoenix-repeater.sh && np_queue"
 	print ""
 	main = 1
@@ -23,11 +23,13 @@ main && $0 == "\t\tfor radio in ${trm_radiolist}; do" {
 }
 main && /^\t+# retry loop$/ { retry = 1 }
 main && /^\t+done <<-EOV$/ { retry = 0 }
+# (the quality a turn asks for, in the scan loop only)
+main && /"\$\{scan_quality\}" -(lt|ge) "\$\{trm_minquality\}"/ { mins += sub(/\$\{trm_minquality\}/, "${np_min:-${trm_minquality}}") }
 retry { tries += gsub(/\$\{trm_maxretry\}/, "${np_tries}") }
 retry && /^\t+if \[ -n "\$\{trm_uplinkcfg\}" \]; then$/ { sub(/\]; then/, "] \\&\\& [ -z \"${np_prio}\" ]; then"); off++ }
 { print }
 retry && /^\t+rm -f "\$\{trm_mailfile\}"$/ { print "\t\t\t\t\t\t\t\t\t\trm -f /var/run/neophoenix-repeater-pick"; done++ }
-END { exit !(loop == 1 && tries == 5 && off == 1 && done == 1) }
+END { exit !(loop == 1 && tries == 5 && off == 1 && done == 1 && mins == 2) }
 ' "$T" > "$T.new"
 if [ $? = 0 ] && [ -s "$T.new" ] && sh -n "$T.new" 2>/dev/null; then
 	cat "$T.new" > "$T"

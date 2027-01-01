@@ -31,11 +31,17 @@
 #  travelmate-service.sh: woken by the loss, it slept another 60 s if the
 #    router had any other Internet connection (a cable). It acts now when
 #    its own interface is down.
+#  wifi/supplicant.uc: the uplink scanned only its radio's channels, but could
+#    then pick an access point of the same name on another band, which the
+#    chip's shared scan results list too. It cannot finish joining there
+#    (3.16 on a Slate 7 Pro: 15 s lost at each try). Each network gets the
+#    channel list as well now.
 H=/usr/share/hostap/hostapd.uc
+S=/usr/share/ucode/wifi/supplicant.uc
 T=/usr/lib/travelmate-functions.sh
 M=/usr/bin/travelmate-service.sh
 log() { logger -t cortex-repeater "$*"; }
-[ -n "$1" ] && { H=$1/hostapd.uc; T=$1/travelmate-functions.sh; M=$1/travelmate-service.sh; log() { echo "$*"; }; }
+[ -n "$1" ] && { H=$1/hostapd.uc; S=$1/supplicant.uc; T=$1/travelmate-functions.sh; M=$1/travelmate-service.sh; log() { echo "$*"; }; }
 count() { grep -cF -- "$2" "$1"; }
 
 if [ -f "$H" ] && ! grep -q uplink_note "$H"; then
@@ -280,6 +286,28 @@ if [ -f "$M" ] && ! grep -q 'NeoPhoenix' "$M"; then
 		rm -f "$M.new"
 	else
 		log "travelmate-service.sh changed: a lost uplink is noticed within 60 s only"
+	fi
+fi
+if [ -f "$S" ] && ! grep -q NeoPhoenix "$S"; then
+	if [ "$(grep -c "^	case 'sta':$" "$S")" = 1 ] && [ "$(count "$S" 'interface.config.freq_list = join(" ", data.config.scan_list);')" = 1 ]; then
+		awk '
+		{ print }
+		$0 == "\tcase \047sta\047:" {
+			print "\t\t/* NeoPhoenix: only access points of the radio\047s own band */"
+			print "\t\tif (config.freq_list && !config.mlo)"
+			print "\t\t\tnetwork_append(\047freq_list\047, config.freq_list);"
+		}
+		' "$S" > "$S.new"
+		# (a module compiles only when it is imported)
+		echo "import * as m from '$S.new';" > /tmp/np-mod.uc
+		if [ -s "$S.new" ] && { [ -n "$1" ] || ucode -c -o /dev/null /tmp/np-mod.uc 2>/dev/null; }; then
+			cat "$S.new" > "$S"
+		else
+			log "supplicant.uc: the changed file does not compile, left as it is"
+		fi
+		rm -f "$S.new" /tmp/np-mod.uc
+	else
+		log "supplicant.uc changed: a repeater uplink may try another band of the same network"
 	fi
 fi
 exit 0
