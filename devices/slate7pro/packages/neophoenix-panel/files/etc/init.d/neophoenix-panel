@@ -26,8 +26,10 @@ panel_spi() {
 			insmod spidev bufsiz=$SPIDEV_BUF 2>/dev/null || modprobe spidev
 		fi
 		echo spidev > "$d/driver_override"
-		[ -e "$d/driver" ] || echo "$n" > /sys/bus/spi/drivers/spidev/bind 2>/dev/null
-		sleep 1
+		[ -e "$d/driver" ] || {
+			echo "$n" > /sys/bus/spi/drivers/spidev/bind 2>/dev/null
+			sleep 1
+		}
 		ls "$d"/spidev 2>/dev/null | head -n1 | sed 's|^|/dev/|'
 		return
 	done

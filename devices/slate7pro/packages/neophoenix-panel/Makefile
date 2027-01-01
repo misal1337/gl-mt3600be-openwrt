@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=neophoenix-panel
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/blogic/glinet-panel-ui.git
@@ -23,7 +23,7 @@ define Package/neophoenix-panel
   CATEGORY:=Utilities
   TITLE:=Touchscreen of the GL.iNet Slate 7 Pro (GL-BE10000)
   DEPENDS:=+ucode-mod-lvgl +ucode +ucode-mod-ubus +ucode-mod-uloop \
-	+ucode-mod-uci +ucode-mod-fs +ucode-mod-math +ucode-mod-nl80211 +kmod-spi-dev
+	+ucode-mod-uci +ucode-mod-fs +ucode-mod-math +ucode-mod-nl80211 +kmod-spi-dev +curl
 endef
 
 define Build/Compile
@@ -37,7 +37,9 @@ define Package/neophoenix-panel/install
 	$(INSTALL_DIR) $(1)/usr/share/ucode/glinet-panel-ui $(1)/usr/share/glinet-panel-ui
 	$(CP) $(PKG_BUILD_DIR)/ucode/. $(1)/usr/share/ucode/glinet-panel-ui/
 	$(CP) $(PKG_BUILD_DIR)/assets/. $(1)/usr/share/glinet-panel-ui/
-	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/usr/share/neophoenix-panel
+	$(CP) ./files/usr/share/glinet-panel-ui/. $(1)/usr/share/glinet-panel-ui/
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/etc/uci-defaults $(1)/usr/share/neophoenix-panel
+	$(INSTALL_BIN) ./files/etc/uci-defaults/91-neophoenix-panel $(1)/etc/uci-defaults/
 	$(INSTALL_BIN) ./files/etc/init.d/neophoenix-panel $(1)/etc/init.d/
 	$(INSTALL_CONF) ./files/etc/config/glinet_panel $(1)/etc/config/
 	$(INSTALL_DATA) ./files/usr/share/neophoenix-panel/panel.txt $(1)/usr/share/neophoenix-panel/

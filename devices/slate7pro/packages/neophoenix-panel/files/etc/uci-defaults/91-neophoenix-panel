@@ -1,0 +1,22 @@
+#!/bin/sh
+# The screen's settings are kept over an upgrade (conffiles): the pages that came
+# with 3.14 go to the front, once; Wi-Fi and its switches are one page since.
+S=glinet_panel.@panel[0]
+
+uci -q get $S >/dev/null || exit 0
+pages=$(uci -q get $S.pages)
+
+case " $pages " in *" dashboard "*) exit 0 ;; esac
+
+uci -q delete $S.pages
+for p in dashboard vpn tailscale $pages; do
+	[ "$p" = wifitoggles ] && continue
+	uci add_list $S.pages=$p
+done
+
+# the gradient behind the pages was the old default; now the theme's own colour
+[ "$(uci -q get $S.background)" = 7 ] && uci set $S.background=0
+# the idle clock after 10 minutes, was 5
+[ "$(uci -q get $S.auto_lock)" = 5 ] && uci set $S.auto_lock=10
+uci commit glinet_panel
+exit 0

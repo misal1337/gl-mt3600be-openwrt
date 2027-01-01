@@ -1,7 +1,1962 @@
-diff -ruN pa/ucode/panel.uc pb/ucode/panel.uc
---- a/ucode/panel.uc	2026-12-18 17:04:43.288676000 +0530
-+++ b/ucode/panel.uc	2026-12-18 17:04:57.653971400 +0530
-@@ -66,12 +66,30 @@
+diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
+--- a/ucode/lib/assets.uc	2027-01-01 16:32:41.020480400 +0530
++++ b/ucode/lib/assets.uc	2027-01-01 16:32:41.088006200 +0530
+@@ -12,6 +12,7 @@
+ 	return lv.image_load(sprintf('%s/%s.png', ICON_DIR, name), true);
+ }
+ 
++export const IMAGE_TICK		= mark('icon_tick');
+ export const IMAGE_COMPUTER	= mark('icon_computer');
+ export const IMAGE_PHONE	= mark('icon_phone');
+ export const IMAGE_TV		= mark('icon_tv');
+@@ -40,3 +41,6 @@
+ 
+ /* RGB565, not coverage: the logo is the one mark that carries its own colour. */
+ export const IMAGE_LOGO = lv.image_load(ICON_DIR + '/openwrt_logo.png');
++
++/* NeoPhoenix */
++export const IMAGE_GLOBE	= mark('icon_globe');
+diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
+--- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/lib/links.uc	2027-01-01 16:32:41.088847900 +0530
+@@ -0,0 +1,503 @@
++'use strict';
++
++/*
++ * NeoPhoenix: the Internet connections, VPNs and Tailscale for the dashboard,
++ * VPN and Tailscale pages. The router's own services answer (cortex.isp,
++ * cortex.extra, cortex.tailscale: the ones its web interface asks), always
++ * without waiting for them: the screen keeps moving.
++ */
++
++import * as lv from 'lv';
++import * as ubus from 'ubus';
++import * as uci from 'uci';
++import * as uloop from 'uloop';
++import { access, mkdir, readfile, rename, unlink } from 'fs';
++import { LOGO } from 'lvgl.widget';
++import { state, monotonic, source_notify } from 'lvgl.sampler';
++
++const LOGOS	= '/usr/share/glinet-panel-ui/logos';
++const CACHE	= '/tmp/neophoenix-panel';
++const GUARD	= '/usr/sbin/neophoenix-vpnguard';
++
++const MS_LINKS	= 2000;
++const MS_TS	= 5000;
++const ISP_EVERY	= 20;
++const VPN_EVERY	= 4;
++const LOGO_AGAIN = 600;
++const PINS_MAX	= 5;
++
++const KINDS	= { amneziawg: 'AmneziaWG', wireguard: 'WireGuard', openvpn: 'OpenVPN',
++		    tailscale: 'Tailscale' };
++const KIND_LOGO	= { amneziawg: 'amnezia', wireguard: 'wireguard', openvpn: 'openvpn',
++		    tailscale: 'tailscale' };
++const PROVIDERS	= { proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN',
++		    mullvad: 'Mullvad VPN' };
++
++export const LINK_DEFAULTS = {
++	links: [],		/* the connections that are up, the one in use first */
++	links_known: false,	/* the router has answered */
++	vpn: null,		/* the VPN that carries all traffic */
++	vpns: [],		/* the pinned ones */
++	vpn_busy: null,		/* name of the one being switched */
++	ts: null,
++	ts_home: null,
++	ts_busy: null
++};
++
++let calls = {};
++let isp, vpn_now, pins, dump;
++let asked = {};
++
++function due(what, every) {
++	let now = monotonic();
++
++	if (asked[what] != null && now - asked[what] < every)
++		return false;
++
++	asked[what] = now;
++
++	return true;
++}
++
++/* one question of a kind at a time, its answer later */
++function ask(object, method, data, done) {
++	let key = `${object} ${method}`;
++
++	if (calls[key])
++		return false;
++
++	try {
++		calls[key] = ubus.defer({ object, method, data: data ?? {},
++			cb: function(status, reply) {
++				delete calls[key];
++				done(status == ubus.STATUS_OK ? reply : null);
++			} });
++	}
++	catch (e) {
++		delete calls[key];
++	}
++
++	if (!calls[key])
++		done(null);
++
++	return true;
++}
++
++export function logo_of(name) {
++	return lv.logo_load(sprintf('%s/%s.png', LOGOS, name), LOGO);
++};
++
++/* ---- the providers' logos, fetched once as the web interface's pages do ---- */
++
++let logos = {};
++
++function logo_fetch(asn, urls) {
++	let url = shift(urls), path = sprintf('%s/%d.png', CACHE, asn);
++
++	if (!url) {
++		logos[asn] = { at: monotonic() };
++
++		return;
++	}
++
++	mkdir(CACHE);
++
++	let proc = uloop.process('/usr/bin/curl',
++		[ '-fsSL', '-m', '12', '--max-filesize', '300000', '-o', path + '.n', url ],
++		null, function(code) {
++			if (code == 0 && rename(path + '.n', path) &&
++			    lv.logo_load(path, LOGO) != null) {
++				logos[asn] = { path };
++				source_notify('links', true);
++
++				return;
++			}
++
++			unlink(path + '.n');
++			logo_fetch(asn, urls);
++		});
++
++	if (!proc)
++		logos[asn] = { at: monotonic() };
++}
++
++function logo_isp(asn) {
++	asn = int(asn ?? 0);
++
++	if (!(asn > 0))
++		return null;
++
++	let known = logos[asn];
++
++	if (known?.path)
++		return lv.logo_load(known.path, LOGO);
++
++	if (known && (known.at == null || monotonic() - known.at < LOGO_AGAIN))
++		return null;
++
++	logos[asn] = {};
++
++	let path = sprintf('%s/%d.png', CACHE, asn);
++
++	if (access(path)) {
++		logos[asn] = { path };
++
++		return lv.logo_load(path, LOGO);
++	}
++
++	ask('cortex.isp', 'logo', { asn }, function(r) {
++		let urls = [ sprintf('https://static.ui.com/asn/%d_101x101.png', asn) ];
++
++		if (match(r?.site ?? '', /^[a-z0-9.-]+$/) && r.from == 'google')
++			push(urls, sprintf('https://www.google.com/s2/favicons?domain=%s&sz=128', r.site));
++
++		logo_fetch(asn, urls);
++
++		/* the site is still being looked up: once more soon */
++		if (r?.pending && logos[asn] && !logos[asn].path)
++			logos[asn].at = monotonic() - LOGO_AGAIN + 20;
++	});
++
++	return null;
++}
++
++/* ---- the connections ---- */
++
++const WAN = /^(trm_[a-z0-9_]*|wan[0-9]*|usb|mobile|onu_[a-z0-9_]*)$/;
++
++function name_of(net) {
++	let own = uci.cursor().get('neophoenix-labels', 'wan', net);
++
++	if (length(trim(own ?? '')))
++		return trim(own);
++	if (index(net, 'trm_') == 0)
++		return 'Repeater';
++	if (index(net, 'onu_') == 0)
++		return 'ONU/ONT';
++	if (net == 'usb')
++		return 'USB Tethering';
++	if (net == 'mobile')
++		return 'Mobile';
++
++	let n = match(net, /^wan([0-9]+)$/)?.[1];
++
++	return n ? `WAN ${n}` : 'WAN';
++}
++
++/* the same for every other interface: a VPN by its label, LAN as it is */
++export function iface_name(net) {
++	if (match(net, WAN))
++		return name_of(net);
++	if (net == 'tailscale')
++		return 'Tailscale';
++
++	let s = uci.cursor().get_all('network', net);
++
++	if (s?.cortex_label)
++		return s.cortex_label;
++
++	return KINDS[s?.proto] ? `${KINDS[s.proto]} ${net}` : length(net) <= 4 ? uc(net) : net;
++};
++
++/* the IPv6 half has a name of its own (wan6, usb_6) */
++function halves(ifs, net) {
++	return filter([ ifs[net], ifs[net + '6'], ifs[net + '_6'] ], (x) => x?.up);
++}
++
++function address(parts, family) {
++	for (let p in parts)
++		for (let a in p[family == 6 ? 'ipv6-address' : 'ipv4-address'] ?? [])
++			if (a?.address && !match(a.address, /^fe80:/))
++				return a.address;
++
++	/* only a prefix from this connection: the router's own address in it */
++	if (family == 6)
++		for (let p in parts)
++			for (let a in p['ipv6-prefix-assignment'] ?? [])
++				if (a?.['local-address']?.address)
++					return a['local-address'].address;
++
++	return null;
++}
++
++function dns(parts, family) {
++	for (let p in parts)
++		for (let s in p['dns-server'] ?? [])
++			if ((index(s, ':') >= 0) == (family == 6))
++				return s;
++
++	return null;
++}
++
++/* what the failover (mwan3) says of a connection: online, offline, or nothing */
++const FAILOVER = '/var/run/mwan3/iface_state';
++
++function links_build() {
++	let ifs = {}, out = [], order = uci.cursor();
++
++	for (let i in dump ?? [])
++		ifs[i.interface] = i;
++
++	state.iface = ifs;
++
++	for (let net, i in ifs) {
++		if (!match(net, WAN) || match(net, /_?6$/) && ifs[replace(net, /_?6$/, '')])
++			continue;
++
++		let parts = halves(ifs, net);
++
++		if (!length(parts))
++			continue;
++
++		let who = isp?.enabled ? isp.wans?.[net] : null;
++
++		push(out, {
++			id: net, title: who?.name ?? name_of(net), net: name_of(net),
++			logo: logo_isp(who?.asn),
++			/* WAN Priority, and after those that work the ones without Internet */
++			metric: int(order.get('mwan3', `${net}_m`, 'metric') ?? i.metric ?? 0),
++			offline: trim(readfile(`${FAILOVER}/${net}`) ?? '') == 'offline',
++			uptime: parts[0].uptime ?? 0,
++			ip4: address(parts, 4), ip6: address(parts, 6),
++			dns4: dns(parts, 4), dns6: dns(parts, 6)
++		});
++	}
++
++	state.links_known = dump != null;
++	state.links = slice(sort(out, (a, b) => (a.offline ? 1 : 0) - (b.offline ? 1 : 0) || a.metric - b.metric), 0, 3);
++}
++
++/* ---- the VPNs ---- */
++
++function vpn_title(name, kind, provider, label) {
++	return { name: PROVIDERS[provider] ?? KINDS[kind] ?? 'VPN', label: label ?? null,
++		 logo: logo_of(PROVIDERS[provider] ? provider : KIND_LOGO[kind] ?? 'wireguard') };
++}
++
++function vpn_build() {
++	let run = vpn_now?.running, ifs = state.iface;
++
++	if (run) {
++		let who = isp?.enabled ? isp.wans?.[run.kind == 'tailscale' ? 'tailscale' : run.name] : null;
++		let parts = filter([ ifs[run.name] ], (x) => x?.up), c = uci.cursor();
++		let own = c.get('network', run.name, 'dns');
++
++		if (type(own) != 'array')
++			own = length(own ?? '') ? split(own, ' ') : [];
++		push(parts, { 'dns-server': own });
++
++		state.vpn = {
++			...vpn_title(run.name, run.kind, run.provider, run.label),
++			id: run.name, kind: run.kind, on: true,
++			title: who?.name ?? null, title_logo: logo_isp(who?.asn),
++			uptime: parts[0]?.uptime ?? null,
++			/* where its traffic comes out, as the web's dashboard shows it */
++			ip4: who?.addr ?? (index(run.server ?? ':', ':') < 0 ? run.server : null) ?? address(parts, 4),
++			ip6: who?.addr6 ?? null,
++			dns4: dns(parts, 4), dns6: dns(parts, 6)
++		};
++	}
++	else if (vpn_now)
++		state.vpn = null;
++
++	let out = [], c = uci.cursor();
++
++	for (let sid in slice(pins ?? [], 0, PINS_MAX)) {
++		let s = c.get_all('network', sid);
++
++		if (!s)
++			continue;
++
++		let up = !!ifs[sid]?.up, off = s.disabled == '1' && !up;
++		let t = vpn_title(sid, s.proto, s.cortex_provider, s.cortex_label ?? vpn_now?.names?.[sid]);
++
++		push(out, { ...t, id: sid, kind: s.proto, up, off,
++			    on: !off && (s.route_allowed_ips != '0' || run?.name == sid) });
++	}
++
++	state.vpns = out;
++}
++
++function rebuild() {
++	links_build();
++	vpn_build();
++}
++
++/* an answer came in: not in the middle of a movement, it would stutter */
++let waiting;
++
++function refresh() {
++	if (waiting)
++		return;
++
++	if (lv.anims()) {
++		waiting = uloop.timer(200, function() {
++			waiting = null;
++			refresh();
++		});
++
++		return;
++	}
++
++	rebuild();
++	source_notify('links', true);
++}
++
++function links_read() {
++	ask('network.interface', 'dump', null, function(r) {
++		dump = r?.interface ?? dump;
++		refresh();
++	});
++
++	if (due('isp', isp?.pending ? 4 : ISP_EVERY))
++		ask('cortex.isp', 'status', null, function(r) {
++			isp = r ?? isp;
++			refresh();
++		});
++
++	if (due('vpn', state.vpn_busy ? 1 : VPN_EVERY)) {
++		ask('cortex.extra', 'vpn', null, function(r) {
++			vpn_now = r ?? vpn_now;
++			refresh();
++		});
++		ask('cortex.extra', 'vpn_pins', null, function(r) {
++			pins = r?.pins ?? pins;
++		});
++	}
++}
++
++function vpn_settled(done, error) {
++	asked.isp = null;
++
++	/* over when the router says what carries the traffic now */
++	let asking = ask('cortex.extra', 'vpn', null, function(r) {
++		vpn_now = r ?? vpn_now;
++		state.vpn_busy = null;
++		rebuild();
++		links_read();
++		done?.(error);
++		source_notify('links', true);
++	});
++
++	/* an answer from before the change is still on its way */
++	if (!asking)
++		uloop.timer(150, () => vpn_settled(done, error));
++}
++
++/**
++ * vpn_set - Route All of a VPN on or off, with the rules of the web interface
++ *	     (neophoenix-vpnguard): only one carries all traffic
++ * @done: called with null, or with why it did not work
++ *
++ * Return: false while another one is being switched.
++ */
++function vpn_set(kind, name, on, done) {
++	if (state.vpn_busy)
++		return false;
++
++	state.vpn_busy = name;
++
++	if (kind == 'tailscale' && on) {
++		ask('cortex.tailscale', 'exit', { node: state.ts?.exit_node ?? '', on: true },
++		    (r) => vpn_settled(done, r?.ok ? null : r?.error ?? 'Tailscale did not answer.'));
++
++		return true;
++	}
++
++	let proc = uloop.process(GUARD, [ on ? 'on' : 'off', kind, name ], null,
++		(code) => vpn_settled(done, code == 0 ? null
++			: sprintf('The VPN could not be turned %s.', on ? 'on' : 'off')));
++
++	if (!proc)
++		vpn_settled(done, 'The VPN could not be switched.');
++
++	return true;
++};
++
++/* ---- Tailscale ---- */
++
++function ts_read() {
++	if (due('ts', MS_TS / 1000 - 1))
++		ask('cortex.tailscale', 'status', null, function(r) {
++			state.ts = r ?? state.ts;
++			source_notify('tailscale', true);
++		});
++
++	if (state.ts?.backend?.state == 'Running' && due('home', state.ts_home ? 300 : 3))
++		ask('cortex.tailscale', 'netcheck', { fresh: false }, function(r) {
++			if (r?.home)
++				state.ts_home = r.home;
++			source_notify('tailscale', true);
++		});
++}
++
++function ts_act(what, method, data, done) {
++	if (state.ts_busy)
++		return false;
++
++	state.ts_busy = what;
++
++	return ask('cortex.tailscale', method, data, function(r) {
++		state.ts_busy = null;
++		asked.ts = null;
++		asked.vpn = null;
++		ts_read();
++		done?.(r?.ok ? null : length(r?.error ?? '') ? r.error : 'Tailscale did not answer.');
++		source_notify('tailscale', true);
++	});
++}
++
++function ts_connect(on, done) {
++	return ts_act('connect', 'connect', { up: on }, done);
++};
++
++/**
++ * ts_exit - use a device of the tailnet as the exit node
++ * @node: its id, or null for none
++ *
++ * A tunnel that carries all traffic hands it over, unless its Kill Switch is
++ * on: an exit node has none, and the devices would lose it unseen.
++ */
++function ts_exit(node, done) {
++	let run = vpn_now?.running;
++
++	if (node && run && run.kind != 'tailscale') {
++		if (uci.cursor().get('network', run.name, 'cortex_killswitch') == '1') {
++			done?.('A VPN with its Kill Switch on carries all traffic. Turn it off first.');
++
++			return false;
++		}
++
++		return vpn_set(run.kind, run.name, false, (error) =>
++			error ? done?.(error) : ts_act('exit', 'exit', { node, on: true }, done));
++	}
++
++	return ts_act('exit', 'exit', { node: node ?? '', on: node != null }, done);
++};
++
++/* ---- */
++
++/**
++ * since - how long something has been up, short
++ */
++export function since(s) {
++	if (s == null)
++		return '';
++	if (s >= 86400)
++		return sprintf('%dd %dh', int(s / 86400), int(s % 86400 / 3600));
++	if (s >= 3600)
++		return sprintf('%dh %dm', int(s / 3600), int(s % 3600 / 60));
++	if (s >= 60)
++		return sprintf('%dm', int(s / 60));
++
++	return sprintf('%ds', s);
++};
++
++/* for the pages, as ctx.net: a page that imported these would get a copy of
++   this module, with a state of its own */
++export const LINK_ACTIONS = { vpn_set, ts_connect, ts_exit };
++
++export const LINK_SOURCES = [
++	{ name: 'links',     ms: MS_LINKS, read: links_read },
++	{ name: 'tailscale', ms: MS_TS,    read: ts_read }
++];
+diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
+--- a/ucode/pages/brightness.uc	2027-01-01 16:32:41.027017800 +0530
++++ b/ucode/pages/brightness.uc	2027-01-01 16:32:41.084998300 +0530
+@@ -1,18 +1,70 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_SCREEN, C_SURFACE, C_FILL, GROUP_X, GROUP_W } from 'lvgl.theme';
++import { C_SCREEN, C_SURFACE, C_FILL, C_TXT, C_TXT_DIM, C_ACTION, C_WHITE, LIGHT,
++	 GROUP_X, GROUP_W, HEAD_H, SEP_H } from 'lvgl.theme';
+ import { BAR_H, BAR_RADIUS, BAR_ICON, BAR_ICON_X,
+ 	 BAR_FILL_MIN } from '../lib/theme.uc';
+-import { icon_new, header_new } from 'lvgl.widget';
+-import { body_new, centre } from 'lvgl.layout';
+-import { IMAGE_SUN } from 'lvgl.assets';
++import { icon_new, header_new, label_new, group_new, row_new,
++	 row_sep_new } from 'lvgl.widget';
++import { centre } from 'lvgl.layout';
++import { blur } from 'lvgl.blur';
++import { IMAGE_SUN, FONT_REG_13, FONT_REG_15 } from 'lvgl.assets';
+ 
+ const RANGE_MIN	= 10;
+ const RANGE_MAX	= 100;
+ 
+ let brightness, activity;
+-let bar, fill;
++let bar, fill, blur_row;
++
++const PICK_W	= 62;
++const PICK_H	= 30;
++const ROW_H	= 52;
++
++/* Dark and Light, the one in use filled */
++function themes_new(row, ctx) {
++	let track = lv.obj(row);
++	let x = GROUP_W - 11 - 2 * PICK_W;
++
++	track.set({ x, y: int((ROW_H - PICK_H) / 2), w: 2 * PICK_W, h: PICK_H });
++	track.style({ bg_color: C_SCREEN, bg_opa: lv.OPA_COVER, radius: 8,
++		      border_width: 0, pad_all: 0 });
++	track.clickable(false);
++	track.scrollable(false);
++
++	let picks = [], texts = [];
++
++	for (let i = 0; i < 2; i++) {
++		let name = [ 'dark', 'light' ][i], on = LIGHT == (name == 'light');
++		let other = 1 - i;
++		let pick = lv.obj(track);
++
++		pick.set({ x: i * PICK_W, y: 0, w: PICK_W, h: PICK_H });
++		pick.style({ bg_color: C_ACTION, bg_opa: on ? lv.OPA_COVER : lv.OPA_TRANSP,
++			     radius: 8, border_width: 0, pad_all: 0 });
++		pick.scrollable(false);
++		pick.clickable(!on);
++
++		let text = label_new(pick, FONT_REG_13, on ? C_WHITE : C_TXT,
++				     [ 'Dark', 'Light' ][i]);
++
++		text.set({ x: 0, y: int((PICK_H - 16) / 2), w: PICK_W });
++		text.style({ text_align: lv.TEXT_ALIGN_CENTER });
++		push(picks, pick);
++		push(texts, text);
++
++		if (!on)
++			pick.on(lv.EVENT_CLICKED, function() {
++				activity();
++				/* the choice shows before the colours follow */
++				pick.style({ bg_opa: lv.OPA_COVER });
++				text.style({ text_color: C_WHITE });
++				picks[other].style({ bg_opa: lv.OPA_TRANSP });
++				texts[other].style({ text_color: C_TXT });
++				ctx.defer(() => ctx.theme_set(name));
++			});
++	}
++}
+ 
+ function fill_width(pct) {
+ 	let w = int(pct * GROUP_W / 100);
+@@ -63,12 +115,9 @@
+ 
+ 	header_new(parent, 'Brightness', false, null);
+ 
+-	let body = body_new(parent, { dir: 'column', main: 'centre',
+-				      cross: 'centre' });
+-
+-	bar = lv.obj(body);
++	bar = lv.obj(parent);
+ 
+-	bar.set({ w: GROUP_W, h: BAR_H });
++	bar.set({ x: GROUP_X, y: HEAD_H + 2, w: GROUP_W, h: BAR_H });
+ 	bar.style({ bg_color: C_SURFACE, bg_opa: lv.OPA_COVER,
+ 		    radius: BAR_RADIUS, border_width: 0, pad_all: 0 });
+ 	bar.clickable(true);
+@@ -98,10 +147,24 @@
+ 	bar.on(lv.EVENT_PRESSED, drag);
+ 	bar.on(lv.EVENT_PRESSING, drag);
+ 	bar.on(lv.EVENT_RELEASED, release);
++
++	let group = group_new(parent, HEAD_H + BAR_H + 16, 2 * ROW_H + SEP_H, activity,
++			      ctx.card_opa);
++	let theme = row_new(group, 0, { h: ROW_H, large: true, label: 'Theme' });
++
++	themes_new(theme.obj, ctx);
++	row_sep_new(group, ROW_H);
++	blur_row = row_new(group, ROW_H + SEP_H, {
++		h: ROW_H, large: true, label: 'Blur IPs', accessory: 'switch',
++		on: blur.on, on_toggle: (on) => ctx.defer(() => ctx.blur_ips(on)) });
+ }
+ 
+ function page_enter() {
+ 	fill_apply(brightness.get());
++
++	/* also switched from the web interface */
++	if (blur_row.toggle.on != blur.on)
++		blur_row.toggle.set(blur.on);
+ }
+ 
+ return {
+diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
+--- a/ucode/pages/dashboard.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/pages/dashboard.uc	2027-01-01 16:32:41.082991900 +0530
+@@ -0,0 +1,648 @@
++'use strict';
++
++/*
++ * NeoPhoenix: the first page. The time and the date; the Internet connections
++ * that are up and the VPN that carries all traffic, with its switch; the
++ * addresses of the one that was tapped.
++ */
++
++import * as lv from 'lv';
++import * as uloop from 'uloop';
++import { FONT_LIGHT_50, FONT_REG_24, FONT_REG_22, FONT_REG_20, FONT_REG_18, FONT_REG_17, FONT_SEMI_18,
++	 FONT_REG_15, FONT_REG_13, FONT_REG_11, FONT_SEMI_10 } from 'lvgl.assets';
++import { C_TXT, C_TXT_DIM, C_ACTION, C_RAISED, C_SURFACE, C_RULE, C_OK, C_ALERT,
++	 W, TRACK_SPACE } from 'lvgl.theme';
++import { text_new, text_set, text_font, label_new, box_new, icon_new, switch_new, notice_new,
++	 LOGO } from 'lvgl.widget';
++import { IMAGE_GLOBE } from '../lib/assets.uc';
++import { since } from '../lib/links.uc';
++
++/* the clock on the left, the date on the right, on one line; both open the
++   idle clock. This page has no lock button: they have its room */
++const TIME_X	= 14;
++const TIME_Y	= 16;
++const DATE_X	= W - 14;
++const DATE_BASE	= 53;
++const DATES	= [ { font: FONT_REG_24, raised: FONT_REG_15, up: 25, sup: 26 },
++		    { font: FONT_REG_22, raised: FONT_REG_13, up: 23, sup: 23 },
++		    { font: FONT_REG_20, raised: FONT_REG_13, up: 21, sup: 22 },
++		    { font: FONT_REG_18, raised: FONT_REG_11, up: 19, sup: 19 },
++		    /* "22nd September" with the year under it */
++		    { font: FONT_REG_20, raised: FONT_REG_13, up: 21, sup: 22, two: true },
++		    { font: FONT_REG_18, raised: FONT_REG_11, up: 19, sup: 19, two: true },
++		    { font: FONT_REG_15, raised: FONT_SEMI_10, up: 16, sup: 17, two: true } ];
++const DATE_GAP	= 8;
++const TWO_UP	= 21;		/* the first line of two, above the one line */
++const YEAR_UP	= 16;
++const MERIDIEM_X = 5;
++
++const BOX_X	= 10;
++const BOX_Y	= 65;
++const BOX_W	= W - 2 * BOX_X;
++const BOX_H	= 46;
++const SWITCH_W	= 38;
++const SWITCH_H	= 22;
++const SWITCH_PAD = 10;
++const SWITCH_X	= BOX_W - 2 - SWITCH_W - SWITCH_PAD;
++const DOT	= 8;
++const SEG_PAD	= 9;
++const GAP	= 7;
++
++const INFO_X	= 14;
++const INFO_W	= W - 2 * INFO_X;
++const HEAD_Y	= 119;
++const ROWS_Y	= 145;
++const ROW	= 20;
++/* one connection: the box already names it, the addresses get the room */
++const ALONE_Y	= 120;
++const ALONE_ROW	= 27;
++const CAP_W	= 68;
++const FONT_H	= lv.font_line_height(FONT_REG_17);
++const TIME_W	= 76;
++
++/* a VPN going on or off: the steps and times of the web interface's dashboard
++   (stripLeave() and stripEnter() in its dashboard.js, SLOW included) */
++const SLOW	= 1.9;
++const MS_OUT	= 120;
++const MS_IN	= 180;
++
++const MONTHS	= [ 'January', 'February', 'March', 'April', 'May', 'June', 'July',
++		    'August', 'September', 'October', 'November', 'December' ];
++
++let ctx, state, parent;
++let clock, clock_w, half, day, suffix, month, year;
++let box, box_time, box_switch, seg_key, segs, rules, chosen;
++let leader;			/* the connection in use when it was chosen */
++let mode;		/* of the box: wan or vpn */
++let moving;		/* out or in, half way from one to the other */
++let fading, timer;
++let redraw, switched, pick;
++let head, head_logo, uptime, rows;
++
++function ordinal(n) {
++	if (n >= 11 && n <= 13)
++		return 'th';
++
++	return { '1': 'st', '2': 'nd', '3': 'rd' }[`${n % 10}`] ?? 'th';
++}
++
++/* ---- the time and the date ---- */
++
++function clock_draw() {
++	let now = localtime(time());
++	let twelve = !ctx.clock_24h;
++	let text = twelve ? sprintf('%d:%02d', now.hour % 12 || 12, now.min)
++			  : sprintf('%02d:%02d', now.hour, now.min);
++	let moved = clock.last != text;
++
++	text_set(clock, text);
++
++	if (moved) {
++		clock_w = lv.text_width(FONT_LIGHT_50, text, TRACK_SPACE);
++		half.obj.set({ x: TIME_X + clock_w + MERIDIEM_X, y: TIME_Y + 20 });
++	}
++
++	text_set(half, twelve ? (now.hour < 12 ? 'AM' : 'PM') : '');
++
++	let d = `${now.mday}`, s = ordinal(now.mday);
++	let name = MONTHS[now.mon - 1], y = `${now.year}`;
++
++	if (!moved && day.last == d && year.name == name && year.last == y)
++		return;
++
++	year.name = name;
++
++	/* beside the widest time of the day, not this one: the date is not to
++	   change size with the minutes */
++	let left = TIME_X + DATE_GAP +
++		   (twelve ? lv.text_width(FONT_LIGHT_50, '12:00', TRACK_SPACE) + MERIDIEM_X +
++			     max(lv.text_width(FONT_REG_13, 'AM'), lv.text_width(FONT_REG_13, 'PM'))
++			   : lv.text_width(FONT_LIGHT_50, '00:00', TRACK_SPACE));
++
++	/* as large as fits, on two lines rather than tiny */
++	for (let t in DATES) {
++		let m = t.two ? name : `${name} ${y}`;
++		let dw = lv.text_width(t.font, d), sw = lv.text_width(t.raised, s);
++		let all = dw + 1 + sw + 5 + lv.text_width(t.font, m);
++
++		if (DATE_X - all < left && t != DATES[-1])
++			continue;
++
++		let x = DATE_X - all, base = t.two ? DATE_BASE - TWO_UP : DATE_BASE;
++
++		text_set(day, d);
++		text_set(suffix, s);
++		text_set(month, m);
++		text_set(year, y);
++		text_font(day, t.font);
++		text_font(month, t.font);
++		text_font(suffix, t.raised);
++		day.obj.set({ x, y: base - t.up });
++		suffix.obj.set({ x: x + dw + 1, y: base - t.sup });
++		month.obj.set({ x: x + dw + 1 + sw + 5, y: base - t.up });
++		year.obj.set({ x: DATE_X - lv.text_width(FONT_REG_15, y), y: DATE_BASE - YEAR_UP });
++		year.obj.hidden(!t.two);
++
++		break;
++	}
++}
++
++/* ---- the connections ---- */
++
++function items_of() {
++	let out = map(state.links, (l) => ({ ...l, wan: true, text: l.title }));
++
++	if (state.vpn)
++		push(out, { ...state.vpn, text: state.vpn.name });
++
++	return out;
++}
++
++function info_draw() {
++	let items = items_of();
++	let it = filter(items, (x) => x.id == chosen)[0] ?? items[0];
++	let vpn = it && !it.wan;
++	let title = !it ? 'No Internet connection'
++		: vpn ? (it.title ?? (it.label ? `${it.name} · ${it.label}` : it.name))
++		: it.title;
++	let logo = vpn ? (it.title_logo ?? it.logo) : it?.logo;
++
++	head_logo.color.hidden(logo == null);
++	head_logo.globe.hidden(logo != null);
++	head_logo.globe.style({ image_recolor: it && !it.offline ? C_TXT_DIM : C_ALERT });
++
++	if (logo != null && head_logo.shown != logo) {
++		head_logo.shown = logo;
++		head_logo.color.src(logo);
++	}
++
++	head.obj.set({ x: INFO_X + LOGO + 8, w: INFO_W - LOGO - 8 - (it ? TIME_W : 0) });
++	text_set(head, title);
++	text_set(uptime, it ? since(it.uptime) : '');
++
++	let alone = length(items) == 1;
++
++	head.obj.hidden(alone);
++	uptime.obj.hidden(alone);
++
++	if (alone) {
++		head_logo.color.hidden(true);
++		head_logo.globe.hidden(true);
++
++		if (box_time) {
++			let t = since(it.uptime);
++
++			/* the name has all the room the time leaves */
++			text_set(box_time, t);
++			segs[0]?.text?.set({ w: BOX_W - 2 - (SEG_PAD + DOT + GAP + LOGO + GAP) - 12 - 8 -
++						lv.text_width(FONT_REG_15, t) });
++		}
++	}
++
++	let show = [ it?.ip4, it?.ip6, it?.dns4, it?.dns6 ];
++
++	for (let i = 0; i < 4; i++) {
++		let text = show[i] ?? '-', row = rows[i];
++
++		text_set(row.value, text);
++		row.value.obj.hidden(!it);
++		row.cap.hidden(!it);
++
++		text_font(row.value, alone ? FONT_REG_17 : FONT_REG_15);
++
++		if (row.alone != alone) {
++			let y = alone ? ALONE_Y + i * ALONE_ROW : ROWS_Y + i * ROW;
++
++			row.alone = alone;
++			row.value.obj.set({ y });
++			row.cap.set({ y: y + 2 });
++		}
++	}
++}
++
++function segs_paint() {
++	for (let s in segs) {
++		let on = s.id == chosen && length(segs) > 1;
++
++		s.text?.style({ text_color: on ? C_ACTION : C_TXT });
++		s.mark?.hidden(!on);
++	}
++}
++
++/* how the box is split: who is in it decides, not their readings */
++function key_of(items) {
++	return join('|', [ chosen, ...map(items, (i) =>
++		sprintf('%s,%s,%s,%s', i.id, i.text, i.logo, i.offline)) ]);
++}
++
++function box_build() {
++	let items = items_of(), n = length(items);
++
++	/* the VPN at first, as in the web interface, or the connection in use; after
++	   a failover the one that took over */
++	if (!length(filter(items, (x) => x.id == chosen)) || leader != items[0]?.id)
++		chosen = state.vpn?.id ?? items[0]?.id;
++
++	leader = items[0]?.id;
++
++	let key = key_of(items);
++
++	if (box && key == seg_key)
++		return;
++
++	seg_key = key;
++	box?.delete();
++	box_time = box_switch = null;
++	segs = [];
++	rules = [];
++	mode = state.vpn ? 'vpn' : 'wan';
++
++	box = lv.obj(parent);
++	box.set({ x: BOX_X, y: BOX_Y, w: BOX_W, h: BOX_H });
++	box.style({ bg_color: C_SURFACE, bg_opa: lv.OPA_COVER, radius: 10, pad_all: 0,
++		    border_width: 1, border_color: C_RULE, clip_corner: true });
++	box.clickable(false);
++	box.scrollable(false);
++
++	let vpn = state.vpn;
++	let room = BOX_W - 2 - (vpn ? SWITCH_W + 2 * SWITCH_PAD - 4 : 0);
++
++	if (!n) {
++		label_new(box, FONT_REG_18, C_TXT_DIM, 'Not connected')
++			.set({ x: SEG_PAD + 2, y: 11 });
++
++		return;
++	}
++
++	/* three or four do not all fit with a name: the chosen one keeps it */
++	let small = SEG_PAD + DOT + GAP + LOGO + SEG_PAD;
++	let tight = n > 2;
++	let x = 0;
++
++	for (let i = 0; i < n; i++) {
++		let it = items[i], picked = it.id == chosen;
++		let w = !tight ? int(room / n) : picked ? room - (n - 1) * small : small;
++		let seg = lv.obj(box);
++
++		seg.set({ x, y: 0, w, h: BOX_H - 2 });
++		seg.style({ bg_opa: lv.OPA_TRANSP, border_width: 0, pad_all: 0, radius: 0 });
++		seg.style({ bg_color: C_RAISED, bg_opa: lv.OPA_COVER },
++			  lv.PART_MAIN | lv.STATE_PRESSED);
++		seg.scrollable(false);
++		seg.clickable(true);
++
++		let dot = box_new(seg, it.offline ? C_ALERT : C_OK, 4);
++
++		dot.set({ x: SEG_PAD, y: int((BOX_H - 2 - DOT) / 2), w: DOT, h: DOT });
++
++		let at = SEG_PAD + DOT + GAP, mid = int((BOX_H - 2 - LOGO) / 2), logo;
++
++		if (it.logo != null) {
++			logo = lv.image(seg);
++			logo.src(it.logo);
++			logo.clickable(false);
++			logo.set({ x: at, y: mid });
++		}
++		else {
++			logo = icon_new(seg, IMAGE_GLOBE, C_TXT_DIM);
++			logo.set({ x: at + 3, y: mid + 3 });
++		}
++
++		let entry = { id: it.id, kids: [ { obj: dot, x: SEG_PAD },
++						 { obj: logo, x: it.logo != null ? at : at + 3 } ] };
++
++		if (w > small + 12) {
++			let tx = at + LOGO + GAP;
++
++			entry.text = label_new(seg, FONT_REG_18, C_TXT, it.text);
++			entry.text.set({ x: tx, y: int((BOX_H - 2 - 23) / 2), w: w - tx - 4, h: 23 });
++			entry.text.long_mode(lv.LABEL_LONG_DOTS);
++			push(entry.kids, { obj: entry.text, x: tx });
++		}
++
++		push(segs, entry);
++
++		let id = it.id;
++
++		seg.on(lv.EVENT_PRESSED, ctx.activity);
++		seg.on(lv.EVENT_CLICKED, function() {
++			ctx.activity();
++			pick(id);
++		});
++
++		x += w;
++
++		if (i + 1 < n || vpn) {
++			let rule = box_new(box, C_RULE, 0);
++
++			rule.set({ x: x - 1, y: 9, w: 1, h: BOX_H - 20 });
++			push(rules, { obj: rule, x: x - 1 });
++		}
++	}
++
++	segs_paint();
++
++	if (n == 1 && !vpn) {
++		box_time = text_new(box, FONT_REG_15, C_TXT_DIM, '');
++		box_time.obj.set({ x: BOX_W - 2 - 12 - TIME_W, y: 13, w: TIME_W });
++		box_time.obj.style({ text_align: lv.TEXT_ALIGN_RIGHT });
++	}
++
++	if (!vpn)
++		return;
++
++	let off = state.vpn_busy == vpn.id;
++
++	box_switch = switch_new(box, SWITCH_X, int((BOX_H - 2 - SWITCH_H) / 2), !off, function(on) {
++		ctx.activity();
++
++		/* off at once; the row changes when the router has done it */
++		if (ctx.net.vpn_set(vpn.kind, vpn.id, false, switched))
++			box_switch.lock(true);
++		else
++			box_switch.set(true);
++	});
++
++	if (off)
++		box_switch.lock(true);
++}
++
++/* ---- from one to the other ---- */
++
++function after(ms, next) {
++	timer?.cancel();
++	timer = uloop.timer(int(ms), next);
++}
++
++/* the labels of every connection, out to the right or in from the left */
++function kids_move(out, delay) {
++	for (let s in segs)
++		for (let k in s.kids) {
++			if (out) {
++				k.obj.glide({ x: k.x + (mode == 'vpn' ? 8 : 0), opa: lv.OPA_TRANSP }, 130 * SLOW);
++
++				continue;
++			}
++
++			k.obj.set({ x: k.x - 10 });
++			k.obj.style({ opa: lv.OPA_TRANSP });
++			k.obj.glide({ x: k.x }, 204 * SLOW, delay);
++			k.obj.glide({ opa: lv.OPA_COVER }, 300 * SLOW, delay);
++		}
++
++	if (!box_time)
++		return;
++
++	if (!out)
++		box_time.obj.style({ opa: lv.OPA_TRANSP });
++	box_time.obj.glide({ opa: out ? lv.OPA_TRANSP : lv.OPA_COVER }, (out ? 130 : 300) * SLOW, delay);
++}
++
++function values_fade(out) {
++	for (let r in rows)
++		r.value.obj.glide({ opa: out ? lv.OPA_TRANSP : lv.OPA_COVER }, out ? MS_OUT : MS_IN);
++}
++
++/* the name and the logo over the addresses */
++function head_parts() {
++	return [ { obj: head.obj, x: INFO_X + LOGO + 8 }, { obj: uptime.obj, x: INFO_X + INFO_W - TIME_W },
++		 { obj: head_logo.color, x: INFO_X }, { obj: head_logo.globe, x: INFO_X + 3 } ];
++}
++
++function head_move(out, slide) {
++	for (let p in head_parts()) {
++		if (!out) {
++			p.obj.set({ x: slide ? p.x - 10 : p.x });
++			p.obj.style({ opa: lv.OPA_TRANSP });
++		}
++
++		p.obj.glide({ x: out && slide ? p.x + 10 : p.x, opa: out ? lv.OPA_TRANSP : lv.OPA_COVER },
++			    slide ? 260 : out ? MS_OUT : MS_IN);
++	}
++}
++
++/* the addresses have more room under one connection alone */
++function rows_move(alone, ms, delay) {
++	for (let i = 0; i < 4; i++) {
++		let y = alone ? ALONE_Y + i * ALONE_ROW : ROWS_Y + i * ROW;
++
++		rows[i].alone = alone;
++		rows[i].value.obj.glide({ y }, ms, delay);
++		rows[i].cap.glide({ y: y + 2 }, ms, delay);
++	}
++}
++
++/* everything in its place, whatever was under way */
++function settle() {
++	timer?.cancel();
++	timer = moving = fading = null;
++
++	for (let p in head_parts()) {
++		p.obj.glide({ x: p.x, opa: lv.OPA_COVER }, 0);
++		p.obj.set({ x: p.x });
++		p.obj.style({ opa: lv.OPA_COVER });
++	}
++
++	for (let r in rows) {
++		r.alone = null;
++		r.value.obj.glide({ opa: lv.OPA_COVER }, 0);
++		r.value.obj.style({ opa: lv.OPA_COVER });
++	}
++
++	seg_key = null;
++}
++
++function enter(from) {
++	let vpn = state.vpn;
++
++	moving = 'in';
++	chosen = vpn?.id;
++	seg_key = null;
++	box_build();
++	info_draw();
++	head_move(false, true);
++	values_fade(false);
++
++	if (!vpn) {
++		kids_move(false, 0);
++		after(210 * SLOW, () => { moving = null; redraw(); });
++
++		return;
++	}
++
++	/* the tiles make way for the switch, the labels come when they have
++	   their size */
++	for (let i = 0; i < length(rules); i++) {
++		let r = rules[i];
++
++		r.obj.set({ x: from[i] ?? BOX_W });
++		r.obj.glide({ x: r.x }, 320 * SLOW);
++	}
++
++	box_switch.track.set({ x: SWITCH_X + 12 });
++	box_switch.track.style({ opa: lv.OPA_TRANSP });
++	box_switch.track.glide({ x: SWITCH_X, opa: lv.OPA_COVER }, 220 * SLOW, 110 * SLOW);
++	kids_move(false, 310 * SLOW);
++	after(520 * SLOW, () => { moving = null; redraw(); });
++}
++
++function change() {
++	let was = map(rules, (r) => r.x), n = length(state.links);
++
++	moving = 'out';
++	kids_move(true);
++	values_fade(true);
++
++	if (mode == 'wan') {
++		if (n > 1)
++			head_move(true, false);
++		rows_move(false, 140 * SLOW, 0);
++		after(140 * SLOW, () => enter(was));
++
++		return;
++	}
++
++	head_move(true, true);
++	box_switch.lock(true);
++	box_switch.track.glide({ x: SWITCH_X + 12, opa: lv.OPA_TRANSP }, 140 * SLOW);
++
++	/* the labels first, then the empty tiles take the room back */
++	for (let i = 0; i < length(rules); i++)
++		rules[i].obj.glide({ x: i + 1 < n ? int((BOX_W - 2) * (i + 1) / n) - 1 : BOX_W },
++				   260 * SLOW, 110 * SLOW);
++
++	rows_move(n == 1, 260 * SLOW, 110 * SLOW);
++	after(370 * SLOW, () => enter([]));
++}
++
++redraw = function() {
++	/* kept as it is until the router has switched, and half way */
++	if (moving || state.vpn_busy)
++		return;
++
++	if (mode && mode != (state.vpn ? 'vpn' : 'wan')) {
++		change();
++
++		return;
++	}
++
++	box_build();
++
++	if (!fading)
++		info_draw();
++};
++
++switched = function(error) {
++	if (error && state.vpn) {
++		box_switch?.lock(false);
++		box_switch?.set(true);
++	}
++
++	if (error)
++		notice_new(parent, 'VPN', error, ctx.activity, ctx.defer);
++};
++
++/* the tapped one lights at once; the details fade out, then in */
++pick = function(id) {
++	if (moving || fading || id == chosen)
++		return;
++
++	chosen = id;
++	fading = true;
++	values_fade(true);
++	head_move(true, false);
++
++	if (length(segs) > 2)
++		ctx.defer(box_build);
++	else
++		segs_paint();
++
++	after(MS_OUT, function() {
++		fading = null;
++		info_draw();
++		values_fade(false);
++		head_move(false, false);
++	});
++};
++
++/* ---- */
++
++function page_build(tile, c) {
++	ctx = c;
++	state = c.state;
++	parent = tile;
++
++	clock = text_new(parent, FONT_LIGHT_50, C_TXT, '');
++	clock.obj.style({ text_letter_space: TRACK_SPACE });
++	clock.obj.set({ x: TIME_X, y: TIME_Y });
++	half = text_new(parent, FONT_REG_13, C_TXT_DIM, '');
++
++	day = text_new(parent, FONT_REG_20, C_TXT_DIM, '');
++	suffix = text_new(parent, FONT_REG_13, C_TXT_DIM, '');
++	month = text_new(parent, FONT_REG_20, C_TXT_DIM, '');
++	year = text_new(parent, FONT_REG_15, C_TXT_DIM, '');
++
++	/* over the clock and the date, above the box */
++	let top = lv.obj(parent);
++
++	top.set({ x: 0, y: 0, w: W, h: BOX_Y - 3 });
++	top.style({ bg_opa: lv.OPA_TRANSP, border_width: 0, pad_all: 0, radius: 0 });
++	top.scrollable(false);
++	top.clickable(true);
++	top.on(lv.EVENT_PRESSED, ctx.activity);
++	top.on(lv.EVENT_CLICKED, ctx.standby);
++
++	head_logo = { color: lv.image(parent), globe: icon_new(parent, IMAGE_GLOBE, C_TXT_DIM) };
++	head_logo.color.clickable(false);
++	head_logo.color.set({ x: INFO_X, y: HEAD_Y - 2 });
++	head_logo.globe.set({ x: INFO_X + 3, y: HEAD_Y + 1 });
++
++	head = text_new(parent, FONT_SEMI_18, C_TXT, '');
++	head.obj.set({ x: INFO_X + LOGO + 8, y: HEAD_Y, w: INFO_W - LOGO - 8 - TIME_W, h: 23 });
++	head.obj.long_mode(lv.LABEL_LONG_DOTS);
++
++	uptime = text_new(parent, FONT_REG_15, C_TXT_DIM, '');
++	uptime.obj.set({ x: INFO_X + INFO_W - TIME_W, y: HEAD_Y + 2, w: TIME_W });
++	uptime.obj.style({ text_align: lv.TEXT_ALIGN_RIGHT });
++
++	rows = [];
++
++	for (let i = 0; i < 4; i++) {
++		let y = ROWS_Y + i * ROW;
++		let cap = label_new(parent, FONT_REG_13, C_TXT_DIM,
++				    [ 'IPv4', 'IPv6', 'DNS IPv4', 'DNS IPv6' ][i]);
++		let row = { cap, value: text_new(parent, FONT_REG_15, C_TXT, '') };
++
++		cap.set({ x: INFO_X, y: y + 2 });
++
++		/* a long IPv6 address ends in dots, in the same size as the rest */
++		row.value.obj.set({ x: INFO_X + CAP_W, y, w: INFO_W - CAP_W, h: FONT_H });
++		row.value.obj.style({ text_align: lv.TEXT_ALIGN_RIGHT });
++		row.value.obj.long_mode(lv.LABEL_LONG_DOTS);
++
++		push(rows, row);
++	}
++}
++
++function page_update(source) {
++	clock_draw();
++
++	/* just opened: as it is now, without the way there */
++	if (!source) {
++		settle();
++		box_build();
++		info_draw();
++	}
++	else {
++		redraw();
++	}
++}
++
++return {
++	needs: [ 'clock', 'links' ],
++	bare: true,
++	build: page_build,
++	enter: page_update,
++	update: page_update,
++	leave: settle
++};
+diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
+--- a/ucode/pages/interfaces.uc	2027-01-01 16:32:41.030695800 +0530
++++ b/ucode/pages/interfaces.uc	2027-01-01 16:32:41.079473600 +0530
+@@ -4,6 +4,7 @@
+ import { list_new } from 'lvgl.widget';
+ import { key_of } from 'lvgl.layout';
+ import { rows_new } from 'lvgl.component.rows';
++import { iface_name } from '../lib/links.uc';
+ 
+ const SUFFIX = [ '6', '_4', '_6' ];
+ 
+@@ -32,7 +33,7 @@
+ }
+ 
+ function detail_of(entry) {
+-	return address_of(entry) ?? (entry.up ? 'Up' : 'Down');
++	return address_of(entry) ?? 'Up';
+ }
+ 
+ function is_loopback(entry) {
+@@ -41,6 +42,16 @@
+ 	return entry?.device == 'lo' || entry?.l3_device == 'lo';
+ }
+ 
++/* up in itself or in its IPv6 half (wan6): a connection may have only that */
++function is_up(name, entry) {
++	for (let suffix in SUFFIX)
++		if (state.iface[name + suffix]?.up)
++			return true;
++
++	return !!entry.up;
++}
++
++/* NeoPhoenix: what is down or was never set up is not listed */
+ function rows_of() {
+ 	let out = [];
+ 
+@@ -48,18 +59,17 @@
+ 		if (is_variant(name))
+ 			continue;
+ 
+-		if (is_loopback(entry))
++		if (is_loopback(entry) || !is_up(name, entry))
+ 			continue;
+ 
+-		push(out, { name, entry });
++		push(out, { name, entry, label: iface_name(name) });
+ 	}
+ 
+ 	return out;
+ }
+ 
+ function key_row(row) {
+-	return sprintf('%s|%s|%s', row.name, detail_of(row.entry),
+-		       row.entry.up ? '1' : '0');
++	return sprintf('%s|%s|%s', row.name, row.label, detail_of(row.entry));
+ }
+ 
+ function tap_handler(name) {
+@@ -71,8 +81,8 @@
+ 
+ function row_of(row) {
+ 	return {
+-		dot: row.entry.up,
+-		label: uc(row.name),
++		dot: true,
++		label: row.label,
+ 		secondary: detail_of(row.entry),
+ 		accessory: 'chevron',
+ 		on_tap: tap_handler(row.name)
+@@ -92,7 +102,7 @@
+ 
+ 	let scroll = list_new(parent, { title: 'Interfaces', activity });
+ 
+-	list = rows_new(scroll, { empty: 'No interfaces', h: ROW_H_ROOT,
++	list = rows_new(scroll, { empty: 'Nothing is connected', h: ROW_H_ROOT,
+ 				  large: true, activity, opacity: ctx.card_opa });
+ }
+ 
+diff -ruN a/ucode/pages/lock.uc b/ucode/pages/lock.uc
+--- a/ucode/pages/lock.uc	2027-01-01 16:32:41.029173900 +0530
++++ b/ucode/pages/lock.uc	2027-01-01 16:32:41.081487100 +0530
+@@ -1,15 +1,15 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_TXT, C_TXT_DIM, C_SKY, W, H, TRACK_SPACE } from 'lvgl.theme';
++import { C_TXT, C_TXT_DIM, C_SKY, C_ALERT, W, H, TRACK_SPACE } from 'lvgl.theme';
+ import { WX_SKY } from '../lib/theme.uc';
+-import { text_new, text_set, icon_new } from 'lvgl.widget';
++import { text_new, text_set, icon_new, LOGO } from 'lvgl.widget';
+ import { sky_image, degrees_unit } from '../lib/weather.uc';
+ import { rate_fmt } from 'lvgl.rate';
+ import { centre, chain_at } from 'lvgl.layout';
+ import { FONT_REG_15, FONT_THIN_112, FONT_REG_20, FONT_REG_26,
+ 	 FONT_LIGHT_45 } from 'lvgl.assets';
+-import { IMAGE_WX_CLOUD_LG } from '../lib/assets.uc';
++import { IMAGE_WX_CLOUD_LG, IMAGE_GLOBE } from '../lib/assets.uc';
+ 
+ /* A digit only face has no ascenders, so the 112 px clock stands 85 tall and
+    none of these is 1.2 times its size. */
+@@ -67,6 +67,18 @@
+ const RATE_L_AT = chain_at(RATE_DOT_X, RATE_CELLS, RATE_GAP_X, -1);
+ const RATE_R_AT = chain_at(RATE_DOT_X + RATE_DOT_W, RATE_CELLS, RATE_GAP_X, 1);
+ 
++/* NeoPhoenix: left of the traffic, what carries it: the VPN, or else the
++   provider in use, after a failover the other one. Without a connection a
++   red globe, for a provider without a logo a grey one */
++const MARK_GAP	= 7;
++const GLOBE	= 20;
++const LOGO_Y	= RATE_Y + int((RATE_H - LOGO) / 2);
++const GLOBE_Y	= RATE_Y + int((RATE_H - GLOBE) / 2);
++
++/* the cells of the traffic with their places when it stands alone */
++let cells = [];
++
++let logo, globe, logo_shown;
+ let date, clock_big, clock_small, meridiem;
+ let wx_cond, wx_temp, wx_sky;
+ let down_val, down_unit, up_val, up_unit;
+@@ -77,6 +89,7 @@
+ 
+ 	cell.obj.set({ x, y: RATE_Y, w });
+ 	cell.obj.style({ text_align: align });
++	push(cells, { obj: cell.obj, x });
+ 
+ 	return cell;
+ }
+@@ -175,6 +188,15 @@
+ 	meridiem.obj.style({ text_align: lv.TEXT_ALIGN_CENTER });
+ 	meridiem.obj.hidden(clock_24h);
+ 
++	logo = lv.image(parent);
++	logo.clickable(false);
++	logo.set({ y: LOGO_Y });
++	logo.hidden(true);
++
++	globe = icon_new(parent, IMAGE_GLOBE, C_ALERT);
++	globe.set({ y: GLOBE_Y });
++	globe.hidden(true);
++
+ 	rate_cell(parent, RATE_DOT_X, RATE_DOT_W, lv.TEXT_ALIGN_CENTER, '·');
+ 
+ 	rate_cell(parent, RATE_L_AT[0], RATE_ARROW_W, lv.TEXT_ALIGN_CENTER, '↓');
+@@ -190,6 +212,42 @@
+ 			   lv.TEXT_ALIGN_LEFT, '');
+ }
+ 
++/* the traffic and the mark before it are centred as one row: with a logo, with
++   the globe, or with neither. Not by the readings, it would never stand still;
++   the 3 is for the cell of the last one, seldom full */
++function row_place(mark, width) {
++	let shift = mark ? int((width + MARK_GAP) / 2) + 3 : 0;
++
++	for (let cell in cells)
++		cell.obj.set({ x: cell.x + shift });
++
++	mark?.set({ x: RATE_L_AT[2] + shift - MARK_GAP - width });
++}
++
++function logo_update() {
++	/* not asked yet */
++	if (!state.links_known)
++		return;
++
++	let first = state.links?.[0], dead = !first || first.offline;
++	let image = dead ? null : state.vpn ? state.vpn.logo : first.logo;
++	let now = dead ? 'dead' : image ?? 'plain';
++
++	if (now == logo_shown)
++		return;
++
++	logo_shown = now;
++	logo.hidden(image == null);
++	globe.hidden(image != null);
++
++	if (image != null)
++		logo.src(image);
++	else
++		globe.style({ image_recolor: dead ? C_ALERT : C_TXT_DIM });
++
++	row_place(image != null ? logo : globe, image != null ? LOGO : GLOBE);
++}
++
+ function page_update(source) {
+ 	let now = clock_text();
+ 	let moved = clock_big.last != now;
+@@ -202,6 +260,7 @@
+ 		text_set(meridiem, state.meridiem);
+ 
+ 	weather_update();
++	logo_update();
+ 
+ 	if (moved)
+ 		clock_place();
+@@ -216,7 +275,7 @@
+ }
+ 
+ return {
+-	needs: [ 'clock', 'wan', 'weather' ],
++	needs: [ 'clock', 'wan', 'weather', 'links' ],
+ 	build: page_build,
+ 	enter: page_update,
+ 	update: page_update
+diff -ruN a/ucode/pages/tailscale.uc b/ucode/pages/tailscale.uc
+--- a/ucode/pages/tailscale.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/pages/tailscale.uc	2027-01-01 16:32:41.084998300 +0530
+@@ -0,0 +1,123 @@
++'use strict';
++
++/* NeoPhoenix: Tailscale's switch, its addresses, home relay and exit node */
++
++import { BODY_H, SEP_H } from 'lvgl.theme';
++import { list_new, notice_new } from 'lvgl.widget';
++import { key_of } from 'lvgl.layout';
++import { rows_new } from 'lvgl.component.rows';
++import { logo_of } from '../lib/links.uc';
++
++const ROWS = 5;
++
++let ctx, state, parent, list;
++
++function status_of(ts) {
++	if (state.ts_busy == 'connect')
++		return 'Switching…';
++	if (!ts.installed)
++		return 'Not installed: see the web interface';
++	if (!ts.running)
++		return 'Not running';
++
++	let b = ts.backend;
++
++	if (b?.state == 'NeedsLogin' || b?.state == 'NeedsMachineAuth')
++		return 'Sign in on the web interface';
++	if (b?.state != 'Running')
++		return 'Off';
++
++	return b.self?.online ? b.self.name : 'Connecting…';
++}
++
++function exit_of(ts) {
++	if (state.ts_busy == 'exit')
++		return 'Switching…';
++
++	let p = filter(ts.backend?.peers ?? [], (x) => x.exit_node)[0];
++
++	return p ? p.name : 'None';
++}
++
++function relay_of(ts) {
++	let h = state.ts_home;
++
++	if (h)
++		return h.ms != null ? sprintf('%s · %d ms', h.name, h.ms) : h.name;
++
++	return length(ts.backend?.self?.relay ?? '') ? uc(ts.backend.self.relay) : '-';
++}
++
++function rows_of() {
++	let ts = state.ts;
++
++	if (!ts)
++		return [ { label: 'Tailscale', secondary: 'Loading…' } ];
++
++	let on = ts.backend?.state == 'Running';
++	let ready = on || ts.backend?.state == 'Stopped';
++	let out = [ { label: 'Tailscale', logo: logo_of('tailscale'), secondary: status_of(ts),
++		      toggle: ready, on } ];
++
++	if (!on)
++		return out;
++
++	let ips = ts.backend.self?.ips ?? [];
++
++	push(out, { label: 'IPv4', value: filter(ips, (x) => index(x, ':') < 0)[0] ?? '-' },
++		  { label: 'IPv6', value: filter(ips, (x) => index(x, ':') >= 0)[0] ?? '-' },
++		  { label: 'Home Relay', value: relay_of(ts) },
++		  { label: 'Exit Node', value: exit_of(ts), open: 'exitnode' });
++
++	return out;
++}
++
++function key_row(r) {
++	return sprintf('%s|%s|%s|%s', r.label, r.value, r.secondary, r.on);
++}
++
++function flip(on) {
++	ctx.activity();
++	ctx.net.ts_connect(on, function(error) {
++		if (error)
++			notice_new(parent, 'Tailscale', error, ctx.activity, ctx.defer);
++	});
++	ctx.defer(() => page_update());
++}
++
++function row_of(r) {
++	return {
++		label: r.label, logo: r.logo, secondary: r.secondary, value: r.value,
++		accessory: r.toggle ? 'switch' : r.open ? 'chevron' : null,
++		on: state.ts_busy == 'connect' ? !r.on : r.on,
++		on_toggle: flip,
++		on_tap: r.open ? function() {
++			ctx.activity();
++			ctx.open(r.open, {});
++		} : r.toggle ? () => flip(!r.on) : null
++	};
++}
++
++function page_update(source) {
++	let rows = rows_of();
++
++	list.set(key_of(rows, key_row) + (state.ts_busy ?? ''), rows, row_of);
++}
++
++function page_build(tile, c) {
++	ctx = c;
++	state = c.state;
++	parent = tile;
++
++	let scroll = list_new(parent, { title: 'Tailscale', activity: c.activity });
++
++	list = rows_new(scroll, { h: int((BODY_H - (ROWS - 1) * SEP_H) / ROWS),
++				  activity: c.activity, opacity: c.card_opa });
++}
++
++return {
++	needs: [ 'tailscale' ],
++	build: page_build,
++	enter: page_update,
++	update: page_update
++};
+diff -ruN a/ucode/pages/vpn.uc b/ucode/pages/vpn.uc
+--- a/ucode/pages/vpn.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/pages/vpn.uc	2027-01-01 16:32:41.082991900 +0530
+@@ -0,0 +1,150 @@
++'use strict';
++
++/* NeoPhoenix: Route All of the VPNs pinned on the VPN page of the web interface */
++
++import * as uloop from 'uloop';
++import { BODY_H, SEP_H } from 'lvgl.theme';
++import { list_new, notice_new, MARK_ROOM } from 'lvgl.widget';
++import { key_of } from 'lvgl.layout';
++import { rows_new } from 'lvgl.component.rows';
++import { IMAGE_TICK } from '../lib/assets.uc';
++
++const MS_TICK	= 4000;
++
++let ctx, state, parent, scroll;
++let sync;
++let list, tall;
++let marked;		/* the VPN with the ring or the tick, and since when */
++
++function title_of(v) {
++	return v.label ? `${v.name} · ${v.label}` : v.name;
++}
++
++function detail_of(v) {
++	if (v.off)
++		return 'Disabled';
++	if (!v.up)
++		return 'Not connected';
++
++	return v.on ? 'Carries all traffic' : 'Connected';
++}
++
++function key_vpn(v) {
++	return sprintf('%s|%s|%s|%s', v.id, title_of(v), v.off ? 1 : 0, v.up ? 1 : 0);
++}
++
++function mark_draw() {
++	for (let i = 0; i < length(list?.rows ?? []); i++) {
++		let row = list.rows[i], what = state.vpns[i]?.id == marked?.id ? marked?.what : null;
++
++		row.mark?.set(what);
++		row.label.obj.set({ w: row.avail - (what ? MARK_ROOM : 0) });
++	}
++}
++
++/* as in the web interface: the switch moves at once, the ring turns until the
++   router has done it, then a tick for four seconds */
++function mark(id, what) {
++	marked?.timer?.cancel();
++	marked = what ? { id, what } : null;
++
++	if (what == 'ok')
++		marked.timer = uloop.timer(MS_TICK, () => mark());
++
++	mark_draw();
++}
++
++function flip(id, on) {
++	let v = filter(state.vpns, (x) => x.id == id)[0];
++
++	ctx.activity();
++
++	if (!v || v.off || !ctx.net.vpn_set(v.kind, id, on, function(error) {
++		if (error)
++			notice_new(parent, title_of(v), error, ctx.activity, ctx.defer);
++		sync();
++		mark(id, error ? null : 'ok');
++	}))
++		ctx.defer(sync);
++	else
++		ctx.defer(function() {
++			sync(id, on);
++
++			if (state.vpn_busy == id)
++				mark(id, 'busy');
++		});
++}
++
++/* the switches as they are, with the one just tapped as it is about to be */
++sync = function(id, on) {
++	for (let i = 0; i < length(list.rows); i++) {
++		let v = state.vpns[i];
++
++		if (!v || !list.rows[i].toggle)
++			continue;
++
++		let now = id == null ? v.on : v.id == id ? on : v.on;
++
++		if (list.rows[i].toggle.on != now)
++			list.rows[i].toggle.set(now);
++	}
++};
++
++function row_of(v) {
++	return {
++		dot: v.up,
++		logo: v.logo,
++		label: title_of(v),
++		secondary: detail_of(v),
++		/* one that is disabled is enabled in the web interface */
++		accessory: v.off ? null : 'switch',
++		tick: IMAGE_TICK,
++		on: v.on,
++		on_toggle: (on) => flip(v.id, on),
++		on_tap: v.off ? null : () => flip(v.id, !v.on)
++	};
++}
++
++function page_update(source) {
++	let n = length(state.vpns);
++	let h = n > 3 ? int((BODY_H - (n - 1) * SEP_H) / n) : 60;
++
++	/* five fill the page, without scrolling */
++	if (!list || tall != h) {
++		list?.obj?.delete();
++		tall = h;
++		list = rows_new(scroll, { empty: 'Pin up to 5 VPNs in the web interface.',
++					  h, large: h >= 45, activity: ctx.activity,
++					  opacity: ctx.card_opa });
++	}
++
++	if (list.set(key_of(state.vpns, key_vpn), state.vpns, row_of)) {
++		mark_draw();
++
++		return;
++	}
++
++	for (let i = 0; i < length(list.rows); i++)
++		list.rows[i].secondary.obj.text(detail_of(state.vpns[i]));
++
++	if (!state.vpn_busy)
++		sync();
++}
++
++function page_build(tile, c) {
++	ctx = c;
++	state = c.state;
++	parent = tile;
++	scroll = list_new(parent, { title: 'VPN', activity: c.activity });
++}
++
++return {
++	needs: [ 'links' ],
++	build: page_build,
++	enter: page_update,
++	update: page_update,
++	leave: function() {
++		if (marked?.what == 'ok')
++			mark();
++	}
++};
+diff -ruN a/ucode/pages/wifi.uc b/ucode/pages/wifi.uc
+--- a/ucode/pages/wifi.uc	2027-01-01 16:32:41.029173900 +0530
++++ b/ucode/pages/wifi.uc	2027-01-01 16:32:41.079473600 +0530
+@@ -4,10 +4,22 @@
+ import { list_new, text_set } from 'lvgl.widget';
+ import { key_of } from 'lvgl.layout';
+ import { rows_new } from 'lvgl.component.rows';
++import { ssid_enable } from '../lib/wireless.uc';
++
++/* NeoPhoenix: one page for the networks' switches and their details: the switch
++   turns a network on or off, its name opens the password, the devices on it ... */
+ 
+ let state, activity, open;
+ let list;
+ 
++/* "2.4, 5 GHz" */
++function bands_of(net) {
++	if (!length(net.bands))
++		return net.security;
++
++	return join(', ', map(net.bands, (b) => replace(b, ' GHz', ''))) + ' GHz';
++}
++
+ function detail_of(net) {
+ 	if (!net.up)
+ 		return 'Off';
+@@ -15,29 +27,38 @@
+ 	let clients = net.clients == 1 ? '1 client'
+ 				       : sprintf('%d clients', net.clients);
+ 
+-	return sprintf('%s · %s', net.security, clients);
++	return sprintf('%s · %s', bands_of(net), clients);
+ }
+ 
+-/* No client count: it changes at tick rate, and a rebuild would tear the rows
+-   down under the finger. */
++/* No client count: the switch has already moved by the time the write runs,
++   and a rebuild would tear the row down under the finger. */
+ function key_net(net) {
+ 	return sprintf('%s|%s', net.ssid, net.up ? '1' : '0');
+ }
+ 
+-function tap_handler(ssid) {
++function toggle_handler(net) {
++	return function(value) {
++		activity();
++		ssid_enable(net, value);
++	};
++}
++
++function tap_handler(net) {
+ 	return function() {
+ 		activity();
+-		open('ssid', { ssid });
++		open('ssid', { ssid: net.ssid });
+ 	};
+ }
+ 
+ function row_of(net) {
+ 	return {
+-		dot: net.up,
+ 		label: net.ssid,
+ 		secondary: detail_of(net),
+-		accessory: 'chevron',
+-		on_tap: tap_handler(net.ssid)
++		accessory: 'switch',
++		on: net.up,
++		on_toggle: toggle_handler(net),
++		opens: true,
++		on_tap: tap_handler(net)
+ 	};
+ }
+ 
+diff -ruN a/ucode/pages/wifitoggles.uc b/ucode/pages/wifitoggles.uc
+--- a/ucode/pages/wifitoggles.uc	2027-01-01 16:32:41.030695800 +0530
++++ b/ucode/pages/wifitoggles.uc	1970-01-01 05:30:00.000000000 +0530
+@@ -1,70 +0,0 @@
+-'use strict';
+-
+-import { ROW_H_ROOT } from 'lvgl.theme';
+-import { list_new, text_set } from 'lvgl.widget';
+-import { key_of } from 'lvgl.layout';
+-import { rows_new } from 'lvgl.component.rows';
+-import { ssid_enable } from '../lib/wireless.uc';
+-
+-let state, activity;
+-let list;
+-
+-function detail_of(net) {
+-	if (!net.up)
+-		return 'No clients';
+-
+-	let clients = net.clients == 1 ? '1 client'
+-				       : sprintf('%d clients', net.clients);
+-
+-	return sprintf('%s · %s', net.security, clients);
+-}
+-
+-/* No client count: the switch has already moved by the time the write runs,
+-   and a rebuild would tear the row down under the finger. */
+-function key_net(net) {
+-	return sprintf('%s|%s', net.ssid, net.up ? '1' : '0');
+-}
+-
+-function toggle_handler(net) {
+-	return function(value) {
+-		activity();
+-		ssid_enable(net, value);
+-	};
+-}
+-
+-function row_of(net) {
+-	return {
+-		label: net.ssid,
+-		secondary: detail_of(net),
+-		accessory: 'switch',
+-		on: net.up,
+-		on_toggle: toggle_handler(net)
+-	};
+-}
+-
+-function page_update(source) {
+-	let nets = state.networks;
+-
+-	if (list.set(key_of(nets, key_net), nets, row_of))
+-		return;
+-
+-	for (let i = 0; i < length(list.rows); i++)
+-		text_set(list.rows[i].secondary, detail_of(nets[i]));
+-}
+-
+-function page_build(parent, ctx) {
+-	state = ctx.state;
+-	activity = ctx.activity;
+-
+-	let scroll = list_new(parent, { title: 'Wi-Fi toggles', activity });
+-
+-	list = rows_new(scroll, { empty: 'No networks', h: ROW_H_ROOT,
+-				  large: true, activity, opacity: ctx.card_opa });
+-}
+-
+-return {
+-	needs: [ 'wireless' ],
+-	build: page_build,
+-	enter: page_update,
+-	update: page_update
+-};
+diff -ruN a/ucode/panel.uc b/ucode/panel.uc
+--- a/ucode/panel.uc	2027-01-01 16:32:41.025006200 +0530
++++ b/ucode/panel.uc	2027-01-01 16:32:41.074679800 +0530
+@@ -3,18 +3,23 @@
+ import * as lv from 'lv';
+ import * as ubus from 'ubus';
+ import * as uloop from 'uloop';
+-import { readfile, unlink } from 'fs';
++import { readfile, unlink, writefile } from 'fs';
+ import { state, sampler_init, sampler_awake } from 'lvgl.sampler';
+ import { sources_new, DEFAULTS as SYSTEM_DEFAULTS } from 'lvgl.sources';
+ import { ui_build, ui_seed, view_status, view_goto, view_open,
+-	 view_back } from 'lvgl.page';
++	 view_back, view_redraw, view_still } from 'lvgl.page';
+ import { loader_init, page_load, pages_load } from 'lvgl.loader';
+-import { runtime_init, runtime_start, runtime_wake,
++import { runtime_init, runtime_start, runtime_wake, setting_save,
+ 	 settings } from 'lvgl.runtime';
+ import { SOURCES, DEFAULTS, CHART_POINTS,
+ 	 wan_device_read } from './lib/sources.uc';
++import { LINK_SOURCES, LINK_DEFAULTS, LINK_ACTIONS } from './lib/links.uc';
++import { blur_set } from 'lvgl.blur';
+ 
+ const CONFIG = 'glinet_panel';
++const RETURN_TO = '/tmp/neophoenix-panel.page';
++const LAST_PICTURE = '/tmp/neophoenix-panel.picture';
++const MS_THEME = 400;
+ const APP_DIR = '/usr/share/ucode/glinet-panel-ui';
+ 
+ const SHOT_DIR = '/tmp';
+@@ -66,26 +71,64 @@
  if (!lv.init())
  	die('cannot initialise LVGL');
  
@@ -13,7 +1968,7 @@ diff -ruN pa/ucode/panel.uc pb/ucode/panel.uc
 +if (spi_device) {
 +	if (!lv.display_spi({ spi: spi_device, chip: getenv('PANEL_GPIOCHIP'),
 +			      dc: +(getenv('PANEL_DC_GPIO') ?? 22), reset: +(getenv('PANEL_RESET_GPIO') ?? 10),
-+			      init: getenv('PANEL_INIT'), speed: +(getenv('PANEL_SPI_SPEED') ?? 40000000) }))
++			      init: getenv('PANEL_INIT'), keep: LAST_PICTURE, speed: +(getenv('PANEL_SPI_SPEED') ?? 52000000) }))
 +		die('cannot open the SPI display');
 +}
 +else if (!lv.display_drm(getenv('PANEL_DRM_DEVICE') ?? '/dev/dri/card0', -1))
@@ -34,3 +1989,188 @@ diff -ruN pa/ucode/panel.uc pb/ucode/panel.uc
  	lv.indev_evdev(touch_device);
  
  runtime_init({ config: CONFIG });
+ loader_init({ dir: APP_DIR, config: CONFIG });
+ 
+ uloop.init();
+-sampler_init([ ...SOURCES, ...sources_new({ config: CONFIG }) ],
+-	     { ...SYSTEM_DEFAULTS, ...DEFAULTS });
++sampler_init([ ...SOURCES, ...LINK_SOURCES, ...sources_new({ config: CONFIG }) ],
++	     { ...SYSTEM_DEFAULTS, ...DEFAULTS, ...LINK_DEFAULTS });
+ 
+ wan_device_read();
+ 
+ let names = settings.test_pages ? [ ...settings.pages, ...TEST_PAGES ]
+ 				: [ ...settings.pages ];
+ 
++/* Blur IPs on this screen: its own switch, apart from the web interface's */
++function blur_ips(on) {
++	if (!blur_set(!!on))
++		return;
++
++	setting_save('blur_ips', on ? '1' : '0');
++	view_redraw();
++}
++
++/* the colours are read once: the program starts again in place, on the page it
++   was on, and the picture on the glass fades into the new one */
++function theme_set(name) {
++	setting_save('theme', name);
++	writefile(RETURN_TO, view_status().root ?? '');
++	lv.refresh();
++
++	if (!lv.handover(LAST_PICTURE))
++		system('/etc/init.d/neophoenix-panel restart >/dev/null 2>&1 &');
++}
++
+ const PAGES = pages_load(names, settings.sections);
+ 
+ for (let page in PAGES)
+@@ -108,7 +151,8 @@
+ sampler_awake(true);
+ ui_build(PAGES, LOCK, PIN, settings.pin, background_load(), settings.scroll,
+ 	 settings.clock_24h,
+-	 { points: CHART_POINTS, card_opa: settings.card_opa });
++	 { points: CHART_POINTS, card_opa: settings.card_opa,
++	   clock_24h: settings.clock_24h, blur_ips, theme_set, net: LINK_ACTIONS });
+ 
+ /* Draw and commit before the applet goes: until this frame is on the plane the
+    applet's buffer is, and the kernel disables the CRTC to reclaim one in use. */
+@@ -120,6 +164,18 @@
+ 
+ runtime_start();
+ 
++let return_to = trim(readfile(RETURN_TO) ?? '');
++
++if (length(return_to)) {
++	unlink(RETURN_TO);
++	view_still(true);
++	runtime_wake();
++	view_goto(return_to);
++	view_still(false);
++}
++
++lv.takeover(MS_THEME);
++
+ ubus.listener('network.interface', function() {
+ 	wan_device_read();
+ 	state.wan_ts = null;
+@@ -172,6 +228,16 @@
+ 		args: { name: '', params: {} }
+ 	},
+ 
++	/* NeoPhoenix: from the web interface */
++	blur: {
++		call: function(req) {
++			blur_ips(!!req.args?.on);
++
++			return { on: !!req.args?.on };
++		},
++		args: { on: false }
++	},
++
+ 	back: {
+ 		call: function(req) {
+ 			view_back();
+diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
+--- a/ucode/subpages/exitnode.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/subpages/exitnode.uc	2027-01-01 16:32:41.074679800 +0530
+@@ -0,0 +1,79 @@
++'use strict';
++
++/* NeoPhoenix: the devices of the tailnet that can be its exit node */
++
++import { LIST_H_SUB } from 'lvgl.theme';
++import { list_new, notice_new } from 'lvgl.widget';
++import { key_of } from 'lvgl.layout';
++import { rows_new } from 'lvgl.component.rows';
++
++const MOST = 40;	/* Mullvad alone has hundreds */
++
++let ctx, state, parent, list, pending;
++
++function rows_of() {
++	let nodes = filter(state.ts?.backend?.peers ?? [], (p) => p.exit_node_option || p.exit_node);
++	let used = length(filter(nodes, (p) => p.exit_node)) > 0;
++
++	sort(nodes, (a, b) => (b.exit_node ? 2 : b.online ? 1 : 0) - (a.exit_node ? 2 : a.online ? 1 : 0) ||
++			      (a.name < b.name ? -1 : 1));
++
++	return [ { id: null, name: 'None', on: !used, online: true },
++		 ...map(slice(nodes, 0, MOST), (p) => ({
++			id: p.id, name: p.name, on: !!p.exit_node, online: p.online, country: p.country })) ];
++}
++
++function value_of(r) {
++	if (state.ts_busy == 'exit' && pending == (r.id ?? ''))
++		return 'Switching…';
++	if (r.on)
++		return 'In use';
++
++	return r.online ? r.country ?? '' : 'Offline';
++}
++
++function key_row(r) {
++	return sprintf('%s|%s|%s', r.id, r.name, value_of(r));
++}
++
++function row_of(r) {
++	return {
++		dot: !!r.on, label: r.name, value: value_of(r),
++		on_tap: r.on || !r.online ? null : function() {
++			ctx.activity();
++			pending = r.id ?? '';
++			ctx.net.ts_exit(r.id, function(error) {
++				pending = null;
++
++				if (error)
++					notice_new(parent, 'Exit Node', error, ctx.activity, ctx.defer);
++			});
++			ctx.defer(() => page_update());
++		}
++	};
++}
++
++function page_update(source) {
++	let rows = rows_of();
++
++	list.set(key_of(rows, key_row), rows, row_of);
++}
++
++function page_build(tile, c) {
++	ctx = c;
++	state = c.state;
++	parent = tile;
++	pending = null;
++
++	let scroll = list_new(parent, { title: 'Exit Node', indented: true, height: LIST_H_SUB,
++					activity: c.activity });
++
++	list = rows_new(scroll, { activity: c.activity, opacity: c.card_opa });
++	page_update();
++}
++
++return {
++	needs: [ 'tailscale', 'links' ],
++	build: page_build,
++	update: page_update
++};
+diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
+--- a/ucode/subpages/interface.uc	2027-01-01 16:32:41.025006200 +0530
++++ b/ucode/subpages/interface.uc	2027-01-01 16:32:41.077718600 +0530
+@@ -4,6 +4,7 @@
+ import { list_new } from 'lvgl.widget';
+ import { key_of } from 'lvgl.layout';
+ import { rows_new } from 'lvgl.component.rows';
++import { iface_name } from '../lib/links.uc';
+ 
+ const SUFFIX = [ '', '6', '_4', '_6' ];
+ 
+@@ -135,7 +136,7 @@
+ 	activity = ctx.activity;
+ 	base = ctx.params?.name ?? 'wan';
+ 
+-	let scroll = list_new(parent, { title: uc(base), indented: true,
++	let scroll = list_new(parent, { title: iface_name(base), indented: true,
+ 					height: LIST_H_SUB, activity });
+ 
+ 	list = rows_new(scroll, { empty: 'Not available', activity,

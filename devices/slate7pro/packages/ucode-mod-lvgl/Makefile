@@ -1,10 +1,12 @@
 # ucode-mod-lvgl (blogic/ucode-mod-lvgl, GPL-2.0-only), as in blogic/feed-blogic,
 # with NeoPhoenix's patch: lv.display_spi() and lv.indev_cst3530(), for the
 # Slate 7 Pro's panel and touch without kernel drivers (OpenWrt 25.12).
+# files/fonts: Inter 4.1 (OFL-1.1) in more sizes, made with lv_font_conv
+# (--bpp 4 --format bin --no-compress, the characters of the other ones).
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ucode-mod-lvgl
-PKG_RELEASE:=101
+PKG_RELEASE:=102
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/blogic/ucode-mod-lvgl.git
@@ -39,6 +41,7 @@ define Package/ucode-mod-lvgl/install
 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/ucode/lv.so $(1)/usr/lib/ucode/
 	$(CP) $(PKG_INSTALL_DIR)/usr/share/ucode/lvgl $(1)/usr/share/ucode/
 	$(CP) $(PKG_INSTALL_DIR)/usr/share/lvgl/. $(1)/usr/share/lvgl/
+	$(INSTALL_DATA) ./files/fonts/*.bin $(1)/usr/share/lvgl/fonts/
 endef
 
 $(eval $(call BuildPackage,ucode-mod-lvgl))

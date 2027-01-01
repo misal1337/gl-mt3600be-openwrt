@@ -1,6 +1,6 @@
 diff -ruN a/CMakeLists.txt b/CMakeLists.txt
---- a/CMakeLists.txt	2026-10-26 20:49:41.000000000 +0530
-+++ b/CMakeLists.txt	2027-01-01 14:45:29.944365500 +0530
+--- a/CMakeLists.txt	2027-01-01 16:32:40.936342100 +0530
++++ b/CMakeLists.txt	2027-01-01 16:32:40.970539600 +0530
 @@ -62,6 +62,7 @@
    ucode-lv.c
    ucode-lv-obj.c
@@ -9,10 +9,409 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
  )
  
  SET_TARGET_PROPERTIES(lv_lib PROPERTIES OUTPUT_NAME lv PREFIX "")
+diff -ruN a/ucode/lvgl/assets.uc b/ucode/lvgl/assets.uc
+--- a/ucode/lvgl/assets.uc	2027-01-01 16:32:40.932083900 +0530
++++ b/ucode/lvgl/assets.uc	2027-01-01 16:32:41.003880100 +0530
+@@ -46,6 +46,12 @@
+ export const FONT_REG_26	= face('inter_regular_26');
+ export const FONT_LIGHT_27	= face('inter_light_27');
+ export const FONT_LIGHT_45	= face('inter_light_45');
++export const FONT_REG_17	= face('inter_regular_17');
++export const FONT_REG_18	= face('inter_regular_18');
++export const FONT_SEMI_18	= face('inter_semibold_18');
++export const FONT_REG_22	= face('inter_regular_22');
++export const FONT_REG_24	= face('inter_regular_24');
++export const FONT_LIGHT_50	= face('inter_light_50');
+ export const FONT_THIN_112	= face('inter_thin_112');
+ 
+ export const IMAGE_CHEVRON	= mark('icon_chevron');
+diff -ruN a/ucode/lvgl/blur.uc b/ucode/lvgl/blur.uc
+--- a/ucode/lvgl/blur.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/lvgl/blur.uc	2027-01-01 16:32:41.006978500 +0530
+@@ -0,0 +1,69 @@
++'use strict';
++
++/*
++ * NeoPhoenix: Blur IPs on the panel. A text with an IP address is drawn in an
++ * out of focus cut of its face, and with other digits: a photo of the screen
++ * must not give the address away to somebody who sharpens it.
++ */
++
++import * as lv from 'lv';
++import { rand } from 'math';
++
++/* global: a page is a program of its own (loadfile()), with its own copy of
++   every module it imports */
++export const blur = (global.panel_blur ??= { on: false, epoch: 0 });
++
++const V4 = /(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)/;
++const V6 = /[0-9a-fA-F:]*:[0-9a-fA-F:]*:[0-9a-fA-F:]*/;
++
++let faces = {};
++
++function face_of(font) {
++	let spread = int(lv.font_line_height(font) * 2 / 5);
++
++	return faces[font] ??= lv.font_blur(font, spread < 4 ? 4 : spread > 12 ? 12 : spread);
++}
++
++/* not a time or a MAC address: "::" in it, or all eight groups */
++function has_v6(text) {
++	let found = match(text, V6)?.[0];
++
++	return found != null && (index(found, '::') >= 0 || length(split(found, ':')) == 8);
++}
++
++/**
++ * blurred - how a text is drawn while Blur IPs is on
++ * @font: the face it would have
++ * @text: the text
++ *
++ * Return: an object of font and text, or null when it is drawn as it is.
++ */
++export function blurred(font, text) {
++	if (!blur.on || type(text) != 'string')
++		return null;
++
++	let six = has_v6(text);
++
++	if (!six && !match(text, V4))
++		return null;
++
++	return {
++		font: face_of(font),
++		text: replace(text, six ? /[0-9a-f]/g : /[0-9]/g,
++			      () => sprintf('%x', rand() % (six ? 16 : 10)))
++	};
++};
++
++/**
++ * blur_set - turn it on or off; what is on the screen is drawn again by the
++ *	      caller
++ */
++export function blur_set(on) {
++	if (blur.on == on)
++		return false;
++
++	blur.on = on;
++	blur.epoch++;
++
++	return true;
++};
+diff -ruN a/ucode/lvgl/component/qrplate.uc b/ucode/lvgl/component/qrplate.uc
+--- a/ucode/lvgl/component/qrplate.uc	2027-01-01 16:32:40.930559600 +0530
++++ b/ucode/lvgl/component/qrplate.uc	2027-01-01 16:32:41.005450000 +0530
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_SCREEN, C_TXT } from 'lvgl.theme';
++import { C_BLACK, C_WHITE } from 'lvgl.theme';
+ import { box_new } from 'lvgl.widget';
+ 
+ /* The plate is the quiet zone a reader needs, which the panel's background
+@@ -23,7 +23,7 @@
+  * it: a code that cannot be used is worse than an absent one.
+  */
+ export function qrplate_new(parent) {
+-	let plate = box_new(parent, C_TXT, PLATE_R);
++	let plate = box_new(parent, C_WHITE, PLATE_R);
+ 
+ 	plate.set({ w: PLATE, h: PLATE });
+ 
+@@ -32,7 +32,7 @@
+ 	/* Size and colours configure the draw buffer, so they precede any
+ 	   payload: qr_update() allocates and renders. */
+ 	code.qr_size(QR_SIZE);
+-	code.qr_colors(C_SCREEN, C_TXT);
++	code.qr_colors(C_BLACK, C_WHITE);
+ 	code.set({ x: QR_PAD, y: QR_PAD });
+ 	code.clickable(false);
+ 
+diff -ruN a/ucode/lvgl/component/rows.uc b/ucode/lvgl/component/rows.uc
+--- a/ucode/lvgl/component/rows.uc	2027-01-01 16:32:40.930559600 +0530
++++ b/ucode/lvgl/component/rows.uc	2027-01-01 16:32:41.005450000 +0530
+@@ -1,6 +1,7 @@
+ 'use strict';
+ 
+ import { SEP_H, ROW_H } from 'lvgl.theme';
++import { blur } from 'lvgl.blur';
+ import { group_new, row_new, row_sep_new, row_stacked_new, row_stacked_height,
+ 	 empty_new } from 'lvgl.widget';
+ 
+@@ -32,6 +33,8 @@
+ 	 * push knows when not to.
+ 	 */
+ 	list.set = function(key, items, row_of) {
++		key = sprintf('%d|%s', blur.epoch, key);
++
+ 		if (list.obj && list.key == key)
+ 			return false;
+ 
+diff -ruN a/ucode/lvgl/page.uc b/ucode/lvgl/page.uc
+--- a/ucode/lvgl/page.uc	2027-01-01 16:32:40.934091100 +0530
++++ b/ucode/lvgl/page.uc	2027-01-01 16:32:41.000875100 +0530
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_SCREEN, C_IDLE, C_TXT_DIM, C_RAISED, C_TXT, W, H, DOT_SIZE, DOT_GAP,
++import { LIGHT, C_SCREEN, C_IDLE, C_TXT_DIM, C_RAISED, C_TXT, W, H, DOT_SIZE, DOT_GAP,
+ 	 DOT_BOTTOM, BACK_SIZE, BACK_X, BACK_Y, LOCK_SIZE, LOCK_X, LOCK_Y,
+ 	 LOCK_HIT } from 'lvgl.theme';
+ import { box_new } from 'lvgl.widget';
+@@ -28,8 +28,11 @@
+ let background;
+ let scroll_pages = true;
+ let active = 0;
+-let locked, pinning;
+-let activity_fn, wake_fn, defer_fn, idle_fn, brightness_fns;
++const MS_FADE	= 320;
++const CORNER	= 28;
++
++let locked, pinning, shown, still;
++let activity_fn, wake_fn, tap_fn, defer_fn, idle_fn, brightness_fns;
+ let pending = [];
+ 
+ function activity_dispatch() {
+@@ -46,6 +49,12 @@
+ 		wake_fn();
+ }
+ 
++/* on the idle clock: one tap opens the pages, three turn the screen off */
++function tap_dispatch() {
++	if (tap_fn)
++		tap_fn();
++}
++
+ function idle_dispatch() {
+ 	if (idle_fn)
+ 		idle_fn();
+@@ -278,6 +287,40 @@
+ 	return hit;
+ }
+ 
++/* to the idle clock, from where a tap or a swipe to the left leads back */
++function standby() {
++	activity_dispatch();
++	defer(idle_dispatch);
++}
++
++/* for the titles (header_new()): every page has a widget module of its own */
++global.panel_standby = standby;
++
++/* a swipe to the left wakes the panel, as a tap anywhere does */
++function lock_gesture() {
++	if (lv.gesture_dir() != lv.DIR_LEFT)
++		return;
++
++	wake_dispatch();
++}
++
++/**
++ * view_still - screens change at once while on
++ */
++export function view_still(on) {
++	still = on;
++};
++
++/* the idle clock and the pages fade into each other */
++function screen_show(which) {
++	if (shown && shown != which && !still)
++		lv.screen_fade(which, MS_FADE, C_SCREEN);
++	else
++		lv.screen_load(which);
++
++	shown = which;
++}
++
+ function back_build(parent) {
+ 	let obj = lv.obj(parent);
+ 
+@@ -385,7 +428,7 @@
+ 	for (let i = 0; i < count; i++) {
+ 		pages[i].build(tiles[i], { ...ctx, config: pages[i].config });
+ 
+-		if (!pages[i].test)
++		if (!pages[i].test && !pages[i].bare)
+ 			lock_build(tiles[i]);
+ 	}
+ }
+@@ -413,7 +456,7 @@
+ 	dots_refresh();
+ 	chrome_refresh();
+ 
+-	lv.screen_load(screen);
++	screen_show(screen);
+ }
+ 
+ /**
+@@ -433,6 +476,14 @@
+ };
+ 
+ /**
++ * tap_watch - register the handler of the taps on the idle screen
++ * @fn: called on each
++ */
++export function tap_watch(fn) {
++	tap_fn = fn;
++};
++
++/**
+  * defer_watch - register the handler that drains the deferred work queue
+  * @fn: called when work has been queued, and must run it outside LVGL
+  */
+@@ -489,7 +540,7 @@
+ 	background = bg;
+ 	scroll_pages = scroll;
+ 
+-	ctx = { ...extra, state, activity: activity_dispatch,
++	ctx = { ...extra, state, activity: activity_dispatch, standby,
+ 		open: nav_open, back: nav_back, defer,
+ 		brightness: {
+ 			get: function() {
+@@ -503,6 +554,10 @@
+ 			}
+ 		} };
+ 
++	/* the light picture in the black glass: with round corners */
++	if (LIGHT)
++		lv.corners(CORNER);
++
+ 	screen = screen_new();
+ 
+ 	background_build(screen);
+@@ -527,7 +582,8 @@
+ 		push(layers, layer_new(depth));
+ 
+ 	lock_screen = screen_new();
+-	lock_screen.on(lv.EVENT_PRESSED, wake_dispatch);
++	lock_screen.on(lv.EVENT_GESTURE, lock_gesture);
++	lock_screen.on(lv.EVENT_CLICKED, tap_dispatch);
+ 	background_build(lock_screen);
+ 	lock_page.build(lock_screen, { ...ctx, config: lock_page.config,
+ 				       clock_24h });
+@@ -548,7 +604,7 @@
+ 	page_enter(lock_page);
+ 	dots_refresh();
+ 
+-	lv.screen_load(lock_screen);
++	screen_show(lock_screen);
+ };
+ 
+ /**
+@@ -572,6 +628,23 @@
+ };
+ 
+ /**
++ * view_redraw - write every page again, after a setting that changes texts
++ */
++export function view_redraw() {
++	let all = [ ...pages, lock_page ];
++
++	if (length(stack))
++		push(all, stack[-1].page);
++
++	for (let page in all) {
++		let draw = page?.enter ?? page?.update;
++
++		if (draw)
++			draw(null);
++	}
++};
++
++/**
+  * view_status - what the panel is showing
+  *
+  * Return: locked, pin, depth, index, page, root and the page names.
+@@ -623,7 +696,7 @@
+ 	dots_refresh();
+ 	chrome_refresh();
+ 
+-	lv.screen_load(screen);
++	screen_show(screen);
+ 
+ 	return true;
+ };
+@@ -663,7 +736,7 @@
+ 	pinning = false;
+ 	page_enter(lock_page);
+ 
+-	lv.screen_load(lock_screen);
++	screen_show(lock_screen);
+ };
+ 
+ /**
+@@ -678,6 +751,7 @@
+ 	page_leave(view_current());
+ 	locked = false;
+ 	pinning = true;
++	shown = pin_screen;
+ 	page_enter(pin_page);
+ 
+ 	lv.screen_load(pin_screen);
+@@ -705,5 +779,5 @@
+ 	dots_refresh();
+ 	chrome_refresh();
+ 
+-	lv.screen_load(screen);
++	screen_show(screen);
+ };
 diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
---- a/ucode/lvgl/runtime.uc	2026-10-26 20:49:41.000000000 +0530
-+++ b/ucode/lvgl/runtime.uc	2027-01-01 14:45:30.001950600 +0530
-@@ -88,6 +88,21 @@
+--- a/ucode/lvgl/runtime.uc	2027-01-01 16:32:40.930559600 +0530
++++ b/ucode/lvgl/runtime.uc	2027-01-01 16:32:41.006465900 +0530
+@@ -1,11 +1,13 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
++import { LIGHT } from 'lvgl.theme';
++import { blur_set } from 'lvgl.blur';
+ import * as uci from 'uci';
+ import * as uloop from 'uloop';
+-import { writefile, glob, readfile } from 'fs';
++import { writefile, glob, readfile, stat } from 'fs';
+ import { monotonic, sampler_awake } from 'lvgl.sampler';
+-import { view_lock, view_wake, view_pin, activity_watch, wake_watch,
++import { view_lock, view_wake, view_pin, activity_watch, wake_watch, tap_watch,
+ 	 defer_watch, idle_watch, brightness_watch,
+ 	 nav_flush } from 'lvgl.page';
+ 
+@@ -32,10 +34,19 @@
+ 
+ const SECONDS_PER_MINUTE = 60;
+ 
+-const TICK_MIN_AWAKE	= 5;
++/* While a finger is on the glass, and until what it set moving has stopped,
++   LVGL runs as often as it asks. In between its 60 rounds a second would only
++   make heat: the touch line wakes the loop (NeoPhoenix). */
++const TICK_MIN_AWAKE	= 1;
++const TICK_IDLE		= 50;
++const BUSY_FOR		= 1.5;
++const MS_TAPS		= 300;		/* another tap within this counts with the last */
++const TAPS_OFF		= 3;
++const TAPS_DEAF		= 0.6;		/* seconds: one tap too many is not a new one */
+ const TICK_MIN_LOCKED	= 50;
+ const TICK_MAX		= 200;
+ const MS_IDLE		= 1000;
++const NIGHT_IDLE	= 300;		/* seconds lit after a touch at night */
+ 
+ const PAGES_DEFAULT = [ 'traffic', 'system' ];
+ 
+@@ -58,9 +69,13 @@
+ let level = BRIGHT_MAX;
+ let mode = ST_LOCKED;
+ let touched = 0;
++let busy_until = 0;
+ let wake_pending;
+ let lit = true;
+ let timers = {};
++let night = {};
++let off_by_hand = false;
++let taps = 0, taps_deaf = 0;
+ 
+ function raw_for(pct) {
+ 	let raw = int(pct * backlight.max / 100);
+@@ -88,6 +103,21 @@
  function backlight_init() {
  	let found = glob('/sys/class/backlight/*');
  
@@ -34,7 +433,175 @@ diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
  	if (!length(found))
  		return;
  
-@@ -270,11 +285,11 @@
+@@ -160,6 +190,12 @@
+ 	if (bg >= BG_NONE && bg <= BG_MAX)
+ 		settings.background = bg;
+ 
++	/* NeoPhoenix: made for the dark theme only */
++	if (LIGHT)
++		settings.background = BG_NONE;
++
++	blur_set(cursor.get(app_config, '@panel[0]', 'blur_ips') == '1');
++
+ 	let scroll = cursor.get(app_config, '@panel[0]', 'scroll');
+ 
+ 	if (scroll != null && scroll != '')
+@@ -177,6 +213,10 @@
+ 	if (opacity != null && opacity != '' && +opacity >= 0 && +opacity <= 100)
+ 		settings.card_opa = int(+opacity * CARD_OPA_MAX / 100);
+ 
++	/* nothing shines through without a picture behind it */
++	if (settings.background == BG_NONE)
++		settings.card_opa = lv.OPA_COVER;
++
+ 	let listed = cursor.get(app_config, '@panel[0]', 'pages');
+ 
+ 	if (type(listed) == 'array' && length(listed))
+@@ -212,6 +252,7 @@
+ 
+ function wake_run() {
+ 	wake_pending = false;
++	off_by_hand = false;
+ 	mode = ST_AWAKE;
+ 
+ 	sampler_awake(true);
+@@ -228,14 +269,120 @@
+ function wake_request() {
+ 	activity_mark();
+ 
+-	if (mode == ST_AWAKE || wake_pending)
++	/* turned off by three taps: only three bring it back */
++	if (mode == ST_AWAKE || wake_pending || off_by_hand)
+ 		return;
+ 
+ 	wake_pending = true;
+ 	timers.wake.set(0);
+ }
+ 
++/* NeoPhoenix: the taps on the idle clock. Three turn the screen off and on
++   again; fewer open the pages, once no other can follow */
++function taps_done() {
++	let n = taps;
++
++	taps = 0;
++
++	if (mode == ST_AWAKE)
++		return;
++
++	if (n < TAPS_OFF) {
++		wake_request();
++
++		return;
++	}
++
++	taps_deaf = monotonic() + TAPS_DEAF;
++	off_by_hand = lit;
++
++	if (lit) {
++		backlight_set(false);
++		sampler_awake(false);
++
++		return;
++	}
++
++	sampler_awake(true);
++	lv.refresh();
++	backlight_set(true);
++}
++
++function tap_count() {
++	activity_mark();
++
++	if (mode == ST_AWAKE || monotonic() < taps_deaf)
++		return;
++
++	taps++;
++	timers.taps.set(taps >= TAPS_OFF ? 0 : MS_TAPS);
++}
++
++/* NeoPhoenix: the screen off at night, the web interface's Screen Night Mode
++   (neophoenix.screen), read again when that file changes */
++function night_read() {
++	let at = stat('/etc/config/neophoenix');
++	let stamp = at ? `${at.mtime}/${at.size}/${at.inode}` : '';
++
++	if (stamp == night.stamp)
++		return;
++
++	night.stamp = stamp;
++	night.from = null;
++
++	let s = uci.cursor().get_all('neophoenix', 'screen');
++
++	if (s?.enabled != '1')
++		return;
++
++	let from = match(s.off ?? '23:00', /^([0-9]{2}):([0-9]{2})$/);
++	let to = match(s.on ?? '06:00', /^([0-9]{2}):([0-9]{2})$/);
++
++	if (!from || !to)
++		return;
++
++	night.from = +from[1] * 60 + +from[2];
++	night.to = +to[1] * 60 + +to[2];
++}
++
++function night_now() {
++	night_read();
++
++	if (night.from == null)
++		return false;
++
++	let now = localtime(time());
++	let m = now.hour * 60 + now.min;
++
++	return night.from < night.to ? m >= night.from && m < night.to
++				     : m >= night.from || m < night.to;
++}
++
+ function idle_check() {
++	if (night_now()) {
++		if (monotonic() - touched < NIGHT_IDLE)
++			return;
++
++		lock_enter();
++		night.dark = true;
++
++		if (lit) {
++			backlight_set(false);
++			sampler_awake(false);
++		}
++
++		return;
++	}
++
++	if (night.dark) {
++		night.dark = false;
++
++		if (!lit && !off_by_hand && settings.idle_mode == IDLE_ON) {
++			sampler_awake(true);
++			backlight_set(true);
++		}
++	}
++
+ 	if (monotonic() - touched < settings.auto_lock * SECONDS_PER_MINUTE)
+ 		return;
+ 
+@@ -254,7 +401,12 @@
+ 
+ function tick() {
+ 	let delay = lv.timer_handler();
+-	let floor = mode == ST_AWAKE ? TICK_MIN_AWAKE : TICK_MIN_LOCKED;
++	/* quick taps are not to fall between two reads */
++	let floor = lv.anims() || monotonic() < busy_until ? TICK_MIN_AWAKE : TICK_MIN_LOCKED;
++
++	if (mode == ST_AWAKE)
++		floor = timers.touch && monotonic() > busy_until && !lv.anims() ? TICK_IDLE
++								 : TICK_MIN_AWAKE;
+ 
+ 	if (delay < floor)
+ 		delay = floor;
+@@ -270,11 +422,11 @@
   * For a caller already outside lv_timer_handler, such as the ubus object.
   */
  export function runtime_wake() {
@@ -49,10 +616,587 @@ diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
  
  	wake_run();
  };
+@@ -304,6 +456,7 @@
+ export function runtime_start() {
+ 	activity_watch(activity_mark);
+ 	wake_watch(wake_request);
++	tap_watch(tap_count);
+ 	idle_watch(lock_enter);
+ 
+ 	defer_watch(function() {
+@@ -314,7 +467,17 @@
+ 			   save: brightness_save });
+ 
+ 	timers.tick = uloop.timer(TICK_MIN_AWAKE, tick);
++
++	let fd = lv.touch_fd();
++
++	if (fd != null)
++		timers.touch = uloop.handle(fd, function() {
++			busy_until = monotonic() + BUSY_FOR;
++			timers.tick.set(0);
++		}, uloop.ULOOP_READ | uloop.ULOOP_EDGE_TRIGGER);
++
+ 	timers.wake = uloop.timer(-1, wake_run);
++	timers.taps = uloop.timer(-1, taps_done);
+ 	timers.nav = uloop.timer(-1, nav_flush);
+ 	timers.idle = uloop.interval(MS_IDLE, idle_check);
+ 
+@@ -326,3 +489,16 @@
+ 	activity_mark();
+ 	backlight_set(true);
+ };
++
++/**
++ * setting_save - keep one option of the panel section
++ */
++export function setting_save(name, value) {
++	let cursor = uci.cursor();
++
++	if (!cursor.load(app_config))
++		return;
++
++	cursor.set(app_config, '@panel[0]', name, value);
++	cursor.commit(app_config);
++};
+diff -ruN a/ucode/lvgl/theme.uc b/ucode/lvgl/theme.uc
+--- a/ucode/lvgl/theme.uc	2027-01-01 16:32:40.934595500 +0530
++++ b/ucode/lvgl/theme.uc	2027-01-01 16:32:41.000875100 +0530
+@@ -1,8 +1,17 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
++import * as uci from 'uci';
+ import { FONT_SEMI_21 } from 'lvgl.assets';
+ 
++/* NeoPhoenix: dark or light, in the colours of its web interface. Read once:
++   another theme starts the panel again. */
++export const LIGHT = uci.cursor().get('glinet_panel', '@panel[0]', 'theme') == 'light';
++
++/* white in both: the knob of a switch and the plate of a QR code */
++export const C_WHITE	= 0xffffff;
++export const C_BLACK	= 0x000000;
++
+ /*
+  * A name says what a colour is for, not what it looks like. Nine of the sixteen
+  * are neutral, because the panel is mostly type on glass.
+@@ -11,46 +20,46 @@
+  * so a shade only earns a name where it carries a different meaning.
+  */
+ 
+-export const C_SCREEN	= 0x000000;
+-export const C_SURFACE	= 0x1c1c1e;
++export const C_SCREEN	= LIGHT ? 0xf4f5f6 : 0x131416;
++export const C_SURFACE	= LIGHT ? 0xffffff : 0x1c1e21;
+ /* A surface lifted off the one beneath: a pressed row, the back circle, a
+    dialog over its scrim. Without haptics the pressed step is the only
+    affordance a row has, so it is a step of fill and not an animation. */
+-export const C_RAISED	= 0x2c2c2e;
++export const C_RAISED	= LIGHT ? 0xeeeff1 : 0x282b2f;
+ 
+ /* Present but inactive: the off track of a switch, an unlit page dot. A
+    different idea from the structural C_RULE, and a step darker. */
+-export const C_IDLE	= 0x3e3e44;
++export const C_IDLE	= LIGHT ? 0xcdd1d5 : 0x42474d;
+ /* Down rather than merely inactive: a status dot that is off, and the hairline
+    inside a dialog, which sits on C_RAISED and needs more than C_IDLE. */
+-export const C_DOWN	= 0x48484a;
++export const C_DOWN	= LIGHT ? 0xc2c6cb : 0x50565e;
+ 
+ /* Everything structural: the line between rows, the unfilled part of a gauge,
+    a count beside a title. Two steps up the iOS dark grey ladder from 0x38383a,
+    because a single pixel of anything darker is invisible on this glass. */
+-export const C_RULE	= 0x636366;
++export const C_RULE	= LIGHT ? 0xdee0e3 : 0x42474d;
+ 
+ /* Type takes two tiers and no more. White names the thing; the dim tier carries
+    what qualifies it, and a mark at full brightness is white like a word. */
+-export const C_TXT	= 0xffffff;
+-export const C_TXT_DIM	= 0x9a9aa2;
++export const C_TXT	= LIGHT ? 0x212327 : 0xf9fafa;
++export const C_TXT_DIM	= LIGHT ? 0x676f79 : 0x99a0a8;
+ 
+ /* The filled part of the brightness bar. Not pure white: the bar is a control
+    and would otherwise read as a lit panel rather than a thing to drag. */
+-export const C_FILL	= 0xe8e8ec;
++export const C_FILL	= LIGHT ? 0x50565e : 0xdee0e3;
+ 
+ /* Two series, which tell one line from another and never mean quality. */
+-export const C_SERIES	= 0x0a6cff;
+-export const C_SERIES_ALT = 0x64d2ff;
++export const C_SERIES	= LIGHT ? 0x006eff : 0x4797ff;
++export const C_SERIES_ALT = LIGHT ? 0x80b7ff : 0x80b7ff;
+ /* A third and separate idea, close to C_SERIES and never drawn beside it: this
+    one means touchable. */
+-export const C_ACTION	= 0x0a84ff;
++export const C_ACTION	= LIGHT ? 0x006eff : 0x4797ff;
+ 
+ /* State. Colour carries meaning, never decoration, and normally sits beside a
+    word saying the same thing. Good needs no colour. */
+-export const C_OK	= 0x32d74b;
+-export const C_WARN	= 0xff9f0a;
+-export const C_ALERT	= 0xff453a;
++export const C_OK	= LIGHT ? 0x38cc65 : 0x37be5f;
++export const C_WARN	= LIGHT ? 0xf5a524 : 0xe79913;
++export const C_ALERT	= LIGHT ? 0xf0383b : 0xee6368;
+ 
+ export const W		= 320;
+ export const H		= 240;
+@@ -160,4 +169,4 @@
+  * them read as another label and the interactive blue would say they can be
+  * tapped.
+  */
+-export const C_SKY	= 0xc9d4ff;
++export const C_SKY	= LIGHT ? 0x5b7bd6 : 0xc9d4ff;
+diff -ruN a/ucode/lvgl/widget.uc b/ucode/lvgl/widget.uc
+--- a/ucode/lvgl/widget.uc	2027-01-01 16:32:40.934595500 +0530
++++ b/ucode/lvgl/widget.uc	2027-01-01 16:32:41.006978500 +0530
+@@ -1,6 +1,7 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
++import { blur, blurred } from 'lvgl.blur';
+ import { FONT_TNUM_12, FONT_TNUM_10, FONT_REG_15, FONT_REG_11, FONT_SEMI_21,
+ 	 FONT_SEMI_15, FONT_REG_13, IMAGE_CHEVRON, IMAGE_EYE,
+ 	 IMAGE_EYE_OFF } from 'lvgl.assets';
+@@ -8,7 +9,7 @@
+ 	 CARD_PAD, CARD_RADIUS, SEP_H, C_TXT_DIM, C_RAISED, C_IDLE, C_DOWN,
+ 	 C_OK, C_ALERT, H, GROUP_X, GROUP_W, GROUP_RADIUS, ROW_H, ROW_PAD,
+ 	 ROW_GAP, HEAD_TOP, HEAD_X, HEAD_BOTTOM, HEAD_INDENT,
+-	 HEAD_H as HEAD_H_THEME, LIST_H } from 'lvgl.theme';
++	 HEAD_H as HEAD_H_THEME, LIST_H, C_WHITE, W, LOCK_HIT } from 'lvgl.theme';
+ 
+ /* It belongs to the grid in theme.uc now. Still exported from here, because
+    four pages already take it from here. */
+@@ -64,8 +65,10 @@
+ export function label_new(parent, font, colour, text) {
+ 	let label = lv.label(parent);
+ 
+-	label.text(text);
+-	label.style({ text_color: colour, text_font: font });
++	let soft = blurred(font, text);
++
++	label.text(soft ? soft.text : text);
++	label.style({ text_color: colour, text_font: soft ? soft.font : font });
+ 
+ 	return label;
+ };
+@@ -80,7 +83,8 @@
+  * Return: an entry of obj and last.
+  */
+ export function text_new(parent, font, colour, text) {
+-	return { obj: label_new(parent, font, colour, text), last: text };
++	return { obj: label_new(parent, font, colour, text), last: text, font,
++		 epoch: blur.epoch, soft: blurred(font, text) != null };
+ };
+ 
+ /**
+@@ -104,11 +108,33 @@
+  * @text: the new string
+  */
+ export function text_set(entry, text) {
+-	if (entry.last == text)
++	if (entry.last == text && entry.epoch == blur.epoch)
+ 		return;
+ 
++	let soft = entry.font != null ? blurred(entry.font, text) : null;
++
+ 	entry.last = text;
+-	entry.obj.text(text);
++	entry.epoch = blur.epoch;
++	entry.obj.text(soft ? soft.text : text);
++
++	if (entry.font != null && (soft != null) != entry.soft) {
++		entry.soft = soft != null;
++		entry.obj.style({ text_font: soft ? soft.font : entry.font });
++	}
++};
++
++/**
++ * text_font - another face for a label from text_new()
++ */
++export function text_font(entry, font) {
++	if (entry.font == font)
++		return;
++
++	entry.font = font;
++	entry.epoch = null;
++	entry.soft = false;
++	entry.obj.style({ text_font: font });
++	text_set(entry, entry.last);
+ };
+ 
+ /**
+@@ -265,6 +291,8 @@
+ const TIER_SMALL = { label: FONT_REG_13, label_h: LINE_UNIT,
+ 		     second: FONT_REG_11, second_h: LINE_CAPTION };
+ 
++/* the size a row's logo is loaded at */
++export const LOGO	= 26;
+ const DOT_R		= 7;
+ const ICON_SLOT		= 22;
+ const ICON_H		= 17;
+@@ -275,6 +303,10 @@
+ const SWITCH_H		= 22;
+ const KNOB		= 18;
+ const KNOB_PAD		= 2;
++const MS_SWITCH		= 200;
++const MARK		= 14;
++export const MARK_ROOM	= MARK + 6;
++const MS_RING		= 900;
+ 
+ /**
+  * icon_new - draw a coverage mark in a colour
+@@ -305,6 +337,17 @@
+  */
+ export function header_new(parent, title, indented, count) {
+ 	let x = indented ? HEAD_INDENT : HEAD_X;
++
++	/* NeoPhoenix: a tap on it shows the idle clock, as on the dashboard's time.
++	   Between the back circle and the padlock; a swipe goes on to the pager */
++	let hit = lv.obj(parent), from = indented ? HEAD_INDENT - 4 : 0;
++
++	hit.set({ x: from, y: 0, w: W - LOCK_HIT - from, h: HEAD_H });
++	hit.style({ bg_opa: lv.OPA_TRANSP, border_width: 0, pad_all: 0, radius: 0 });
++	hit.clickable(true);
++	hit.scrollable(false);
++	hit.on(lv.EVENT_CLICKED, () => global.panel_standby?.());
++
+ 	let label = label_new(parent, FONT_SEMI_21, C_TXT, title);
+ 
+ 	label.set({ x, y: HEAD_TOP });
+@@ -411,23 +454,29 @@
+ 	let track = lv.obj(parent);
+ 
+ 	track.set({ x, y, w: SWITCH_W, h: SWITCH_H });
+-	track.style({ bg_color: on ? C_OK : C_IDLE, bg_opa: lv.OPA_COVER,
++	track.style({ bg_color: on ? C_ACTION : C_IDLE, bg_opa: lv.OPA_COVER,
+ 		      radius: int(SWITCH_H / 2), border_width: 0, pad_all: 0 });
+ 	track.clickable(true);
+ 	track.scrollable(false);
+ 
+-	let knob = box_new(track, C_TXT, int(KNOB / 2));
++	let knob = box_new(track, C_WHITE, int(KNOB / 2));
+ 
+ 	knob.set({ x: on ? SWITCH_W - KNOB - KNOB_PAD : KNOB_PAD, y: KNOB_PAD,
+ 		   w: KNOB, h: KNOB });
+ 
+-	let sw = { on };
++	let sw = { on, track };
+ 
+ 	sw.set = function(value) {
+ 		sw.on = value;
+ 
+-		track.style({ bg_color: value ? C_OK : C_IDLE });
+-		knob.set({ x: value ? SWITCH_W - KNOB - KNOB_PAD : KNOB_PAD });
++		track.glide({ bg_color: value ? C_ACTION : C_IDLE }, MS_SWITCH);
++		knob.glide({ x: value ? SWITCH_W - KNOB - KNOB_PAD : KNOB_PAD }, MS_SWITCH);
++	};
++
++	/* as the web interface shows one that waits */
++	sw.lock = function(locked) {
++		track.clickable(!locked);
++		track.style({ opa: locked ? 115 : lv.OPA_COVER });
+ 	};
+ 
+ 	track.on(lv.EVENT_PRESSED, function() {
+@@ -444,6 +493,43 @@
+ 	return sw;
+ };
+ 
++/**
++ * mark_new - beside a switch: a ring while its change is applied, then a tick
++ * @parent: object to build it on
++ * @x: left edge
++ * @y: top edge
++ * @tick: the tick's image
++ *
++ * Return: a handle with set('busy' | 'ok' | null).
++ */
++export function mark_new(parent, x, y, tick) {
++	let ring, done = icon_new(parent, tick, C_OK);
++
++	done.set({ x, y });
++	done.hidden(true);
++
++	return { set: function(what) {
++		ring?.delete();
++		ring = null;
++		done.hidden(what != 'ok');
++
++		if (what != 'busy')
++			return;
++
++		ring = lv.arc(parent);
++		ring.set({ x, y, w: MARK, h: MARK });
++		ring.bg_angles(0, 360);
++		ring.range(0, 100);
++		ring.value(25);
++		ring.remove_style(lv.PART_KNOB);
++		ring.clickable(false);
++		ring.style({ arc_width: 2, arc_color: C_ACTION, arc_opa: 64,
++			     bg_opa: lv.OPA_TRANSP, border_width: 0, pad_all: 0 });
++		ring.style({ arc_width: 2, arc_color: C_ACTION }, lv.PART_INDICATOR);
++		ring.spin(MS_RING);
++	} };
++};
++
+ const SIG_BARS	= 4;
+ const SIG_W	= 3;
+ const SIG_GAP	= 2;
+@@ -539,11 +625,27 @@
+ 	}
+ 
+ 	if (kind == 'switch') {
+-		entry.toggle = switch_new(row, GROUP_W - ROW_PAD - SWITCH_W,
++		let open = 0;
++
++		/* NeoPhoenix: and the row itself opens its details */
++		if (opts.opens) {
++			icon_new(row, IMAGE_CHEVRON, C_TXT_DIM)
++				.set({ x: GROUP_W - CHEVRON - 3,
++				       y: int((h - CHEVRON) / 2) });
++			open = CHEVRON - 4;
++		}
++
++		entry.toggle = switch_new(row, GROUP_W - ROW_PAD - SWITCH_W - open,
+ 					  int((h - SWITCH_H) / 2), opts.on,
+ 					  opts.on_toggle);
+ 
+-		return SWITCH_W;
++		if (opts.tick != null) {
++			/* no room kept for it: the row's label makes way while it shows */
++			entry.mark = mark_new(row, GROUP_W - ROW_PAD - SWITCH_W - open - MARK_ROOM,
++					      int((h - MARK) / 2), opts.tick);
++		}
++
++		return SWITCH_W + open;
+ 	}
+ 
+ 	return 0;
+@@ -593,6 +695,16 @@
+ 		left += DOT_R + ROW_GAP;
+ 	}
+ 
++	/* a logo in its own colours (lv.logo_load()) */
++	if (opts.logo != null) {
++		let logo = lv.image(row);
++
++		logo.src(opts.logo);
++		logo.clickable(false);
++		logo.set({ x: left, y: int((h - LOGO) / 2) });
++		left += LOGO + ROW_GAP;
++	}
++
+ 	if (opts.icon != null) {
+ 		icon_new(row, opts.icon, C_TXT_DIM)
+ 			.set({ x: left, y: int((h - ICON_H) / 2) });
+@@ -613,6 +725,8 @@
+ 
+ 	let avail = right - left;
+ 
++	entry.avail = avail;
++
+ 	if (opts.secondary != null) {
+ 		let block = tier.label_h + LINE_GAP + tier.second_h;
+ 		let top = int((h - block) / 2);
+@@ -875,3 +989,17 @@
+ 
+ 	return area;
+ };
++
++/**
++ * notice_new - a message with one button, for something that did not work
++ * @parent: the page tile
++ * @defer: the page's ctx.defer: a dialog cannot delete itself in its own event
++ */
++export function notice_new(parent, title, body, on_activity, defer) {
++	let dialog;
++
++	dialog = dialog_new(parent, { title, body, activity: on_activity, choices: [
++		{ text: 'OK', color: C_ACTION, on: () => defer(() => dialog.close()) } ] });
++
++	return dialog;
++};
+diff -ruN a/ucode-lv-obj.c b/ucode-lv-obj.c
+--- a/ucode-lv-obj.c	2027-01-01 16:32:40.928534900 +0530
++++ b/ucode-lv-obj.c	2027-01-01 16:32:40.968519400 +0530
+@@ -1039,6 +1039,162 @@
+ 	return ucv_boolean_new(true);
+ }
+ 
++static void
++uclv_glide_x(void *obj, int32_t v)
++{
++	lv_obj_set_x(obj, v);
++}
++
++static void
++uclv_glide_y(void *obj, int32_t v)
++{
++	lv_obj_set_y(obj, v);
++}
++
++static void
++uclv_glide_w(void *obj, int32_t v)
++{
++	lv_obj_set_width(obj, v);
++}
++
++static void
++uclv_glide_h(void *obj, int32_t v)
++{
++	lv_obj_set_height(obj, v);
++}
++
++static void
++uclv_glide_opa(void *obj, int32_t v)
++{
++	lv_obj_set_style_opa(obj, (lv_opa_t)v, 0);
++}
++
++/* both colours travel in the animation's user data, as the RGB565 the panel
++   shows anyway: nothing to free when the widget goes first */
++static void
++uclv_glide_bg(lv_anim_t *a, int32_t v)
++{
++	uintptr_t both = (uintptr_t)lv_anim_get_user_data(a);
++	uint32_t c[2] = { both & 0xffff, (both >> 16) & 0xffff };
++	lv_color_t rgb[2];
++
++	for (int i = 0; i < 2; i++)
++		rgb[i] = lv_color_make(((c[i] >> 11) * 527 + 23) >> 6,
++				       (((c[i] >> 5) & 0x3f) * 259 + 33) >> 6,
++				       ((c[i] & 0x1f) * 527 + 23) >> 6);
++
++	lv_obj_set_style_bg_color(a->var, lv_color_mix(rgb[1], rgb[0], v), 0);
++}
++
++/**
++ * uc_lv_glide() - w.glide(to, ms, delay)
++ * @to: any of x, y, w, h, opa and bg_color
++ * @ms: how long it takes
++ * @delay: how long it waits first, 0 when absent
++ *
++ * From where the widget is now, with the curve the web interface uses
++ * (cubic-bezier(.4, 0, .2, 1)). A second one for the same property takes over
++ * from the first, and the widget's own end stops them all.
++ *
++ * Return: true.
++ */
++static uc_value_t *
++uc_lv_glide(uc_vm_t *vm, size_t nargs)
++{
++	lv_obj_t *obj = uclv_widget_obj(vm);
++	uc_value_t *to = uc_fn_arg(0), *val;
++	uint32_t ms = (uint32_t)ucv_to_unsigned(uc_fn_arg(1));
++	uint32_t delay = (uint32_t)ucv_to_unsigned(uc_fn_arg(2));
++	lv_anim_t a;
++
++	if (!obj)
++		return NULL;
++
++	if (ucv_type(to) != UC_OBJECT) {
++		uc_vm_raise_exception(vm, EXCEPTION_TYPE,
++				      "expecting an object of properties");
++		return NULL;
++	}
++
++	const struct {
++		const char *name;
++		lv_anim_exec_xcb_t set;
++		int32_t now;
++	} props[] = {
++		{ "x", uclv_glide_x, lv_obj_get_style_x(obj, 0) },
++		{ "y", uclv_glide_y, lv_obj_get_style_y(obj, 0) },
++		{ "w", uclv_glide_w, lv_obj_get_style_width(obj, 0) },
++		{ "h", uclv_glide_h, lv_obj_get_style_height(obj, 0) },
++		{ "opa", uclv_glide_opa, lv_obj_get_style_opa(obj, 0) },
++	};
++
++	lv_anim_init(&a);
++	lv_anim_set_var(&a, obj);
++	lv_anim_set_duration(&a, ms);
++	lv_anim_set_delay(&a, delay);
++	lv_anim_set_early_apply(&a, false);
++	lv_anim_set_path_cb(&a, lv_anim_path_custom_bezier3);
++	lv_anim_set_bezier3_param(&a, 410, 0, 205, LV_BEZIER_VAL_MAX);
++
++	for (size_t i = 0; i < ARRAY_SIZE(props); i++) {
++		val = ucv_object_get(to, props[i].name, NULL);
++		if (!val)
++			continue;
++
++		lv_anim_delete(obj, props[i].set);
++		lv_anim_set_exec_cb(&a, props[i].set);
++		lv_anim_set_values(&a, props[i].now, (int32_t)ucv_to_integer(val));
++		lv_anim_start(&a);
++	}
++
++	val = ucv_object_get(to, "bg_color", NULL);
++	if (val) {
++		uintptr_t from = lv_color_to_u16(lv_obj_get_style_bg_color(obj, 0));
++		uintptr_t end = lv_color_to_u16(lv_color_hex((uint32_t)ucv_to_unsigned(val)));
++
++		lv_anim_custom_delete(&a, uclv_glide_bg);
++		lv_anim_set_exec_cb(&a, NULL);
++		lv_anim_set_custom_exec_cb(&a, uclv_glide_bg);
++		lv_anim_set_user_data(&a, (void *)(from | end << 16));
++		lv_anim_set_values(&a, 0, 255);
++		lv_anim_start(&a);
++	}
++
++	return ucv_boolean_new(true);
++}
++
++static void
++uclv_spin(void *obj, int32_t v)
++{
++	lv_arc_set_rotation(obj, v);
++}
++
++/**
++ * uc_lv_spin() - w.spin(ms)
++ * @ms: one turn
++ *
++ * Return: true, or null on a widget that is not an arc.
++ */
++static uc_value_t *
++uc_lv_spin(uc_vm_t *vm, size_t nargs)
++{
++	lv_obj_t *obj = uclv_widget_typed(vm, &lv_arc_class, "an arc");
++	lv_anim_t a;
++
++	if (!obj)
++		return NULL;
++
++	lv_anim_init(&a);
++	lv_anim_set_var(&a, obj);
++	lv_anim_set_exec_cb(&a, uclv_spin);
++	lv_anim_set_values(&a, 0, 359);
++	lv_anim_set_duration(&a, (uint32_t)ucv_to_unsigned(uc_fn_arg(0)));
++	lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
++	lv_anim_start(&a);
++
++	return ucv_boolean_new(true);
++}
++
+ /**
+  * uc_lv_on() - w.on(code, handler)
+  * @code: an lv.EVENT_ constant
+@@ -1827,6 +1983,8 @@
+ 	{ "value",		uc_lv_value },
+ 	{ "range",		uc_lv_range },
+ 	{ "rotation",		uc_lv_rotation },
++	{ "glide",		uc_lv_glide },
++	{ "spin",		uc_lv_spin },
+ 	{ "bg_angles",		uc_lv_bg_angles },
+ 	{ "anim",		uc_lv_anim },
+ 	{ "on",			uc_lv_on },
 diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 --- a/ucode-lv-spi.c	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode-lv-spi.c	2027-01-01 14:45:30.001950600 +0530
-@@ -0,0 +1,528 @@
++++ b/ucode-lv-spi.c	2027-01-01 16:32:40.971551300 +0530
+@@ -0,0 +1,1214 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-only
 + *
@@ -62,14 +1206,25 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 + * GL-BE10000). NeoPhoenix addition to ucode-mod-lvgl.
 + *
 + *   lv.display_spi({ spi, chip, dc, reset, init, speed, width, height })
++ *   lv.handover(path), lv.takeover(ms): the program started again in place
 + *   lv.indev_cst3530({ i2c, chip, irq, reset, addr, swap, invert_x, invert_y })
 + *
 + * The panel: an ST7789-type controller in 4-wire SPI (D/C line), RGB565.
 + * Its init sequence is a text file in the mipi-dbi-cmd format
 + * ("command 0x.. 0x.." and "delay <ms>" lines), the same one OpenWrt
-+ * compiles for the panel-mipi-dbi driver. Every flush is one SPI transfer
-+ * (the draw buffer fits spidev's bufsiz), so chip select stays low for
-+ * the whole RAMWR.
++ * compiles for the panel-mipi-dbi driver.
++ *
++ * A whole picture takes 24 ms on the wire, longer than the panel shows one, so
++ * only what changed is sent: LVGL draws into one picture of the screen, which
++ * is compared with the one the panel has, in tiles of 8 by 8. A page that
++ * slides is mostly plain colour and moves as fast as the panel does. A thread
++ * of its own sends, while LVGL draws the next one.
++ *
++ * No tearing: the panel is a portrait one, mounted on its side, and shows its
++ * memory from the right edge of our picture to the left, one column after the
++ * other. So the columns are sent in that order too (the panel's own, not
++ * turned by it), timed by its tearing signal: each part once the panel has
++ * passed it, and before it comes round again.
 + *
 + * The touch: a 9-byte frame read from register 0xd0070000, then an
 + * acknowledge write of 0xd00002ab, as the upstream CST3530 driver does;
@@ -78,9 +1233,14 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +
 +#include <errno.h>
 +#include <fcntl.h>
++#include <poll.h>
++#include <pthread.h>
++#include <sched.h>
++#include <signal.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <time.h>
 +#include <unistd.h>
 +
 +#include <sys/ioctl.h>
@@ -91,7 +1251,20 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +
 +#include "ucode-lv.h"
 +
-+#define SPI_DEFAULT_SPEED	40000000
++/* the panel's rating (spi-max-frequency in the device tree) */
++#define SPI_DEFAULT_SPEED	52000000
++/* a little shorter than the panel's 16.2 ms: the panel sets the pace, by the
++   wait for the picture before */
++#define FRAME_MS		14
++#define TILE			8
++#define PARTS_MAX		32
++/* a wide, flat part is sent in pieces of this many of the panel's rows: in one
++   it would be too late for its first row before its last one is free */
++#define PIECE_ROWS		64
++#define PIECE_WAIT_NS		4000000
++#define PIECES_MAX		(PARTS_MAX * (320 / PIECE_ROWS + 1))
++/* what sending a part costs on top of its pixels */
++#define PART_NS			200000
 +#define CST_HEAD_LEN		4	/* checksum, 0xff, number of contacts */
 +#define CST_POINT_LEN		5
 +#define CST_MAX_POINTS		5
@@ -103,6 +1276,42 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +static int dc_fd = -1;		/* line request: [0] D/C, [1] reset */
 +static uint32_t spi_speed = SPI_DEFAULT_SPEED;
 +static uint8_t *draw_buf;
++static uint16_t *shown;		/* the picture the panel has */
++static bool shown_any;
++static uint16_t *held;		/* lv.handover(): the picture before this program */
++static lv_image_dsc_t held_img;
++static lv_obj_t *held_obj;
++static int panel_w, panel_h;	/* of our picture, 320 x 240 */
++static size_t spi_chunk;	/* the largest single transfer of spidev */
++
++/* the tearing signal: one rising edge before each picture the panel shows */
++static int te_fd = -1;
++static int64_t te_last, te_period;
++
++/* The signal rises as the panel's blank lines begin, but its own line counter
++   (0x45) is at 0 only 2.6 ms later. So a row counts as passed by the later of
++   the two, and as due again by the earlier one: there is time enough */
++#define TE_PASSED_NS	3000000
++#define TE_DUE_NS	1000000
++#define TE_BLANK	10	/* lines, panel.txt's 0xb2 */
++#define TE_PERIOD_MIN	8000000
++#define TE_PERIOD_MAX	30000000
++
++/* the parts being sent, their pixels one after the other; px is NULL while the
++   thread has nothing to do. The areas are the panel's: x its column (our y),
++   y its row (our x from the right) */
++static struct {
++	pthread_t thread;
++	pthread_mutex_t lock;
++	pthread_cond_t work, idle;
++	lv_area_t part[PIECES_MAX];
++	int parts;
++	uint8_t *px;
++} tx = {
++	.lock = PTHREAD_MUTEX_INITIALIZER,
++	.work = PTHREAD_COND_INITIALIZER,
++	.idle = PTHREAD_COND_INITIALIZER,
++};
 +
 +static int ts_fd = -1;
 +static int ts_irq_fd = -1;
@@ -286,26 +1495,475 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	return true;
 +}
 +
++static int64_t
++now_ns(void)
++{
++	struct timespec ts;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++
++	return ts.tv_sec * 1000000000LL + ts.tv_nsec;
++}
++
++/* take the edges that came since the last time; wait for one up to ms */
++static bool
++te_read(int ms)
++{
++	struct gpio_v2_line_event ev[16];
++	struct pollfd p = { .fd = te_fd, .events = POLLIN };
++	bool any = false;
++	int64_t t, d;
++	ssize_t n;
++	int i;
++
++	while (poll(&p, 1, any ? 0 : ms) > 0) {
++		n = read(te_fd, ev, sizeof(ev));
++
++		if (n < (ssize_t)sizeof(ev[0]))
++			break;
++
++		for (i = 0; i < n / (ssize_t)sizeof(ev[0]); i++) {
++			t = ev[i].timestamp_ns;
++			d = t - te_last;
++
++			if (d > TE_PERIOD_MIN && d < TE_PERIOD_MAX)
++				te_period = te_period ? (te_period * 7 + d) / 8 : d;
++
++			te_last = t;
++			any = true;
++		}
++	}
++
++	return any;
++}
++
++static size_t
++part_px(const lv_area_t *a)
++{
++	return (size_t)lv_area_get_width(a) * lv_area_get_height(a);
++}
++
++/* how long a part takes: the wire, and 5 % for its gaps */
++static int64_t
++part_ns(size_t px)
++{
++	return PART_NS + (int64_t)px * 16 * 1050000000LL / spi_speed;
++}
++
++/* when the panel is at this row, after its signal */
++static int64_t
++row_ns(int row)
++{
++	return te_period * row / (panel_w + TE_BLANK);
++}
++
++/* when a part may start, after the signal: once the panel has passed its first
++   row, and so late that we do not overtake it before the last one. The wire
++   alone, without gaps: what ends later than this does no harm */
++static int64_t
++part_from(const lv_area_t *a)
++{
++	int64_t wire = (int64_t)part_px(a) * 16 * 1000000000LL / spi_speed;
++
++	return TE_PASSED_NS + LV_MAX(row_ns(a->y1), row_ns(a->y2) - wire);
++}
++
++/* whether all parts are there before the panel, counted from this signal,
++   comes round to them again */
++static bool
++parts_fit(int64_t edge, int64_t t)
++{
++	int64_t again = edge + te_period - TE_DUE_NS;
++	int i;
++
++	for (i = 0; i < tx.parts; i++) {
++		const lv_area_t *a = &tx.part[i];
++
++		t = LV_MAX(t, edge + part_from(a));
++
++		if (t > again + row_ns(a->y1))
++			return false;
++
++		t += part_ns(part_px(a));
++
++		if (t > again + row_ns(a->y2))
++			return false;
++	}
++
++	return true;
++}
++
++/* the signal to count from, or 0 on a panel that gives none */
++static int64_t
++te_edge(void)
++{
++	int64_t edge, now;
++	int i;
++
++	if (te_fd < 0)
++		return 0;
++
++	te_read(0);
++
++	/* two edges for the period; none for a while: the panel has no signal */
++	while (!te_period || now_ns() - te_last > 200000000LL)
++		if (!te_read(60))
++			return 0;
++
++	now = now_ns();
++	edge = te_last;
++
++	while (edge + te_period < now - te_period)
++		edge += te_period;
++
++	for (i = 0; i < 4 && !parts_fit(edge, now); i++)
++		edge += te_period;
++
++	return edge;
++}
++
++static void
++spi_send(uint8_t *px)
++{
++	int64_t edge = te_edge(), at;
++	struct timespec ts;
++	size_t left, n;
++	int i;
++
++	for (i = 0; i < tx.parts; i++) {
++		const lv_area_t *a = &tx.part[i];
++		uint8_t ca[4] = { a->x1 >> 8, a->x1 & 0xff, a->x2 >> 8, a->x2 & 0xff };
++		uint8_t ra[4] = { a->y1 >> 8, a->y1 & 0xff, a->y2 >> 8, a->y2 & 0xff };
++
++		dbi_cmd(0x2a, ca, sizeof(ca));
++		dbi_cmd(0x2b, ra, sizeof(ra));
++
++		at = edge ? edge + part_from(a) : 0;
++
++		if (at > now_ns()) {
++			ts.tv_sec = at / 1000000000LL;
++			ts.tv_nsec = at % 1000000000LL;
++			clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
++		}
++
++		dbi_cmd(0x2c, NULL, 0);
++		gpio_set(dc_fd, 1, 1);
++
++		for (left = part_px(a) * 2; left; left -= n, px += n) {
++			n = left < spi_chunk ? left : spi_chunk;
++
++			if (spi_write(px, n) < 0)
++				return;
++		}
++	}
++}
++
++static void *
++spi_thread(void *arg)
++{
++	pthread_mutex_lock(&tx.lock);
++
++	for (;;) {
++		while (!tx.px)
++			pthread_cond_wait(&tx.work, &tx.lock);
++
++		/* the parts stay as they are until px is NULL again */
++		pthread_mutex_unlock(&tx.lock);
++
++		spi_send(tx.px);
++
++		pthread_mutex_lock(&tx.lock);
++		tx.px = NULL;
++		pthread_cond_signal(&tx.idle);
++	}
++
++	return NULL;
++}
++
++static void
++spi_wait(lv_display_t *disp)
++{
++	pthread_mutex_lock(&tx.lock);
++
++	while (tx.px)
++		pthread_cond_wait(&tx.idle, &tx.lock);
++
++	pthread_mutex_unlock(&tx.lock);
++}
++
++/* what LVGL drew since the last picture, in its own coordinates */
++static lv_area_t dirty;
++static bool dirty_any;
++
++static void
++area_join(lv_area_t *to, const lv_area_t *a)
++{
++	to->x1 = LV_MIN(to->x1, a->x1);
++	to->y1 = LV_MIN(to->y1, a->y1);
++	to->x2 = LV_MAX(to->x2, a->x2);
++	to->y2 = LV_MAX(to->y2, a->y2);
++}
++
++/* what one part instead of two saves, in ns */
++static int64_t
++join_gain(const lv_area_t *a, const lv_area_t *b)
++{
++	lv_area_t both = *a;
++
++	area_join(&both, b);
++
++	return part_ns(part_px(a)) + part_ns(part_px(b)) - part_ns(part_px(&both));
++}
++
++/* into the part it goes best with; one of its own when that is no gain */
++static int
++part_add(lv_area_t *part, int n, const lv_area_t *a)
++{
++	int64_t gain, best = 0;
++	int i, with = -1;
++
++	for (i = 0; i < n; i++) {
++		gain = join_gain(&part[i], a);
++
++		if (gain > best || (n == PARTS_MAX && with < 0)) {
++			best = gain;
++			with = i;
++		}
++	}
++
++	if (with < 0) {
++		part[n] = *a;
++
++		return n + 1;
++	}
++
++	area_join(&part[with], a);
++
++	return n;
++}
++
++static bool
++tile_changed(const uint16_t *now, int x, int y, int x2, int y2)
++{
++	for (; y < y2; y++)
++		if (memcmp(now + y * panel_w + x, shown + y * panel_w + x, (x2 - x) * 2))
++			return true;
++
++	return false;
++}
++
++/* the parts of the dirty area that differ from what the panel has */
++static int
++parts_find(const uint16_t *now, lv_area_t *part)
++{
++	int x, y, x2, y2, n = 0, was, i;
++	lv_area_t run;
++	bool open;
++
++	for (x = dirty.x1 & ~(TILE - 1); x <= dirty.x2; x = x2) {
++		x2 = LV_MIN(x + TILE, panel_w);
++		open = false;
++
++		for (y = dirty.y1 & ~(TILE - 1); y <= dirty.y2; y = y2) {
++			y2 = LV_MIN(y + TILE, panel_h);
++
++			if (!tile_changed(now, x, y, x2, y2)) {
++				if (open)
++					n = part_add(part, n, &run);
++				open = false;
++			} else if (open) {
++				run.y2 = y2 - 1;
++			} else {
++				run = (lv_area_t){ x, y, x2 - 1, y2 - 1 };
++				open = true;
++			}
++		}
++
++		if (open)
++			n = part_add(part, n, &run);
++	}
++
++	/* parts that grew may go together now */
++	do {
++		was = n;
++
++		for (i = n - 1; i > 0; i--) {
++			lv_area_t last = part[i];
++
++			if (part_add(part, i, &last) == i) {
++				part[i] = part[--n];
++			}
++		}
++	} while (n < was);
++
++	return n;
++}
++
++/* the one that may be sent first goes first */
++static int
++part_order(const void *a, const void *b)
++{
++	int64_t d = part_from(a) - part_from(b);
++
++	return d < 0 ? -1 : d > 0;
++}
++
++/* into the list of the thread, in the panel's rows and columns */
++static void
++part_queue(const lv_area_t *a)
++{
++	lv_area_t p = { a->y1, panel_w - 1 - a->x2, a->y2, panel_w - 1 - a->x1 };
++	int last = p.y2;
++
++	/* high enough to keep behind the panel from its first row to its last */
++	if (part_from(&p) - TE_PASSED_NS - row_ns(p.y1) < PIECE_WAIT_NS) {
++		tx.part[tx.parts++] = p;
++
++		return;
++	}
++
++	for (; p.y1 <= last; p.y1 = p.y2 + 1) {
++		p.y2 = LV_MIN(p.y1 + PIECE_ROWS - 1, last);
++
++		if (last - p.y2 < PIECE_ROWS / 2)
++			p.y2 = last;
++
++		tx.part[tx.parts++] = p;
++	}
++}
++
++static void
++parts_queue(const lv_area_t *part, int n)
++{
++	int i;
++
++	tx.parts = 0;
++
++	for (i = 0; i < n; i++)
++		part_queue(&part[i]);
++
++	qsort(tx.part, tx.parts, sizeof(tx.part[0]), part_order);
++}
++
++/* one part around them all */
++static int
++part_all(lv_area_t *part, int n)
++{
++	int i;
++
++	for (i = 1; i < n; i++)
++		area_join(&part[0], &part[i]);
++
++	return 1;
++}
++
++/*
++ * LVGL draws into one picture of the whole screen and calls this for each part
++ * that changed. With the last one, what is new goes to the thread: turned into
++ * the panel's order, and big-endian as the panel takes it.
++ */
 +static void
 +spi_flush(lv_display_t *disp, const lv_area_t *a, uint8_t *px)
 +{
-+	uint8_t ca[4] = { a->x1 >> 8, a->x1 & 0xff, a->x2 >> 8, a->x2 & 0xff };
-+	uint8_t ra[4] = { a->y1 >> 8, a->y1 & 0xff, a->y2 >> 8, a->y2 & 0xff };
-+	size_t n = (size_t)lv_area_get_width(a) * lv_area_get_height(a), i;
-+	uint8_t t;
++	const uint16_t *from = (const uint16_t *)draw_buf;
++	uint16_t *to = (uint16_t *)(draw_buf + panel_w * panel_h * 2), *out;
++	lv_area_t part[PARTS_MAX];
++	int x, y, w, h, i, n;
++	size_t all = 0;
 +
-+	/* LVGL draws RGB565 little-endian; the panel takes it big-endian */
-+	for (i = 0; i < n * 2; i += 2) {
-+		t = px[i];
-+		px[i] = px[i + 1];
-+		px[i + 1] = t;
++	if (dirty_any)
++		area_join(&dirty, a);
++	else
++		dirty = *a;
++
++	dirty_any = !lv_display_flush_is_last(disp);
++
++	if (dirty_any) {
++		lv_display_flush_ready(disp);
++
++		return;
 +	}
 +
-+	dbi_cmd(0x2a, ca, sizeof(ca));
-+	dbi_cmd(0x2b, ra, sizeof(ra));
-+	dbi_cmd(0x2c, px, n * 2);
++	if (shown_any) {
++		n = parts_find(from, part);
++	} else {
++		part[0] = (lv_area_t){ 0, 0, panel_w - 1, panel_h - 1 };
++		n = 1;
++		shown_any = true;
++	}
 +
++	for (i = 0; i < n; i++)
++		all += part_px(&part[i]);
++
++	/* parts may overlap: no more than the buffer holds */
++	if (all > (size_t)panel_w * panel_h)
++		n = part_all(part, n);
++
++	if (!n) {
++		lv_display_flush_ready(disp);
++
++		return;
++	}
++
++	/* the thread is idle after this, and its list ours */
++	spi_wait(disp);
++	parts_queue(part, n);
++
++	/* too many for one round of the panel: one that covers them all is there
++	   in time */
++	if (n > 1 && te_period && !parts_fit(0, TE_PASSED_NS))
++		parts_queue(part, part_all(part, n));
++
++	out = to;
++
++	for (i = 0; i < tx.parts; i++) {
++		a = &tx.part[i];
++		h = lv_area_get_width(a);
++
++		for (x = panel_w - 1 - a->y1; x >= panel_w - 1 - a->y2; x--)
++			for (y = a->x1; y <= a->x2; y++)
++				*out++ = __builtin_bswap16(from[y * panel_w + x]);
++
++		x = panel_w - 1 - a->y2;
++		w = lv_area_get_height(a);
++
++		for (y = a->x1; y < a->x1 + h; y++)
++			memcpy(shown + y * panel_w + x, from + y * panel_w + x, w * 2);
++	}
++
++	pthread_mutex_lock(&tx.lock);
++	tx.px = (uint8_t *)to;
++	pthread_cond_signal(&tx.work);
++	pthread_mutex_unlock(&tx.lock);
++
++	/* a copy is on its way: LVGL may draw the next one */
 +	lv_display_flush_ready(disp);
++}
++
++static bool
++spi_thread_start(void)
++{
++	struct sched_param first = { .sched_priority = 1 };
++	sigset_t all, old;
++	int err;
++
++	/* signals are the main loop's */
++	sigfillset(&all);
++	pthread_sigmask(SIG_SETMASK, &all, &old);
++	err = pthread_create(&tx.thread, NULL, spi_thread, NULL);
++	pthread_sigmask(SIG_SETMASK, &old, NULL);
++
++	if (err) {
++		errno = err;
++
++		return false;
++	}
++
++	/* a part held up by other work would meet the panel: before everything
++	   ordinary, for the few ms a picture takes (it goes on without, if not) */
++	pthread_setschedparam(tx.thread, SCHED_FIFO, &first);
++
++	return true;
 +}
 +
 +/* the largest single transfer spidev takes (its bufsiz parameter) */
@@ -324,12 +1982,154 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	return v;
 +}
 +
++/* the picture lv.handover() left: the panel runs and shows it */
++static bool
++held_read(const char *path, size_t bytes)
++{
++	FILE *f = path ? fopen(path, "r") : NULL;
++
++	if (!f)
++		return false;
++
++	held = malloc(bytes);
++
++	if (held && (fread(held, 1, bytes, f) != bytes || fgetc(f) != EOF)) {
++		free(held);
++		held = NULL;
++	}
++
++	fclose(f);
++	unlink(path);
++
++	return held != NULL;
++}
++
++/* over everything until lv.takeover() */
++static void
++held_show(size_t bytes)
++{
++	memcpy(shown, held, bytes);
++	shown_any = true;
++
++	held_img.header.magic = LV_IMAGE_HEADER_MAGIC;
++	held_img.header.cf = LV_COLOR_FORMAT_RGB565;
++	held_img.header.w = panel_w;
++	held_img.header.h = panel_h;
++	held_img.header.stride = panel_w * 2;
++	held_img.data = (const uint8_t *)held;
++	held_img.data_size = bytes;
++
++	held_obj = lv_image_create(lv_layer_sys());
++	lv_image_set_src(held_obj, &held_img);
++}
++
++static void
++held_opa(void *obj, int32_t value)
++{
++	lv_obj_set_style_image_opa(obj, (lv_opa_t)value, 0);
++}
++
++static void
++held_done(lv_anim_t *a)
++{
++	lv_obj_delete(held_obj);
++	held_obj = NULL;
++	free(held);
++	held = NULL;
++}
++
++/**
++ * uc_lv_takeover() - lv.takeover(ms)
++ * @ms: how long the picture of the program before takes to fade into this one's
++ *
++ * Return: false when there is none.
++ */
++uc_value_t *
++uc_lv_takeover(uc_vm_t *vm, size_t nargs)
++{
++	lv_anim_t a;
++
++	if (!held_obj)
++		return ucv_boolean_new(false);
++
++	lv_obj_move_foreground(held_obj);
++	lv_anim_init(&a);
++	lv_anim_set_var(&a, held_obj);
++	lv_anim_set_exec_cb(&a, held_opa);
++	lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
++	lv_anim_set_duration(&a, (uint32_t)ucv_to_unsigned(uc_fn_arg(0)));
++	lv_anim_set_completed_cb(&a, held_done);
++	lv_anim_start(&a);
++
++	return ucv_boolean_new(true);
++}
++
++/**
++ * uc_lv_handover() - lv.handover(path)
++ * @path: where the picture on the panel goes, for the "keep" option of
++ *        lv.display_spi()
++ *
++ * Starts this program again in its own process, the panel and its light left
++ * as they are.
++ *
++ * Return: false when that failed; otherwise it does not.
++ */
++uc_value_t *
++uc_lv_handover(uc_vm_t *vm, size_t nargs)
++{
++	static char line[4096];
++	uc_value_t *to = uc_fn_arg(0);
++	const char *path = ucv_string_get(to);
++	size_t bytes = (size_t)panel_w * panel_h * 2, n, i;
++	char *argv[32];
++	int argc = 0;
++	FILE *f;
++	bool ok;
++
++	if (!path || !shown_any || !uclv_display_get())
++		return ucv_boolean_new(false);
++
++	f = fopen("/proc/self/cmdline", "r");
++
++	if (!f)
++		return ucv_boolean_new(false);
++
++	n = fread(line, 1, sizeof(line) - 1, f);
++	fclose(f);
++
++	for (i = 0; i < n && argc < 31; i += strlen(line + i) + 1)
++		argv[argc++] = line + i;
++
++	argv[argc] = NULL;
++	spi_wait(uclv_display_get());
++
++	f = fopen(path, "w");
++
++	if (!argc || !f)
++		return ucv_boolean_new(false);
++
++	ok = fwrite(shown, 1, bytes, f) == bytes;
++	ok = !fclose(f) && ok;
++
++	if (ok) {
++		for (i = 3; i < 256; i++)
++			fcntl((int)i, F_SETFD, FD_CLOEXEC);
++
++		execv("/proc/self/exe", argv);
++	}
++
++	unlink(path);
++
++	return ucv_boolean_new(false);
++}
++
 +uc_value_t *
 +uc_lv_display_spi(uc_vm_t *vm, size_t nargs)
 +{
 +	uc_value_t *o = uc_fn_arg(0);
 +	unsigned int offs[2];
-+	int64_t w, h, lines;
++	uint8_t madctl = 0;
++	int64_t w, h;
 +	uint8_t mode = SPI_MODE_3, bits = 8;
 +	size_t bytes;
 +	int chip;
@@ -365,33 +2165,40 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	offs[1] = (unsigned int)opt_int(o, "reset", 10);
 +	/* D/C low, reset high (running) */
 +	dc_fd = gpio_request(chip, offs, 2, GPIO_V2_LINE_FLAG_OUTPUT, 2, "panel");
++	offs[0] = (unsigned int)opt_int(o, "te", 9);
++	te_fd = gpio_request(chip, offs, 1,
++			     GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_EDGE_RISING,
++			     0, "panel-te");
 +	close(chip);
 +
 +	if (dc_fd < 0)
 +		goto fail;
 +
-+	/* the reset of mipi_dbi_hw_reset(): low, then high and 120 ms */
-+	gpio_set(dc_fd, 2, 0);
-+	usleep(1000);
-+	gpio_set(dc_fd, 2, 2);
-+	usleep(120000);
++	panel_w = (int)w;
++	panel_h = (int)h;
++	bytes = (size_t)(w * h * 2);
 +
-+	if (!dbi_init(opt_str(o, "init", "/usr/share/neophoenix-panel/panel.txt")))
++	if (!held_read(opt_str(o, "keep", NULL), bytes)) {
++		/* the reset of mipi_dbi_hw_reset(): low, then high and 120 ms */
++		gpio_set(dc_fd, 2, 0);
++		usleep(1000);
++		gpio_set(dc_fd, 2, 2);
++		usleep(120000);
++	}
++
++	if (!held && !dbi_init(opt_str(o, "init", "/usr/share/neophoenix-panel/panel.txt")))
 +		goto fail;
 +
-+	/* whole lines that fit one transfer, at most a fifth of the screen */
-+	lines = spidev_bufsiz() / (w * 2);
-+
-+	if (lines > h / 5)
-+		lines = h / 5;
-+
-+	if (lines < 1)
++	/* the panel's own order of rows and columns: see the top of this file */
++	if (!held && dbi_cmd(0x36, &madctl, 1) < 0)
 +		goto fail;
 +
-+	bytes = (size_t)(w * lines * 2);
-+	draw_buf = malloc(bytes);
++	spi_chunk = spidev_bufsiz() & ~(size_t)1;
++	draw_buf = malloc(3 * bytes);	/* LVGL's picture, the one being sent, the one shown */
 +
-+	if (!draw_buf)
++	shown = (uint16_t *)(draw_buf + 2 * bytes);
++
++	if (!draw_buf || !spi_thread_start())
 +		goto fail;
 +
 +	uclv_display_set(lv_display_create(w, h));
@@ -401,8 +2208,14 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +
 +	lv_display_set_color_format(uclv_display_get(), LV_COLOR_FORMAT_RGB565);
 +	lv_display_set_buffers(uclv_display_get(), draw_buf, NULL, bytes,
-+			       LV_DISPLAY_RENDER_MODE_PARTIAL);
++			       LV_DISPLAY_RENDER_MODE_DIRECT);
 +	lv_display_set_flush_cb(uclv_display_get(), spi_flush);
++	lv_timer_set_period(lv_display_get_refr_timer(uclv_display_get()), FRAME_MS);
++	/* LVGL moves everything that glides, a swipe included, by a timer of its own */
++	lv_timer_set_period(lv_anim_get_timer(), FRAME_MS);
++
++	if (held)
++		held_show(bytes);
 +
 +	return ucv_boolean_new(true);
 +
@@ -540,11 +2353,12 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	chip = gpiochip_open(opt_str(o, "chip", NULL));
 +
 +	if (chip >= 0) {
-+		/* reset is active low: asserted 50 ms, released, 100 ms */
++		/* reset is active low: asserted 50 ms, released, 100 ms. Not after
++		   lv.handover(), it runs */
 +		off = (unsigned int)opt_int(o, "reset", 8);
-+		rfd = gpio_request(chip, &off, 1, GPIO_V2_LINE_FLAG_OUTPUT, 0, "touch-reset");
++		rfd = gpio_request(chip, &off, 1, GPIO_V2_LINE_FLAG_OUTPUT, held ? 1 : 0, "touch-reset");
 +
-+		if (rfd >= 0) {
++		if (rfd >= 0 && !held) {
 +			usleep(50000);
 +			gpio_set(rfd, 1, 1);
 +			usleep(100000);
@@ -576,15 +2390,39 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	dev = lv_indev_create();
 +	lv_indev_set_type(dev, LV_INDEV_TYPE_POINTER);
 +	lv_indev_set_read_cb(dev, cst_read);
++	lv_timer_set_period(lv_indev_get_read_timer(dev), FRAME_MS);
 +	lv_indev_set_display(dev, uclv_display_get());
 +	uclv_indev_set(dev);
 +
 +	return ucv_boolean_new(true);
 +}
++
++/**
++ * uc_lv_touch_fd() - lv.touch_fd()
++ *
++ * The touch controller's interrupt line, for an edge triggered uloop handle:
++ * the loop can sleep and still answer a finger at once. Only the indev's own
++ * read takes the events off it.
++ *
++ * Return: the file descriptor, or null without one.
++ */
++uc_value_t *
++uc_lv_touch_fd(uc_vm_t *vm, size_t nargs)
++{
++	return ts_irq_fd >= 0 ? ucv_int64_new(ts_irq_fd) : NULL;
++}
 diff -ruN a/ucode-lv.c b/ucode-lv.c
---- a/ucode-lv.c	2026-10-26 20:49:41.000000000 +0530
-+++ b/ucode-lv.c	2027-01-01 14:45:30.001950600 +0530
-@@ -88,8 +88,10 @@
+--- a/ucode-lv.c	2027-01-01 16:32:40.936342100 +0530
++++ b/ucode-lv.c	2027-01-01 16:32:40.971551300 +0530
+@@ -4,6 +4,7 @@
+  * Copyright (C) 2026 John Crispin <john@phrozen.org>
+  */
+ 
++#include <math.h>
+ #include <fcntl.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -88,8 +89,10 @@
  	if (lv_ready)
  		return ucv_boolean_new(true);
  
@@ -596,16 +2434,513 @@ diff -ruN a/ucode-lv.c b/ucode-lv.c
  
  	lv_ready = true;
  
-@@ -1123,6 +1125,8 @@
+@@ -775,6 +778,285 @@
+ 	return ucv_uint64_new(index);
+ }
+ 
++/* NeoPhoenix: lv.font_blur() and lv.logo_load() */
++
++static bool
++blur_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *g, uint32_t letter,
++	       uint32_t next)
++{
++	const lv_font_t *base = font->user_data;
++	int r = font->underline_thickness;
++
++	if (!base->get_glyph_dsc(base, g, letter, next))
++		return false;
++
++	if (!g->box_w || !g->box_h)
++		return true;
++
++	g->box_w += 2 * r;
++	g->box_h += 2 * r;
++	g->ofs_x -= r;
++	g->ofs_y -= r;
++	g->stride = 0;
++
++	return true;
++}
++
++/* one pass of a box blur over n samples, step bytes apart */
++static void
++blur_line(uint8_t *p, int n, int step, int r, uint8_t *tmp)
++{
++	int sum = 0, i;
++
++	for (i = 0; i < n; i++)
++		tmp[i] = p[i * step];
++
++	for (i = 0; i < r && i < n; i++)
++		sum += tmp[i];
++
++	for (i = 0; i < n; i++) {
++		if (i + r < n)
++			sum += tmp[i + r];
++		if (i - r - 1 >= 0)
++			sum -= tmp[i - r - 1];
++
++		p[i * step] = sum / (2 * r + 1);
++	}
++}
++
++static const void *
++blur_glyph_bitmap(lv_font_glyph_dsc_t *g, lv_draw_buf_t *out)
++{
++	const lv_font_t *font = g->resolved_font;
++	const lv_font_t *base = font->user_data;
++	int r = font->underline_thickness, w = g->box_w, h = g->box_h, x, y, pass;
++	lv_font_glyph_dsc_t own = *g;
++	uint8_t tmp[256], *px = out->data;
++	size_t stride = out->header.stride;
++	lv_draw_buf_t *sharp;
++
++	if (w > (int)sizeof(tmp) || h > (int)sizeof(tmp) || w <= 2 * r || h <= 2 * r)
++		return NULL;
++
++	own.resolved_font = base;
++	own.box_w = w - 2 * r;
++	own.box_h = h - 2 * r;
++	sharp = lv_draw_buf_create(own.box_w, own.box_h, LV_COLOR_FORMAT_A8, LV_STRIDE_AUTO);
++
++	if (!sharp)
++		return NULL;
++
++	memset(px, 0, stride * h);
++
++	if (base->get_glyph_bitmap(&own, sharp))
++		for (y = 0; y < own.box_h; y++)
++			memcpy(px + (y + r) * stride + r,
++			       sharp->data + y * sharp->header.stride, own.box_w);
++
++	lv_draw_buf_destroy(sharp);
++
++	/* twice half the radius: soft edges that end inside the box */
++	for (pass = 0; pass < 2; pass++) {
++		for (y = 0; y < h; y++)
++			blur_line(px + y * stride, w, 1, r / 2, tmp);
++		for (x = 0; x < w; x++)
++			blur_line(px + x, h, stride, r / 2, tmp);
++	}
++
++	return out;
++}
++
++/**
++ * uc_lv_font_blur() - lv.font_blur(font, radius)
++ * @font: an index from lv.font_load()
++ * @radius: how far a letter spreads, 2 to 12 pixels
++ *
++ * The same face out of focus, with the same widths. For an address nobody
++ * should read off the glass; the caller also changes its digits, a blur of
++ * known letters can be undone.
++ *
++ * Return: an index for a widget's text_font style, or null.
++ */
++static uc_value_t *
++uc_lv_font_blur(uc_vm_t *vm, size_t nargs)
++{
++	const lv_font_t *base = uclv_font((size_t)ucv_to_integer(uc_fn_arg(0)));
++	int64_t r = ucv_to_integer(uc_fn_arg(1));
++	lv_font_t *font;
++	size_t index;
++
++	if (!base || r < 2 || r > 12) {
++		uc_vm_raise_exception(vm, EXCEPTION_TYPE,
++				      "expecting a font and a radius of 2 to 12");
++		return NULL;
++	}
++
++	font = calloc(1, sizeof(*font));
++
++	if (!font)
++		return NULL;
++
++	font->get_glyph_dsc = blur_glyph_dsc;
++	font->get_glyph_bitmap = blur_glyph_bitmap;
++	font->line_height = base->line_height;
++	font->base_line = base->base_line;
++	font->kerning = base->kerning;
++	/* nothing on the panel is underlined: the radius */
++	font->underline_thickness = r;
++	font->user_data = (void *)base;
++
++	index = uclv_font_add(font);
++
++	if (index == SIZE_MAX) {
++		free(font);
++
++		return NULL;
++	}
++
++	return ucv_uint64_new(index);
++}
++
++/**
++ * uc_lv_logo_load() - lv.logo_load(path, size)
++ * @path: a PNG file of any size up to 1024 x 1024
++ * @size: the square it is scaled into, 8 to 128 pixels
++ *
++ * In its own colours and with its transparency, unlike lv.image_load(), and
++ * averaged down once here, not at every draw. Decoded once per path and size.
++ *
++ * Return: an index for w.src(), or null when the file cannot be used.
++ */
++static uc_value_t *
++uc_lv_logo_load(uc_vm_t *vm, size_t nargs)
++{
++	uc_value_t *arg = uc_fn_arg(0);
++	int64_t size = ucv_to_integer(uc_fn_arg(1));
++	lv_draw_buf_t *decoded = NULL;
++	lv_image_dsc_t *dsc;
++	unsigned w = 0, h = 0, err, tw, th, ox, oy, x, y, sx, sy;
++	size_t png_size, index, stride;
++	uint8_t *png, *out;
++	LodePNGState st;
++	char key[512];
++
++	if (ucv_type(arg) != UC_STRING || size < 8 || size > 128) {
++		uc_vm_raise_exception(vm, EXCEPTION_TYPE,
++				      "expecting a path and a size of 8 to 128");
++		return NULL;
++	}
++
++	snprintf(key, sizeof(key), "%s#%d", ucv_string_get(arg), (int)size);
++
++	if (uclv_asset_get(key, &index))
++		return ucv_uint64_new(index);
++
++	png = file_slurp(ucv_string_get(arg), &png_size);
++
++	if (!png)
++		return NULL;
++
++	/* the file may come from the internet: its size first */
++	lodepng_state_init(&st);
++	err = lodepng_inspect(&w, &h, &st, png, png_size);
++	lodepng_state_cleanup(&st);
++
++	if (!err && w && h && w <= 1024 && h <= 1024)
++		err = lodepng_decode32((unsigned char **)&decoded, &w, &h, png, png_size);
++
++	free(png);
++
++	if (err || !decoded) {
++		if (decoded)
++			lv_draw_buf_destroy(decoded);
++
++		return NULL;
++	}
++
++	stride = decoded->header.stride;
++	tw = w >= h ? size : (w * size + h / 2) / h;
++	th = h >= w ? size : (h * size + w / 2) / w;
++	tw = tw ? tw : 1;
++	th = th ? th : 1;
++	ox = (size - tw) / 2;
++	oy = (size - th) / 2;
++
++	out = calloc(size * size, 4);
++	dsc = calloc(1, sizeof(*dsc));
++
++	if (!out || !dsc) {
++		lv_draw_buf_destroy(decoded);
++		free(out);
++		free(dsc);
++
++		return NULL;
++	}
++
++	/* each pixel: the mean of the source area it covers, in 1/16 pixels,
++	   the colours weighted by their opacity */
++	for (y = 0; y < th; y++) {
++		unsigned y0 = y * h * 16 / th, y1 = (y + 1) * h * 16 / th;
++
++		y1 = y1 > y0 ? y1 : y0 + 1;
++
++		for (x = 0; x < tw; x++) {
++			unsigned x0 = x * w * 16 / tw, x1 = (x + 1) * w * 16 / tw;
++			uint64_t c[3] = { 0, 0, 0 }, a = 0, area = 0;
++			uint8_t *o = out + ((y + oy) * size + x + ox) * 4;
++
++			x1 = x1 > x0 ? x1 : x0 + 1;
++
++			for (sy = y0 / 16; sy <= (y1 - 1) / 16 && sy < h; sy++) {
++				const uint8_t *row = decoded->data + sy * stride;
++				unsigned fy = LV_MIN(y1, sy * 16 + 16) - LV_MAX(y0, sy * 16);
++
++				for (sx = x0 / 16; sx <= (x1 - 1) / 16 && sx < w; sx++) {
++					unsigned fx = LV_MIN(x1, sx * 16 + 16) - LV_MAX(x0, sx * 16);
++					const uint8_t *p = row + sx * 4;
++					uint64_t f = (uint64_t)fx * fy, fa = f * p[3];
++
++					area += f;
++					a += fa;
++					c[0] += fa * p[0];
++					c[1] += fa * p[1];
++					c[2] += fa * p[2];
++				}
++			}
++
++			if (!a || !area)
++				continue;
++
++			/* LVGL keeps blue first */
++			o[0] = (c[2] + a / 2) / a;
++			o[1] = (c[1] + a / 2) / a;
++			o[2] = (c[0] + a / 2) / a;
++			o[3] = (a + area / 2) / area;
++		}
++	}
++
++	lv_draw_buf_destroy(decoded);
++
++	dsc->header.magic = LV_IMAGE_HEADER_MAGIC;
++	dsc->header.cf = LV_COLOR_FORMAT_ARGB8888;
++	dsc->header.w = size;
++	dsc->header.h = size;
++	dsc->header.stride = size * 4;
++	dsc->data_size = size * size * 4;
++	dsc->data = out;
++
++	index = uclv_image_add(dsc);
++
++	if (index == SIZE_MAX) {
++		free(out);
++		free(dsc);
++
++		return NULL;
++	}
++
++	uclv_asset_put(key, index);
++
++	return ucv_uint64_new(index);
++}
++
+ /**
+  * uc_lv_screen() - lv.screen()
+  *
+@@ -809,6 +1091,52 @@
+ 	return uclv_widget_wrap(vm, lv_obj_create(NULL));
+ }
+ 
++/* lv.screen_fade(): the cover, and the screen it opens on */
++static lv_obj_t *fade_cover, *fade_to;
++static uint32_t fade_ms;
++
++static void
++fade_opa(void *obj, int32_t value)
++{
++	lv_obj_set_style_bg_opa(obj, (lv_opa_t)value, 0);
++}
++
++/* from where the cover is now, so that one fade can turn into the next */
++static void
++fade_run(lv_opa_t to, uint32_t ms, lv_anim_completed_cb_t done)
++{
++	lv_anim_t a;
++
++	lv_anim_delete(fade_cover, fade_opa);
++	lv_anim_init(&a);
++	lv_anim_set_var(&a, fade_cover);
++	lv_anim_set_exec_cb(&a, fade_opa);
++	lv_anim_set_values(&a, lv_obj_get_style_bg_opa(fade_cover, 0), to);
++	lv_anim_set_duration(&a, ms);
++	lv_anim_set_completed_cb(&a, done);
++	lv_anim_start(&a);
++}
++
++static void
++fade_half(lv_anim_t *a)
++{
++	lv_screen_load(fade_to);
++	fade_to = NULL;
++	fade_run(LV_OPA_TRANSP, fade_ms * 3 / 5, NULL);
++}
++
++/* a screen loaded at once ends a fade to another one */
++static void
++fade_stop(void)
++{
++	if (!fade_cover)
++		return;
++
++	lv_anim_delete(fade_cover, fade_opa);
++	fade_opa(fade_cover, LV_OPA_TRANSP);
++	fade_to = NULL;
++}
++
+ /**
+  * uc_lv_screen_load() - lv.screen_load(screen)
+  * @screen: a screen from lv.screen_create()
+@@ -832,12 +1160,134 @@
+ 		return NULL;
+ 	}
+ 
++	fade_stop();
+ 	lv_screen_load(w->obj);
+ 
+ 	return ucv_boolean_new(true);
+ }
+ 
+ /**
++ * uc_lv_screen_fade() - lv.screen_fade(screen, ms, color)
++ * @screen: a screen from lv.screen_create()
++ * @ms: how long both halves take together
++ * @color: what the shown screen fades to and the new one comes out of
++ *
++ * A cover of that colour on the top layer, rather than one screen through the
++ * other: two pages of text over each other are a blur, and twice the pixels.
++ *
++ * Return: false when the argument is not a parentless widget.
++ */
++static uc_value_t *
++uc_lv_screen_fade(uc_vm_t *vm, size_t nargs)
++{
++	uclv_widget_t *w = ucv_resource_data(uc_fn_arg(0), UCLV_WIDGET_TYPE);
++	uint32_t ms = (uint32_t)ucv_to_unsigned(uc_fn_arg(1));
++
++	if (!w || !w->obj || lv_obj_get_parent(w->obj)) {
++		uc_vm_raise_exception(vm, EXCEPTION_TYPE,
++				      "expecting a live screen widget");
++		return NULL;
++	}
++
++	if (!fade_cover) {
++		fade_cover = lv_obj_create(lv_layer_top());
++		lv_obj_remove_style_all(fade_cover);
++		lv_obj_set_size(fade_cover, LV_PCT(100), LV_PCT(100));
++		lv_obj_remove_flag(fade_cover, LV_OBJ_FLAG_CLICKABLE);
++	}
++
++	lv_obj_move_foreground(fade_cover);
++	lv_obj_set_style_bg_color(fade_cover,
++				  lv_color_hex((uint32_t)ucv_to_unsigned(uc_fn_arg(2))), 0);
++	fade_to = w->obj;
++	fade_ms = ms;
++	fade_run(LV_OPA_COVER, ms * 2 / 5, fade_half);
++
++	return ucv_boolean_new(true);
++}
++
++/* one corner's picture: black, and as solid as the curve leaves a pixel out.
++   Not a circle, which meets the straight edge with a visible kink at this size:
++   |x|^n + |y|^n = r^n, which bends in little by little */
++#define CORNER_MAX	32
++#define CORNER_SUB	16	/* sub-pixels to a side, to measure that */
++#define CORNER_POWER	2.5
++#define CORNER_GAMMA	1.4	/* by eye: 2.2 makes half a pixel look like a whole one */
++static uint32_t corner_px[4][CORNER_MAX * CORNER_MAX];
++static lv_image_dsc_t corner_img[4];
++
++static uint8_t
++corner_alpha(const double *power, int x, int y)
++{
++	int in = 0, i, k;
++
++	for (i = 0; i < CORNER_SUB; i++)
++		for (k = 0; k < CORNER_SUB; k++)
++			in += power[x * CORNER_SUB + k] + power[y * CORNER_SUB + i] <= 1;
++
++	return (uint8_t)lround(255 * (1 - pow((double)in / (CORNER_SUB * CORNER_SUB),
++					      1 / CORNER_GAMMA)));
++}
++
++/**
++ * uc_lv_corners() - lv.corners(radius)
++ * @radius: how far the picture's corners reach, up to CORNER_MAX
++ *
++ * Black outside of them, on the system layer: over every screen and
++ * lv.screen_fade(), and still while the pages move. LVGL's own round border
++ * is a visibly uneven curve at this size.
++ */
++static uc_value_t *
++uc_lv_corners(uc_vm_t *vm, size_t nargs)
++{
++	static const lv_align_t at[4] = { LV_ALIGN_TOP_LEFT, LV_ALIGN_TOP_RIGHT,
++					  LV_ALIGN_BOTTOM_LEFT, LV_ALIGN_BOTTOM_RIGHT };
++	double power[CORNER_MAX * CORNER_SUB];
++	int r = (int)ucv_to_integer(uc_fn_arg(0)), c, x, y;
++
++	if (!lv_display_get_default() || r <= 0 || r > CORNER_MAX)
++		return ucv_boolean_new(false);
++
++	for (x = 0; x < r * CORNER_SUB; x++)
++		power[x] = pow(1 - (x + 0.5) / (r * CORNER_SUB), CORNER_POWER);
++
++	for (c = 0; c < 4; c++) {
++		lv_image_dsc_t *img = &corner_img[c];
++		lv_obj_t *obj;
++
++		for (y = 0; y < r; y++)
++			for (x = 0; x < r; x++)
++				corner_px[c][y * r + x] = (uint32_t)corner_alpha(power,
++					(c & 1) ? r - 1 - x : x, (c & 2) ? r - 1 - y : y) << 24;
++
++		img->header.magic = LV_IMAGE_HEADER_MAGIC;
++		img->header.cf = LV_COLOR_FORMAT_ARGB8888;
++		img->header.w = r;
++		img->header.h = r;
++		img->header.stride = r * 4;
++		img->data = (const uint8_t *)corner_px[c];
++		img->data_size = r * r * 4;
++
++		obj = lv_image_create(lv_layer_sys());
++		lv_image_set_src(obj, img);
++		lv_obj_align(obj, at[c], 0, 0);
++	}
++
++	return ucv_boolean_new(true);
++}
++
++/**
++ * uc_lv_anims() - lv.anims()
++ *
++ * Return: how many animations are running or waiting to start.
++ */
++static uc_value_t *
++uc_lv_anims(uc_vm_t *vm, size_t nargs)
++{
++	return ucv_int64_new(lv_anim_count_running());
++}
++
++/**
+  * uc_lv_timer_handler() - lv.timer_handler()
+  *
+  * Runs LVGL's timers, the input read and the redraw. Call from a uloop timer.
+@@ -1123,6 +1573,11 @@
  static const uc_function_list_t global_fns[] = {
  	{ "init",		uc_lv_init },
  	{ "display_drm",	uc_lv_display_drm },
 +	{ "display_spi",	uc_lv_display_spi },
++	{ "handover",		uc_lv_handover },
++	{ "takeover",		uc_lv_takeover },
 +	{ "indev_cst3530",	uc_lv_indev_cst3530 },
++	{ "touch_fd",		uc_lv_touch_fd },
  	{ "indev_evdev",	uc_lv_indev_evdev },
  	{ "touch_calibrate",	uc_lv_touch_calibrate },
  	{ "touch_swap_axes",	uc_lv_touch_swap_axes },
-@@ -1290,3 +1294,9 @@
+@@ -1135,7 +1590,10 @@
+ 	{ "screen",		uc_lv_screen },
+ 	{ "screen_create",	uc_lv_screen_create },
+ 	{ "screen_load",	uc_lv_screen_load },
++	{ "screen_fade",	uc_lv_screen_fade },
+ 	{ "timer_handler",	uc_lv_timer_handler },
++	{ "anims",		uc_lv_anims },
++	{ "corners",		uc_lv_corners },
+ 	{ "refresh",		uc_lv_refresh },
+ 	{ "drm_drop_master",	uc_lv_drm_drop_master },
+ 	{ "text_width",		uc_lv_text_width },
+@@ -1145,6 +1603,8 @@
+ 	{ "screenshot",		uc_lv_screenshot },
+ 	{ "image_load",		uc_lv_image_load },
+ 	{ "font_load",		uc_lv_font_load },
++	{ "font_blur",		uc_lv_font_blur },
++	{ "logo_load",		uc_lv_logo_load },
+ 	{ "obj",		uc_lv_obj },
+ 	{ "label",		uc_lv_label },
+ 	{ "bar",		uc_lv_bar },
+@@ -1290,3 +1750,9 @@
  		ucv_object_add(scope, constants[i].name,
  			       ucv_int64_new(constants[i].value));
  }
@@ -616,9 +2951,9 @@ diff -ruN a/ucode-lv.c b/ucode-lv.c
 +void uclv_display_set(lv_display_t *d) { display = d; }
 +void uclv_indev_set(lv_indev_t *d) { indev = d; }
 diff -ruN a/ucode-lv.h b/ucode-lv.h
---- a/ucode-lv.h	2026-10-26 20:49:41.000000000 +0530
-+++ b/ucode-lv.h	2027-01-01 14:45:29.968620900 +0530
-@@ -79,4 +79,12 @@
+--- a/ucode-lv.h	2027-01-01 16:32:40.925107100 +0530
++++ b/ucode-lv.h	2027-01-01 16:32:40.971551300 +0530
+@@ -79,4 +79,15 @@
  const lv_image_dsc_t *uclv_image(size_t index);
  size_t uclv_image_add(const lv_image_dsc_t *dsc);
  
@@ -628,6 +2963,9 @@ diff -ruN a/ucode-lv.h b/ucode-lv.h
 +void uclv_display_set(lv_display_t *d);
 +void uclv_indev_set(lv_indev_t *d);
 +uc_value_t *uc_lv_display_spi(uc_vm_t *vm, size_t nargs);
++uc_value_t *uc_lv_handover(uc_vm_t *vm, size_t nargs);
++uc_value_t *uc_lv_takeover(uc_vm_t *vm, size_t nargs);
 +uc_value_t *uc_lv_indev_cst3530(uc_vm_t *vm, size_t nargs);
++uc_value_t *uc_lv_touch_fd(uc_vm_t *vm, size_t nargs);
 +
  #endif /* UCODE_LV_H */
