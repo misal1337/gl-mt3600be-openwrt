@@ -124,6 +124,10 @@ log "repeater stability settings (62-cortex-repeater-stable)"
 S 'echo "netcheck=$(uci -q get travelmate.global.trm_netcheck) quality=$(uci -q get travelmate.global.trm_minquality) retry=$(uci -q get travelmate.global.trm_maxretry) done=$(uci -q get travelmate.global.cortex_stable)"' | tee "$W/trm.txt"
 grep -q "netcheck=0 quality=20 retry=10 done=1" "$W/trm.txt" || bad "repeater: travelmate still drops uplinks on a failed Internet check"
 
+log "repeater priorities (65-cortex-repeater-priority): travelmate's own f_main with made-up networks"
+tar -C "$TOP/packages/cortex-repeater" -cf - files tests | S 'rm -rf /tmp/npp; mkdir /tmp/npp && tar -C /tmp/npp -xf - && sh /tmp/npp/tests/priority.sh /usr/lib/travelmate-functions.sh; echo "exit=$?"; rm -rf /tmp/npp' | tee "$W/prio.txt"
+grep -q "^exit=0" "$W/prio.txt" || bad "repeater priorities: $(grep FAIL "$W/prio.txt" | head -n 2 | tr '\n' ' ')"
+
 log "ucode modules (each one imported as the router does)"
 S 'cd /usr/share/ucode && for f in $(find cortex -name "*.uc"); do
 	m=$(echo "${f%.uc}" | tr / .)

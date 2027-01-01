@@ -5,7 +5,7 @@
 			"ubus": { "cortex.repeater": [ "status", "scan" ], "luci-rpc": [ "getDHCPLeases" ] }
 		},
 		"write": {
-			"ubus": { "cortex.repeater": [ "add", "update", "remove", "prefer", "enable", "relan" ] }
+			"ubus": { "cortex.repeater": [ "add", "update", "remove", "prefer", "priority", "enable", "relan" ] }
 		}
 	}
 }
