@@ -118,6 +118,14 @@ case "$1" in
 		state_save cortex.apps flows_save flows
 		state_save cortex-clientid save devices
 		;;
-	run) while sleep $EVERY; do usage_save; done ;;
+	run)
+		# (the service is stopped: the sleep goes too)
+		trap 'kill $s 2>/dev/null; exit 0' TERM INT
+		while :; do
+			sleep $EVERY & s=$!
+			wait $s
+			usage_save
+		done
+		;;
 	*) echo "usage: neophoenix-keep restore|save|usage|run" >&2; exit 1 ;;
 esac
