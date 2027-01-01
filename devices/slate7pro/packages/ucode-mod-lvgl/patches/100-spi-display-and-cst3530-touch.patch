@@ -1,6 +1,6 @@
 diff -ruN a/CMakeLists.txt b/CMakeLists.txt
---- a/CMakeLists.txt	2027-01-01 17:15:16.406557000 +0530
-+++ b/CMakeLists.txt	2027-01-01 17:15:16.427786400 +0530
+--- a/CMakeLists.txt	2027-01-01 18:30:02.611382000 +0530
++++ b/CMakeLists.txt	2027-01-01 18:30:02.646225900 +0530
 @@ -62,6 +62,7 @@
    ucode-lv.c
    ucode-lv-obj.c
@@ -10,8 +10,8 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
  
  SET_TARGET_PROPERTIES(lv_lib PROPERTIES OUTPUT_NAME lv PREFIX "")
 diff -ruN a/ucode/lvgl/assets.uc b/ucode/lvgl/assets.uc
---- a/ucode/lvgl/assets.uc	2027-01-01 17:15:16.402354800 +0530
-+++ b/ucode/lvgl/assets.uc	2027-01-01 17:15:16.474626900 +0530
+--- a/ucode/lvgl/assets.uc	2027-01-01 18:30:02.607210300 +0530
++++ b/ucode/lvgl/assets.uc	2027-01-01 18:30:02.678541500 +0530
 @@ -46,6 +46,12 @@
  export const FONT_REG_26	= face('inter_regular_26');
  export const FONT_LIGHT_27	= face('inter_light_27');
@@ -27,7 +27,7 @@ diff -ruN a/ucode/lvgl/assets.uc b/ucode/lvgl/assets.uc
  export const IMAGE_CHEVRON	= mark('icon_chevron');
 diff -ruN a/ucode/lvgl/blur.uc b/ucode/lvgl/blur.uc
 --- a/ucode/lvgl/blur.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/lvgl/blur.uc	2027-01-01 17:15:16.474626900 +0530
++++ b/ucode/lvgl/blur.uc	2027-01-01 18:30:02.682288600 +0530
 @@ -0,0 +1,69 @@
 +'use strict';
 +
@@ -99,8 +99,8 @@ diff -ruN a/ucode/lvgl/blur.uc b/ucode/lvgl/blur.uc
 +	return true;
 +};
 diff -ruN a/ucode/lvgl/component/qrplate.uc b/ucode/lvgl/component/qrplate.uc
---- a/ucode/lvgl/component/qrplate.uc	2027-01-01 17:15:16.396416300 +0530
-+++ b/ucode/lvgl/component/qrplate.uc	2027-01-01 17:15:16.474626900 +0530
+--- a/ucode/lvgl/component/qrplate.uc	2027-01-01 18:30:02.605464800 +0530
++++ b/ucode/lvgl/component/qrplate.uc	2027-01-01 18:30:02.680282400 +0530
 @@ -1,7 +1,7 @@
  'use strict';
  
@@ -129,8 +129,8 @@ diff -ruN a/ucode/lvgl/component/qrplate.uc b/ucode/lvgl/component/qrplate.uc
  	code.clickable(false);
  
 diff -ruN a/ucode/lvgl/component/rows.uc b/ucode/lvgl/component/rows.uc
---- a/ucode/lvgl/component/rows.uc	2027-01-01 17:15:16.396416300 +0530
-+++ b/ucode/lvgl/component/rows.uc	2027-01-01 17:15:16.474626900 +0530
+--- a/ucode/lvgl/component/rows.uc	2027-01-01 18:30:02.605464800 +0530
++++ b/ucode/lvgl/component/rows.uc	2027-01-01 18:30:02.680282400 +0530
 @@ -1,6 +1,7 @@
  'use strict';
  
@@ -149,8 +149,8 @@ diff -ruN a/ucode/lvgl/component/rows.uc b/ucode/lvgl/component/rows.uc
  			return false;
  
 diff -ruN a/ucode/lvgl/page.uc b/ucode/lvgl/page.uc
---- a/ucode/lvgl/page.uc	2027-01-01 17:15:16.402354800 +0530
-+++ b/ucode/lvgl/page.uc	2027-01-01 17:15:16.460070000 +0530
+--- a/ucode/lvgl/page.uc	2027-01-01 18:30:02.607210300 +0530
++++ b/ucode/lvgl/page.uc	2027-01-01 18:30:02.676091500 +0530
 @@ -1,7 +1,7 @@
  'use strict';
  
@@ -358,8 +358,8 @@ diff -ruN a/ucode/lvgl/page.uc b/ucode/lvgl/page.uc
 +	screen_show(screen);
  };
 diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
---- a/ucode/lvgl/runtime.uc	2027-01-01 17:15:16.402354800 +0530
-+++ b/ucode/lvgl/runtime.uc	2027-01-01 17:15:16.474626900 +0530
+--- a/ucode/lvgl/runtime.uc	2027-01-01 18:30:02.605464800 +0530
++++ b/ucode/lvgl/runtime.uc	2027-01-01 18:30:02.680282400 +0530
 @@ -1,11 +1,13 @@
  'use strict';
  
@@ -668,8 +668,8 @@ diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
 +	cursor.commit(app_config);
 +};
 diff -ruN a/ucode/lvgl/theme.uc b/ucode/lvgl/theme.uc
---- a/ucode/lvgl/theme.uc	2027-01-01 17:15:16.402354800 +0530
-+++ b/ucode/lvgl/theme.uc	2027-01-01 17:15:16.460070000 +0530
+--- a/ucode/lvgl/theme.uc	2027-01-01 18:30:02.607210300 +0530
++++ b/ucode/lvgl/theme.uc	2027-01-01 18:30:02.676091500 +0530
 @@ -1,8 +1,17 @@
  'use strict';
  
@@ -757,8 +757,8 @@ diff -ruN a/ucode/lvgl/theme.uc b/ucode/lvgl/theme.uc
 -export const C_SKY	= 0xc9d4ff;
 +export const C_SKY	= LIGHT ? 0x5b7bd6 : 0xc9d4ff;
 diff -ruN a/ucode/lvgl/widget.uc b/ucode/lvgl/widget.uc
---- a/ucode/lvgl/widget.uc	2027-01-01 17:15:16.402354800 +0530
-+++ b/ucode/lvgl/widget.uc	2027-01-01 17:15:16.474626900 +0530
+--- a/ucode/lvgl/widget.uc	2027-01-01 18:30:02.610377200 +0530
++++ b/ucode/lvgl/widget.uc	2027-01-01 18:30:02.682288600 +0530
 @@ -1,6 +1,7 @@
  'use strict';
  
@@ -1027,8 +1027,8 @@ diff -ruN a/ucode/lvgl/widget.uc b/ucode/lvgl/widget.uc
 +	return dialog;
 +};
 diff -ruN a/ucode-lv-obj.c b/ucode-lv-obj.c
---- a/ucode-lv-obj.c	2027-01-01 17:15:16.396416300 +0530
-+++ b/ucode-lv-obj.c	2027-01-01 17:15:16.427786400 +0530
+--- a/ucode-lv-obj.c	2027-01-01 18:30:02.602959800 +0530
++++ b/ucode-lv-obj.c	2027-01-01 18:30:02.642207100 +0530
 @@ -1039,6 +1039,162 @@
  	return ucv_boolean_new(true);
  }
@@ -1203,8 +1203,8 @@ diff -ruN a/ucode-lv-obj.c b/ucode-lv-obj.c
  	{ "on",			uc_lv_on },
 diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 --- a/ucode-lv-spi.c	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode-lv-spi.c	2027-01-01 17:15:16.427786400 +0530
-@@ -0,0 +1,1214 @@
++++ b/ucode-lv-spi.c	2027-01-01 18:30:02.646225900 +0530
+@@ -0,0 +1,1320 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-only
 + *
@@ -1264,11 +1264,12 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +/* a little shorter than the panel's 16.2 ms: the panel sets the pace, by the
 +   wait for the picture before */
 +#define FRAME_MS		14
-+#define TILE			8
-+#define PARTS_MAX		32
++#define TILE			4
++#define STRIP			80
++#define PARTS_MAX		48
 +/* a wide, flat part is sent in pieces of this many of the panel's rows: in one
 +   it would be too late for its first row before its last one is free */
-+#define PIECE_ROWS		64
++#define PIECE_ROWS		STRIP
 +#define PIECE_WAIT_NS		4000000
 +#define PIECES_MAX		(PARTS_MAX * (320 / PIECE_ROWS + 1))
 +/* what sending a part costs on top of its pixels */
@@ -1639,12 +1640,15 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	int i;
 +
 +	for (i = 0; i < tx.parts; i++) {
-+		const lv_area_t *a = &tx.part[i];
++		const lv_area_t *a = &tx.part[i], *was = i ? a - 1 : NULL;
 +		uint8_t ca[4] = { a->x1 >> 8, a->x1 & 0xff, a->x2 >> 8, a->x2 & 0xff };
 +		uint8_t ra[4] = { a->y1 >> 8, a->y1 & 0xff, a->y2 >> 8, a->y2 & 0xff };
 +
-+		dbi_cmd(0x2a, ca, sizeof(ca));
-+		dbi_cmd(0x2b, ra, sizeof(ra));
++		/* the panel keeps what the last part set */
++		if (!was || was->x1 != a->x1 || was->x2 != a->x2)
++			dbi_cmd(0x2a, ca, sizeof(ca));
++		if (!was || was->y1 != a->y1 || was->y2 != a->y2)
++			dbi_cmd(0x2b, ra, sizeof(ra));
 +
 +		at = edge ? edge + part_from(a) : 0;
 +
@@ -1760,36 +1764,138 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	return false;
 +}
 +
-+/* the parts of the dirty area that differ from what the panel has */
++/* how many tiles changed above and left of each corner: any area's count is
++   four reads */
++#define SUM_W			(480 / TILE + 1)
++static uint16_t sum[SUM_W][SUM_W];
++static int cuts;
++
++static int
++tiles_in(const lv_area_t *a)
++{
++	return sum[a->y2][a->x2] - sum[a->y1][a->x2] - sum[a->y2][a->x1] + sum[a->y1][a->x1];
++}
++
++/* the area (in tiles, its end not in it) without its unchanged edges, and what
++   it costs to send; nothing when nothing in it changed */
++static int64_t
++cut_trim(lv_area_t *a)
++{
++	lv_area_t e;
++
++	if (a->x1 >= a->x2 || a->y1 >= a->y2 || !tiles_in(a)) {
++		a->x2 = a->x1;
++
++		return 0;
++	}
++
++	for (e = *a, e.y2 = a->y1 + 1; !tiles_in(&e); e.y1++, e.y2++)
++		a->y1++;
++	for (e = *a, e.y1 = a->y2 - 1; !tiles_in(&e); e.y1--, e.y2--)
++		a->y2--;
++	for (e = *a, e.x2 = a->x1 + 1; !tiles_in(&e); e.x1++, e.x2++)
++		a->x1++;
++	for (e = *a, e.x1 = a->x2 - 1; !tiles_in(&e); e.x1--, e.x2--)
++		a->x2--;
++
++	return part_ns((size_t)(a->x2 - a->x1) * (a->y2 - a->y1) * TILE * TILE);
++}
++
++/* cut an area in two, or a band out of its middle, as long as the pieces take
++   less time than the whole */
++static int
++cut_add(lv_area_t *part, int n, lv_area_t a)
++{
++	lv_area_t p, q, m, got[3];
++	int64_t best = cut_trim(&a), c;
++	int i, k, found = 0;
++
++	if (!best)
++		return n;
++
++	for (i = a.x1 + 1; i < a.x2 && cuts > 0; i++) {
++		p = q = a;
++		p.x2 = q.x1 = i;
++		c = cut_trim(&p) + cut_trim(&q);
++
++		if (c < best) {
++			best = c;
++			got[0] = p;
++			got[1] = q;
++			found = 2;
++		}
++	}
++
++	for (i = a.y1 + 1; i < a.y2 && cuts > 0; i++) {
++		p = q = a;
++		p.y2 = q.y1 = i;
++		c = cut_trim(&p) + cut_trim(&q);
++
++		if (c < best) {
++			best = c;
++			got[0] = p;
++			got[1] = q;
++			found = 2;
++		}
++	}
++
++	for (i = a.y1 + 1; i < a.y2 && !found && cuts > 1; i++) {
++		for (k = i + 1; k < a.y2; k++) {
++			p = q = m = a;
++			p.y2 = m.y1 = i;
++			m.y2 = q.y1 = k;
++			c = cut_trim(&p) + cut_trim(&m) + cut_trim(&q);
++
++			if (c < best) {
++				best = c;
++				got[0] = p;
++				got[1] = m;
++				got[2] = q;
++				found = 3;
++			}
++		}
++	}
++
++	if (found) {
++		cuts -= found - 1;
++
++		for (i = 0; i < found; i++)
++			n = cut_add(part, n, got[i]);
++
++		return n;
++	}
++
++	part[n] = (lv_area_t){ a.x1 * TILE, a.y1 * TILE,
++			       LV_MIN(a.x2 * TILE, panel_w) - 1,
++			       LV_MIN(a.y2 * TILE, panel_h) - 1 };
++
++	return n + 1;
++}
++
++/* the parts of the dirty area that differ from what the panel has. In strips
++   across the way the panel reads, so that none waits long for it. */
 +static int
 +parts_find(const uint16_t *now, lv_area_t *part)
 +{
-+	int x, y, x2, y2, n = 0, was, i;
-+	lv_area_t run;
-+	bool open;
++	int w = (panel_w + TILE - 1) / TILE, h = (panel_h + TILE - 1) / TILE;
++	int x, y, n = 0, was, i, on;
 +
-+	for (x = dirty.x1 & ~(TILE - 1); x <= dirty.x2; x = x2) {
-+		x2 = LV_MIN(x + TILE, panel_w);
-+		open = false;
++	for (y = 0; y < h; y++) {
++		for (x = 0; x < w; x++) {
++			int px = x * TILE, py = y * TILE;
 +
-+		for (y = dirty.y1 & ~(TILE - 1); y <= dirty.y2; y = y2) {
-+			y2 = LV_MIN(y + TILE, panel_h);
-+
-+			if (!tile_changed(now, x, y, x2, y2)) {
-+				if (open)
-+					n = part_add(part, n, &run);
-+				open = false;
-+			} else if (open) {
-+				run.y2 = y2 - 1;
-+			} else {
-+				run = (lv_area_t){ x, y, x2 - 1, y2 - 1 };
-+				open = true;
-+			}
++			on = px <= dirty.x2 && px + TILE > dirty.x1 &&
++			     py <= dirty.y2 && py + TILE > dirty.y1 &&
++			     tile_changed(now, px, py, LV_MIN(px + TILE, panel_w),
++					  LV_MIN(py + TILE, panel_h));
++			sum[y + 1][x + 1] = on + sum[y][x + 1] + sum[y + 1][x] - sum[y][x];
 +		}
-+
-+		if (open)
-+			n = part_add(part, n, &run);
 +	}
++
++	cuts = PARTS_MAX - (w + STRIP / TILE - 1) / (STRIP / TILE);
++
++	for (x = 0; x < w; x += STRIP / TILE)
++		n = cut_add(part, n, (lv_area_t){ x, 0, LV_MIN(x + STRIP / TILE, w), h });
 +
 +	/* parts that grew may go together now */
 +	do {
@@ -2420,8 +2526,8 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	return ts_irq_fd >= 0 ? ucv_int64_new(ts_irq_fd) : NULL;
 +}
 diff -ruN a/ucode-lv.c b/ucode-lv.c
---- a/ucode-lv.c	2027-01-01 17:15:16.406557000 +0530
-+++ b/ucode-lv.c	2027-01-01 17:15:16.443625800 +0530
+--- a/ucode-lv.c	2027-01-01 18:30:02.611382000 +0530
++++ b/ucode-lv.c	2027-01-01 18:30:02.646225900 +0530
 @@ -4,6 +4,7 @@
   * Copyright (C) 2026 John Crispin <john@phrozen.org>
   */
@@ -2959,8 +3065,8 @@ diff -ruN a/ucode-lv.c b/ucode-lv.c
 +void uclv_display_set(lv_display_t *d) { display = d; }
 +void uclv_indev_set(lv_indev_t *d) { indev = d; }
 diff -ruN a/ucode-lv.h b/ucode-lv.h
---- a/ucode-lv.h	2027-01-01 17:15:16.396416300 +0530
-+++ b/ucode-lv.h	2027-01-01 17:15:16.427786400 +0530
+--- a/ucode-lv.h	2027-01-01 18:30:02.598871200 +0530
++++ b/ucode-lv.h	2027-01-01 18:30:02.646225900 +0530
 @@ -79,4 +79,15 @@
  const lv_image_dsc_t *uclv_image(size_t index);
  size_t uclv_image_add(const lv_image_dsc_t *dsc);
