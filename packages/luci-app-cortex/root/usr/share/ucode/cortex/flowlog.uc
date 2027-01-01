@@ -1,6 +1,6 @@
 // The connections of the devices, for Insights > Flows (cortex-apps feeds it;
 // tested by ci/apps-test.js). Only while it is turned on, only in memory: the
-// newest CHUNKS * CHUNK finished ones (with 1 GB of memory twice as many) and those still open.
+// newest CHUNKS * CHUNK finished ones and those still open.
 //
 // A line: "last first dir local remote proto port from in out app name via why", dir
 // "o" (a device opened it) or "i" (somebody on the Internet did), app as in
@@ -12,7 +12,7 @@
 'use strict';
 
 export const CHUNK = 500;
-export const CHUNKS = 100;
+export const CHUNKS = 200;  // (14 MB with 100,000 in it)
 
 // an answer over ubus has at most 1 MB: so much of it for the open ones
 const BYTES = 350000;
