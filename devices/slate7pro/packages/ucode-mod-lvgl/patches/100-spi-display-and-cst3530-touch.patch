@@ -1,6 +1,6 @@
 diff -ruN a/CMakeLists.txt b/CMakeLists.txt
---- a/CMakeLists.txt	2026-12-18 17:03:54.397307400 +0530
-+++ b/CMakeLists.txt	2026-12-18 17:01:44.337659100 +0530
+--- a/CMakeLists.txt	2026-10-26 20:49:41.000000000 +0530
++++ b/CMakeLists.txt	2027-01-01 14:45:29.944365500 +0530
 @@ -62,6 +62,7 @@
    ucode-lv.c
    ucode-lv-obj.c
@@ -10,8 +10,8 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
  
  SET_TARGET_PROPERTIES(lv_lib PROPERTIES OUTPUT_NAME lv PREFIX "")
 diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
---- a/ucode/lvgl/runtime.uc	2026-12-18 17:03:54.392877700 +0530
-+++ b/ucode/lvgl/runtime.uc	2026-12-18 17:04:00.142934500 +0530
+--- a/ucode/lvgl/runtime.uc	2026-10-26 20:49:41.000000000 +0530
++++ b/ucode/lvgl/runtime.uc	2027-01-01 14:45:30.001950600 +0530
 @@ -88,6 +88,21 @@
  function backlight_init() {
  	let found = glob('/sys/class/backlight/*');
@@ -34,10 +34,25 @@ diff -ruN a/ucode/lvgl/runtime.uc b/ucode/lvgl/runtime.uc
  	if (!length(found))
  		return;
  
+@@ -270,11 +285,11 @@
+  * For a caller already outside lv_timer_handler, such as the ubus object.
+  */
+ export function runtime_wake() {
+-	if (mode == ST_AWAKE) {
+-		activity_mark();
++	/* also when it was idle, or the next idle check locks it again */
++	activity_mark();
+ 
++	if (mode == ST_AWAKE)
+ 		return;
+-	}
+ 
+ 	wake_run();
+ };
 diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 --- a/ucode-lv-spi.c	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode-lv-spi.c	2026-12-18 17:01:34.257882200 +0530
-@@ -0,0 +1,518 @@
++++ b/ucode-lv-spi.c	2027-01-01 14:45:30.001950600 +0530
+@@ -0,0 +1,528 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-only
 + *
@@ -77,7 +92,10 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +#include "ucode-lv.h"
 +
 +#define SPI_DEFAULT_SPEED	40000000
-+#define CST_FRAME_LEN		9
++#define CST_HEAD_LEN		4	/* checksum, 0xff, number of contacts */
++#define CST_POINT_LEN		5
++#define CST_MAX_POINTS		5
++#define CST_FRAME_LEN		(CST_HEAD_LEN + CST_MAX_POINTS * CST_POINT_LEN)
 +#define CST_MAX_X		240
 +#define CST_MAX_Y		320
 +
@@ -440,6 +458,7 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	bool poll = ts_down || ts_irq_fd < 0;
 +	int32_t x, y, t;
 +	uint16_t sum;
++	int i, n;
 +
 +	/* the line falls for every frame the controller has ready */
 +	while (ts_irq_fd >= 0 && read(ts_irq_fd, &ev, sizeof(ev)) == sizeof(ev))
@@ -449,9 +468,15 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +		bool down = false;
 +
 +		if (cst_frame(f) == 0) {
-+			sum = 0x55 + f[4] + f[5] + f[6] + f[7] + f[8];
++			/* the checksum covers every contact; the first one counts */
++			n = (f[3] & 0x0f) + (f[3] >> 4);
++			sum = 0x55;
 +
-+			if ((uint16_t)(f[0] | f[1] << 8) == sum) {
++			for (i = 0; n <= CST_MAX_POINTS && i < n * CST_POINT_LEN; i++)
++				sum += f[CST_HEAD_LEN + i];
++
++			if (n > 0 && n <= CST_MAX_POINTS && f[2] == 0xff &&
++			    (uint16_t)(f[0] | f[1] << 8) == sum) {
 +				x = f[4] | (f[7] & 0x0f) << 8;
 +				y = f[5] | (f[7] & 0xf0) << 4;
 +
@@ -557,9 +582,21 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	return ucv_boolean_new(true);
 +}
 diff -ruN a/ucode-lv.c b/ucode-lv.c
---- a/ucode-lv.c	2026-12-18 17:03:54.390870200 +0530
-+++ b/ucode-lv.c	2026-12-18 17:01:44.224248900 +0530
-@@ -1123,6 +1123,8 @@
+--- a/ucode-lv.c	2026-10-26 20:49:41.000000000 +0530
++++ b/ucode-lv.c	2027-01-01 14:45:30.001950600 +0530
+@@ -88,8 +88,10 @@
+ 	if (lv_ready)
+ 		return ucv_boolean_new(true);
+ 
+-	lv_tick_set_cb(uclv_tick);
+ 	lv_init();
++	/* NeoPhoenix: after lv_init(), which clears it. The DRM backend sets its
++	   own; without it LVGL's time stands still: no touch, no redraw */
++	lv_tick_set_cb(uclv_tick);
+ 
+ 	lv_ready = true;
+ 
+@@ -1123,6 +1125,8 @@
  static const uc_function_list_t global_fns[] = {
  	{ "init",		uc_lv_init },
  	{ "display_drm",	uc_lv_display_drm },
@@ -568,7 +605,7 @@ diff -ruN a/ucode-lv.c b/ucode-lv.c
  	{ "indev_evdev",	uc_lv_indev_evdev },
  	{ "touch_calibrate",	uc_lv_touch_calibrate },
  	{ "touch_swap_axes",	uc_lv_touch_swap_axes },
-@@ -1290,3 +1292,9 @@
+@@ -1290,3 +1294,9 @@
  		ucv_object_add(scope, constants[i].name,
  			       ucv_int64_new(constants[i].value));
  }
@@ -579,8 +616,8 @@ diff -ruN a/ucode-lv.c b/ucode-lv.c
 +void uclv_display_set(lv_display_t *d) { display = d; }
 +void uclv_indev_set(lv_indev_t *d) { indev = d; }
 diff -ruN a/ucode-lv.h b/ucode-lv.h
---- a/ucode-lv.h	2026-12-18 17:03:54.388857600 +0530
-+++ b/ucode-lv.h	2026-12-18 17:01:44.291387500 +0530
+--- a/ucode-lv.h	2026-10-26 20:49:41.000000000 +0530
++++ b/ucode-lv.h	2027-01-01 14:45:29.968620900 +0530
 @@ -79,4 +79,12 @@
  const lv_image_dsc_t *uclv_image(size_t index);
  size_t uclv_image_add(const lv_image_dsc_t *dsc);

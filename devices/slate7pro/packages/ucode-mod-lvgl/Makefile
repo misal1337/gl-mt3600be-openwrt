@@ -4,7 +4,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ucode-mod-lvgl
-PKG_RELEASE:=100
+PKG_RELEASE:=101
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/blogic/ucode-mod-lvgl.git
