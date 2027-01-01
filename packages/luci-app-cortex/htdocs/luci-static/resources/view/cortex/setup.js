@@ -206,7 +206,7 @@ return view.extend({
 		this.dev = st?.flavour == 'dev';
 		this.ppe = st?.ppe || { driver: false, active: false, next: null, recovered: false };
 
-		const net = cidr ? set.ip2n(lanIp) & ((0xffffffff << (32 - +lanBits)) >>> 0) : null;
+		const net = cidr ? (set.ip2n(lanIp) & ((0xffffffff << (32 - +lanBits)) >>> 0)) >>> 0 : null;
 		const aps = this.radios.map((d) => this.apOf(d['.name']));
 		const companion = w ? uci.get('network', `${w['.name']}6`) : null;
 		const [ wport, wvid ] = String(w?.device || '').split('.');
@@ -699,8 +699,8 @@ return view.extend({
 					if (!set.IP4.test(v.address) || (v.address == last[0] && v.mask == last[1]))
 						return;
 
-					const oldNet = set.ip2n(last[0]) & ((0xffffffff << (32 - +last[1])) >>> 0);
-					const newNet = set.ip2n(v.address) & ((0xffffffff << (32 - +v.mask)) >>> 0);
+					const oldNet = (set.ip2n(last[0]) & ((0xffffffff << (32 - +last[1])) >>> 0)) >>> 0;
+					const newNet = (set.ip2n(v.address) & ((0xffffffff << (32 - +v.mask)) >>> 0)) >>> 0;
 					const size = 2 ** (32 - +v.mask);
 
 					[ 'start', 'end' ].forEach((k) => {
@@ -722,7 +722,7 @@ return view.extend({
 				if (!this.dhcpSid || gwOff())
 					return;
 
-				const net = set.ip2n(v.address) & ((0xffffffff << (32 - +v.mask)) >>> 0);
+				const net = (set.ip2n(v.address) & ((0xffffffff << (32 - +v.mask)) >>> 0)) >>> 0;
 
 				set.put('dhcp', this.dhcpSid, 'ignore', v.dhcp ? null : '1');
 

@@ -328,6 +328,27 @@ const sec = (conf, sid) => uci.get(conf, sid);
 	check(sec('network', 'wan') == null, 'gateway mode: no wan');
 }
 
+/* ---- 3b. the same in 192.168.x: bitwise & is signed from 128.0.0.0 up ---- */
+{
+	uci = new Uci(FRESH);
+	tasks.length = 0;
+	const w = wizard();
+
+	w.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+	confirm(w, 'local', { start: '192.168.1.2', end: '192.168.1.249' });
+	w.stageAll();
+	check(sec('dhcp', 'lan').start == '2' && sec('dhcp', 'lan').limit == '248', `DHCP range in 192.168.x (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
+
+	uci = new Uci(FRESH);
+	tasks.length = 0;
+	const x = wizard();
+
+	x.prepare(loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE }));
+	confirm(x, 'local', { address: '192.168.50.1', mask: '24', start: '192.168.50.100', end: '192.168.50.249' });
+	x.stageAll();
+	check(sec('dhcp', 'lan').start == '100' && sec('dhcp', 'lan').limit == '150', `DHCP range after a move in 192.168.x (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
+}
+
 /* ---- 4. re-run on a set-up router, everything kept; dev flavour ---- */
 {
 	const SETUP = JSON.parse(JSON.stringify(FRESH));
