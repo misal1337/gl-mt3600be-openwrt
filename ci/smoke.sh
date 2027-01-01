@@ -382,8 +382,12 @@ S 'ubus call cortex.extra upstream6 "{\"action\":\"status\",\"host\":\"1.2.3.4;r
 grep -q '"ok": false' "$W/u6.txt" || bad "upstream6 accepted a bad address"
 S 'ls /var/run/cortex-upstream6.pw 2>/dev/null' | grep -q . && bad "upstream6 left the password file"
 S '/usr/libexec/cortex-tailscale-keep status' | grep -qx unsupported || bad "tailscale keep should be unsupported off the Beryl"
+log "LuCI's flash page installs no firmware; backup, restore and reset stay"
+S 'mkdir -p /tmp/fl && cd /tmp/fl && cp /www/luci-static/resources/view/system/flash.js /usr/share/rpcd/acl.d/luci-mod-system.json .; cat > s.sh' < "$TOP/packages/luci-app-cortex/root/etc/uci-defaults/99_neophoenix-flash"
+S 'cd /tmp/fl; sh s.sh /tmp/fl; sh s.sh /tmp/fl; echo "button off=$(grep -c "if(false){o=ss.option(form.Button,.sysupgrade" flash.js) install=$(grep "sbin/sysupgrade .*firmware.bin" luci-mod-system.json | grep -vc -e --test) test=$(grep -c "sysupgrade --test /tmp/firmware.bin" luci-mod-system.json) restore=$(grep -c "restore-backup" luci-mod-system.json) reset=$(grep -c "handleFirstboot" flash.js)"; jsonfilter -i luci-mod-system.json -e "@[\"luci-mod-system-flash\"].description"; rm -rf /tmp/fl' > "$W/fl.txt" 2>&1; cat "$W/fl.txt"
+grep -q "^button off=1 install=0 test=1 restore=1 reset=[1-9]" "$W/fl.txt" && grep -q "Grant access" "$W/fl.txt" && ! grep -q "can still\|could not" "$W/fl.txt" || bad "LuCI's flash page: firmware install not removed cleanly"
 log "SSL renewal N days before expiry: acme.sh's next renewal time moves to the certificate's end minus 5 days"
-S 'apk add openssl-util >/dev/null 2>&1; mkdir -p /etc/acme/rn.example.com_ecc; cd /etc/acme/rn.example.com_ecc
+S 'for i in 1 2 3 4; do apk add openssl-util >/dev/null 2>&1; openssl version >/dev/null 2>&1 && break; sleep 8; done; mkdir -p /etc/acme/rn.example.com_ecc; cd /etc/acme/rn.example.com_ecc
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 20 -subj /CN=rn.example.com -keyout /tmp/rn.key -out rn.example.com.cer 2>/dev/null
 	printf "Le_Domain=%s\nLe_NextRenewTime=%s\n" rn.example.com 1 > rn.example.com.conf
 	uci -q batch <<EOB
