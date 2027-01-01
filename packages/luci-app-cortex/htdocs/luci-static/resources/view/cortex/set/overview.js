@@ -83,7 +83,7 @@ return view.extend(Object.assign({}, inet.mixin, vpnlist.mixin, {
 
 		const ssids = {};
 
-		uci.sections('wireless', 'wifi-iface').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
+		uci.sections('wireless', 'wifi-iface').filter((s) => !set.idleUplink(s)).forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
 
 		const wg = uci.sections('network', 'interface').filter((s) => s.proto == 'wireguard');
 		/* VPN Server: WireGuard that waits for clients; tunnels to a VPN service are networks */
