@@ -85,6 +85,8 @@ while IFS= read -r f; do
 done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/tests/*')
 
 # the Dynamic DNS form: what is typed, as ddns-scripts needs it
+# made on Windows, a new script has no executable bit, and would not run
+git -C "$TOP" ls-files -s -- 'packages/*/root/etc/init.d/*' 'packages/*/root/usr/sbin/*' | grep -v '^100755' && { echo "== not executable (git update-index --chmod=+x)"; bad=1; }
 timeout 60 sh "$TOP/ci/roam-test.sh" || { echo "== the repeater's roaming"; bad=1; }
 timeout 60 sh "$TOP/packages/luci-app-cortex/tests/keep/keep.sh" || { echo "== the traffic history over a reboot"; bad=1; }
 node "$TOP/ci/apps-test.js" || { echo "== the app counter"; bad=1; }
