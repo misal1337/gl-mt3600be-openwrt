@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+# The repeater's first connection after a restart (/usr/sbin/neophoenix-join):
+# before travelmate (25), which waits for it.
+START=24
+
+boot() {
+	/etc/init.d/travelmate enabled && [ "$(uci -q get travelmate.global.trm_enabled)" = 1 ] || return 0
+	/usr/sbin/neophoenix-join boot </dev/null >/dev/null 2>&1 &
+}
+
+start() { return 0; }

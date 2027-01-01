@@ -9,6 +9,11 @@
 # one, when it is fresh), its interface is switched on once, and travelmate
 # starts when there is an address: it finds the connection and only looks
 # after it. When none comes up in 20 s, travelmate goes on with its own order (neophoenix-repeater.sh).
+#
+# neophoenix-join boot: after a restart the radios cannot scan while they pick
+# a channel for the router's own network (6 GHz: 16 s), and travelmate, finding
+# nothing, tries again only a minute later. So it waits here until a scan works.
+# Several saved networks: their order is travelmate's, from then on.
 ID=$1
 [ -n "$ID" ] || exit 1
 LOCKF=/var/run/neophoenix-join.pid
@@ -19,6 +24,40 @@ set -- lib
 . /usr/sbin/neophoenix-roam
 log() { logger -t neophoenix-join "$*"; }
 S=$(uci -q show wireless | sed -n "s/^wireless\.\([^.]*\)\.mode='sta'$/\1/p")
+
+# can the radio of this section scan now
+ready() {
+	local dev
+	dev=$(ubus -S call network.wireless status "{\"device\":\"$(uci -q get "wireless.$1.device")\"}" 2>/dev/null | jsonfilter -q -e "@.*.interfaces[*].ifname" | head -n1)
+	[ -n "$dev" ] && iw dev "$dev" scan freq "$(band_freqs "$dev" "$2" | cut -d, -f1)" ap-force >/dev/null 2>&1
+}
+
+if [ "$ID" = boot ]; then
+	ids=$(for s in $S; do case $s in *_[256]g) echo "${s%_*}" ;; *) echo "$s" ;; esac; done | sort -u)
+	[ -n "$ids" ] || { rm -f $LOCKF; exit 0; }
+	[ "$(echo "$ids" | wc -l)" = 1 ] && one=$ids || one=
+	i=0 found=
+	while [ $i -lt 70 ] && mine; do
+		i=$((i + 1))
+		sleep 1
+		for b in 6 5 2; do
+			for s in $S; do
+				[ "$(uci -q get "wireless.$(uci -q get "wireless.$s.device").band")" = $b"g" ] || continue
+				ready "$s" $b || break 2
+				[ -n "$one" ] || continue
+				case $b in 6) min=-75 ;; 5) min=-78 ;; *) min=-90 ;; esac
+				lv=$(look_at "$s" "$(uci -q get "wireless.$s.ssid")" $b)
+				[ -n "$lv" ] && [ "$lv" -ge $min ] && { found=$s; break 3; }
+			done
+			[ $b != 2 ] || break 2
+		done
+	done
+	mine || exit 0
+	log "after the restart: the radios can scan (${i} s)"
+	# not in range, or several: travelmate looks now
+	[ -n "$found" ] || { rm -f $LOCKF; exit 0; }
+	ID=$one
+fi
 
 /etc/init.d/travelmate stop
 

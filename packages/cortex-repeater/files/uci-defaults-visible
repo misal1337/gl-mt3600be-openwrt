@@ -300,7 +300,7 @@ if [ -f "$T" ] && ! grep -q 'neophoenix-join' "$T"; then
 		$0 == "\ttrm_active=\"1\"" {
 			print "\t# NeoPhoenix: not while neophoenix-join connects"
 			print "\tlocal np_join=\"\" np_wait=0"
-			print "\twhile [ \"${np_wait}\" -lt 40 ] && read -r np_join 2>/dev/null </var/run/neophoenix-join.pid && [ -d \"/proc/${np_join:-x}\" ]; do"
+			print "\twhile [ \"${np_wait}\" -lt 90 ] && read -r np_join 2>/dev/null </var/run/neophoenix-join.pid && [ -d \"/proc/${np_join:-x}\" ]; do"
 			print "\t\tsleep 1"
 			print "\t\tnp_wait=$((np_wait + 1))"
 			print "\tdone"
