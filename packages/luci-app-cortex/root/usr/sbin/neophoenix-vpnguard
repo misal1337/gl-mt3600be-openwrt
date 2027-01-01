@@ -100,6 +100,20 @@ tunnel_all_off() { # $1: wireguard, amneziawg or openvpn, $2: its interface
 	rm -rf "$T"
 }
 
+# The same the other way round; $3: 1 turns its Kill Switch on as well
+tunnel_all_on() {
+	local p T=/tmp/neophoenix-vpnon
+	uci -q -t "$T" delete "network.$2.route_allowed_ips"
+	[ "$3" = 1 ] && uci -t "$T" set "network.$2.cortex_killswitch=1"
+	[ "$1" = wireguard ] && for p in $(uci -q show network | sed -n "s/^network\.\([^=]*\)=wireguard_$2$/\1/p"); do
+		case " $(uci -q get "network.$p.allowed_ips") " in
+		*" 0.0.0.0/0 "*|*" ::/0 "*) uci -t "$T" set "network.$p.route_allowed_ips=1" ;;
+		esac
+	done
+	uci -t "$T" commit network
+	rm -rf "$T"
+}
+
 # A restart (also after an update or a power cut) is the way out when a VPN
 # took the Internet or the router away: Route All starts off. Kept on: the
 # VPN chosen on the VPN page, and one with the Kill Switch, whose devices
@@ -521,6 +535,34 @@ off)
 		*) exit 1 ;;
 		esac
 		log "VPN: Route All of $2 $3 turned off from the dashboard"
+	) 9>/tmp/neophoenix-vpnguard.lock || exit 1
+	sleep 1
+	later
+	;;
+on)
+	# Route All of a tunnel on (the touchscreen), as the switch on the VPN page:
+	# the one that carries all traffic hands it over and stays connected, its
+	# Kill Switch comes along
+	case "$2" in wireguard|amneziawg|openvpn) ;; *) exit 1 ;; esac
+	[ "$(uci -q get "network.$3.proto")" = "$2" ] && [ "$(uci -q get "network.$3.disabled")" != 1 ] || exit 1
+	rm -f "$STATUS"
+	(
+		flock -x 9
+		run=$(active | head -n1)
+		[ "$run" = "$2 $3" ] && exit 0
+		case "$run" in
+		tailscale\ *) ts_exit_off ;;
+		?*)
+			tunnel_all_off ${run%% *} "${run#* }"
+			[ "$(uci -q get "network.${run#* }.cortex_killswitch")" = 1 ] && ks=1 || ks= ;;
+		esac
+		tunnel_all_on "$2" "$3" "$ks"
+		# netifd must see the new settings before the tunnels start again
+		ubus call network reload
+		case "$run" in tailscale\ *|"") ;; *) ifup "${run#* }" ;; esac
+		ifup "$3"
+		/usr/sbin/neophoenix-killswitch apply >/dev/null 2>&1
+		log "VPN: Route All of $2 $3 turned on from the touchscreen${run:+, $run handed it over}"
 	) 9>/tmp/neophoenix-vpnguard.lock || exit 1
 	sleep 1
 	later
