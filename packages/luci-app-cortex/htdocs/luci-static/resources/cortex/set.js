@@ -19,7 +19,9 @@
 const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callRadios = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
-const callFreqs = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { 'results': [] } });
+/* not iwinfo's own list unless ours fails: rpcd mixes the flags of both bands up */
+const callFreqs = rpc.declare({ object: 'cortex.extra', method: 'freqlist', params: [ 'device' ], expect: { '': {} } });
+const callFreqsIw = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { 'results': [] } });
 const callPowers = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params: [ 'device' ], expect: { 'results': [] } });
 const callPortsRaw = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts', expect: { 'result': [] } });
 /* the built-in ports in name order everywhere (eth0 before eth1, lan2 before lan10) */
@@ -620,7 +622,12 @@ const PRO_NAME = { proton: 'Proton VPN', nord: 'NordVPN', pia: 'PIA VPN', mullva
 /* an IP address or subnet and nothing else */
 const IPTXT = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f]{0,4}:[0-9a-f:]*:[0-9a-f:]*)(\/\d+)?$/i;
 
+/* a WiFi network's security, for people */
+const SEC_NAME = { psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open'),
+	wpa: 'WPA Enterprise', wpa2: 'WPA2 Enterprise', wpa3: 'WPA3 Enterprise', 'wpa3-mixed': 'WPA2/WPA3 Enterprise' };
+
 return baseclass.extend({
+	SEC_NAME: SEC_NAME,
 	Form: Form,
 	IP4: IP4,
 	ip2n: ip2n,
@@ -640,7 +647,7 @@ return baseclass.extend({
 	ifaces: () => quiet(callIfaces(), []),
 	leases: () => quiet(callLeases(), {}),
 	radios: () => quiet(callRadios(), {}),
-	freqs: (dev) => quiet(callFreqs(dev), []).then((fl) => inBand(fl, uci.get('wireless', dev, 'band'))),
+	freqs: (dev) => quiet(callFreqs(dev), null).then((r) => r?.ok ? r.results : quiet(callFreqsIw(dev), [])).then((fl) => inBand(fl, uci.get('wireless', dev, 'band'))),
 	inBand: inBand,
 	famOf: famOf,
 	famsOf: famsOf,

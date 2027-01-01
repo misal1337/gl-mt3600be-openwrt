@@ -110,6 +110,23 @@ return baseclass.extend({
 		return '';
 	},
 
+	/* a free /24 for a new local network, beside the LAN's own: 10.10.10.1/24 for
+	   a router at 10.10.1.1, 192.168.10.1/24 for one at 192.168.8.1 */
+	freeNet() {
+		const lan = /^(10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./.exec(set.subnet(uci.get('network', 'lan')) || '')?.[1];
+
+		for (let base of [ lan, '192.168', '10.10' ].filter(Boolean))
+			for (let step of [ 10, 1 ])
+				for (let i = 10; i < 255; i += step) {
+					const c = `${base}.${i}.1/24`;
+
+					if (!this.clash(c))
+						return c;
+				}
+
+		return '';
+	},
+
 	freeName() {
 		for (let i = 0; ; i++)
 			if (!uci.get('network', `wg${i}`))

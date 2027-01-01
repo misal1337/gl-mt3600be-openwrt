@@ -432,24 +432,24 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-frow:has(.u-cards-wrap) { grid-template-columns: clamp(120px, 24%, 256px) minmax(0, 1fr); }
 .u-cards { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .u-cards-desc { max-width: 720px; margin-top: 8px; color: var(--u-t2); font-size: 12px; line-height: 18px; }
-.u-card { position: relative; display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 150px; padding: 8px 36px 8px 10px; border: 1px solid var(--u-n04); border-radius: 8px; background: var(--u-page); color: var(--u-t1); cursor: pointer; transition: border-color .1s linear, background-color .1s linear; }
-.u-card > input { position: absolute; opacity: 0; pointer-events: none; }
-.u-card:hover { border-color: var(--u-n06); }
-.u-card:has(> input:checked) { border-color: var(--u-blue); background: var(--u-blue-tint); }
-.u-card:has(> input:focus-visible) { outline: 2px solid var(--u-blue); outline-offset: 2px; }
-/* the drawer sections (app.css .u-card.u-psec) share the class name: not option cards */
-.u-card.u-psec { display: block; padding: 16px; border: 0; background: var(--u-card); cursor: auto; transition: none; }
-.u-card.u-fdis { color: var(--u-t3); cursor: not-allowed; opacity: .6; }
+/* only inside .u-cards: app.css has a .u-card of its own (panels, Insights), and this
+   file is loaded on those pages too */
+.u-cards > .u-card { position: relative; display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 150px; padding: 8px 36px 8px 10px; border: 1px solid var(--u-n04); border-radius: 8px; background: var(--u-page); color: var(--u-t1); cursor: pointer; transition: border-color .1s linear, background-color .1s linear; }
+.u-cards > .u-card > input { position: absolute; opacity: 0; pointer-events: none; }
+.u-cards > .u-card:hover { border-color: var(--u-n06); }
+.u-cards > .u-card:has(> input:checked) { border-color: var(--u-blue); background: var(--u-blue-tint); }
+.u-cards > .u-card:has(> input:focus-visible) { outline: 2px solid var(--u-blue); outline-offset: 2px; }
+.u-cards > .u-card.u-fdis { color: var(--u-t3); cursor: not-allowed; opacity: .6; }
 .u-card-ic { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--u-n02); color: var(--u-t2); }
 .u-card-ic .cx-icon { width: 18px; height: 18px; }
-.u-card:has(> input:checked) .u-card-ic { background: var(--u-blue); color: #fff; }
+.u-cards > .u-card:has(> input:checked) .u-card-ic { background: var(--u-blue); color: #fff; }
 .u-card-txt { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 18px; white-space: nowrap; }
 .u-card-txt > strong { font-weight: 600; }
 .u-card-txt > span { color: var(--u-t2); font-size: 12px; }
 .u-card-tick { position: absolute; top: 50%; right: 10px; margin-top: -9px; display: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--u-blue); color: #fff; }
 .u-card-tick .cx-icon { width: 11px; height: 11px; stroke-width: 3; }
-.u-card:has(> input:checked) .u-card-tick { display: grid; }
-@media (max-width: 600px) { .u-card { flex: 1 1 100%; } }
+.u-cards > .u-card:has(> input:checked) .u-card-tick { display: grid; }
+@media (max-width: 600px) { .u-cards > .u-card { flex: 1 1 100%; } }
 
 /* WAN editor (cortex/wanform.js): string lists with an add line, Dynamic DNS */
 .u-wlist-items:not(:empty) { display: grid; gap: 4px; margin-bottom: 6px; }
@@ -764,6 +764,10 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
    title starts beside it */
 @media (max-width: 768px) {
 	body.u-k-set .u-set > .u-sbox:first-child > .u-sbox-h { padding-left: 22px; }
+	/* a box without a title starts with its table: the heading clears the menu button too */
+	body.u-k-set .u-set > .u-sbox:first-child:not(:has(> .u-sbox-h)) tr:first-child > th:first-child,
+	body.u-k-set .u-set > .u-stbl-wrap:first-child tr:first-child > th:first-child { padding-left: 30px; }
+	body.u-k-set .u-set > .u-sbox:first-child .u-zd { padding-left: 12px; }
 }
 
 /* VPN page: pin a tunnel's Route All to the Dashboard */

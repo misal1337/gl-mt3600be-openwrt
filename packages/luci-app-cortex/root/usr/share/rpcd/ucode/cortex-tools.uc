@@ -60,7 +60,15 @@ function drives() {
 	const out = [];
 	/* nothing plugged in: no need to look into every partition */
 	if (!length(filter(lsdir('/sys/block') ?? [], (n) => match(n, /^(sd|mmcblk|nvme)/)))) return out;
-	for (let l in split(sh('block info'), '\n')) {
+	const info = split(sh('block info'), '\n');
+	/* the disk the firmware runs from (eMMC: Flint 2, Slate 7 Pro): its partitions
+	   are the router's own, unless one was mounted under /mnt by hand */
+	let sys = null;
+	for (let l in info) {
+		const m = match(l, /^\/dev\/(mmcblk[0-9]+|nvme[0-9]+n[0-9]+|sd[a-z]+)p?[0-9]*:.* MOUNT="\/(rom)?"/);
+		if (m) sys = m[1];
+	}
+	for (let l in info) {
 		const m = match(l, /^(\/dev\/(sd[a-z]+[0-9]*|mmcblk[0-9]+p[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)):(.*)$/);
 		if (!m) continue;
 		const kv = {};
@@ -69,6 +77,7 @@ function drives() {
 			if (x) kv[x[1]] = x[2];
 		}
 		if (!kv.TYPE || kv.TYPE == 'swap') continue;
+		if (sys && match(substr(m[1], 5 + length(sys)), /^p?[0-9]*$/) && substr(m[1], 5, length(sys)) == sys && index(kv.MOUNT ?? '', '/mnt') != 0) continue;
 		const d = { dev: m[1], label: kv.LABEL ?? null, fs: kv.TYPE, mount: kv.MOUNT ?? null, size: null, free: null };
 		if (d.mount) {
 			const df = split(trim(sh(`df -k ${q(d.mount)} | tail -n 1`)), /\s+/);

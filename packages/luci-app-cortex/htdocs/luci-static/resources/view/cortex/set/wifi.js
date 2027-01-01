@@ -53,8 +53,7 @@ const SEC = [
 	[ 'owe', _('Enhanced Open (No Password)') ],
 	[ 'none', _('Open (No Password)') ]
 ];
-const SEC_NAME = { psk: 'WPA', psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open'),
-	wpa: 'WPA Enterprise', wpa2: 'WPA2 Enterprise', wpa3: 'WPA3 Enterprise', 'wpa3-mixed': 'WPA2/WPA3 Enterprise' };
+const SEC_NAME = set.SEC_NAME;
 
 /* hostapd's PMF default for each protocol (netifd) */
 const PMF = { psk2: '0', 'sae-mixed': '1', sae: '2', owe: '2' };
@@ -116,6 +115,7 @@ return view.extend({
 		this.countries = (cl || []).filter((c) => c?.iso3166 && c.iso3166 != '00');
 		this.aiPage = aiPage;
 		this.cpEdit = {};
+		this.rEdit = {};
 		this.freq = {};
 		uci.sections('wireless', 'wifi-device').forEach((d, i) => this.freq[d['.name']] = (freqs || [])[i] || []);
 		this.snap = snap;
@@ -127,6 +127,9 @@ return view.extend({
 		/* the editors open in the drawer over the list (deep links too) */
 		this.list();
 		if (m) this.editRadio(m[1]); else if (hash == '#new') this.edit(null); else if (hash == '#password') this.wifiPassword();
+		/* #edit=<wifi-iface>: the network it belongs to (from Overview) */
+		const ed = /^#edit=([\w.@[\]-]+)$/.exec(hash)?.[1], eg = ed && this.groups().find((g) => g.mode == 'ap' && g.ifaces.some((s) => s['.name'] == ed));
+		if (eg) this.edit(eg);
 		/* the top bar's button while this page is open: only the hash changes */
 		window.addEventListener('hashchange', () => { if (location.hash == '#password') this.wifiPassword(); });
 
@@ -241,9 +244,9 @@ return view.extend({
 				[ _('Security'), (g) => g.mode == 'ap' || g.mode == 'sta' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ]
 			], groups, (g) => g.mode == 'ap' ? this.edit(g) : location.href = L.url(g.mode == 'sta' ? 'admin/settings/repeater' : 'admin/network/wireless'),
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ devs.length && [ _('Create New'), () => this.edit(null) ], devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
-			devs.length ? this.radiosBox(devs) : '',
+			devs.length ? this.radiosBox(this.drafted(devs)) : '',
 			devs.length ? this.plan(devs) : '',
-			devs.length ? this.globals(devs) : '',
+			devs.length ? this.globals(this.drafted(devs)) : '',
 			set.links([ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ])
 		]);
 	},
@@ -554,8 +557,8 @@ return view.extend({
 	 * UniFi's "Default WiFi Speeds": Maximum Speed (the widest width each
 	 * radio can use: 40 MHz on 2.4 GHz, 160 MHz on 5 GHz where available),
 	 * Conservative (20 and 40 MHz: the most compatible, least interference)
-	 * or Custom (each band's width picked below). A pick is staged at once
-	 * (Apply Changes); a 5 GHz channel outside the new width's blocks moves
+	 * or Custom (each band's width picked below). A pick waits for Apply
+	 * Changes, as in Radios; a 5 GHz channel outside the new width's blocks moves
 	 * to the nearest one that fits.
 	 */
 	presetWidth(d, preset) {
@@ -564,17 +567,17 @@ return view.extend({
 		return String(preset == 'max' ? Math.max(...ws) : Math.min(40, Math.max(...ws)));
 	},
 
-	/* stage a radio's width (keeping its WiFi generation) and, if its fixed
+	/* pick a radio's width (keeping its WiFi generation) and, if its fixed
 	   channel is not in a block of that width, the closest channel that is */
 	setWidth(d, w) {
 		const name = d['.name'];
 		const ch = d.channel && d.channel != 'auto' ? +d.channel : null;
-		set.put('wireless', name, 'htmode', `${this.fam(d)}${w}`);
+		this.pick(name, 'htmode', `${this.fam(d)}${w}`);
 		if (ch && d.band == '5g' && +w > 20) {
 			const bl = this.blocks(d, +w);
 			if (bl.length && !bl.some((b) => b.some((c) => c.channel == ch))) {
 				const all = bl.flat().map((c) => c.channel);
-				set.put('wireless', name, 'channel', String(all.sort((a, b) => Math.abs(a - ch) - Math.abs(b - ch))[0]));
+				this.pick(name, 'channel', String(all.sort((a, b) => Math.abs(a - ch) - Math.abs(b - ch))[0]));
 			}
 		}
 	},
@@ -606,7 +609,8 @@ return view.extend({
 	 * Power: Auto (the driver's maximum for the country), High (the highest
 	 * level), Medium (about 6 dB lower, a quarter of the power), Low (about
 	 * 12 dB lower), Custom (a level picked in the radio editor), Disabled
-	 * (the radio off). Changes are applied at once, several clicks together.
+	 * (the radio off). Nothing changes on the router before Apply Changes:
+	 * every apply restarts WiFi.
 	 */
 	radiosBox(devs) {
 		const box = E('div', { 'class': 'u-form u-wf-radios' });
@@ -625,9 +629,9 @@ return view.extend({
 			const power = (key) => () => {
 				if (key == pcur && key != 'custom') return;
 				if (key == 'custom') return this.editRadio(name);
-				set.put('wireless', name, 'disabled', key == 'off' ? '1' : null);
-				if (key != 'off') set.put('wireless', name, 'txpower', key == 'auto' ? null : String(lvl[key]));
-				this.stage();
+				this.pick(name, 'disabled', key == 'off' ? '1' : null);
+				if (key != 'off') this.pick(name, 'txpower', key == 'auto' ? null : String(lvl[key]));
+				this.list();
 			};
 			/* channels that fit the current width (5 GHz: inside its blocks) */
 			const ai = this.aiRadio(name);
@@ -635,8 +639,8 @@ return view.extend({
 			const chans = (this.freq[name] || []).filter((c) => c.channel && !c.restricted && (!fit || fit.has(c.channel)));
 			const curCh = d.channel && d.channel != 'auto' ? String(d.channel) : 'auto';
 			const sel = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Channel'), 'disabled': off ? '' : null, 'change': (ev) => {
-				set.put('wireless', name, 'channel', ev.target.value);
-				this.stage();
+				this.pick(name, 'channel', ev.target.value);
+				this.list();
 			} }, [ E('option', { 'value': 'auto' }, [ _('Auto') ]), ...chans.map((c) => E('option', { 'value': String(c.channel), 'selected': String(c.channel) == curCh ? '' : null },
 				[ `${c.channel}${d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz) ? ' (DFS)' : ''}` ])) ]);
 			if (curCh != 'auto' && !chans.some((c) => String(c.channel) == curCh))
@@ -651,7 +655,7 @@ return view.extend({
 							'class': `u-wf-w${w == cw ? ' on' : ''}`, 'aria-pressed': String(w == cw), 'disabled': off ? '' : null, 'click': () => {
 								if (w == cw) return;
 								this.setWidth(d, w);
-								this.stage();
+								this.list();
 							} }, [ w ]))) ]),
 					E('div', { 'class': 'u-wf-ch' }, [ E('div', { 'class': 'u-wf-sub' }, [ _('Channel') ]), sel ])
 				]),
@@ -666,19 +670,61 @@ return view.extend({
 			]);
 		}));
 
-		draw([]);
-		Promise.all(devs.map((d) => set.powers(d['.name']))).then(draw);
+		/* the last known power levels at once, so a click does not flash 'Custom' */
+		draw(this.pw || []);
+		Promise.all(devs.map((d) => set.powers(d['.name']))).then((pw) => {
+			const same = JSON.stringify(pw) == JSON.stringify(this.pw);
+			this.pw = pw;
+			if (!same) draw(pw);
+		});
 
-		return set.box(_('Radios'), 'wifi', [ box ], [ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ], 'wifi-radios');
+		return set.box(_('Radios'), 'wifi', [ box, this.radioBar() ], [ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ], 'wifi-radios');
 	},
 
-	/* shown at once, applied once no further click follows: every apply
-	   restarts WiFi */
-	stage() {
-		const p = set.commit({ wait: 2500 });
+	/* the radios with the picks that are not applied yet (this.rEdit) */
+	drafted(devs) {
+		return devs.map((d) => Object.assign({}, d, this.rEdit[d['.name']]));
+	},
 
+	/* a pick in Radios or Default WiFi Speeds: kept on the page only, out of
+	   uci, so no other Save button applies it; the saved value again = no change */
+	pick(name, opt, val) {
+		const cur = uci.get('wireless', name, opt);
+		const same = opt == 'disabled' ? on(cur) == on(val) : opt == 'channel' ? String(cur || 'auto') == val : (cur ?? '') === (val ?? '');
+		const e = this.rEdit[name] ??= {};
+
+		if (same) delete e[opt]; else e[opt] = val;
+		if (!Object.keys(e).length) delete this.rEdit[name];
+	},
+
+	/* Cancel and Apply Changes, once something was picked */
+	radioBar() {
+		if (!Object.keys(this.rEdit).length)
+			return '';
+
+		const busy = this.rBusy ? '' : null;
+
+		return E('div', { 'class': 'u-wf-apply' }, [
+			E('span', { 'class': 'u-muted' }, [ _('Not applied yet. WiFi restarts for a few seconds when you apply.') ]),
+			E('button', { 'type': 'button', 'class': 'btn', 'disabled': busy, 'click': () => { this.rEdit = {}; this.list(); } }, [ _('Cancel') ]),
+			E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'disabled': busy, 'click': () => this.applyRadios() }, [ _('Apply Changes') ])
+		]);
+	},
+
+	/* all picks with one restart; they stay on the page when the router
+	   refuses them (commit() shows why) */
+	applyRadios() {
+		if (this.rBusy) return;
+
+		const sent = this.rEdit;
+		Object.entries(sent).forEach(([ name, e ]) => Object.entries(e).forEach(([ o, v ]) => set.put('wireless', name, o, v)));
+		this.rBusy = true;
 		this.list();
-		return p.catch(() => null).then(() => this.list());
+
+		return set.commit().then(() => { this.rEdit = {}; }, () => null).then(() => {
+			this.rBusy = false;
+			this.list();
+		});
 	},
 
 	globals(devs) {
@@ -693,7 +739,7 @@ return view.extend({
 				E('input', { 'type': 'radio', 'name': 'wf-speed', 'checked': v == cur ? '' : null, 'change': () => {
 					if (v == 'custom') return;
 					live.forEach((d) => this.setWidth(d, this.presetWidth(d, v)));
-					this.stage();
+					this.list();
 				} }), E('span', {}, [ t ]) ])));
 		const speeds = E('div', { 'class': 'u-wf-speeds' }, devs.map((d) => {
 			const cw = widthOf(d.htmode);
@@ -704,7 +750,7 @@ return view.extend({
 					'class': `u-wf-w${w == cw ? ' on' : ''}`, 'aria-pressed': String(w == cw), 'click': () => {
 						if (w == cw) return;
 						this.setWidth(d, w);
-						this.stage();
+						this.list();
 					} }, [ w ])))
 			]);
 		}));
@@ -717,7 +763,8 @@ return view.extend({
 				radio,
 				E('div', { 'class': 'u-wf-sub' }, [ _('Channel Width (MHz)') ]), speeds,
 				dfs.length ? this.dfsSwitch(dfs) : ''
-			]))
+			])),
+			this.radioBar()
 		]);
 	},
 
@@ -1016,6 +1063,15 @@ return view.extend({
 		if (!d)
 			return this.list();
 
+		/* what the editor saves replaces the same picks in Radios; others stay */
+		const was = Object.assign({}, d);
+		const saved = () => {
+			[ 'htmode', 'channel', 'disabled', 'txpower' ].forEach((o) => {
+				if (this.rEdit[name] && (uci.get('wireless', name, o) ?? null) !== (was[o] ?? null)) delete this.rEdit[name][o];
+			});
+			if (this.rEdit[name] && !Object.keys(this.rEdit[name]).length) delete this.rEdit[name];
+			this.list();
+		};
 		const info = this.rinfo[name]?.iwinfo || {};
 		/* widths: see widths() for why 160 MHz is offered only when the phy check passes */
 		const fam = this.fam(d);
@@ -1115,7 +1171,7 @@ return view.extend({
 			cui.drawer(`${_('Radio')} ${BAND[d.band] || name}`, (close) => set.editor({
 				form: f,
 				back: close,
-				saved: () => { close(); this.list(); },
+				saved: () => { close(); saved(); },
 				save: (v) => {
 					const put = (k, val) => set.put('wireless', name, k, val);
 
