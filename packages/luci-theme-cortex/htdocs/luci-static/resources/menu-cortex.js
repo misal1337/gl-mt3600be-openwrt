@@ -168,6 +168,7 @@ function byId(id) {
 
 /* the setup wizard's first-run marker (luci-app-cortex, rpcd cortex.setup) */
 const callSetupStatus = rpc.declare({ object: 'cortex.setup', method: 'status', expect: { '': {} } });
+const callPanel = rpc.declare({ object: 'cortex.extra', method: 'panel', expect: { '': {} } });
 const callPanelBlur = rpc.declare({ object: 'cortex.extra', method: 'panel_blur', params: [ 'on' ], expect: { '': {} } });
 const callBoard = rpc.declare({ object: 'system', method: 'board', expect: { '': {} } });
 
@@ -482,6 +483,24 @@ return baseclass.extend({
 			user.setAttribute('aria-expanded', 'false');
 		};
 
+		/* Blur IPs on the Display can also be changed on the display: while the
+		   menu is open its switch follows, but for a click still on its way */
+		const panelBlur = byId('u-blur-panel');
+		let panelSet = 0, panelTimer;
+		const syncPanel = () => {
+			clearTimeout(panelTimer);
+			if (!panelBlur || !menu || menu.hidden)
+				return;
+
+			const n = panelSet;
+			(document.hidden ? Promise.resolve(null) : L.resolveDefault(callPanel(), null)).then((r) => {
+				if (r?.screen && n == panelSet)
+					panelBlur.checked = r.blur;
+				clearTimeout(panelTimer);
+				panelTimer = setTimeout(syncPanel, 2000);
+			});
+		};
+
 		const syncMode = () => {
 			const m = root.getAttribute('data-cx-mode') || 'auto';
 
@@ -494,6 +513,7 @@ return baseclass.extend({
 			menu.hidden = !menu.hidden;
 			user.setAttribute('aria-expanded', String(!menu.hidden));
 			syncMode();
+			syncPanel();
 		});
 
 		menu?.addEventListener('click', (ev) => {
@@ -514,10 +534,16 @@ return baseclass.extend({
 		/* Blur IPs (blur.ut) */
 		byId('u-blur')?.addEventListener('change', (ev) => window.cortexSetBlur?.(ev.target.checked));
 		/* the same on the router's own screen: back to what it was if that fails */
-		byId('u-blur-panel')?.addEventListener('change', (ev) => {
-			const t = ev.target, on = t.checked;
+		panelBlur?.addEventListener('change', () => {
+			const on = panelBlur.checked, n = ++panelSet;
 
-			L.resolveDefault(callPanelBlur(on), null).then((r) => { if (!r?.ok) t.checked = !on; });
+			L.resolveDefault(callPanelBlur(on), null).then((r) => {
+				if (n != panelSet)
+					return;
+				panelSet++;
+				if (!r?.ok)
+					panelBlur.checked = !on;
+			});
 		});
 
 		document.addEventListener('click', closeMenu);
