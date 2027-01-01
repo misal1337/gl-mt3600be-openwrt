@@ -46,7 +46,7 @@ return view.extend({
 			const poll = () => upd.status().then((s) => s?.checking && Date.now() - t0 < 25000 ? sleep(1000).then(poll) : s);
 
 			return callCheck(true).then(() => sleep(800)).then(poll).then((s) => {
-				dom.content(this.box, this.statusBox(s).childNodes);
+				dom.content(this.box, Array.from(this.statusBox(s).childNodes));
 			}).catch((e) => { dom.content(msg, [ e.message ]); check.disabled = false; });
 		} }, [ _('Check Now') ]);
 
@@ -97,7 +97,7 @@ return view.extend({
 		o.depends('enabled', '1');
 
 		return m.render().then((node) => {
-			this.box = E('div', {}, this.statusBox(st).childNodes);
+			this.box = E('div', {}, Array.from(this.statusBox(st).childNodes));
 
 			return E('div', {}, [ node, E('div', { 'class': 'cbi-section' }, [ this.box ]) ]);
 		});
