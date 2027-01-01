@@ -94,6 +94,10 @@ F.sweep(fl, T + 9e5); o = F.overview(fl);
 assert.strictEqual(o.max, 50000); assert.strictEqual(o.chunks.length, 100); assert.strictEqual(fl.n, 0);
 assert(o.chunks.every((c, i) => c[2] == 500 && (!i || c[0] == o.chunks[i - 1][0] + 1)));
 assert.strictEqual(F.chunk(fl, o.chunks[0][0]).text.split('\n').length, 500); assert.strictEqual(F.chunk(fl, 0).text, null);
+/* a router with 1 GB of memory keeps twice as many, the open ones with the full share of the answer */
+const f2 = F.create(200);
+for (let i = 0; i < 120000; i++) { F.add(f2, [ 'o', 'A', '3.3.3.3', '6', '443', String(i), '1', '1' ], 'x', T + 400 + (i >> 5)); if (i % 1000 == 0) F.sweep(f2, T + 400 + (i >> 5)); }
+F.sweep(f2, T + 9e5); assert.strictEqual(F.overview(f2).max, 100000); assert.strictEqual(F.overview(f2).chunks.length, 200); assert.strictEqual(f2.bytes, fl.bytes);
 for (let i = 0; i < 9000; i++) F.add(fl, [ 'o', 'A', '4.4.4.4', '6', '443', String(i), '1', '1' ], 'x', T + 1e6);
 assert(fl.n <= 8000);
 for (let i = 0; i < 30000; i++) F.learn(fl, 'A', 'n.example.com', [ `9.${i >> 16}.${(i >> 8) & 255}.${i & 255}` ]);

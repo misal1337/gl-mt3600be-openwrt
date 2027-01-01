@@ -1,6 +1,6 @@
 // The connections of the devices, for Insights > Flows (cortex-apps feeds it;
 // tested by ci/apps-test.js). Only while it is turned on, only in memory: the
-// newest CHUNKS * CHUNK finished ones and those still open.
+// newest CHUNKS * CHUNK finished ones (with 1 GB of memory twice as many) and those still open.
 //
 // A line: "last first dir local remote proto port from in out app name via why", dir
 // "o" (a device opened it) or "i" (somebody on the Internet did), app as in
@@ -24,9 +24,9 @@ const MAX_OPEN = 8000;
 const MAX_NAMES = 4000;     // per generation, two are kept
 const MAX_VIAS = 4000;      // the same
 
-// max: how many full chunks are kept
+// max: how many full chunks are kept (fewer than CHUNKS: the list of the blocked ones)
 export function create(max) {
-	return { max: max ?? CHUNKS, bytes: max ? BYTES_BLOCKED : BYTES, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
+	return { max: max ?? CHUNKS, bytes: (max ?? CHUNKS) < CHUNKS ? BYTES_BLOCKED : BYTES, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
 };
 
 // what a device asked for: its own lookup first, then anybody's

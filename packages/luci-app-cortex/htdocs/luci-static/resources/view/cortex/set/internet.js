@@ -6,6 +6,7 @@
 'require cortex.set as set';
 'require cortex.vlanui as vui';
 'require cortex.wan as wan';
+'require cortex.inet as inet';
 'require cortex.wanform as wanform';
 'require cortex.hw as hw';
 'require cortex.speedtest as speedtest';
@@ -43,7 +44,6 @@ const callHealth = rpc.declare({ object: 'cortex.extra', method: 'health', expec
 const callRepEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable', params: [ 'on' ] });
 const callChips = rpc.declare({ object: 'cortex.extra', method: 'portchips', expect: { 'ports': {} } });
 const callTether = rpc.declare({ object: 'cortex.extra', method: 'usbtether', expect: { 'ports': [] } });
-const callWanPing = rpc.declare({ object: 'cortex.extra', method: 'wanping', expect: { 'ms': {} } });
 /* why a PPPoE connection is not up; the VLAN ID its provider answers on */
 const callPppoe = rpc.declare({ object: 'cortex.extra', method: 'pppoe', expect: { 'wans': {} } });
 const callVlanScan = rpc.declare({ object: 'cortex.extra', method: 'vlan_scan', params: [ 'iface', 'start' ], expect: { '': {} } });
@@ -66,7 +66,8 @@ function usbGlyph() {
 	return svg;
 }
 
-return view.extend({
+/* (cortex/inet.js: names, order, ISP, latency: on Overview too) */
+return view.extend(Object.assign({}, inet.mixin, {
 	load() {
 		/* all at once: each .then() step would be another round trip, and the
 		   router answers the calls of each in turn */
@@ -107,6 +108,9 @@ return view.extend({
 		const hash = location.hash;
 		this.list();
 		if (hash == '#new') this.edit(null);
+		/* #edit=<connection>: its pane (from Overview) */
+		const ed = uci.get('network', /^#edit=([\w.-]+)$/.exec(hash)?.[1] || '-');
+		if (ed?.['.type'] == 'interface') /^trm_/.test(ed['.name']) ? this.editRepeater(ed) : this.edit(ed);
 		data.poll(() => this.tick(), 3);
 		/* #ddns=<wan>: that connection's pane, Advanced on, at Dynamic DNS
 		   (the VPN page links here when clients get a bare address) */
@@ -121,25 +125,6 @@ return view.extend({
 			requestAnimationFrame(() => document.getElementById(fibre ? 'u-fibre' : speed ? 'u-speedtest' : latHash ? 'u-latency' : 'u-offload')?.scrollIntoView());
 
 		return this.root;
-	},
-
-	/* WAN staging lives in cortex/wan.js (shared with the setup wizard) */
-	wanZone: () => wan.wanZone(),
-	wans: () => wan.wans(),
-	bridge: () => wan.bridge(),
-
-	/* the repeater's uplinks (travelmate trm_*) in the wan zone: Internet
-	   connections too, set up on Settings › Repeater */
-	repeaters(off) {
-		const zn = L.toArray(this.wanZone()?.network);
-
-		/* travelmate also makes an IPv6 half (trm_wwan6, proto dhcpv6): the same uplink, not a second one */
-		return uci.sections('network', 'interface').filter((s) => /^trm_/.test(s['.name']) && zn.indexOf(s['.name']) >= 0 && (off || s.disabled != '1') && s.proto != 'dhcpv6');
-	},
-
-	/* the Wi-Fi network a repeater uplink is joined to (its enabled station) */
-	repeaterSsid(n) {
-		return uci.sections('wireless', 'wifi-iface').filter((w) => w.mode == 'sta' && w.disabled != '1' && L.toArray(w.network).indexOf(n) >= 0)[0]?.ssid || null;
 	},
 
 	/*
@@ -167,17 +152,6 @@ return view.extend({
 			uci.add('neophoenix', 'multiwan', 'multiwan');
 	},
 
-	/* the order with every connection in it: used ones by priority, then the rest */
-	mwOrder(all) {
-		const o = L.toArray(uci.get('neophoenix', 'multiwan', 'order')).filter((n) => all.indexOf(n) >= 0);
-		/* the default order: Ethernet WANs first, then USB tethering, a
-		   mobile modem, and the Wi-Fi repeater last (as neophoenix-tools) */
-		const rank = (n) => /^wan\d*$/.test(n) ? 0 : n == 'usb' ? 1 : n == 'mobile' ? 2 : /^trm_/.test(n) ? 4 : 3;
-		const rest = all.filter((n) => o.indexOf(n) < 0).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
-
-		return o.concat(rest);
-	},
-
 	mwStage(all, list) {
 		this.mwSection();
 		/* settings from Weighted load balancing go (failover only) */
@@ -190,16 +164,6 @@ return view.extend({
 			if (uci.get('network', n, 'cortex_lan') == '1' && next.indexOf(n) < 0) next.splice(i, 0, n);
 		});
 		set.put('neophoenix', 'multiwan', 'order', next);
-	},
-
-	/* a connection's own ISP (looked up through it); older answers only
-	   have the one carrying the traffic. null while unknown or down. */
-	ispOf(n) {
-		const own = this.isp?.enabled ? this.isp.wans?.[n] : null;
-		const cur = this.snap?.uplink?.iface?.interface;
-		const isp = own?.name ? own : this.isp?.enabled && this.isp.name && cur && (n == cur || `${n}_6` == cur || `${n}6` == cur) ? this.isp : null;
-
-		return isp && this.live[n]?.up ? isp : null;
 	},
 
 	/*
@@ -439,15 +403,6 @@ return view.extend({
 			usb2 ? E('span', { 'class': 'u-gp-usb2', 'data-tip': _('On USB 2 (480 Mb/s): about 300 Mbps at most. Plug it into the USB 3 port firmly, or use a USB 3 cable.') }, [ 'USB 2' ]) : '' ]);
 	},
 
-	/* the ISP's logo (by AS number, from static.ui.com) and name */
-	ispTag(isp) {
-		if (!isp)
-			return null;
-		/* no logo for this AS: a globe */
-		const img = data.asnImg(isp.asn, { 'class': 'u-isp-logo', 'width': 20, 'height': 20 }, () => data.icon('globe'));
-		return E('span', { 'class': 'u-isp', 'data-tip': +isp.asn ? `ASN: ${+isp.asn}` : null }, [ img, E('span', { 'class': 'u-isp-n' }, [ isp.name ]) ]);
-	},
-
 	/* an enabled Wi-Fi network of the LAN */
 	lanWifi() {
 		return uci.sections('wireless', 'wifi-iface').some((w) => w.mode == 'ap' && w.disabled != '1' && L.toArray(w.network).indexOf('lan') >= 0 &&
@@ -571,60 +526,6 @@ return view.extend({
 				}
 			}),
 		], null, 'internet-multiwan');
-	},
-
-	/*
-	 * UniFi's Peak Util.: the highest 5-minute throughput of the last day
-	 * (collectd's MAX archive of the WAN's device) against the line's
-	 * capacity, download / upload. Capacity: the Smart Queues rates when a
-	 * queue is on for this WAN, else its best speed test of the last 30 days
-	 * (a test of another line or a VPN says nothing about it, one bad moment
-	 * little); without either the cell stays "-" and says why. Filled in once the RRD is read.
-	 */
-	peakUtil(s) {
-		const i = this.live[s['.name']];
-		const host = this.snap?.board?.hostname;
-		const dev = i?.l3_device || i?.device;
-
-		if (!i?.up || !dev || !host)
-			return null;
-
-		const q = uci.sections('sqm', 'queue').filter((x) => x.enabled == '1' && [ dev, i.device, s['.name'] ].indexOf(x.interface) >= 0)[0];
-		const ts = (this.hist || []).filter((r) => r.down > 0 && r.up > 0 && r.iface == dev && r.time > Date.now() / 1000 - 30 * 86400);
-		const best = (k) => ts.reduce((a, r) => +r[k] > +a[k] ? r : a, ts[0]);
-		const t = ts.length ? best('down') : null;
-		/* Mbit/s */
-		const cap = q && +q.download && +q.upload ? { down: +q.download / 1000, up: +q.upload / 1000, src: _('Smart Queues rates') }
-			: t ? { down: +t.down, up: +best('up').up, src: _('speed test of %s').format(new Date(t.time * 1000).toLocaleString()) } : null;
-		const key = cap ? `${dev}|${cap.down}|${cap.up}` : null;
-		const kept = key && this.peaks?.[s['.name']]?.key == key ? this.peaks[s['.name']] : null;
-		const cell = E('span', { 'class': kept?.cls || null, 'data-tip': cap ? kept?.tip || null : _('Run a speed test (or set Smart Queues rates) so the line capacity is known.') }, [ cap && kept?.text || '-' ]);
-
-		/* read again every 5 minutes, the last answer shown meanwhile */
-		if (!cap || kept && Date.now() - kept.at < 300000)
-			return cell;
-		const p = (this.peaks ??= {})[s['.name']] = { ...kept, key, at: Date.now() };
-
-		chart.rrd(`/tmp/rrd/${host}/interface-${dev}/if_octets.rrd`, '1d', 'MAX').then((r) => {
-			/* if_octets: rx, tx bytes/s; the WAN's rx is the download */
-			const peak = (k) => Math.max(0, ...((r?.cols?.[k] || []).filter((v) => v != null))) * 8 / 1e6;
-			const d = peak(0), u = peak(1);
-
-			if (!r || (!d && !u)) {
-				p.tip = _('No peak-rate history yet; it starts after a few minutes.');
-				return this.update();
-			}
-
-			const pct = (v, c) => `${Math.round(v / c * 100)}%`;
-			const hi = Math.max(d / cap.down, u / cap.up) >= 1;
-
-			p.cls = hi ? 'u-dwarn' : null;
-			p.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s, against ↓ %s, ↑ %s Mbit/s (%s)').format(d.toFixed(1), u.toFixed(1), cap.down.toFixed(0), cap.up.toFixed(0), cap.src);
-			p.text = `${pct(d, cap.down)} / ${pct(u, cap.up)}`;
-			this.update();
-		});
-
-		return cell;
 	},
 
 	portName(dev) {
@@ -876,38 +777,15 @@ return view.extend({
 			this.health = null;
 			L.resolveDefault(callHealth(), null).then((h) => { if (h?.now) { this.health = h; this.update(); } });
 		}
-		const h = this.health;
 		/* nothing is online: every connection is listed, the ones turned off, not
 		   plugged in or not connecting too, so that one can be put right */
 		const none = !this.wans().concat(this.repeaters()).some((s) => this.live[s['.name']]?.up);
-		const gone = (s) => {
-			const n = s['.name'], l = this.live[n];
-			if (none || this.showAll || l?.up || this.isOff(s)) return false;
-			if (/^trm_/.test(n) || l?.available === false) return true;
-			if (h?.now && h.now - (h.down?.[n] ?? h.boot ?? h.now) > 3600) return true;
-			const dn = l?.l3_device || l?.device || String(s.device || '');
-			const dev = dn ? this.snap?.devices?.[dn] : null;
-			return /^(usb|mobile)\d*$/.test(n) ? l?.available !== true : !!dn && (!dev || dev.link?.carrier === false);
-		};
+		const gone = (s) => !none && !this.showAll && this.isGone(s);
 		const hidden = this.wans().concat(this.repeaters()).filter(gone).length;
 		const wans = this.wans().filter((s) => !gone(s));
 		const reps = this.repeaters(none).filter((s) => !gone(s));
 		const isRep = (s) => /^trm_/.test(s['.name']);
-		/* each connection's own time to 1.1.1.1 (cortex.extra wanping, asked
-		   every 20 s): the first latency target's figure was shown on every row */
-		if (!this.pingAt || Date.now() - this.pingAt > 20000) {
-			this.pingAt = Date.now();
-			L.resolveDefault(callWanPing(), null).then((m) => {
-				if (!m || JSON.stringify(m) == JSON.stringify(this.wanMs || {})) return;
-				this.wanMs = m;
-				this.update();
-			});
-		}
-		const lat = (s) => {
-			const ms = this.wanMs?.[s['.name']];
-
-			return this.live[s['.name']]?.up && ms != null ? `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms` : null;
-		};
+		this.askPings();
 		/* the VLAN a WAN is tagged with: "eth0.744", or a VLAN device (8021q/8021ad) */
 		const vlanOf = (s) => {
 			const dev = String(s.device || '');
@@ -919,13 +797,6 @@ return view.extend({
 		/* in WAN Priority's order (the Primary first), as the dashboard numbers them */
 		const prio = this.mwOrder(wans.concat(reps).map((x) => x['.name']));
 		const byPrio = wans.concat(reps).sort((a, b) => prio.indexOf(a['.name']) - prio.indexOf(b['.name']));
-		/* not up: what it waits for */
-		const downAs = (s) => {
-			const l = this.live[s['.name']], dev = String(s.device || '').split('.')[0];
-			const t = l?.up || isRep(s) ? null : dev && this.snap?.devices?.[dev]?.link?.carrier === false ? _('No cable') : l?.pending ? _('Connecting…') : null;
-
-			return t ? E('span', { 'class': 'u-muted' }, [ t ]) : null;
-		};
 		/* a name longer than its place: cut, the whole of it as a tip */
 		const cut = (t) => E('span', { 'class': 'u-itc', 'title': t }, [ t ]);
 		const cols = [
@@ -936,15 +807,7 @@ return view.extend({
 			...(anyVlan ? [ [ _('VLAN'), (s) => vlanOf(s) || '-' ] ] : []),
 			[ _('Interface'), (s) => E('span', { 'data-tip': typeOf(s) }, [ data.baseName(s['.name']) ]) ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
-			[ _('IPv6 Address'), (s) => {
-				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
-				const a = ifs.flatMap((i) => i['ipv6-address'] || []).filter((x) => !/^fe80:/i.test(x.address))[0];
-				const p = ifs.flatMap((i) => i['ipv6-prefix'] || [])[0];
-
-				/* (one longer than its place: cut, the whole of it in a box) */
-				/* (only one the provider gave: a link-local fe80:: is no Internet address) */
-				return a || p ? cui.addr(a ? a.address : `${p.address}/${p.mask}`) : null;
-			}, 'u-it6' ],
+			[ _('IPv6 Address'), (s) => this.addr6(s), 'u-it6' ],
 			[ _('Port'), (s) => {
 				if (isRep(s)) {
 					const ssid = this.repeaterSsid(s['.name']);
@@ -953,10 +816,9 @@ return view.extend({
 				}
 				const dev = uci.sections('network', 'device').filter((x) => x.name == s.device && x.ifname)[0]?.ifname || String(s.device || '').split('.')[0];
 				return dev ? cut(wanform.portLabel(dev)) : null; }, 'u-itp' ],
-			[ _('Uptime'), (s) => this.isOff(s) ? E('span', { 'class': 'u-muted' }, [ _('Off') ]) :
-				this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : downAs(s), 'u-itt' ],
+			[ _('Uptime'), (s) => this.uptimeOf(s), 'u-itt' ],
 			[ _('Peak Util.'), (s) => this.peakUtil(s), 'u-itu' ],
-			[ _('Latency'), lat, 'u-itl' ]
+			[ _('Latency'), (s) => this.latOf(s), 'u-itl' ]
 		];
 		/* (a row stays while its connection changes: opened as it is by then) */
 		const open = (s) => { const c = uci.get('network', s['.name']) || s; return isRep(c) ? this.editRepeater(c) : this.edit(c); };
@@ -1545,37 +1407,6 @@ return view.extend({
 		return wanform.save(n, v, this.ports, before);
 	},
 
-	/*
-	 * A connection's name, UniFi's: "Internet 1, 2, 3" by its place in WAN
-	 * Priority (as the dashboard numbers them), or the one typed in the
-	 * pane's Name field. That one is only a label in its own config
-	 * (neophoenix-labels): no service reloads, the order stays as it is.
-	 */
-	inetNum(n) {
-		const order = this.mwOrder(this.wans().concat(this.repeaters()).map((x) => x['.name']));
-
-		if (!order.includes(n)) return null;
-		/* by place in the order, skipping a number another connection's own
-		   name already uses (a saved "Internet 2" and a second connection
-		   would both read Internet 2 after a reorder) */
-		const used = new Set(order.map((x) => data.wanLabel(x)).filter(Boolean));
-		let k = 0;
-
-		for (const x of order) {
-			if (data.wanLabel(x) && x !== n) continue;
-			k++;
-			while (used.has(_('Internet %d').format(k)) && data.wanLabel(x) !== _('Internet %d').format(k)) k++;
-			if (x === n) return k;
-		}
-		return null;
-	},
-
-	inetName(n) {
-		const k = this.inetNum(n);
-
-		return data.wanLabel(n) || (k ? _('Internet %d').format(k) : data.baseName(n));
-	},
-
 	/* the pane's Name field, first in the form */
 	nameField(f, n) {
 		const fld = f.input('inetname', _('Name'), this.inetName(n), { placeholder: _('Internet %d').format(this.inetNum(n) || 1),
@@ -1698,15 +1529,6 @@ return view.extend({
 	 * but never the last one that is still on: the router would have no
 	 * Internet. Its switch is greyed out.
 	 */
-	isOff(s) {
-		const n = s?.['.name'] || '';
-
-		/* the repeater: turned off here and not up (the Repeater page may have turned it on again) */
-		if (/^trm_/.test(n))
-			return s.cortex_off == '1' && !this.live?.[n]?.up;
-		return s?.cortex_off == '1' || s?.disabled == '1';
-	},
-
 	/* the connection n is the only one still on */
 	lastOn(n) {
 		const on = this.wans().concat(this.repeaters()).filter((x) => !this.isOff(x)).map((x) => x['.name']);
@@ -1921,4 +1743,4 @@ return view.extend({
 	handleSave: null,
 	handleSaveApply: null,
 	handleReset: null
-});
+}));

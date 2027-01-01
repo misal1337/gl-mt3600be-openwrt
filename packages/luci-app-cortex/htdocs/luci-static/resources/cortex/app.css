@@ -1038,9 +1038,15 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 }
 /* B01: Overview tables reach 4 px past the box padding */
 .u-ov .u-stbl-wrap { margin: 0 -4px; }
+/* Overview: about six VPNs at a time, the headings stay */
+.u-ov-vpn .u-stbl-wrap { max-height: 250px; overflow-y: auto; }
+.u-ov-vpn .u-ts-none { display: none; }
+@media (max-width: 600px) { .u-ov-vpn .u-stbl .u-vn { min-width: 0; } .u-ov-vpn .u-stbl tr > :nth-child(2), .u-ov-vpn .u-stbl tr > :nth-child(3) { display: none; } }
+.u-ov-hold { display: inline-flex; align-items: center; vertical-align: middle; }
+.u-ov-vpn .u-stbl thead th { position: sticky; top: 0; z-index: 1; background: var(--u-page); }
 
 /* Settings › WiFi (WF02): Channel Plan grids and the page-wide AP rows */
-.u-cp-sub { margin: -6px 0 16px; font-size: 11px; line-height: 16px; }
+.u-cp-sub { margin: 0 0 16px; font-size: 11px; line-height: 16px; }
 .u-cp { display: grid; grid-template-columns: minmax(0, 378px) minmax(0, 1fr); gap: 24px 32px; }
 .u-cp-h { display: flex; align-items: center; gap: 12px; height: 16px; margin-bottom: 8px; font-size: 11px; line-height: 16px; }
 .u-cp-grid { display: grid; gap: 6px 4px; align-items: center; font-size: 10px; }
@@ -1175,12 +1181,15 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-lspeed-r select { width: auto; min-width: 140px; }
 .u-lspeed-n { padding-left: 26px; font-size: 12px; }
 /* Settings › WiFi › Radios (UniFi): per band width, channel, transmit power */
-.u-wf-radios { display: grid; gap: 20px; }
+.u-wf-radios { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .u-wf-radio + .u-wf-radio { border-top: 1px solid var(--u-div); padding-top: 16px; }
 .u-wf-rh { margin-bottom: 8px; }
 .u-wf-rrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; margin-bottom: 12px; }
 .u-wf-ch select { min-width: 160px; }
 .u-wf-pw { flex-wrap: wrap; }
+.u-wf-apply { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--u-div); }
+.u-wf-apply > span { flex: 1 1 200px; font-size: 11px; line-height: 16px; }
+@media (max-width: 480px) { .u-wf-apply > span { flex-basis: 100%; } .u-wf-apply .btn { flex: 1; } }
 .u-wf-p { padding: 0 12px; font-family: inherit; }
 .u-wf-w:disabled { opacity: .45; cursor: default; }
 /* a long connection name (Internet page label) stays on one line */

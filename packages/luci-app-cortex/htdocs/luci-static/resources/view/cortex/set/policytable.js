@@ -53,7 +53,14 @@ return view.extend({
 		this.sel = {};
 		this.pg = {};
 		this.root = E('div', { 'class': 'u-set u-pt' });
+		const hash = location.hash;
 		this.list();
+		/* #fwd=<redirect>, #new-fwd: a port forward's pane (from Overview) */
+		const fwd = uci.get('firewall', /^#fwd=([\w.@[\]-]+)$/.exec(hash)?.[1] || '-');
+		if (fwd || hash == '#new-fwd') {
+			history.replaceState(null, '', location.pathname);
+			this.editFwd(fwd || null);
+		}
 
 		return this.root;
 	},

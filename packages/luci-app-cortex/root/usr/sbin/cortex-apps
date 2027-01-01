@@ -80,7 +80,10 @@ const st = create(cat);
 // Insights > Flows: the connections, and those the firewall blocked (what the
 // kernel notes in blocked.nft, read every 30 s; "in" is the number of tries)
 const NFT = '/usr/share/neophoenix/blocked.nft';
-const BLOCKED_CHUNKS = 20;
+// twice as many are kept on a router with 1 GB of memory (Flint 2, Slate 7 Pro)
+const TIMES = +(match(readfile('/proc/meminfo') ?? '', /MemTotal: +([0-9]+)/)?.[1] ?? 0) > 900000 ? 2 : 1;
+const FLOW_CHUNKS = flowlog.CHUNKS * TIMES;
+const BLOCKED_CHUNKS = 20 * TIMES;
 const PROTO = { tcp: '6', udp: '17', icmp: '1', igmp: '2', gre: '47', esp: '50', ah: '51', 'ipv6-icmp': '58', icmpv6: '58', sctp: '132' };
 let flows = null, blocked = null, reasons = null, knocks = null;
 
@@ -150,7 +153,7 @@ function via_before() {
 }
 
 function flows_on(on) {
-	flows = on ? flowlog.create() : null;
+	flows = on ? flowlog.create(FLOW_CHUNKS) : null;
 	blocked = on ? flowlog.create(BLOCKED_CHUNKS) : null;
 	reasons = on ? why.create() : null;
 	new_list();
@@ -402,9 +405,9 @@ for (let id, a in cat.apps)
 
 const obj = conn.publish('cortex.apps', {
 	status: { args: S, call: () => status(st, time()) },
-	flows: { args: S, call: () => flows ? { on: true, gen: gen, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked), why: reasons.texts, notify: knocks != null } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
+	flows: { args: S, call: () => flows ? { on: true, gen: gen, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked), why: reasons.texts, notify: knocks != null } : { on: false, max: flowlog.CHUNK * FLOW_CHUNKS } },
 	flow_chunk: { args: { ...S, seq: 0, blocked: false }, call: (req) => flows ? flowlog.chunk(req.args.blocked ? blocked : flows, req.args.seq) : { text: null } },
-	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); new_list(); } return { on: flows != null }; } },
+	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(FLOW_CHUNKS); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); new_list(); } return { on: flows != null }; } },
 	flows_notify: {
 		args: { ...S, on: false },
 		call: (req) => {
