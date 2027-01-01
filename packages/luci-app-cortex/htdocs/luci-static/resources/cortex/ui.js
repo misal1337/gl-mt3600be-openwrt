@@ -562,7 +562,7 @@ function tipClose() {
 
 /* (the page drew the address again or away: no pointerleave came) */
 function tipGone(ev) {
-	if (!tip.el.isConnected && !ev.target.closest?.('.u-v6') || ev.type == 'pointerdown' && !tip.el.contains(ev.target)) tipClose();
+	if (!tip.el.isConnected && !ev.target.closest?.('.u-v6, .u-hint') || ev.type == 'pointerdown' && !tip.el.contains(ev.target)) tipClose();
 }
 
 function tipShow(el, text, said) {
@@ -686,6 +686,15 @@ function settle(host, fresh, wrap, all) {
 
 return baseclass.extend({
 	glide, sign, settle,
+
+	/* text in the box over el while the mouse is on it: for places that would
+	   cut a [data-tip] off (the cells of a list) */
+	hint(el, text) {
+		el.classList.add('u-hint');
+		el.addEventListener('pointerenter', (ev) => { if (ev.pointerType == 'mouse') tipShow(el, text); });
+		el.addEventListener('pointerleave', () => { if (tip?.el == el) tipClose(); });
+		return el;
+	},
 
 	/* an IP address (text, or an element that follows the router): a click or
 	   Enter copies it. One too long for its place fades out at the end, and the

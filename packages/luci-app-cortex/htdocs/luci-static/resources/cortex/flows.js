@@ -336,7 +336,7 @@ const Flows = baseclass.extend({
 
 		const img = E('img', { 'class': 'u-flag', 'width': 16, 'height': 16, 'alt': name ? '' : this.countryName(cc), 'src': L.resource(`cortex/flags/${cc.toLowerCase()}.svg`), 'error': (ev) => ev.target.remove() });
 
-		return name ? E('span', { 'class': 'u-fl-app' }, [ img, this.countryName(cc) ]) : E('span', { 'data-tip': this.countryName(cc) }, [ img ]);
+		return name ? E('span', { 'class': 'u-fl-app' }, [ img, this.countryName(cc) ]) : cui.hint(E('span', {}, [ img ]), this.countryName(cc));
 	},
 
 	/* the names of the rows just drawn, asked for once each */
