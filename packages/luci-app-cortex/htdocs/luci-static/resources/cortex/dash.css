@@ -370,6 +370,8 @@ span.u-dpick-logo { display: none; }
 
 /* VPN Route All card: tunnels pinned on the VPN page, one row each */
 .u-dvpin-r { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.u-dvisp { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.u-dvisp > .u-dvpn-logo { flex: none; width: 20px; height: 20px; }
 .u-dvpin-r .u-dvpn-logo { flex: none; width: 18px; height: 18px; }
 .u-dvpin-n { flex: 1; min-width: 0; overflow: hidden; color: var(--u-t1); text-overflow: ellipsis; white-space: nowrap; }
 .u-dvpin-r .u-ks { flex: none; margin-left: 14px; }
