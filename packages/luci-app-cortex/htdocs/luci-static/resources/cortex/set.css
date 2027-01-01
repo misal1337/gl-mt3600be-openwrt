@@ -815,5 +815,6 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 
 /* Repeater, Saved Networks; on a phone the switch and the bin without scrolling */
 .u-stbl select.u-rp-prio { width: auto; min-width: 0; height: 28px; padding-block: 0; }
-@media (max-width: 600px) { .u-stbl .u-rp-more { display: none; } }
+.u-rp-less { display: none; }
+@media (max-width: 600px) { .u-stbl .u-rp-more { display: none; } .u-rp-less { display: block; font-size: 12px; white-space: normal; } }
 @media (max-width: 600px) { .u-stbl:has(.u-rp-prio) :is(th, td) { padding-inline: 4px; } .u-stbl select.u-rp-prio { padding-inline: 6px 20px; } }

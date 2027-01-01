@@ -22,8 +22,21 @@
 #   A scan that finds nothing better makes the next one wait longer (8 s to
 #   a minute), unless the signal fell by another 4 dB: a router that stays
 #   at a weak place does not scan all the time.
-# Only in the radio's own band: 5 and 6 GHz are two radios (Slate 7 Pro), and
-# the interface of one cannot join an access point of the other.
+# This goes on in the radio's own band: each band is a radio of its own, and the
+# interface of one cannot join an access point of the other.
+#
+# Another band, for a network saved for all its bands (trm_uplink1_6g, _5g,
+# _2g; see neophoenix-repeater.sh): a change means about half a minute without
+# this connection, so it has to be worth it.
+#   - down (6, then 5, then 2.4 GHz) only when the band is as good as lost:
+#     below -80 dBm (6 GHz) or -82 dBm (5 GHz) for 40 s, nothing better found
+#     in the band, and the lower one strong enough and 8 dB stronger.
+#   - up again only when the higher band was strong (-65 dBm) at three checks
+#     in a row, 5 minutes apart, and nobody is using much of the connection.
+#     Not in the 30 minutes after a change down; twice as long after every
+#     further one, up to 8 hours. A band that broke off at once, or refused,
+#     counts as a change down too.
+# So between -65 and -80 dBm nothing ever changes the band.
 #
 # The address stays: netifd took the connection down at every change of the
 # access point (address released, DNS, Multi-WAN and VPNs started over).
@@ -36,10 +49,14 @@ WEAK=-67 XWEAK=-70 POOR=-75 BAD=-80 GAIN=8 XGAIN=12 COOL=15 XCOOL=60 GRACE=3
 NET=trm_wwan
 last=-999 lastx=-999 lastscan=-999 lastfull=-999 wait=8 ssig=0 badn=0 known= kssid= full= fullfor=
 gone=0 isdown=0 link=0
+LOW6=${LOW6:--80} LOW5=${LOW5:--82} LOWN=${LOWN:-10} UP=${UP:--65} UPN=3 UPEVERY=${UPEVERY:-300} HOLD=${HOLD:-1800} HOLDMAX=28800 QUIET=250000
+PICK=/var/run/neophoenix-repeater-pick
+lown=0 lastband=-9999 upn=0 upat=0 uphold=0 downs=0 lastlook=-999 look=60 bsec= bwant= seck= secn= bytes=0
 
 log() { logger -t neophoenix-roam "$*"; }
 ctl() { ubus call "wpa_supplicant.$1" control "{\"command\":\"$2\"}" 2>/dev/null | jsonfilter -e '@.result' 2>/dev/null; }
 uptime_s() { read -r now _ < /proc/uptime; now=${now%%.*}; }
+ghz() { [ "$1" = 2 ] && echo "2.4 GHz" || echo "$1 GHz"; }
 band_of() { if [ "$1" -lt 4900 ]; then echo 2; elif [ "$1" -lt 5925 ]; then echo 5; else echo 6; fi; }
 bss_of() { iw dev "$1" link 2>/dev/null | awk '/^Connected to/ { print $3 }'; }
 
@@ -77,6 +94,114 @@ seen() { # ssid freq
 
 merge() { echo "$1,$2" | tr ',' '\n' | awk 'NF && !d[$1]++ { o = o (o == "" ? "" : ",") $1 } END { print o }'; }
 
+# the strongest access point of this name: "iw scan" on stdin -> dBm
+strongest() { # ssid band
+	awk -v s="$1" -v b="$2" '
+		function band(x) { return x < 4900 ? 2 : x < 5925 ? 5 : 6 }
+		/^BSS / { f = 0; lv = -999 }
+		/^\tfreq:/ { f = $2 + 0 }
+		/^\tsignal:/ { lv = int($2) }
+		/^\tSSID: / { if (substr($0, 8) == s && band(f) == b && (o == "" || lv > o)) o = lv }
+		END { if (o != "") print o }'
+}
+
+# is a lower band good enough to go there: band, its dBm, the dBm now
+lower_ok() { # band dBm now
+	[ -n "$2" ] && [ "$2" -ge $(($3 + GAIN)) ] || return 1
+	if [ "$1" = 5 ]; then [ "$2" -ge -75 ]; else [ "$2" -ge -80 ]; fi
+}
+
+# the same network on another band, seen by that band's own radio -> dBm
+look_at() { # section ssid band
+	local radio dev l
+	radio=$(uci -q get "wireless.$1.device") || return
+	[ "$(uci -q get "wireless.$radio.disabled")" = 1 ] && return
+	dev=$(ubus -S call network.wireless status "{\"device\":\"$radio\"}" 2>/dev/null | jsonfilter -q -e "@[\"$radio\"].interfaces[*].ifname" | head -n1)
+	[ -n "$dev" ] || return
+	l=$(band_freqs "$dev" "$3" | tr ',' ' ')
+	[ -n "$l" ] || return
+	# shellcheck disable=SC2086
+	iw dev "$dev" scan freq $l ap-force 2>/dev/null | strongest "$2" "$3"
+}
+
+# travelmate joins this band next (and the others in order if it refuses)
+change_band() { # from-section to-section
+	echo "$2" > $PICK
+	uci set "wireless.$1.disabled=1"; uci commit wireless
+	wifi reload; /etc/init.d/travelmate restart
+	bwant=$2 lastband=$now lown=0 upn=0 look=60 lastlook=-999 badn=0
+}
+
+# after a change down: how long it stays there at least
+went_down() {
+	[ $((now - lastband)) -lt $((uphold + 7200)) ] || downs=0
+	uphold=$((HOLD << downs)); [ $uphold -le $HOLDMAX ] || uphold=$HOLDMAX
+	[ $downs -ge 4 ] || downs=$((downs + 1))
+	lastband=$now
+}
+
+# the saved network of the link, in sec; asked only when the link is another one
+section_of() { # ifc ssid
+	local i=
+	read -r i 2>/dev/null < "/sys/class/net/$1/ifindex"
+	[ -n "$secn" ] && [ "$seck" = "$1 $i $2" ] && { sec=$secn; return; }
+	sec=$(ubus -S call network.wireless status 2>/dev/null | jsonfilter -q -e "@.*.interfaces[@.ifname=\"$1\"].section")
+	seck="$1 $i $2" secn=$sec
+}
+
+# after every reading of the signal; 0: the band changes
+other_band() { # ifc ssid band signal
+	local sec= base b lv was=$bytes low=$LOW5
+	section_of "$1" "$2"
+	case "$sec" in *_[256]g) ;; "") return 1 ;; *) bsec=; return 1 ;; esac
+	base=${sec%_*}
+	uptime_s
+	if [ "$sec" != "$bsec" ]; then
+		# (not by change_band: the higher band broke off or refused)
+		b=${bwant:-$bsec}
+		[ "${b%_*}" = "$base" ] && [ "${b##*_}" \> "${sec##*_}" ] && went_down
+		bsec=$sec bwant= lown=0 upn=0 upat=$now look=60 lastlook=-999
+	fi
+	read -r bytes 2>/dev/null < "/sys/class/net/$1/statistics/rx_bytes" || bytes=0
+
+	# down
+	[ "$3" = 6 ] && low=$LOW6
+	if [ "$3" = 2 ]; then lown=0
+	elif [ "$4" -lt "$low" ]; then lown=$((lown + 1))
+	elif [ "$4" -ge $((low + 3)) ]; then lown=0 look=60; fi
+	if [ $lown -ge "$LOWN" ] && [ $((now - lastlook)) -ge $look ]; then
+		lastlook=$now
+		for b in 5 2; do
+			[ $b -lt "$3" ] && [ -n "$(uci -q get "wireless.${base}_${b}g")" ] || continue
+			lv=$(look_at "${base}_${b}g" "$2" $b)
+			lower_ok $b "$lv" "$4" || continue
+			went_down
+			log "$1: $2 at $4 dBm on $(ghz "$3") is as good as lost -> $(ghz $b) at $lv dBm"
+			change_band "$sec" "${base}_${b}g"
+			return 0
+		done
+		look=$((look * 2)); [ $look -le 300 ] || look=300
+	fi
+
+	# up
+	[ $((now - lastband)) -ge $uphold ] && [ $((now - upat)) -ge "$UPEVERY" ] || return 1
+	[ "$3" != 6 ] || return 1
+	if [ $upn -ge $UPN ] && [ $((bytes - was)) -gt $QUIET ]; then return 1; fi
+	for b in 6 5; do
+		[ $b -gt "$3" ] && [ -n "$(uci -q get "wireless.${base}_${b}g")" ] || continue
+		lv=$(look_at "${base}_${b}g" "$2" $b)
+		[ -n "$lv" ] && [ "$lv" -ge "$UP" ] || continue
+		upn=$((upn + 1))
+		if [ $upn -lt $UPN ]; then upat=$now; return 1; fi
+		[ $((bytes - was)) -le $QUIET ] || return 1
+		log "$1: $2 is strong on $(ghz $b) again ($lv dBm), from $(ghz "$3")"
+		change_band "$sec" "${base}_${b}g"
+		return 0
+	done
+	upn=0 upat=$now
+	return 1
+}
+
 # move ifc to bssid; on the same channel the router's own network stays on
 move() { # ifc bssid freq same
 	local phy=${1%%-sta*} i=0
@@ -103,6 +228,7 @@ roam() {
 	ssid=$(echo "$link" | sed -n 's/^[[:space:]]*SSID: //p')
 	[ -n "$cur" ] && [ -n "$sig" ] && [ -n "$freq" ] && [ -n "$ssid" ] || { badn=0; return; }
 	[ "$ssid" = "$kssid" ] || { kssid=$ssid; known=; lastfull=-999; wait=8; ssig=0; }
+	other_band "$ifc" "$ssid" "$(band_of "$freq")" "$sig" && return
 	if [ "$sig" -ge $WEAK ]; then badn=0; wait=8; ssig=0; return; fi
 	if [ "$sig" -lt $BAD ]; then badn=$((badn + 1)); else badn=0; fi
 	uptime_s

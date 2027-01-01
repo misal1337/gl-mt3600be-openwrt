@@ -15,7 +15,11 @@
 //                lan, clash, uplinks: [...], radios: [{name, band}] }
 //   scan    { radio }      -> { results: [{ssid, bssid, channel, quality,
 //                               signal, encryption}] }
-//   add     { radio, ssid, bssid?, encryption, key?, macaddr?, hidden? }
+//   add     { radio, ssid, bssid?, encryption, key?, macaddr?, hidden?, bands? }
+//                          bands: [{ radio, encryption }], two or more: saved for
+//                          all of them (trm_uplink1_6g, _5g, _2g) and one network
+//                          to the page, id trm_uplink1. neophoenix-repeater.sh and
+//                          neophoenix-roam choose the band
 //   update  { id, key?, macaddr? }
 //   remove  { id }
 //   prefer  { id }         try this network first, reconnect now
@@ -203,6 +207,25 @@ function uplinks(c) {
 	return out;
 }
 
+/* the sections of one saved network: several when it is saved for all bands */
+function base_of(id) { return match(id, /^(.*)_[256]g$/)?.[1] ?? id; }
+function members(ups, id) { return filter(ups, (x) => base_of(x.id) == id); }
+
+/* one entry a network, for the page: the band in use, else the highest */
+function networks(ups) {
+	const out = [], seen = {};
+	for (let x in ups) {
+		const id = base_of(x.id);
+		if (seen[id]) continue;
+		seen[id] = true;
+		if (id == x.id) { push(out, x); continue; }
+		const l = sort(members(ups, id), (a, b) => ord(substr(b.id, -2)) - ord(substr(a.id, -2)));
+		const on = filter(l, (m) => m.active)[0] ?? l[0];
+		push(out, { ...on, id, bands: map(l, (m) => ({ radio: m.radio, encryption: m.encryption })) });
+	}
+	return out;
+}
+
 function net_of(cidr) {
 	const m = match(cidr ?? '', /^([0-9.]+)\/([0-9]+)$/);
 	if (!m) return null;
@@ -293,7 +316,7 @@ const methods = {
 				quality, rates,
 				lan: lancidr,
 				clash: !!(wan && lancidr && clash(wan, lancidr)),
-				uplinks: ups,
+				uplinks: networks(ups),
 				radios: radios()
 			};
 		}
@@ -347,51 +370,75 @@ const methods = {
 	},
 
 	add: {
-		args: { radio: '', ssid: '', bssid: '', encryption: '', key: '', macaddr: '', hidden: false },
+		args: { radio: '', ssid: '', bssid: '', encryption: '', key: '', macaddr: '', hidden: false, bands: [] },
 		call: function(req) {
 			const a = req.args ?? {};
 			const c = cursor();
 			c.load('wireless'); c.load('travelmate');
 
-			if (!c.get('wireless', a.radio)) return { ok: false, error: 'Unknown radio.' };
+			/* one section a band; a single one keeps the plain name */
+			const many = length(a.bands ?? []) > 1;
+			const on = many ? a.bands : [ { radio: a.radio, encryption: a.encryption } ];
+			if (many && length(a.bssid ?? '')) return { ok: false, error: 'One access point is on one band only.' };
+			if (many && length(uniq(map(on, (b) => c.get('wireless', b?.radio ?? '', 'band')))) != length(on))
+				return { ok: false, error: 'Each band once.' };
 			if (!SSID_OK(a.ssid)) return { ok: false, error: 'Enter the network name (1-32 characters).' };
-			if (!enc_ok(a.encryption)) return { ok: false, error: 'This kind of Wi-Fi security is not supported (WEP and Enterprise are not).' };
-			if (c.get('wireless', a.radio, 'band') == '6g' && index([ 'sae', 'owe' ], a.encryption) < 0)
-				return { ok: false, error: 'Networks on 6 GHz use WPA3 or Enhanced Open.' };
-			if (!key_ok(a.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
+			for (let b in on) {
+				if (!match(b?.radio ?? '', /^[A-Za-z0-9_]+$/) || c.get('wireless', b.radio) != 'wifi-device') return { ok: false, error: 'Unknown radio.' };
+				if (!enc_ok(b.encryption)) return { ok: false, error: 'This kind of Wi-Fi security is not supported (WEP and Enterprise are not).' };
+				if (c.get('wireless', b.radio, 'band') == '6g' && index([ 'sae', 'owe' ], b.encryption) < 0)
+					return { ok: false, error: 'Networks on 6 GHz use WPA3 or Enhanced Open.' };
+				if (!key_ok(b.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
+			}
 			if (length(a.bssid ?? '') && !match(a.bssid, MAC)) return { ok: false, error: 'Bad BSSID.' };
 			if (length(a.macaddr ?? '') && !match(a.macaddr, MAC)) return { ok: false, error: 'Enter a MAC address like 12:34:56:78:9a:bc.' };
 
-			for (let u in uplinks(c))
-				if (u.radio == a.radio && u.ssid == a.ssid && (u.bssid ?? '') == (a.bssid ?? ''))
-					return { ok: false, error: 'This network is already saved. Edit it instead.' };
+			/* saved for all bands: takes the place of the same network saved for
+			   some of them before, and of its priority */
+			let prio = 0;
+			const same = (u) => u.ssid == a.ssid && (u.bssid ?? '') == (a.bssid ?? '') && length(filter(on, (b) => b.radio == u.radio));
+			for (let u in uplinks(c)) {
+				if (!same(u)) continue;
+				if (!many) return { ok: false, error: 'This network is already saved. Edit it instead.' };
+				for (let m in members(uplinks(c), base_of(u.id))) {
+					prio = m.prio || prio;
+					c.delete('wireless', m.id);
+					if (m.uplink) c.delete('travelmate', m.uplink);
+				}
+			}
 
 			let n = 1;
-			while (c.get('wireless', `trm_uplink${n}`)) n++;
+			const used = map(uplinks(c), (u) => base_of(u.id));
+			while (c.get('wireless', `trm_uplink${n}`) || index(used, `trm_uplink${n}`) >= 0) n++;
 			const id = `trm_uplink${n}`;
 
-			c.set('wireless', id, 'wifi-iface');
-			c.set('wireless', id, 'mode', 'sta');
-			c.set('wireless', id, 'network', IFACE);
-			c.set('wireless', id, 'device', a.radio);
-			c.set('wireless', id, 'ssid', a.ssid);
-			if (length(a.bssid ?? '')) c.set('wireless', id, 'bssid', lc(a.bssid));
-			c.set('wireless', id, 'encryption', a.encryption);
-			if (a.encryption != 'none' && a.encryption != 'owe') c.set('wireless', id, 'key', a.key);
-			c.set('wireless', id, 'disabled', '1');
-			/* try the newest network first */
-			c.reorder('wireless', id, 0);
 			/* and connect to it now, as "prefer" does: travelmate keeps a
 			   connection that still works, so the current one is dropped */
 			for (let x in uplinks(c))
-				if (x.id != id && x.active) c.set('wireless', x.id, 'disabled', '1');
+				if (x.active) c.set('wireless', x.id, 'disabled', '1');
 
-			const u = c.add('travelmate', 'uplink');
-			c.set('travelmate', u, 'device', a.radio);
-			c.set('travelmate', u, 'ssid', a.ssid);
-			if (length(a.bssid ?? '')) c.set('travelmate', u, 'bssid', lc(a.bssid));
-			if (length(a.macaddr ?? '')) c.set('travelmate', u, 'macaddr', lc(a.macaddr));
-			c.set('travelmate', u, 'enabled', '1');
+			for (let b in on) {
+				const w = many ? `${id}_${c.get('wireless', b.radio, 'band')}` : id;
+				c.set('wireless', w, 'wifi-iface');
+				c.set('wireless', w, 'mode', 'sta');
+				c.set('wireless', w, 'network', IFACE);
+				c.set('wireless', w, 'device', b.radio);
+				c.set('wireless', w, 'ssid', a.ssid);
+				if (length(a.bssid ?? '')) c.set('wireless', w, 'bssid', lc(a.bssid));
+				c.set('wireless', w, 'encryption', b.encryption);
+				if (b.encryption != 'none' && b.encryption != 'owe') c.set('wireless', w, 'key', a.key);
+				c.set('wireless', w, 'disabled', '1');
+				/* try the newest network first */
+				c.reorder('wireless', w, 0);
+
+				const u = c.add('travelmate', 'uplink');
+				c.set('travelmate', u, 'device', b.radio);
+				c.set('travelmate', u, 'ssid', a.ssid);
+				if (length(a.bssid ?? '')) c.set('travelmate', u, 'bssid', lc(a.bssid));
+				if (length(a.macaddr ?? '')) c.set('travelmate', u, 'macaddr', lc(a.macaddr));
+				if (prio) c.set('travelmate', u, 'cortex_prio', `${prio}`);
+				c.set('travelmate', u, 'enabled', '1');
+			}
 			c.set('travelmate', 'global', 'trm_enabled', '1');
 
 			c.commit('wireless');
@@ -410,19 +457,21 @@ const methods = {
 			const c = cursor();
 			c.load('wireless'); c.load('travelmate');
 
-			const u = filter(uplinks(c), (x) => x.id == a.id)[0];
-			if (!u) return { ok: false, error: 'Unknown network.' };
+			const l = members(uplinks(c), a.id);
+			if (!length(l)) return { ok: false, error: 'Unknown network.' };
+			if (length(a.macaddr ?? '') && !match(a.macaddr, MAC)) return { ok: false, error: 'Enter a MAC address like 12:34:56:78:9a:bc.' };
 
-			if (exists(a, 'key') && length(a.key)) {
-				if (!key_ok(u.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
-				c.set('wireless', a.id, 'key', a.key);
-			}
-			if (exists(a, 'macaddr') && u.uplink) {
-				if (length(a.macaddr) && !match(a.macaddr, MAC)) return { ok: false, error: 'Enter a MAC address like 12:34:56:78:9a:bc.' };
-				if (length(a.macaddr)) c.set('travelmate', u.uplink, 'macaddr', lc(a.macaddr));
-				else c.delete('travelmate', u.uplink, 'macaddr');
-				/* travelmate puts it on the wifi-iface when it connects */
-				c.delete('wireless', a.id, 'macaddr');
+			for (let u in l) {
+				if (length(a.key ?? '') && u.encryption != 'none' && u.encryption != 'owe') {
+					if (!key_ok(u.encryption, a.key)) return { ok: false, error: 'The password must be 8-63 characters.' };
+					c.set('wireless', u.id, 'key', a.key);
+				}
+				if (exists(a, 'macaddr') && u.uplink) {
+					if (length(a.macaddr)) c.set('travelmate', u.uplink, 'macaddr', lc(a.macaddr));
+					else c.delete('travelmate', u.uplink, 'macaddr');
+					/* travelmate puts it on the wifi-iface when it connects */
+					c.delete('wireless', u.id, 'macaddr');
+				}
 			}
 
 			c.commit('wireless');
@@ -438,11 +487,14 @@ const methods = {
 			const c = cursor();
 			c.load('wireless'); c.load('travelmate');
 
-			const u = filter(uplinks(c), (x) => x.id == req.args?.id)[0];
-			if (!u) return { ok: false, error: 'Unknown network.' };
+			const l = members(uplinks(c), req.args?.id);
+			if (!length(l)) return { ok: false, error: 'Unknown network.' };
 
-			c.delete('wireless', u.id);
-			if (u.uplink) c.delete('travelmate', u.uplink);
+			for (let u in l) {
+				c.delete('wireless', u.id);
+				if (u.uplink) c.delete('travelmate', u.uplink);
+			}
+			if (base_of(trim(readfile(PICK) ?? '')) == req.args.id) unlink(PICK);
 			c.commit('wireless');
 			c.commit('travelmate');
 			bg('sleep 1; wifi reload; /etc/init.d/travelmate restart');
@@ -456,17 +508,18 @@ const methods = {
 			const c = cursor();
 			c.load('wireless'); c.load('travelmate');
 
-			const u = filter(uplinks(c), (x) => x.id == req.args?.id)[0];
-			if (!u) return { ok: false, error: 'Unknown network.' };
+			const ups = uplinks(c), l = members(ups, req.args?.id);
+			if (!length(l)) return { ok: false, error: 'Unknown network.' };
 
 			/* first in line (priorities stay as they are), others stay saved; switch now */
-			const ups = uplinks(c);
 			for (let x in ups)
-				if (x.id != u.id && x.active) c.set('wireless', x.id, 'disabled', '1');
-			if (!length(filter(ups, (x) => x.prio)))
-				c.reorder('wireless', u.id, 0);
-			writefile(PICK, u.id + '\n');
-			if (u.uplink) c.set('travelmate', u.uplink, 'enabled', '1');
+				if (base_of(x.id) != req.args.id && x.active) c.set('wireless', x.id, 'disabled', '1');
+			for (let u in l) {
+				if (!length(filter(ups, (x) => x.prio)))
+					c.reorder('wireless', u.id, 0);
+				if (u.uplink) c.set('travelmate', u.uplink, 'enabled', '1');
+			}
+			writefile(PICK, req.args.id + '\n');
 			c.set('travelmate', 'global', 'trm_enabled', '1');
 			c.commit('wireless');
 			c.commit('travelmate');
@@ -482,16 +535,19 @@ const methods = {
 			const c = cursor();
 			c.load('wireless'); c.load('travelmate');
 
-			const ups = uplinks(c);
+			const all = uplinks(c), ups = networks(all);
 			const u = filter(ups, (x) => x.id == req.args?.id)[0];
 			if (!u?.uplink) return { ok: false, error: 'Unknown network.' };
 			if (index([ 0, 1, 2, 3 ], n) < 0) return { ok: false, error: 'The priority is 1, 2, 3 or none.' };
 
-			const put = (x, p) => {
-				if (!p) return c.delete('travelmate', x.uplink, 'cortex_prio');
-				c.set('travelmate', x.uplink, 'cortex_prio', `${p}`);
-				/* travelmate may have given up on it before */
-				c.set('travelmate', x.uplink, 'enabled', '1');
+			const put = (net, p) => {
+				for (let x in members(all, net.id)) {
+					if (!x.uplink) continue;
+					if (!p) { c.delete('travelmate', x.uplink, 'cortex_prio'); continue; }
+					c.set('travelmate', x.uplink, 'cortex_prio', `${p}`);
+					/* travelmate may have given up on it before */
+					c.set('travelmate', x.uplink, 'enabled', '1');
+				}
 			};
 			for (let x in ups)
 				if (n && x.id != u.id && x.prio == n) put(x, u.prio);

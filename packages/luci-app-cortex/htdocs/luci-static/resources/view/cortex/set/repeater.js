@@ -17,7 +17,7 @@
 
 const callStatus = rpc.declare({ object: 'cortex.repeater', method: 'status' });
 const callScan = rpc.declare({ object: 'cortex.repeater', method: 'scan', params: [ 'radio' ] });
-const callAdd = rpc.declare({ object: 'cortex.repeater', method: 'add', params: [ 'radio', 'ssid', 'bssid', 'encryption', 'key', 'macaddr', 'hidden' ] });
+const callAdd = rpc.declare({ object: 'cortex.repeater', method: 'add', params: [ 'radio', 'ssid', 'bssid', 'encryption', 'key', 'macaddr', 'hidden', 'bands' ] });
 const callUpdate = rpc.declare({ object: 'cortex.repeater', method: 'update', params: [ 'id', 'key', 'macaddr' ] });
 const callRemove = rpc.declare({ object: 'cortex.repeater', method: 'remove', params: [ 'id' ] });
 const callPrefer = rpc.declare({ object: 'cortex.repeater', method: 'prefer', params: [ 'id' ] });
@@ -31,6 +31,11 @@ const ENC = { none: _('Open'), owe: _('Enhanced Open'), psk: 'WPA', psk2: 'WPA2'
 const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const btn = (label, fn, cls) => E('button', { 'type': 'button', 'class': `btn${cls ? ` ${cls}` : ''}`, 'click': fn }, [ label ]);
 const bandName = (b) => ({ '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' })[b] || b || '';
+const BANDS = [ '2g', '5g', '6g' ];
+/* "2.4 / 5 / 6 GHz" */
+const bandsName = (l) => `${l.map((b) => bandName(b).replace(' GHz', '')).join(' / ')} GHz`;
+/* open and secured networks may share a name: they are not the same one */
+const secKind = (e) => [ 'none', 'owe', 'wep', 'enterprise' ].includes(e) ? e : 'key';
 const bars = (q) => q == null ? '-' : `${q}%`;
 /* link rate: 2882.3 -> "2.88 Gbps", 6 -> "6 Mbps" */
 const mbps = (r) => r == null ? "-" : r >= 1000 ? `${(r / 1000).toFixed(2)} Gbps` : `${Math.round(r)} Mbps`;
@@ -44,8 +49,6 @@ return view.extend({
 		this.st = st || {};
 		this.leases = (leases?.dhcp_leases || []).filter((l) => l.macaddr);
 		this.scan = null;
-		this.radio = (this.st.radios || []).filter((r) => !r.disabled && r.band == '5g')[0]?.name ||
-			(this.st.radios || []).filter((r) => !r.disabled)[0]?.name || '';
 		this.root = E('div', { 'class': 'u-set' });
 		this.draw();
 		this.poll();
@@ -129,36 +132,70 @@ return view.extend({
 		]);
 	},
 
+	/* the radios that are on, 2.4 GHz first */
+	bands() {
+		return (this.st.radios || []).filter((r) => !r.disabled).sort((a, b) => BANDS.indexOf(a.band) - BANDS.indexOf(b.band));
+	},
+
+	/* one row a network: on each band its strongest access point */
+	networks() {
+		const nets = new Map();
+
+		for (const r of this.bands())
+			for (const x of this.scan?.by[r.name] || []) {
+				if (!x.ssid) continue;
+				const k = `${secKind(x.encryption)} ${x.ssid}`;
+				const n = nets.get(k) || { ssid: x.ssid, on: [] };
+				const was = n.on.find((o) => o.radio == r.name), o = Object.assign({}, x, { radio: r.name, band: r.band });
+
+				if (!was) n.on.push(o);
+				else if ((x.signal ?? -100) > (was.signal ?? -100)) n.on[n.on.indexOf(was)] = o;
+				nets.set(k, n);
+			}
+
+		return [ ...nets.values() ].map((n) => Object.assign(n, { best: n.on.reduce((a, b) => (b.signal ?? -100) > (a.signal ?? -100) ? b : a) }))
+			.sort((a, b) => (b.best.signal ?? -100) - (a.best.signal ?? -100));
+	},
+
 	scanBox() {
-		const radios = (this.st.radios || []).filter((r) => !r.disabled);
-		const sel = E('select', { 'class': 'cbi-input-select', 'change': (ev) => { this.radio = ev.target.value; this.scan = null; this.draw(); } },
-			radios.map((r) => E('option', { 'value': r.name, 'selected': r.name == this.radio ? '' : null }, [ bandName(r.band) || r.name ])));
-		const results = this.scan?.results || [];
-		const known = (x) => (this.st.uplinks || []).some((u) => u.ssid == x.ssid && u.radio == this.radio);
+		const scan = this.scan;
+		const known = (n) => (this.st.uplinks || []).some((u) => u.ssid == n.ssid && n.on.some((o) => (u.bands || [ u ]).some((b) => b.radio == o.radio)));
+		const failed = scan ? this.bands().filter((r) => scan.errors[r.name]) : [];
+		const nets = this.networks();
 
 		return set.box(_('Available Networks'), 'search', [
-			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Band') ]), E('div', { 'class': 'u-fctl' }, [ sel, ' ',
-				btn(this.scanning ? _('Scanning…') : _('Scan'), () => this.doScan(), 'cbi-button-positive important') ]) ]),
-			this.scan?.error ? set.info(this.scan.error) : '',
-			this.scan ? set.table([
-				[ _('Network'), (x) => x.ssid || E('em', {}, [ _('hidden') ]) ],
-				[ _('Signal'), (x) => `${bars(x.quality)}${x.signal ? ` (${x.signal} dBm)` : ''}` ],
-				[ _('Channel'), (x) => String(x.channel ?? '-') ],
-				[ _('Security'), (x) => ENC[x.encryption] || x.encryption ],
-				[ '', (x) => known(x) ? set.chip(_('Saved'), 'ok') : '' ]
-			], results.filter((x) => x.ssid), (x) => this.join(x), _('No networks found.')) : ''
+			E('div', { 'class': 'u-slinks' }, [ btn(this.scanning ? _('Scanning %s…').format(bandName(this.scanning)) : _('Scan'), () => this.doScan(), 'cbi-button-positive important') ]),
+			failed.map((r) => set.info(`${bandName(r.band)}: ${scan.errors[r.name]}`)),
+			scan && (nets.length || !this.scanning) ? set.table([
+				[ _('Network'), (n) => E('div', {}, [ n.ssid, E('span', { 'class': 'u-rp-less u-muted' }, [ _('%s, channel %s').format(bandsName(n.on.map((o) => o.band)), n.on.map((o) => o.channel ?? '-').join(' / ')) ]) ]) ],
+				[ _('Signal'), (n) => `${bars(n.best.quality)}${n.best.signal ? ` (${n.best.signal} dBm)` : ''}` ],
+				[ _('Band'), (n) => bandsName(n.on.map((o) => o.band)), 'u-rp-more' ],
+				[ _('Channel'), (n) => n.on.map((o) => o.channel ?? '-').join(' / '), 'u-rp-more' ],
+				[ _('Security'), (n) => [ ...new Set(n.on.map((o) => ENC[o.encryption] || o.encryption)) ].join(' / '), 'u-rp-more' ],
+				[ '', (n) => known(n) ? set.chip(_('Saved'), 'ok') : '', 'u-rp-more' ]
+			], nets, (n) => this.join(n), _('No networks found.')) : ''
 		], [ [ _('Join Hidden Network'), () => this.join(null) ] ]);
 	},
 
+	/* every band, one after the other: each shows as soon as it is there, and the
+	   router answers other pages in between */
 	doScan() {
 		if (this.scanning) return;
-		this.scanning = true;
-		this.draw();
-		return L.resolveDefault(callScan(this.radio), { results: [], error: _('Scan failed.') }).then((r) => {
-			this.scanning = false;
-			this.scan = r;
-			this.draw();
-		});
+		const scan = this.scan = { by: {}, errors: {} };
+		const next = (l) => {
+			this.scanning = l[0]?.band || null;
+			/* not under a list or form that is open */
+			if (!cui.formDrawer?.isOpen) this.draw();
+			if (!l.length) return;
+
+			return L.resolveDefault(callScan(l[0].name), { results: [], error: _('Scan failed.') }).then((r) => {
+				scan.by[l[0].name] = r.results || [];
+				if (r.error) scan.errors[l[0].name] = r.error;
+				return next(l.slice(1));
+			});
+		};
+
+		return next(this.bands());
 	},
 
 	/* the one network that is on: the one just picked (it takes up to a minute
@@ -209,14 +246,16 @@ return view.extend({
 		const cur = this.st.station || {};
 		const radio = (n) => bandName((this.st.radios || []).filter((r) => r.name == n)[0]?.band) || n;
 
+		const band = (u) => !u.bands ? radio(u.radio) : u.active ? _('%s (Automatic)').format(radio(u.radio)) : _('Automatic');
+
 		return set.box(_('Saved Networks'), 'list', [
 			E('p', { 'class': 'u-muted' }, [ ranked ?
 				_('The router joins the network with priority 1. When it goes down, it tries 2, then 3, and stays on the one that works until that goes down too. Networks without a number are joined only with their switch.') :
 				_('The router joins the first saved network in range, top first. Give up to three of them a priority to set the order yourself.') ]),
 			set.table([
-				[ _('Network'), (u) => set.status(u.ssid == cur.ssid && u.radio == cur.radio && this.st.wwan?.up, u.ssid) ],
-				[ _('Band'), (u) => radio(u.radio) ],
-				[ _('Security'), (u) => ENC[u.encryption] || u.encryption, 'u-rp-more' ],
+				[ _('Network'), (u) => E('div', {}, [ set.status(u.ssid == cur.ssid && u.radio == cur.radio && this.st.wwan?.up, u.ssid), E('span', { 'class': 'u-rp-less u-muted' }, [ band(u) ]) ]) ],
+				[ _('Band'), band, 'u-rp-more' ],
+				[ _('Security'), (u) => [ ...new Set((u.bands || [ u ]).map((b) => ENC[b.encryption] || b.encryption)) ].join(' / '), 'u-rp-more' ],
 				[ _('MAC Address'), (u) => u.macaddr ? _('Cloned: %s').format(u.macaddr) : _('Router'), 'u-rp-more' ],
 				[ _('Priority'), (u) => E('select', { 'class': 'cbi-input-select u-rp-prio', 'aria-label': _('Priority of %s').format(u.ssid),
 					'click': (ev) => ev.stopPropagation(), 'keydown': (ev) => ev.stopPropagation(),
@@ -245,33 +284,46 @@ return view.extend({
 
 	macOf: (v) => v.mac == 'custom' ? v.mac_custom : v.mac,
 
-	join(x) {
+	/* n: a network of the list, null: a hidden one */
+	join(n) {
 		const f = new set.Form();
+		const on = n ? n.on.filter((o) => o.encryption != 'wep' && o.encryption != 'enterprise') : this.bands().map((r) => ({ radio: r.name, band: r.band }));
+
+		if (!on.length)
+			return ui.addNotification(null, E('p', {}, [ n ? _('%s networks are not supported.').format(ENC[n.best.encryption]) : _('Turn on a Wi-Fi network first.') ]), 'warning');
+
+		/* 5 GHz where it is good enough, else the strongest */
+		const five = on.find((o) => o.band == '5g' && (!n || (o.signal ?? -100) >= -70));
+		const first = five || on.reduce((a, b) => (b.signal ?? -100) > (a.signal ?? -100) ? b : a);
+		/* a network on several bands: the router chooses, and looks after it */
+		const auto = (v) => !!n && on.length > 1 && v.radio == 'auto';
+		const high = on.slice().sort((a, b) => BANDS.indexOf(b.band) - BANDS.indexOf(a.band));
+		const at = (v) => on.find((o) => o.radio == v.radio) || first;
 		/* 6 GHz has WPA3 and Enhanced Open only */
-		const six = (this.st.radios || []).some((r) => r.name == this.radio && r.band == '6g');
-		const enc = x?.encryption || (six ? 'sae' : 'psk2');
+		const encOf = (v) => n ? at(v).encryption : at(v).band == '6g' ? v.encryption6 : v.encryption;
+		const keyed = (v) => auto(v) ? on.some((o) => ![ 'none', 'owe' ].includes(o.encryption)) : ![ 'none', 'owe' ].includes(encOf(v));
 
-		if (x && (x.encryption == 'wep' || x.encryption == 'enterprise'))
-			return ui.addNotification(null, E('p', {}, [ _('%s networks are not supported.').format(ENC[x.encryption]) ]), 'warning');
-
-		if (!x) {
+		if (!n)
 			f.input('ssid', _('Network Name'), '', { validate: (v) => v && v.length <= 32 ? null : _('Enter the network name (1-32 characters).') });
-			f.select('encryption', _('Security'), enc, (six ? [ 'sae', 'owe' ] : [ 'psk2', 'sae-mixed', 'sae', 'psk-mixed', 'none', 'owe' ]).map((e) => [ e, ENC[e] ]));
+		if (on.length > 1)
+			f.select('radio', _('Band'), n ? 'auto' : first.radio, (n ? [ [ 'auto', _('Automatic (%s)').format(high.map((o) => bandName(o.band).replace(' GHz', '')).join(_(', then '))) ] ] : []).concat(on.map((o) => [ o.radio, n ? _('%s, channel %s, %s dBm').format(bandName(o.band), o.channel ?? '-', o.signal ?? '-') : bandName(o.band) ])), n ? { help: _('Automatic joins the highest band with a good signal and stays on it. It changes the band only when the signal is nearly gone, and goes back once the higher band has been strong for a while.') } : {});
+		if (!n) {
+			f.select('encryption', _('Security'), 'psk2', [ 'psk2', 'sae-mixed', 'sae', 'psk-mixed', 'none', 'owe' ].map((e) => [ e, ENC[e] ]), { show: (v) => at(v).band != '6g' });
+			f.select('encryption6', _('Security'), 'sae', [ 'sae', 'owe' ].map((e) => [ e, ENC[e] ]), { show: (v) => at(v).band == '6g' });
 		}
-		f.input('key', _('Password'), '', { password: true,
-			show: (v) => (x ? enc : v.encryption) != 'none' && (x ? enc : v.encryption) != 'owe',
+		f.input('key', _('Password'), '', { password: true, show: keyed,
 			help: _('The Wi-Fi password, not the room number: the room number goes into the login page afterwards.'),
-			validate: (v, all) => ((x ? enc : all.encryption) == 'none' || (x ? enc : all.encryption) == 'owe' || /^[\x20-\x7e]{8,63}$/.test(v) || /^[0-9A-Fa-f]{64}$/.test(v)) ? null : _('The password must be 8-63 characters.') });
+			validate: (v, all) => !keyed(all) || /^[\x20-\x7e]{8,63}$/.test(v) || /^[0-9A-Fa-f]{64}$/.test(v) ? null : _('The password must be 8-63 characters.') });
 		this.macField(f, '');
-		if (x)
-			f.check('lock', _('Access Point'), false, _('Only this access point (%s)').format(x.bssid), { help: _('Off: any access point with this name.') });
+		if (n)
+			f.check('lock', _('Access Point'), false, on.length > 1 ? _('Only the strongest access point of this band') : _('Only this access point (%s)').format(first.bssid), { show: (v) => !auto(v), help: _('Off: any access point with this name.') });
 
-		cui.drawer(x ? x.ssid : _('Join Hidden Network'), (close) => E('div', {}, [ f.node,
+		cui.drawer(n ? n.ssid : _('Join Hidden Network'), (close) => E('div', {}, [ f.node,
 			E('div', { 'class': 'u-slinks' }, [ btn(_('Join'), () => {
 				if (!f.validate()) return;
-				const v = f.values();
-				return this.act(callAdd(this.radio, x ? x.ssid : v.ssid, x && v.lock ? x.bssid : '', x ? enc : v.encryption,
-					v.key || '', this.macOf(v) || '', !x), _('Joining… this takes up to a minute.')).then((r) => { if (r?.ok !== false) close(); });
+				const v = f.values(), o = at(v);
+				return this.act(callAdd(o.radio, n ? n.ssid : v.ssid, n && v.lock && !auto(v) ? o.bssid : '', encOf(v),
+					v.key || '', this.macOf(v) || '', !n, auto(v) ? high.map((b) => ({ radio: b.radio, encryption: b.encryption })) : []), _('Joining… this takes up to a minute.')).then((r) => { if (r?.ok !== false) close(); });
 			}, 'cbi-button-positive important') ]) ]));
 		f.refresh();
 	},
