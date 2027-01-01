@@ -146,7 +146,8 @@ printf '{"v":1,"why":["route"]}\nF %s\n%s\n' ${#t} "$t" > /tmp/neophoenix-keep/f
 ubus call cortex.apps flows | grep -q "192.168.8.9 1.1.1.1" && echo KEEP_LOADED
 neophoenix-keep save; gzip -dc /etc/neophoenix-keep/flows.gz | grep -q "192.168.8.9 1.1.1.1" && echo KEEP_SAVED
 sysupgrade -l | grep -q neophoenix-keep/ || echo KEEP_NOT_IN_BACKUP
-(IMAGE=x; . /lib/upgrade/neophoenix-keep.sh; : > /tmp/kl; neophoenix_keep_save /tmp/kl; grep -q neophoenix-keep/flows.gz /tmp/kl && echo KEEP_IN_UPDATE)
+# (a word after the file is sysupgrade's IMAGE: the archive of an update)
+sysupgrade -b /tmp/kb.tgz x >/dev/null 2>&1; tar tzf /tmp/kb.tgz | grep -q etc/neophoenix-keep/flows.gz && echo KEEP_IN_UPDATE; rm -f /tmp/kb.tgz
 ubus call cortex.apps flows_set '{"on":false}' >/dev/null; [ ! -e /etc/neophoenix-keep/flows.gz ] && echo KEEP_GONE
 ls /etc/rc.d | grep -q S59neophoenix-keep && ls /etc/rc.d | grep -q K09neophoenix-keep && echo KEEP_ORDER
 KEEP
