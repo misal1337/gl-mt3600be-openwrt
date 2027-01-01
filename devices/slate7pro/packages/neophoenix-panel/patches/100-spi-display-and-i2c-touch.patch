@@ -1,6 +1,6 @@
 diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
---- a/ucode/lib/assets.uc	2027-01-01 16:42:29.708911800 +0530
-+++ b/ucode/lib/assets.uc	2027-01-01 16:42:29.775549400 +0530
+--- a/ucode/lib/assets.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/lib/assets.uc	2027-01-01 17:15:16.558993600 +0530
 @@ -12,6 +12,7 @@
  	return lv.image_load(sprintf('%s/%s.png', ICON_DIR, name), true);
  }
@@ -18,7 +18,7 @@ diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
 +export const IMAGE_GLOBE	= mark('icon_globe');
 diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 --- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/lib/links.uc	2027-01-01 16:42:29.777052900 +0530
++++ b/ucode/lib/links.uc	2027-01-01 17:15:16.558993600 +0530
 @@ -0,0 +1,595 @@
 +'use strict';
 +
@@ -616,8 +616,8 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	{ name: 'modem',     ms: MS_TS,    read: modem_read }
 +];
 diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
---- a/ucode/pages/brightness.uc	2027-01-01 16:42:29.715259700 +0530
-+++ b/ucode/pages/brightness.uc	2027-01-01 16:42:29.773541800 +0530
+--- a/ucode/pages/brightness.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/pages/brightness.uc	2027-01-01 17:15:16.557387900 +0530
 @@ -1,18 +1,70 @@
  'use strict';
  
@@ -736,7 +736,7 @@ diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
  return {
 diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 --- a/ucode/pages/dashboard.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/dashboard.uc	2027-01-01 16:42:29.771031700 +0530
++++ b/ucode/pages/dashboard.uc	2027-01-01 17:15:16.553709200 +0530
 @@ -0,0 +1,648 @@
 +'use strict';
 +
@@ -1387,8 +1387,8 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	leave: settle
 +};
 diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
---- a/ucode/pages/interfaces.uc	2027-01-01 16:42:29.719286000 +0530
-+++ b/ucode/pages/interfaces.uc	2027-01-01 16:42:29.767066100 +0530
+--- a/ucode/pages/interfaces.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/pages/interfaces.uc	2027-01-01 17:15:16.537508700 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -1466,8 +1466,8 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  }
  
 diff -ruN a/ucode/pages/lock.uc b/ucode/pages/lock.uc
---- a/ucode/pages/lock.uc	2027-01-01 16:42:29.716772400 +0530
-+++ b/ucode/pages/lock.uc	2027-01-01 16:42:29.769040300 +0530
+--- a/ucode/pages/lock.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/pages/lock.uc	2027-01-01 17:15:16.553709200 +0530
 @@ -1,15 +1,15 @@
  'use strict';
  
@@ -1592,7 +1592,7 @@ diff -ruN a/ucode/pages/lock.uc b/ucode/pages/lock.uc
  	update: page_update
 diff -ruN a/ucode/pages/modem.uc b/ucode/pages/modem.uc
 --- a/ucode/pages/modem.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/modem.uc	2027-01-01 16:42:29.774544900 +0530
++++ b/ucode/pages/modem.uc	2027-01-01 17:15:16.558993600 +0530
 @@ -0,0 +1,93 @@
 +'use strict';
 +
@@ -1689,7 +1689,7 @@ diff -ruN a/ucode/pages/modem.uc b/ucode/pages/modem.uc
 +};
 diff -ruN a/ucode/pages/tailscale.uc b/ucode/pages/tailscale.uc
 --- a/ucode/pages/tailscale.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/tailscale.uc	2027-01-01 16:42:29.773541800 +0530
++++ b/ucode/pages/tailscale.uc	2027-01-01 17:15:16.557387900 +0530
 @@ -0,0 +1,123 @@
 +'use strict';
 +
@@ -1787,7 +1787,7 @@ diff -ruN a/ucode/pages/tailscale.uc b/ucode/pages/tailscale.uc
 +		on_tap: r.open ? function() {
 +			ctx.activity();
 +			ctx.open(r.open, {});
-+		} : r.toggle ? () => flip(!r.on) : null
++		} : null
 +	};
 +}
 +
@@ -1816,8 +1816,8 @@ diff -ruN a/ucode/pages/tailscale.uc b/ucode/pages/tailscale.uc
 +};
 diff -ruN a/ucode/pages/vpn.uc b/ucode/pages/vpn.uc
 --- a/ucode/pages/vpn.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/vpn.uc	2027-01-01 16:42:29.771031700 +0530
-@@ -0,0 +1,150 @@
++++ b/ucode/pages/vpn.uc	2027-01-01 17:15:16.553709200 +0530
+@@ -0,0 +1,149 @@
 +'use strict';
 +
 +/* NeoPhoenix: Route All of the VPNs pinned on the VPN page of the web interface */
@@ -1920,8 +1920,7 @@ diff -ruN a/ucode/pages/vpn.uc b/ucode/pages/vpn.uc
 +		accessory: v.off ? null : 'switch',
 +		tick: IMAGE_TICK,
 +		on: v.on,
-+		on_toggle: (on) => flip(v.id, on),
-+		on_tap: v.off ? null : () => flip(v.id, !v.on)
++		on_toggle: (on) => flip(v.id, on)
 +	};
 +}
 +
@@ -1969,8 +1968,8 @@ diff -ruN a/ucode/pages/vpn.uc b/ucode/pages/vpn.uc
 +	}
 +};
 diff -ruN a/ucode/pages/wifi.uc b/ucode/pages/wifi.uc
---- a/ucode/pages/wifi.uc	2027-01-01 16:42:29.717776900 +0530
-+++ b/ucode/pages/wifi.uc	2027-01-01 16:42:29.768221000 +0530
+--- a/ucode/pages/wifi.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/pages/wifi.uc	2027-01-01 17:15:16.537508700 +0530
 @@ -4,10 +4,22 @@
  import { list_new, text_set } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -2042,7 +2041,7 @@ diff -ruN a/ucode/pages/wifi.uc b/ucode/pages/wifi.uc
  }
  
 diff -ruN a/ucode/pages/wifitoggles.uc b/ucode/pages/wifitoggles.uc
---- a/ucode/pages/wifitoggles.uc	2027-01-01 16:42:29.719286000 +0530
+--- a/ucode/pages/wifitoggles.uc	2027-01-01 17:15:16.492507600 +0530
 +++ b/ucode/pages/wifitoggles.uc	1970-01-01 05:30:00.000000000 +0530
 @@ -1,70 +0,0 @@
 -'use strict';
@@ -2116,8 +2115,8 @@ diff -ruN a/ucode/pages/wifitoggles.uc b/ucode/pages/wifitoggles.uc
 -	update: page_update
 -};
 diff -ruN a/ucode/panel.uc b/ucode/panel.uc
---- a/ucode/panel.uc	2027-01-01 16:42:29.714247000 +0530
-+++ b/ucode/panel.uc	2027-01-01 16:42:29.763053400 +0530
+--- a/ucode/panel.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/panel.uc	2027-01-01 17:15:16.537508700 +0530
 @@ -3,18 +3,24 @@
  import * as lv from 'lv';
  import * as ubus from 'ubus';
@@ -2291,7 +2290,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  			view_back();
 diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
 --- a/ucode/subpages/exitnode.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/subpages/exitnode.uc	2027-01-01 16:42:29.764065600 +0530
++++ b/ucode/subpages/exitnode.uc	2027-01-01 17:15:16.537508700 +0530
 @@ -0,0 +1,79 @@
 +'use strict';
 +
@@ -2373,8 +2372,8 @@ diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
 +	update: page_update
 +};
 diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
---- a/ucode/subpages/interface.uc	2027-01-01 16:42:29.712733100 +0530
-+++ b/ucode/subpages/interface.uc	2027-01-01 16:42:29.765065300 +0530
+--- a/ucode/subpages/interface.uc	2027-01-01 17:15:16.492507600 +0530
++++ b/ucode/subpages/interface.uc	2027-01-01 17:15:16.537508700 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
