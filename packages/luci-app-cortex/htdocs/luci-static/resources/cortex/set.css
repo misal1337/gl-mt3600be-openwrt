@@ -812,3 +812,6 @@ input.u-toggle:disabled { opacity: .45; cursor: not-allowed; }
 	.u-dnsr-s > span { display: inline; }
 	.u-dnsr-s > span:not(:last-child)::after { margin-right: 4px; content: ','; }
 }
+
+/* Repeater, Saved Networks on a phone: the switch and the bin without scrolling */
+@media (max-width: 600px) { .u-stbl .u-rp-more { display: none; } }

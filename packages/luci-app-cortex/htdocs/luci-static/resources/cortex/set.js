@@ -763,6 +763,10 @@ return baseclass.extend({
 		]));
 	},
 
+	/* a saved network of the repeater that is not the one in use: Settings >
+	   Repeater lists it, WiFi and Overview do not */
+	idleUplink: (s) => s.mode == 'sta' && s.disabled == '1' && L.toArray(s.network).some((n) => /^trm_/.test(n)),
+
 	chip: (t, cls) => E('span', { 'class': `u-chip${cls ? ` ${cls}` : ''}` }, [ t ]),
 
 	/* part: connected, but not carrying all traffic (a VPN's row, blue as the light on its tab);

@@ -123,7 +123,7 @@ return view.extend({
 		}
 
 		return set.box(_('Repeater'), 'wifi', body, [
-			[ s.enabled ? _('Turn Off') : _('Turn On'), () => this.act(callEnable(!s.enabled)) ],
+			[ s.enabled ? _('Turn Off') : _('Turn On'), () => { this.picked = null; return this.act(callEnable(!s.enabled)); } ],
 			[ _('Travelmate (LuCI)'), L.url('admin/services/travelmate') ]
 		]);
 	},
@@ -160,8 +160,50 @@ return view.extend({
 		});
 	},
 
+	/* the one network that is on: the one just picked (it takes up to a minute
+	   to join), else the one in use. None while the repeater is off */
+	current() {
+		const ups = this.st.uplinks || [], cur = this.st.station || {};
+
+		if (!this.st.enabled) return null;
+		if (this.picked && Date.now() < this.picked.until && ups.some((u) => u.id == this.picked.id)) return this.picked.id;
+
+		const on = ups.filter((u) => u.active);
+
+		return (on.find((u) => u.ssid == cur.ssid && u.radio == cur.radio) || on[0])?.id ?? null;
+	},
+
+	/* on: switch to this network, the others go off. Off: the repeater stops
+	   (the router would join the next saved network, or this one again) */
+	pick(u, on) {
+		if (this.busy) return;
+		this.busy = true;
+		this.picked = on ? { id: u.id, until: Date.now() + 60000 } : null;
+		if (on) this.st = Object.assign({}, this.st, { enabled: true });
+		this.draw();
+
+		return this.act((on ? callPrefer(u.id) : callEnable(false)).then((r) => {
+			if (r?.ok === false) this.picked = null;
+			return r;
+		}), on ? _('Switching to %s…').format(u.ssid) : null).catch((e) => {
+			this.picked = null;
+			ui.addNotification(null, E('p', {}, [ e.message || String(e) ]), 'danger');
+		}).finally(() => { this.busy = false; this.draw(); });
+	},
+
+	forget(u) {
+		ui.showModal(_('Forget Network'), [
+			E('p', {}, [ _('Forget %s? Its password is deleted from the router.').format(u.ssid) ]),
+			this.current() == u.id ? E('p', {}, [ _('The repeater is using this network now and will disconnect from it.') ]) : '',
+			E('div', { 'class': 'right' }, [
+				btn(_('Cancel'), ui.hideModal), ' ',
+				btn(_('Forget'), () => { ui.hideModal(); return this.act(callRemove(u.id)); }, 'cbi-button-negative important')
+			])
+		]);
+	},
+
 	savedBox() {
-		const ups = this.st.uplinks || [];
+		const ups = this.st.uplinks || [], now = this.current();
 		const cur = this.st.station || {};
 		const radio = (n) => bandName((this.st.radios || []).filter((r) => r.name == n)[0]?.band) || n;
 
@@ -170,8 +212,13 @@ return view.extend({
 			set.table([
 				[ _('Network'), (u) => set.status(u.ssid == cur.ssid && u.radio == cur.radio && this.st.wwan?.up, u.ssid) ],
 				[ _('Band'), (u) => radio(u.radio) ],
-				[ _('Security'), (u) => ENC[u.encryption] || u.encryption ],
-				[ _('MAC Address'), (u) => u.macaddr ? _('Cloned: %s').format(u.macaddr) : _('Router') ]
+				[ _('Security'), (u) => ENC[u.encryption] || u.encryption, 'u-rp-more' ],
+				[ _('MAC Address'), (u) => u.macaddr ? _('Cloned: %s').format(u.macaddr) : _('Router'), 'u-rp-more' ],
+				[ _('Connect'), (u) => E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': _('Connect to %s').format(u.ssid),
+					'checked': u.id == now ? '' : null, 'disabled': this.busy ? '' : null,
+					'click': (ev) => ev.stopPropagation(), 'keydown': (ev) => ev.stopPropagation(), 'change': (ev) => this.pick(u, ev.target.checked) }) ],
+				[ '', (u) => E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Forget %s').format(u.ssid), 'data-tip': _('Forget'),
+					'click': (ev) => { ev.stopPropagation(); this.forget(u); }, 'keydown': (ev) => ev.stopPropagation() }, [ cui.icon('trash-2') ]) ]
 			], ups, (u) => this.edit(u), _('Scan and pick a network to join.'))
 		]);
 	},
@@ -235,9 +282,7 @@ return view.extend({
 					if (!f.validate()) return;
 					const v = f.values();
 					return this.act(callUpdate(u.id, v.key || '', this.macOf(v) || ''), _('Saved.')).then(() => close());
-				}, 'cbi-button-positive important'),
-				btn(_('Connect Now'), () => this.act(callPrefer(u.id), _('Switching to %s…').format(u.ssid)).then(() => close())),
-				btn(_('Forget'), () => this.act(callRemove(u.id)).then(() => close()), 'cbi-button-negative')
+				}, 'cbi-button-positive important')
 			]) ]));
 		f.refresh();
 	},
