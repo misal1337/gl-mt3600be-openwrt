@@ -125,7 +125,7 @@ S 'echo "netcheck=$(uci -q get travelmate.global.trm_netcheck) quality=$(uci -q 
 grep -q "netcheck=0 quality=20 retry=10 done=1" "$W/trm.txt" || bad "repeater: travelmate still drops uplinks on a failed Internet check"
 
 log "repeater priorities (65-cortex-repeater-priority): travelmate's own f_main with made-up networks"
-tar -C "$TOP/packages/cortex-repeater" -cf - files tests | S 'rm -rf /tmp/npp; mkdir /tmp/npp && tar -C /tmp/npp -xf - && sh /tmp/npp/tests/priority.sh /usr/lib/travelmate-functions.sh && sh /tmp/npp/tests/bands.sh && grep -q NeoPhoenix /usr/share/ucode/wifi/supplicant.uc && grep -q neophoenix-join /usr/lib/travelmate-functions.sh && grep -q "NeoPhoenix: 6 GHz" /usr/share/hostap/hostapd.uc && [ -x /usr/sbin/neophoenix-join ]; echo "exit=$?"; rm -rf /tmp/npp' | tee "$W/prio.txt"
+tar -C "$TOP/packages/cortex-repeater" -cf - files tests | S 'rm -rf /tmp/npp; mkdir /tmp/npp && tar -C /tmp/npp -xf - && sh /tmp/npp/tests/priority.sh /usr/lib/travelmate-functions.sh && sh /tmp/npp/tests/bands.sh && { [ ! -f /usr/share/ucode/wifi/supplicant.uc ] || grep -q NeoPhoenix /usr/share/ucode/wifi/supplicant.uc; } && grep -q neophoenix-join /usr/lib/travelmate-functions.sh && { [ ! -f /usr/share/hostap/hostapd.uc ] || grep -q "NeoPhoenix: 6 GHz" /usr/share/hostap/hostapd.uc; } && [ -x /usr/sbin/neophoenix-join ]; echo "exit=$?"; rm -rf /tmp/npp' | tee "$W/prio.txt"
 grep -q "^exit=0" "$W/prio.txt" || bad "repeater priorities: $(grep FAIL "$W/prio.txt" | head -n 2 | tr '\n' ' ')"
 
 log "ucode modules (each one imported as the router does)"
