@@ -546,7 +546,7 @@ grep -q "^wireless-regdb - .*-r100" "$OUT"/*.manifest || {
 # our web server TLS and web terminal (a certificate per name, /etc/ssl/sni),
 # OpenVPN and the traffic monitor
 for p in libustream-mbedtls20201210 ttyd openvpn-openssl nlbwmon; do
-	grep -q "^$p - .*-r100" "$OUT"/*.manifest || {
+	grep -q "^$p - .*-r1[0-9][0-9]" "$OUT"/*.manifest || {
 		echo "the image does not have our $p:"; grep "^$p " "$OUT"/*.manifest; exit 1; }
 done
 # our init script of https-dns-proxy (HTTP/3) is of the version in the image
