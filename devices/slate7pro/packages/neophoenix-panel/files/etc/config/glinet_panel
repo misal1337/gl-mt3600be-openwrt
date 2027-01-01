@@ -45,6 +45,8 @@ config panel
 	list pages 'dashboard'
 	list pages 'vpn'
 	list pages 'tailscale'
+	# only while there is a 4G/5G modem
+	list pages 'modem'
 	list pages 'traffic'
 	list pages 'weather'
 	list pages 'wifi'

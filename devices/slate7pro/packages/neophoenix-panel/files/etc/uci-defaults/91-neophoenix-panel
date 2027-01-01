@@ -9,7 +9,7 @@ pages=$(uci -q get $S.pages)
 case " $pages " in *" dashboard "*) exit 0 ;; esac
 
 uci -q delete $S.pages
-for p in dashboard vpn tailscale $pages; do
+for p in dashboard vpn tailscale modem $pages; do
 	[ "$p" = wifitoggles ] && continue
 	uci add_list $S.pages=$p
 done

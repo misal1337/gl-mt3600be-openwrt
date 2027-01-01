@@ -1,6 +1,6 @@
 diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
---- a/ucode/lib/assets.uc	2027-01-01 16:32:41.020480400 +0530
-+++ b/ucode/lib/assets.uc	2027-01-01 16:32:41.088006200 +0530
+--- a/ucode/lib/assets.uc	2027-01-01 16:42:29.708911800 +0530
++++ b/ucode/lib/assets.uc	2027-01-01 16:42:29.775549400 +0530
 @@ -12,6 +12,7 @@
  	return lv.image_load(sprintf('%s/%s.png', ICON_DIR, name), true);
  }
@@ -18,8 +18,8 @@ diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
 +export const IMAGE_GLOBE	= mark('icon_globe');
 diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 --- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/lib/links.uc	2027-01-01 16:32:41.088847900 +0530
-@@ -0,0 +1,503 @@
++++ b/ucode/lib/links.uc	2027-01-01 16:42:29.777052900 +0530
+@@ -0,0 +1,595 @@
 +'use strict';
 +
 +/*
@@ -61,6 +61,7 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	vpn: null,		/* the VPN that carries all traffic */
 +	vpns: [],		/* the pinned ones */
 +	vpn_busy: null,		/* name of the one being switched */
++	modems: [],		/* mobile modems, as Settings > Internet shows them */
 +	ts: null,
 +	ts_home: null,
 +	ts_busy: null
@@ -436,6 +437,96 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	return true;
 +};
 +
++/* ---- a 4G/5G modem ---- */
++
++const MODEM_FILE = '/var/run/neophoenix/modem.json';
++const MODEM_OLD	= 90;
++const MODEM_WATCH = 20;
++const MODEM_GONE = 3;
++
++/* a phone that tethers is no modem: it gives no signal */
++function modems_of(wans) {
++	let out = [], c = uci.cursor();
++
++	for (let net in sort(keys(wans ?? {}))) {
++		let m = wans[net];
++
++		if (m.phone)
++			continue;
++
++		/* a name typed in on the web interface, kept by the modem's id */
++		let typed = match(m.id ?? '', /^[A-Za-z0-9]+$/)
++			? c.get('neophoenix-labels', 'modem_names', m.id) : null;
++
++		push(out, { ...m, net: name_of(net),
++			    name: length(m.model ?? '') ? m.model : typed });
++	}
++
++	return out;
++}
++
++/**
++ * modem_known - is there a modem, from what the router read last
++ */
++export function modem_known() {
++	let j;
++
++	try {
++		j = json(readfile(MODEM_FILE) ?? '{}');
++	}
++	catch (e) {
++		return false;
++	}
++
++	let wans = {};
++
++	for (let net, m in j?.wans ?? {})
++		if (monotonic() - m.t < MODEM_OLD)
++			wans[net] = m;
++
++	state.modems = modems_of(wans);
++
++	return length(state.modems) > 0;
++};
++
++function modem_read() {
++	ask('cortex.extra', 'modem', null, function(r) {
++		if (!r)
++			return;
++
++		state.modems = modems_of(r.wans);
++		source_notify('modem', true);
++	});
++}
++
++/**
++ * modem_watch - look for a modem that came or went
++ * @shown: the modem page is among the pages
++ * @change: called until it returns true, when that is no longer right
++ */
++export function modem_watch(shown, change) {
++	let gone = 0, timer;
++
++	timer = uloop.timer(4000, function() {
++		timer.set(MODEM_WATCH * 1000);
++
++		ask('cortex.extra', 'modem', null, function(r) {
++			if (!r)
++				return;
++
++			let there = length(modems_of(r.wans)) > 0;
++
++			/* a modem that restarts keeps its page */
++			gone = there ? 0 : gone + 1;
++
++			if (shown ? gone >= MODEM_GONE : there)
++				change();
++		});
++	});
++
++	return timer;
++};
++
 +/* ---- Tailscale ---- */
 +
 +function ts_read() {
@@ -521,11 +612,12 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +
 +export const LINK_SOURCES = [
 +	{ name: 'links',     ms: MS_LINKS, read: links_read },
-+	{ name: 'tailscale', ms: MS_TS,    read: ts_read }
++	{ name: 'tailscale', ms: MS_TS,    read: ts_read },
++	{ name: 'modem',     ms: MS_TS,    read: modem_read }
 +];
 diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
---- a/ucode/pages/brightness.uc	2027-01-01 16:32:41.027017800 +0530
-+++ b/ucode/pages/brightness.uc	2027-01-01 16:32:41.084998300 +0530
+--- a/ucode/pages/brightness.uc	2027-01-01 16:42:29.715259700 +0530
++++ b/ucode/pages/brightness.uc	2027-01-01 16:42:29.773541800 +0530
 @@ -1,18 +1,70 @@
  'use strict';
  
@@ -644,7 +736,7 @@ diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
  return {
 diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 --- a/ucode/pages/dashboard.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/dashboard.uc	2027-01-01 16:32:41.082991900 +0530
++++ b/ucode/pages/dashboard.uc	2027-01-01 16:42:29.771031700 +0530
 @@ -0,0 +1,648 @@
 +'use strict';
 +
@@ -1295,8 +1387,8 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	leave: settle
 +};
 diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
---- a/ucode/pages/interfaces.uc	2027-01-01 16:32:41.030695800 +0530
-+++ b/ucode/pages/interfaces.uc	2027-01-01 16:32:41.079473600 +0530
+--- a/ucode/pages/interfaces.uc	2027-01-01 16:42:29.719286000 +0530
++++ b/ucode/pages/interfaces.uc	2027-01-01 16:42:29.767066100 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -1374,8 +1466,8 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  }
  
 diff -ruN a/ucode/pages/lock.uc b/ucode/pages/lock.uc
---- a/ucode/pages/lock.uc	2027-01-01 16:32:41.029173900 +0530
-+++ b/ucode/pages/lock.uc	2027-01-01 16:32:41.081487100 +0530
+--- a/ucode/pages/lock.uc	2027-01-01 16:42:29.716772400 +0530
++++ b/ucode/pages/lock.uc	2027-01-01 16:42:29.769040300 +0530
 @@ -1,15 +1,15 @@
  'use strict';
  
@@ -1498,9 +1590,106 @@ diff -ruN a/ucode/pages/lock.uc b/ucode/pages/lock.uc
  	build: page_build,
  	enter: page_update,
  	update: page_update
+diff -ruN a/ucode/pages/modem.uc b/ucode/pages/modem.uc
+--- a/ucode/pages/modem.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/pages/modem.uc	2027-01-01 16:42:29.774544900 +0530
+@@ -0,0 +1,93 @@
++'use strict';
++
++/* NeoPhoenix: the 4G/5G modem in front or on USB, as on the web interface's
++   Internet page. Only among the pages while there is one (panel.uc) */
++
++import { BODY_H, SEP_H, C_OK, C_WARN, C_ALERT } from 'lvgl.theme';
++import { list_new } from 'lvgl.widget';
++import { key_of } from 'lvgl.layout';
++import { rows_new } from 'lvgl.component.rows';
++
++const ROWS = 5;
++const TYPES = { '5G-SA': '5G SA', '5G-NSA': '5G NSA' };
++
++let state, list;
++
++/* beside the label: no more than fits */
++function short(name) {
++	return length(name ?? '') > 20 ? replace(substr(name, 0, 19), /[^!-~]+$/, '') + '…' : name;
++}
++
++function band_of(m) {
++	if (m.login == 'password')
++		return 'Password needed';
++	if (!m.on)
++		return 'No service';
++
++	let bands = filter(m.bands ?? [], (b) => b.band);
++
++	if (!length(bands))
++		return null;
++
++	/* (the widths only while there is room) */
++	return join(' + ', map(bands, (b) => replace(b.band, /^N/, 'n') +
++		(b.mhz && length(bands) < 3 ? sprintf(' (%s MHz)', b.mhz) : '')));
++}
++
++/* the words and limits of the web interface */
++function signal_of(rsrp) {
++	if (rsrp == null)
++		return {};
++
++	return { value: sprintf('%s, %s dBm', rsrp >= -80 ? 'Excellent' : rsrp >= -90 ? 'Good'
++					: rsrp >= -100 ? 'Fair' : 'Weak', rsrp),
++		 colour: rsrp >= -90 ? C_OK : rsrp >= -100 ? C_WARN : C_ALERT };
++}
++
++function rows_of() {
++	let out = [], many = length(state.modems) > 1;
++
++	for (let modem in state.modems) {
++		let m = { ...modem }, first = modem.bands?.[0];
++
++		m.on = m.connected && (length(m.bands) || m.rsrp != null);
++
++		let net = join(' · ', filter([ short(m.carrier), TYPES[m.type] ?? m.type ], (x) => length(x ?? '')));
++		let snr = m.on ? m.sinr ?? first?.sinr : null;
++
++		push(out, { label: many ? m.net : 'Modem', value: m.name ?? 'Not known' },
++			  { label: 'Network', value: net },
++			  { label: 'Band', value: band_of(m) },
++			  { label: 'Signal', ...signal_of(m.on ? m.rsrp ?? first?.rsrp : null) },
++			  { label: 'SNR', value: snr != null ? sprintf('%s dB', snr) : null });
++	}
++
++	/* what the modem does not tell is left out */
++	return filter(out, (r) => length(r.value ?? ''));
++}
++
++function row_of(r) {
++	return { label: r.label, value: r.value, value_colour: r.colour };
++}
++
++function page_update(source) {
++	let rows = rows_of();
++
++	list.set(key_of(rows, (r) => `${r.label}|${r.value}`), rows, row_of);
++}
++
++function page_build(tile, ctx) {
++	state = ctx.state;
++
++	let scroll = list_new(tile, { title: '5G Modem', activity: ctx.activity });
++
++	list = rows_new(scroll, { h: int((BODY_H - (ROWS - 1) * SEP_H) / ROWS), empty: 'No modem',
++				  activity: ctx.activity, opacity: ctx.card_opa });
++}
++
++return {
++	needs: [ 'modem' ],
++	build: page_build,
++	enter: page_update,
++	update: page_update
++};
 diff -ruN a/ucode/pages/tailscale.uc b/ucode/pages/tailscale.uc
 --- a/ucode/pages/tailscale.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/tailscale.uc	2027-01-01 16:32:41.084998300 +0530
++++ b/ucode/pages/tailscale.uc	2027-01-01 16:42:29.773541800 +0530
 @@ -0,0 +1,123 @@
 +'use strict';
 +
@@ -1627,7 +1816,7 @@ diff -ruN a/ucode/pages/tailscale.uc b/ucode/pages/tailscale.uc
 +};
 diff -ruN a/ucode/pages/vpn.uc b/ucode/pages/vpn.uc
 --- a/ucode/pages/vpn.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/vpn.uc	2027-01-01 16:32:41.082991900 +0530
++++ b/ucode/pages/vpn.uc	2027-01-01 16:42:29.771031700 +0530
 @@ -0,0 +1,150 @@
 +'use strict';
 +
@@ -1780,8 +1969,8 @@ diff -ruN a/ucode/pages/vpn.uc b/ucode/pages/vpn.uc
 +	}
 +};
 diff -ruN a/ucode/pages/wifi.uc b/ucode/pages/wifi.uc
---- a/ucode/pages/wifi.uc	2027-01-01 16:32:41.029173900 +0530
-+++ b/ucode/pages/wifi.uc	2027-01-01 16:32:41.079473600 +0530
+--- a/ucode/pages/wifi.uc	2027-01-01 16:42:29.717776900 +0530
++++ b/ucode/pages/wifi.uc	2027-01-01 16:42:29.768221000 +0530
 @@ -4,10 +4,22 @@
  import { list_new, text_set } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -1853,7 +2042,7 @@ diff -ruN a/ucode/pages/wifi.uc b/ucode/pages/wifi.uc
  }
  
 diff -ruN a/ucode/pages/wifitoggles.uc b/ucode/pages/wifitoggles.uc
---- a/ucode/pages/wifitoggles.uc	2027-01-01 16:32:41.030695800 +0530
+--- a/ucode/pages/wifitoggles.uc	2027-01-01 16:42:29.719286000 +0530
 +++ b/ucode/pages/wifitoggles.uc	1970-01-01 05:30:00.000000000 +0530
 @@ -1,70 +0,0 @@
 -'use strict';
@@ -1927,9 +2116,9 @@ diff -ruN a/ucode/pages/wifitoggles.uc b/ucode/pages/wifitoggles.uc
 -	update: page_update
 -};
 diff -ruN a/ucode/panel.uc b/ucode/panel.uc
---- a/ucode/panel.uc	2027-01-01 16:32:41.025006200 +0530
-+++ b/ucode/panel.uc	2027-01-01 16:32:41.074679800 +0530
-@@ -3,18 +3,23 @@
+--- a/ucode/panel.uc	2027-01-01 16:42:29.714247000 +0530
++++ b/ucode/panel.uc	2027-01-01 16:42:29.763053400 +0530
+@@ -3,18 +3,24 @@
  import * as lv from 'lv';
  import * as ubus from 'ubus';
  import * as uloop from 'uloop';
@@ -1942,11 +2131,12 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
 +	 view_back, view_redraw, view_still } from 'lvgl.page';
  import { loader_init, page_load, pages_load } from 'lvgl.loader';
 -import { runtime_init, runtime_start, runtime_wake,
-+import { runtime_init, runtime_start, runtime_wake, setting_save,
++import { runtime_init, runtime_start, runtime_wake, runtime_quiet, setting_save,
  	 settings } from 'lvgl.runtime';
  import { SOURCES, DEFAULTS, CHART_POINTS,
  	 wan_device_read } from './lib/sources.uc';
-+import { LINK_SOURCES, LINK_DEFAULTS, LINK_ACTIONS } from './lib/links.uc';
++import { LINK_SOURCES, LINK_DEFAULTS, LINK_ACTIONS, modem_known,
++	 modem_watch } from './lib/links.uc';
 +import { blur_set } from 'lvgl.blur';
  
  const CONFIG = 'glinet_panel';
@@ -1956,7 +2146,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  const APP_DIR = '/usr/share/ucode/glinet-panel-ui';
  
  const SHOT_DIR = '/tmp';
-@@ -66,26 +71,64 @@
+@@ -66,26 +72,88 @@
  if (!lv.init())
  	die('cannot initialise LVGL');
  
@@ -2002,6 +2192,13 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  let names = settings.test_pages ? [ ...settings.pages, ...TEST_PAGES ]
  				: [ ...settings.pages ];
  
++/* the modem's page only with a modem */
++const MODEM_PAGE = 'modem';
++const MODEM_SHOWN = modem_known();
++
++if (!MODEM_SHOWN)
++	names = filter(names, (name) => name != MODEM_PAGE);
++
 +/* Blur IPs on this screen: its own switch, apart from the web interface's */
 +function blur_ips(on) {
 +	if (!blur_set(!!on))
@@ -2022,10 +2219,27 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
 +		system('/etc/init.d/neophoenix-panel restart >/dev/null 2>&1 &');
 +}
 +
++/* a modem came or went: the pages are made at the start, so the program starts
++   again in place, as for the colours. Not under a finger, nor while it is dark */
++function modem_changed() {
++	let now = view_status();
++
++	if (now.depth || now.pin || !runtime_quiet(10))
++		return;
++
++	if (!now.locked)
++		writefile(RETURN_TO, now.root ?? '');
++
++	lv.refresh();
++
++	if (!lv.handover(LAST_PICTURE))
++		system('/etc/init.d/neophoenix-panel restart >/dev/null 2>&1 &');
++}
++
  const PAGES = pages_load(names, settings.sections);
  
  for (let page in PAGES)
-@@ -108,7 +151,8 @@
+@@ -108,7 +176,8 @@
  sampler_awake(true);
  ui_build(PAGES, LOCK, PIN, settings.pin, background_load(), settings.scroll,
  	 settings.clock_24h,
@@ -2035,7 +2249,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  
  /* Draw and commit before the applet goes: until this frame is on the plane the
     applet's buffer is, and the kernel disables the CRTC to reclaim one in use. */
-@@ -120,6 +164,18 @@
+@@ -120,6 +189,22 @@
  
  runtime_start();
  
@@ -2051,10 +2265,14 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
 +
 +lv.takeover(MS_THEME);
 +
++/* Held, as the object below */
++const MODEM_TIMER = index(settings.pages, MODEM_PAGE) >= 0
++	? modem_watch(MODEM_SHOWN, modem_changed) : null;
++
  ubus.listener('network.interface', function() {
  	wan_device_read();
  	state.wan_ts = null;
-@@ -172,6 +228,16 @@
+@@ -172,6 +257,16 @@
  		args: { name: '', params: {} }
  	},
  
@@ -2073,7 +2291,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  			view_back();
 diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
 --- a/ucode/subpages/exitnode.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/subpages/exitnode.uc	2027-01-01 16:32:41.074679800 +0530
++++ b/ucode/subpages/exitnode.uc	2027-01-01 16:42:29.764065600 +0530
 @@ -0,0 +1,79 @@
 +'use strict';
 +
@@ -2155,8 +2373,8 @@ diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
 +	update: page_update
 +};
 diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
---- a/ucode/subpages/interface.uc	2027-01-01 16:32:41.025006200 +0530
-+++ b/ucode/subpages/interface.uc	2027-01-01 16:32:41.077718600 +0530
+--- a/ucode/subpages/interface.uc	2027-01-01 16:42:29.712733100 +0530
++++ b/ucode/subpages/interface.uc	2027-01-01 16:42:29.765065300 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
