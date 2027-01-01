@@ -25,7 +25,7 @@
 import * as socket from 'socket';
 import * as uloop from 'uloop';
 import * as ubus from 'ubus';
-import { readfile, writefile, rename, mkdir, lsdir, unlink, popen } from 'fs';
+import { open, readfile, writefile, rename, mkdir, lsdir, unlink, popen } from 'fs';
 import { cursor } from 'uci';
 import { create, answer, learn, classify, count, status } from 'cortex.appcount';
 import * as flowlog from 'cortex.flowlog';
@@ -149,6 +149,79 @@ function via_before() {
 	p?.close();
 }
 
+// over a reboot and a firmware update: neophoenix-keep asks for the lists and
+// puts them on the flash, and has them here again at boot
+const SAVED = '/tmp/neophoenix-keep/flows';
+const SAVED_FLASH = '/etc/neophoenix-keep/flows.gz';
+const SAVED_DAYS = 7;
+let saved_ticks = 0;
+
+function flows_forget() {
+	unlink(SAVED);
+	unlink(SAVED_FLASH);
+}
+
+// -> how many texts were written; null: it did not work
+function flows_save() {
+	unlink(SAVED);
+
+	if (!flows)
+		return 0;
+
+	mkdir('/tmp/neophoenix-keep', 0700);
+
+	const f = open(SAVED + '.new', 'w', 0600);
+
+	if (!f)
+		return null;
+
+	let n = 0, ok = f.write(sprintf('%J\n', { v: 1, why: reasons.texts })) != null;
+
+	for (let l in [ [ 'F', flows ], [ 'B', blocked ] ]) {
+		for (let text in flowlog.dump(l[1])) {
+			ok = ok && f.write(`${l[0]} ${length(text)}\n${text}\n`) != null;
+			n++;
+		}
+	}
+
+	f.close();
+
+	if (ok && n)
+		ok = rename(SAVED + '.new', SAVED);
+	else
+		unlink(SAVED + '.new');
+
+	return ok ? n : null;
+}
+
+function flows_load() {
+	const f = open(SAVED, 'r');
+
+	if (!f)
+		return;
+
+	try {
+		const head = json(f.read('line'));
+
+		if (head.v == 1) {
+			why.known(reasons, head.why);
+
+			// "F" or "B" and the length, then the text
+			for (let l = f.read('line'); length(l); l = f.read('line')) {
+				const w = split(rtrim(l, '\n'), ' ');
+
+				flowlog.load(w[0] == 'F' ? flows : blocked, f.read(+w[1]));
+				f.read(1);
+			}
+		}
+	}
+	catch (e) { log('saved flows:', e); }
+
+	f.close();
+	unlink(SAVED);
+	saved_ticks = 15;
+}
+
 function flows_on(on) {
 	flows = on ? flowlog.create() : null;
 	blocked = on ? flowlog.create(BLOCKED_CHUNKS) : null;
@@ -168,6 +241,11 @@ if (cursor().get('cortex', 'apps', 'flows_notify') == '1')
 	knocks = knock.create();
 
 flows_on(cursor().get('cortex', 'apps', 'flows') == '1');
+
+if (flows)
+	flows_load();
+else
+	flows_forget();
 
 // (/etc/cortex/notes.json, as cortex-isp keeps it)
 function notice(n) {
@@ -346,6 +424,13 @@ function own_addrs() {
 function minute() {
 	tap();
 	own_addrs();
+
+	// loaded at boot and too old: the clock may be right only some minutes later
+	if (flows && saved_ticks > 0) {
+		saved_ticks--;
+		flowlog.forget(flows, time() - SAVED_DAYS * 86400);
+		flowlog.forget(blocked, time() - SAVED_DAYS * 86400);
+	}
 }
 
 minute();
@@ -404,7 +489,9 @@ const obj = conn.publish('cortex.apps', {
 	status: { args: S, call: () => status(st, time()) },
 	flows: { args: S, call: () => flows ? { on: true, gen: gen, names: names, own: keys(own), ...flowlog.overview(flows), blocked: flowlog.overview(blocked), why: reasons.texts, notify: knocks != null } : { on: false, max: flowlog.CHUNK * flowlog.CHUNKS } },
 	flow_chunk: { args: { ...S, seq: 0, blocked: false }, call: (req) => flows ? flowlog.chunk(req.args.blocked ? blocked : flows, req.args.seq) : { text: null } },
-	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); new_list(); } return { on: flows != null }; } },
+	flows_clear: { args: S, call: () => { if (flows) { flows = flowlog.create(); blocked = flowlog.create(BLOCKED_CHUNKS); reasons = why.create(); new_list(); } flows_forget(); return { on: flows != null }; } },
+	// (root only: not in the web UI's ACL)
+	flows_save: { call: () => { const n = flows_save(); return n == null ? ubus.STATUS_UNKNOWN_ERROR : { texts: n }; } },
 	flows_notify: {
 		args: { ...S, on: false },
 		call: (req) => {
@@ -429,6 +516,9 @@ const obj = conn.publish('cortex.apps', {
 
 			if (on != (flows != null))
 				flows_on(on);
+
+			if (!on)
+				flows_forget();
 
 			return { on: on };
 		}

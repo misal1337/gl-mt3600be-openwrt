@@ -86,7 +86,7 @@ done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/test
 
 # the Dynamic DNS form: what is typed, as ddns-scripts needs it
 timeout 60 sh "$TOP/ci/roam-test.sh" || { echo "== the repeater's roaming"; bad=1; }
-timeout 60 sh "$TOP/packages/nlbwmon/tests/keep.sh" || { echo "== the traffic history over a reboot"; bad=1; }
+timeout 60 sh "$TOP/packages/luci-app-cortex/tests/keep/keep.sh" || { echo "== the traffic history over a reboot"; bad=1; }
 node "$TOP/ci/apps-test.js" || { echo "== the app counter"; bad=1; }
 node "$TOP/ci/geo-test.js" || { echo "== the country lookup"; bad=1; }
 node "$TOP/ci/ddns-form-test.js" || { echo "== the Dynamic DNS form"; bad=1; }

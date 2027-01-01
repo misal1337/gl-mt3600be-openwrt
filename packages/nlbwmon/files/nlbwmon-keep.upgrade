@@ -1,4 +1,0 @@
-# The traffic history as it is now goes into the backup: first in the list, so
-# the file exists when the files to keep are collected.
-nlbwmon_keep_save() { /usr/sbin/nlbwmon-keep save; }
-sysupgrade_init_conffiles="nlbwmon_keep_save $sysupgrade_init_conffiles"
