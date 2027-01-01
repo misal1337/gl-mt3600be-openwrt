@@ -9,7 +9,7 @@
 //                          dmz, mode: 'router'|'ap', ap_addr,
 //                          drives: [ { dev, label, fs, mount, size, free } ],
 //                          wan: { iface: 'online'|'offline'|... },
-//                          have: { mwan3, pbr, ksmbd, minidlna, webdav, conntrack },
+//                          have: { mwan3, pbr, ksmbd, minidlna, webdav, conntrack, switch, screen },
 //                          share_user }
 //   mode_set { mode } -> { ok, address } | { ok: false, error }
 //       router <-> ap (Access Point). AP: the WAN port joins the LAN bridge,
@@ -213,6 +213,7 @@ const methods = {
 					webdav: !!access('/usr/sbin/lighttpd') && !!access('/etc/init.d/neophoenix-webdav'),
 					conntrack: !!access('/usr/sbin/conntrack'),
 					switch: !!access('/etc/rc.button/BTN_0') && !!access('/sys/firmware/devicetree/base/gpio-keys/button-mode'),
+					screen: !!access('/etc/config/glinet_panel'),
 					nftset: (nftset ??= index(sh('dnsmasq --version'), ' nftset') >= 0)
 				}
 			};

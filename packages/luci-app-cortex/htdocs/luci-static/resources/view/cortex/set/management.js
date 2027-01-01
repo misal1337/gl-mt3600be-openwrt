@@ -262,7 +262,8 @@ return view.extend({
 	/*
 	 * Scheduled restart, LEDs off at night and what the side switch does
 	 * (/etc/config/neophoenix reboot, leds, switch; staged, carried out by
-	 * /usr/sbin/neophoenix-tools). Times are the router's time zone.
+	 * /usr/sbin/neophoenix-tools), and the screen off at night where there is
+	 * one (screen; neophoenix-panel reads it itself). Times are the router's time zone.
 	 */
 	schedules() {
 		if (!uci.get('neophoenix', 'reboot') && !this.tools.have)
@@ -270,6 +271,7 @@ return view.extend({
 
 		const rb = uci.get('neophoenix', 'reboot') || {};
 		const ld = uci.get('neophoenix', 'leds') || {};
+		const sc = uci.get('neophoenix', 'screen') || {};
 		const sw = uci.get('neophoenix', 'switch') || {};
 		const vpns = uci.sections('network', 'interface').filter((s) => /^(wireguard|amneziawg|openvpn)$/.test(s.proto || ''));
 		const pos = this.tools.switch;
@@ -285,6 +287,14 @@ return view.extend({
 			validate: (v) => TIME.test(v) ? null : _('Enter a time, e.g. 22:00.') });
 		f.input('ldon', _('LEDs On At'), ld.on || '07:00', { type: 'time', show: (v) => v.ld,
 			validate: (v, a) => !TIME.test(v) ? _('Enter a time, e.g. 07:00.') : v == a.ldoff ? _('Use two different times.') : null });
+		if (this.tools.have?.screen) {
+			f.check('sc', _('Screen Night Mode'), sc.enabled == '1', _('Turn the screen off at night'), { toggle: true,
+				help: _('A touch turns the screen on; it goes dark again 5 minutes after the last one.') });
+			f.input('scoff', _('Screen Off At'), sc.off || '23:00', { type: 'time', show: (v) => v.sc,
+				validate: (v) => TIME.test(v) ? null : _('Enter a time, e.g. 23:00.') });
+			f.input('scon', _('Screen On At'), sc.on || '06:00', { type: 'time', show: (v) => v.sc,
+				validate: (v, a) => !TIME.test(v) ? _('Enter a time, e.g. 06:00.') : v == a.scoff ? _('Use two different times.') : null });
+		}
 		if (this.tools.have?.switch !== false) {
 			f.select('sw', _('Side Switch'), sw.action || 'none', [
 				[ 'none', _('Does nothing') ],
@@ -313,6 +323,12 @@ return view.extend({
 				set.put('neophoenix', 'leds', 'enabled', v.ld ? '1' : '0');
 				set.put('neophoenix', 'leds', 'off', v.ldoff);
 				set.put('neophoenix', 'leds', 'on', v.ldon);
+				if (v.sc != null) {
+					if (!uci.get('neophoenix', 'screen')) uci.add('neophoenix', 'schedule', 'screen');
+					set.put('neophoenix', 'screen', 'enabled', v.sc ? '1' : '0');
+					set.put('neophoenix', 'screen', 'off', v.scoff);
+					set.put('neophoenix', 'screen', 'on', v.scon);
+				}
 				if (v.sw != null) {
 					set.put('neophoenix', 'switch', 'action', v.sw);
 					set.put('neophoenix', 'switch', 'iface', v.sw == 'vpn' ? v.swif : null);
