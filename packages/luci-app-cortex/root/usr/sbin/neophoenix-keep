@@ -92,6 +92,8 @@ usage_save() {
 state_restore() {
 	local n
 	mkdir -p "$TMP" "$STATE"
+	# (a firmware update brings the files, and makes the directory anew)
+	chmod 700 "$STATE"
 	for n in flows devices; do
 		[ -e "$STATE/$n.gz" ] || continue
 		good "$STATE/$n.gz" || { logger -t neophoenix-keep "$n.gz is damaged, not used"; continue; }
