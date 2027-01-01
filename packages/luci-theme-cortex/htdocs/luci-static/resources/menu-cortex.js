@@ -168,6 +168,7 @@ function byId(id) {
 
 /* the setup wizard's first-run marker (luci-app-cortex, rpcd cortex.setup) */
 const callSetupStatus = rpc.declare({ object: 'cortex.setup', method: 'status', expect: { '': {} } });
+const callPanelBlur = rpc.declare({ object: 'cortex.extra', method: 'panel_blur', params: [ 'on' ], expect: { '': {} } });
 const callBoard = rpc.declare({ object: 'system', method: 'board', expect: { '': {} } });
 
 function store(k, v) {
@@ -512,6 +513,12 @@ return baseclass.extend({
 
 		/* Blur IPs (blur.ut) */
 		byId('u-blur')?.addEventListener('change', (ev) => window.cortexSetBlur?.(ev.target.checked));
+		/* the same on the router's own screen: back to what it was if that fails */
+		byId('u-blur-panel')?.addEventListener('change', (ev) => {
+			const t = ev.target, on = t.checked;
+
+			L.resolveDefault(callPanelBlur(on), null).then((r) => { if (!r?.ok) t.checked = !on; });
+		});
 
 		document.addEventListener('click', closeMenu);
 		scrim?.addEventListener('click', () => body.classList.remove('u-side-open'));

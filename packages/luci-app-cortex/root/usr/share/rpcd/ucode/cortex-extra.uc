@@ -1055,6 +1055,24 @@ const methods = {
 		}
 	},
 
+	/* the router's own screen (neophoenix-panel, the Slate 7 Pro): its Blur IPs,
+	   apart from the web interface's, which each browser has for itself */
+	panel_blur: {
+		args: { on: false },
+		call: function(req) {
+			const on = !!req.args?.on, c = cursor();
+
+			if (!c.load('glinet_panel'))
+				return { ok: false, error: 'This router has no screen.' };
+
+			c.set('glinet_panel', '@panel[0]', 'blur_ips', on ? '1' : '0');
+			c.commit('glinet_panel');
+			/* the screen follows at once (not waited for: it may be off) */
+			system(`ubus -t 3 call lvgl blur '{"on":${on ? 'true' : 'false'}}' >/dev/null 2>&1 &`);
+			return { ok: true, on };
+		}
+	},
+
 	notes_del: {
 		args: { ids: [] },
 		call: function(req) {
