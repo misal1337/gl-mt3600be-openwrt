@@ -1927,8 +1927,7 @@ return view.extend({
 			return this.vswEl;
 		}
 
-		const logoKey = vr.kind == 'tailscale' ? 'tailscale' : [ 'proton', 'nord', 'pia', 'mullvad' ].indexOf(vr.provider) >= 0 ? vr.provider :
-			({ amneziawg: 'amnezia', openvpn: 'openvpn' })[vr.kind] || 'wireguard';
+		const logoKey = this.vpnLogo(vr);
 		const img = data.asnImg(viaIsp?.asn, { 'class': 'u-dvpn-logo', 'width': 18, 'height': 18 }, () => cui.icon('globe'));
 		const b = (id, kids, tip) => E('button', { 'type': 'button', 'class': `u-dwsw-b${sel == id ? ' on' : ''}`, 'aria-pressed': String(sel == id),
 			'data-tip': tip, 'click': (ev) => this.vpnPickSel(id, ev.currentTarget) }, kids);
@@ -1946,6 +1945,11 @@ return view.extend({
 			tgl
 		]);
 		return this.vswEl;
+	},
+
+	vpnLogo(vr) {
+		return vr.kind == 'tailscale' ? 'tailscale' : [ 'proton', 'nord', 'pia', 'mullvad' ].indexOf(vr.provider) >= 0 ? vr.provider :
+			({ amneziawg: 'amnezia', openvpn: 'openvpn' })[vr.kind] || 'wireguard';
 	},
 
 	/* the connection the speed test and the console row's pings go through */
@@ -2289,6 +2293,8 @@ return view.extend({
 		const fadeIn = this.wanFadeIn;
 		this.wanFadeIn = false;
 		const tagWait = this.tagWait(ui?.interface);
+		/* a VPN: its own logo, then the provider its traffic comes out at */
+		const vLogo = onVpn && vr ? this.vpnLogo(vr) : null;
 		/* (the class stays for the whole fade: a redraw meanwhile cut it short) */
 		if (fadeIn || this.kvIn) this.kvInTill = Date.now() + 250;
 		this.holdQuiet = fadeIn || this.kvIn;
@@ -2332,8 +2338,8 @@ return view.extend({
 						/* the connection's side panel, as UniFi opens it from the ISP */
 						'click': () => this.ispPanel(this.uiNow),
 						'keydown': (ev) => { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); this.ispPanel(this.uiNow); } } },
-						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}` : tagWait ? 'wait' : `globe:${ui?.interface}`,
-							() => wIsp ? this.ispTag(wIsp) : tagWait ? E('span', { 'class': 'u-disp-n' }, [ '\u00a0' ]) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
+						[ this.tagSwap(wIsp ? `isp:${wIsp.asn}/${wIsp.name}/${vLogo || ''}` : tagWait ? 'wait' : `globe:${ui?.interface}`,
+							() => wIsp ? (vLogo ? E('span', { 'class': 'u-dvisp' }, [ vpnlogos.logo(vLogo, 'u-dvpn-logo'), this.ispTag(wIsp) ]) : this.ispTag(wIsp)) : tagWait ? E('span', { 'class': 'u-disp-n' }, [ '\u00a0' ]) : E('span', { 'class': 'u-dglobe' }, [ cui.icon('globe'), ui ? (isAct && s.uplink.kind == 'fibre' ? _('Fibre') : wname(ui)) : _('Internet') ]),
 							!fadeIn && (!this.kvIn || this.tagCross)) ]),
 						/* the connection carrying the traffic: how long it is up (the share of
 						   latency probes answered is no longer shown here) */
