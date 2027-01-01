@@ -202,7 +202,7 @@ return view.extend({
 	groups() {
 		const by = {};
 
-		uci.sections('wireless', 'wifi-iface').forEach((s) => {
+		uci.sections('wireless', 'wifi-iface').filter((s) => !set.idleUplink(s)).forEach((s) => {
 			const k = (s.mode || 'ap') == 'ap' ? `ap\0${s.ssid}` : `x\0${s['.name']}`;
 
 			(by[k] ??= { ssid: s.ssid || '?', mode: s.mode || 'ap', ifaces: [] }).ifaces.push(s);
