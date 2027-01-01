@@ -4,7 +4,8 @@
 # (after 64-cortex-repeater-visible). No Wi-Fi, no settings are touched.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-grep -v np_queue "$1" > "$W/travelmate-functions.sh"
+# (an installed image has the change already: then that very file is tested)
+cat "$1" > "$W/travelmate-functions.sh"
 sh ../files/uci-defaults-priority "$W"
 { sed -n '/^f_main() {/,/^}/p' "$W/travelmate-functions.sh"; } | sed "s|/usr/lib/neophoenix-repeater.sh|$W/lib.sh|g; s|/var/run/neophoenix-repeater-pick|$W/pick|g" > "$W/main.sh"
 cp ../files/neophoenix-repeater.sh "$W/lib.sh"; NP_PICK=$W/pick
