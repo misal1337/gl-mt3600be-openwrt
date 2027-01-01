@@ -1,0 +1,33 @@
+#!/bin/sh
+# LuCI's System > Backup / Flash Firmware can force any file onto the router,
+# one for another model too. Firmware is installed under Settings > Updates,
+# which takes only an image for this router; backup, restore and reset stay on
+# LuCI's page. In the image's own files after every flash; files without the
+# expected lines are left as they are, and logged. $1: a folder with both, for tests.
+JS=/www/luci-static/resources/view/system/flash.js
+ACL=/usr/share/rpcd/acl.d/luci-mod-system.json
+log() { logger -t neophoenix "$*"; }
+if [ -n "$1" ]; then
+	JS=$1/flash.js ACL=$1/luci-mod-system.json; log() { echo "$*"; }
+else
+	# without our updater, or started from memory, LuCI's is the only way
+	[ -x /usr/sbin/cortex-update ] && grep -q '^overlayfs:[^ ]* / ' /proc/mounts || exit 0
+fi
+
+B="if(has_sysupgrade){o=ss.option(form.Button,'sysupgrade'"
+if [ -f "$JS" ] && grep -qF "$B" "$JS"; then
+	sed -e "s/if(has_sysupgrade){o=ss\.option(form\.Button,'sysupgrade'/if(false){o=ss.option(form.Button,'sysupgrade'/" \
+		-e "s/has_sysupgrade?_('Upload a sysupgrade-compatible image here[^']*'):_('Sorry,[^']*')/_('Install firmware under Settings > Updates. It takes only an image made for this router.')/" "$JS" > "$JS.new"
+	if [ -s "$JS.new" ] && ! grep -qF "$B" "$JS.new"; then cat "$JS.new" > "$JS"; else log "LuCI's flash page could not be changed"; fi
+	rm -f "$JS.new"
+elif [ -f "$JS" ] && ! grep -qF "if(false){o=ss.option(form.Button,'sysupgrade'" "$JS"; then
+	log "LuCI's flash page changed: it can still install firmware"
+fi
+
+# and not by a request without the page either
+if [ -f "$ACL" ] && grep -q '"/sbin/sysupgrade [^"]*/tmp/firmware\.bin": \[ "exec" \]' "$ACL"; then
+	sed '/"\/sbin\/sysupgrade [^"]*\/tmp\/firmware\.bin": \[ "exec" \],$/{/--test/!d}' "$ACL" > "$ACL.new"
+	if jsonfilter -i "$ACL.new" -e '@["luci-mod-system-flash"].write.file["/tmp/backup.tar.gz"]' >/dev/null 2>&1; then cat "$ACL.new" > "$ACL"; else log "LuCI's flash permissions could not be changed"; fi
+	rm -f "$ACL.new"
+fi
+exit 0
