@@ -340,6 +340,15 @@ function read_net() {
 		net.dns = [ '127.0.0.1' ];
 
 	net.dev = dev;
+
+	// with VLANs the LAN is br-lan.1: the forwarding table is the bridge's
+	net.bridge = dev;
+
+	if (!fs.stat(sprintf('/sys/class/net/%s/brforward', dev)))
+		for (let f in fs.lsdir(sprintf('/sys/class/net/%s', dev)) ?? [])
+			if (index(f, 'lower_') == 0 && fs.stat(sprintf('/sys/class/net/%s/brforward', substr(f, 6))))
+				net.bridge = substr(f, 6);
+
 	net.ifindex = int(trim(fs.readfile(sprintf('/sys/class/net/%s/ifindex', dev)) ?? '0'));
 	net.ip = null;
 	net.bits = net.mask = net.net = 0;
@@ -395,7 +404,7 @@ function poll_neigh() {
 	}
 
 	// bridge FDB: struct __fdb_entry, 16 bytes each, little endian here
-	const fdb = fs.readfile(sprintf('/sys/class/net/%s/brforward', net.dev));
+	const fdb = fs.readfile(sprintf('/sys/class/net/%s/brforward', net.bridge));
 
 	for (let off = 0; off + 16 <= length(fdb ?? ''); off += 16) {
 		if (ord(fdb, off + 7))   // is_local
@@ -403,9 +412,16 @@ function poll_neigh() {
 
 		const age = ord(fdb, off + 8) | (ord(fdb, off + 9) << 8) | (ord(fdb, off + 10) << 16);
 
-		if (age < 30000)         // seen within the last 300 s (USER_HZ 100)
-			touch(sprintf('%02X:%02X:%02X:%02X:%02X:%02X', ord(fdb, off), ord(fdb, off + 1), ord(fdb, off + 2),
-				ord(fdb, off + 3), ord(fdb, off + 4), ord(fdb, off + 5)), null, true);
+		if (age >= 30000)        // not seen within the last 300 s (USER_HZ 100)
+			continue;
+
+		const mac = sprintf('%02X:%02X:%02X:%02X:%02X:%02X', ord(fdb, off), ord(fdb, off + 1), ord(fdb, off + 2),
+			ord(fdb, off + 3), ord(fdb, off + 4), ord(fdb, off + 5));
+
+		// the bridge of a VLAN carries the other networks too: only the
+		// devices already known with an address on this one
+		if (net.bridge == net.dev || clients[mac]?.ip)
+			touch(mac, null, true);
 	}
 }
 
