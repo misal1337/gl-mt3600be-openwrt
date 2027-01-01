@@ -548,6 +548,27 @@ section('history');
 	eq([ q.rx[59], q.rx[0], length(filter(q.rx, (v) => v)) ], [ 60, 0, 1 ], 'long gap clears old minutes');
 
 	// size bound for 64 clients
+		// over a reboot: the same graph, the time in between empty, counting goes on
+	{
+		const h1 = hist.create({}), h2 = hist.create({});
+		hist.sample(h1, T0, [ [ A, 0, 0 ] ], 100);
+		hist.sample(h1, T0 + 60, [ [ A, 700, 70 ] ], 160);
+		ok(hist.load(h2, json(sprintf('%J', hist.dump(h1)))), 'loaded');
+		hist.sample(h2, T0 + 660, [ [ A, 9000, 900 ] ], 20);
+		hist.sample(h2, T0 + 720, [ [ A, 9500, 900 ] ], 80);
+		let g = hist.query(h2, A, '1h');
+		eq([ g.rx[59], g.rx[58], g.rx[53], g.rx[50], g.rx[48] ], [ 500, 0, null, null, 700 ], 'graph over a reboot');
+		// the clock was set two hours on by NTP
+		hist.sample(h2, T0 + 7950, [ [ A, 9600, 900 ] ], 110);
+		g = hist.query(h2, A, '1h');
+		eq([ g.rx[59], g.rx[57], g.rx[1] ], [ 100, null, null ], 'the clock was set');
+		ok(!hist.load(hist.create({}), { v: 1, first: 1, last: 2, gaps: [], rings: 5 }) && !hist.load(hist.create({}), null), 'not usable');
+		const h3 = hist.create({});
+		hist.load(h3, { v: 1, first: 1, last: 2, gaps: [], rings: { [A]: { active: 1, frx: [ 1 ] } } });
+		eq(length(h3.rings), 0, 'a broken ring is left out');
+		eq(hist.dump(hist.create({})), null, 'nothing to keep');
+	}
+
 	const big = hist.create({});
 	let rows = [];
 	for (let i = 0; i < 100; i++) push(rows, [ sprintf('00:00:5E:00:%02X:%02X', i >> 8, i & 255), 0, 0 ]);

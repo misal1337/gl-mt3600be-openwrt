@@ -1,0 +1,123 @@
+#!/bin/sh
+# What the router has seen, over a reboot and a firmware update. All of it is
+# collected in RAM; the flash is written
+#   at a reboot and before a firmware update:  the traffic per device of
+#       nlbwmon, Insights > Flows, the devices' 1 hour and 1 day graphs
+#   every 6 hours:                             nlbwmon's only (a few KB)
+# and only with what changed. After a power cut it is as last written.
+#   neophoenix-keep restore   at boot, before the services start
+#   neophoenix-keep save      everything
+#   neophoenix-keep usage     nlbwmon's
+#   neophoenix-keep run       usage every 6 hours (the service)
+# A database directory of nlbwmon outside /tmp is left alone. Flows say who
+# visited what: readable by root only, and not in a settings backup
+# (lib/upgrade/neophoenix-keep.sh).
+
+KEEP="${NP_KEEP:-/etc/nlbwmon}"
+STATE="${NP_STATE:-/etc/neophoenix-keep}"
+TMP="${NP_TMP:-/tmp/neophoenix-keep}"    # cortex-apps and cortex-clientid write and read here
+RAM="${NP_RAM:-$(uci -q get nlbwmon.@nlbwmon[0].database_directory)}"
+RAM="${RAM:-/var/lib/nlbwmon}"
+NLBW="${NP_NLBW:-/usr/sbin/nlbw}"
+UBUS="${NP_UBUS:-ubus}"
+EVERY=21600
+MINFREE=4096   # KB that stay free on the flash
+
+umask 077
+
+# a whole file, not one cut short
+good() {
+	[ -s "$1" ] || return 1
+	case "$1" in *.gz|*.gz.new) gzip -dc < "$1" >/dev/null 2>&1 ;; esac
+}
+
+# file, place on the flash: the old one stays until the new one is complete (a
+# half copy left by a power cut is never read, the next one takes its place)
+store() {
+	local free=$(df -k "${2%/*}" | awk 'END { print $(NF - 2) }')
+
+	[ "${free:-0}" -gt $((MINFREE + $(wc -c < "$1") / 1024)) ] || {
+		logger -t neophoenix-keep "not enough free storage, ${2##*/} is not saved"; return 1; }
+	cp "$1" "$2.new" && good "$2.new" && sync && mv "$2.new" "$2"
+}
+
+# directory, file in it: only files of ours, and only there
+drop() {
+	[ -n "$1" ] && cd "$1" || return
+	case "$2" in
+		flows|flows.gz|devices|devices.gz|[0-9]*.db|[0-9]*.db.gz) rm -f "./$2" ;;
+	esac
+	cd /
+}
+
+# nlbwmon works in RAM
+in_ram() {
+	mkdir -p "$RAM"
+	case "$(readlink -f "$RAM")/" in /tmp/*) ;; *) return 1 ;; esac
+}
+
+usage_restore() {
+	local f n
+	in_ram || return
+	for f in "$KEEP"/[0-9]*.db "$KEEP"/[0-9]*.db.gz; do
+		n="${f##*/}"
+		[ -e "$f" ] && [ ! -e "$RAM/$n" ] || continue
+		good "$f" || { logger -t neophoenix-keep "$n is damaged, not used"; continue; }
+		cp "$f" "$RAM/$n.new" && mv "$RAM/$n.new" "$RAM/$n"
+	done
+}
+
+usage_save() {
+	local f n pid i=0 gen k=0
+	in_ram || return
+	# nlbwmon writes its counts to RAM; it may not answer: 8 seconds at most
+	"$NLBW" -c commit >/dev/null 2>&1 & pid=$!
+	while kill -0 $pid 2>/dev/null && [ $i -lt 8 ]; do sleep 1; i=$((i + 1)); done
+	kill $pid 2>/dev/null
+	mkdir -p "$KEEP"
+	for f in "$RAM"/[0-9]*.db "$RAM"/[0-9]*.db.gz; do
+		n="${f##*/}"
+		good "$f" && ! cmp -s "$f" "$KEEP/$n" && store "$f" "$KEEP/$n"
+	done
+	# as many periods as nlbwmon itself keeps, and the current one
+	gen=$(uci -q get nlbwmon.@nlbwmon[0].database_generations); gen="${gen:-10}"
+	[ "$gen" -gt 0 ] 2>/dev/null || return 0
+	for n in $(ls "$KEEP" | grep -E '^[0-9]{8}\.db(\.gz)?$' | sort -r); do
+		k=$((k + 1)); [ $k -gt $((gen + 1)) ] && drop "$KEEP" "$n"
+	done
+	return 0
+}
+
+# the services read these at their start and remove them
+state_restore() {
+	local n
+	mkdir -p "$TMP" "$STATE"
+	for n in flows devices; do
+		[ -e "$STATE/$n.gz" ] || continue
+		good "$STATE/$n.gz" || { logger -t neophoenix-keep "$n.gz is damaged, not used"; continue; }
+		gzip -dc < "$STATE/$n.gz" > "$TMP/$n.new" && mv "$TMP/$n.new" "$TMP/$n"
+	done
+}
+
+# ubus object and method, name: the service writes $TMP/name. No file: there
+# is nothing to keep (any more). No answer: what was saved stays
+state_save() {
+	"$UBUS" -t 15 call "$1" "$2" >/dev/null 2>&1 || return
+	[ -s "$TMP/$3" ] || { drop "$STATE" "$3.gz"; return; }
+	gzip -c "$TMP/$3" > "$TMP/$3.gz" && store "$TMP/$3.gz" "$STATE/$3.gz"
+	drop "$TMP" "$3"
+	drop "$TMP" "$3.gz"
+}
+
+case "$1" in
+	restore) usage_restore; state_restore ;;
+	usage) usage_save ;;
+	save)
+		mkdir -p "$TMP" "$STATE"
+		usage_save
+		state_save cortex.apps flows_save flows
+		state_save cortex-clientid save devices
+		;;
+	run) while sleep $EVERY; do usage_save; done ;;
+	*) echo "usage: neophoenix-keep restore|save|usage|run" >&2; exit 1 ;;
+esac

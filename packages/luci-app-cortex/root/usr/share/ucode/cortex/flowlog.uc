@@ -1,6 +1,7 @@
 // The connections of the devices, for Insights > Flows (cortex-apps feeds it;
-// tested by ci/apps-test.js). Only while it is turned on, only in memory: the
-// newest CHUNKS * CHUNK finished ones and those still open.
+// tested by ci/apps-test.js). Only while it is turned on: the newest CHUNKS *
+// CHUNK finished ones and those still open. In memory; written to the flash
+// only at a reboot and before a firmware update (neophoenix-keep).
 //
 // A line: "last first dir local remote proto port from in out app name via why", dir
 // "o" (a device opened it) or "i" (somebody on the Internet did), app as in
@@ -26,7 +27,7 @@ const MAX_VIAS = 4000;      // the same
 
 // max: how many full chunks are kept (fewer than CHUNKS: the list of the blocked ones)
 export function create(max) {
-	return { max: max ?? CHUNKS, bytes: (max ?? CHUNKS) < CHUNKS ? BYTES_BLOCKED : BYTES, open: {}, n: 0, cur: [], from: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
+	return { max: max ?? CHUNKS, bytes: (max ?? CHUNKS) < CHUNKS ? BYTES_BLOCKED : BYTES, open: {}, n: 0, cur: [], from: null, to: null, chunks: [], seq: 0, names: {}, nn: 0, old: {}, vias: {}, nv: 0, vold: {} };
 };
 
 // what a device asked for: its own lookup first, then anybody's
@@ -90,23 +91,97 @@ function line(fl, key, f) {
 	return f[1] + ' ' + f[0] + ' ' + key + ' ' + f[2] + ' ' + f[3] + ' ' + f[4] + ' ' + f[5] + ' ' + f[6] + ' ' + f[7];
 }
 
-function finish(fl, key) {
-	const f = fl.open[key];
-
-	push(fl.cur, line(fl, key, f));
-	fl.from = fl.from == null ? f[1] : min(fl.from, f[1]);
-	delete fl.open[key];
-	fl.n--;
+// a finished one, last seen at `last`
+function keep(fl, text, last) {
+	push(fl.cur, text);
+	fl.from = fl.from == null ? last : min(fl.from, last);
+	fl.to = fl.to == null ? last : max(fl.to, last);
 
 	if (length(fl.cur) >= CHUNK) {
-		push(fl.chunks, { seq: fl.seq++, from: fl.from, n: length(fl.cur), text: join('\n', fl.cur) });
+		push(fl.chunks, { seq: fl.seq++, from: fl.from, to: fl.to, n: length(fl.cur), text: join('\n', fl.cur) });
 		fl.cur = [];
 		fl.from = null;
+		fl.to = null;
 
 		if (length(fl.chunks) > fl.max)
 			shift(fl.chunks);
 	}
 }
+
+function finish(fl, key) {
+	const f = fl.open[key];
+
+	keep(fl, line(fl, key, f), f[1]);
+	delete fl.open[key];
+	fl.n--;
+}
+
+// all of it as texts of many lines, the open ones as they are now
+export function dump(fl) {
+	const out = [], o = [], k = keys(fl.open);
+
+	for (let i = 0; i < length(fl.chunks); i++)
+		push(out, fl.chunks[i].text);
+
+	if (length(fl.cur))
+		push(out, join('\n', fl.cur));
+
+	for (let i = 0; i < length(k); i++)
+		push(o, line(fl, k[i], fl.open[k[i]]));
+
+	if (length(o))
+		push(out, join('\n', o));
+
+	return out;
+};
+
+// one text of a dump, in their order; a broken line is left out. (100,000 lines
+// at boot: no patterns here, and a full chunk stays the text it is)
+export function load(fl, text) {
+	const lines = split(text, '\n'), good = [], last = [];
+
+	for (let i = 0; i < length(lines); i++) {
+		const w = split(lines[i], ' ');
+
+		if (length(w) == 14 && +w[0] > 0 && (w[2] == 'o' || w[2] == 'i')) {
+			push(good, lines[i]);
+			push(last, +w[0]);
+		}
+	}
+
+	if (length(good) != CHUNK || length(lines) != CHUNK || length(fl.cur)) {
+		for (let i = 0; i < length(good); i++)
+			keep(fl, good[i], last[i]);
+
+		return;
+	}
+
+	let from = last[0], to = last[0];
+
+	for (let i = 1; i < CHUNK; i++) {
+		if (last[i] < from) from = last[i];
+		if (last[i] > to) to = last[i];
+	}
+
+	push(fl.chunks, { seq: fl.seq++, from: from, to: to, n: CHUNK, text: text });
+
+	if (length(fl.chunks) > fl.max)
+		shift(fl.chunks);
+};
+
+// those that ended before `before`: whole chunks, and of the newest the lines
+export function forget(fl, before) {
+	const left = [];
+
+	while (length(fl.chunks) && fl.chunks[0].to < before)
+		shift(fl.chunks);
+
+	for (let i = 0; i < length(fl.cur); i++)
+		if (+split(fl.cur[i], ' ')[0] >= before)
+			push(left, fl.cur[i]);
+
+	fl.cur = left;
+};
 
 // reasons that became known later: fn(dir, local, remote, proto, port)
 export function explain(fl, fn) {

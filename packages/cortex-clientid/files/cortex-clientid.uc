@@ -1225,6 +1225,40 @@ const RATES = RUNDIR + '/rates.json';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
 
+// over a reboot and a firmware update, by neophoenix-keep
+const SAVED = '/tmp/neophoenix-keep/devices';
+const SAVED_FLASH = '/etc/neophoenix-keep/devices.gz';
+
+function load_traffic() {
+	const text = fs.readfile(SAVED);
+
+	if (!text)
+		return;
+
+	fs.unlink(SAVED);
+
+	try {
+		if (!hist.load(traffic, json(text)))
+			log('saved traffic history: not usable');
+	}
+	catch (e) { log('saved traffic history:', e); }
+}
+
+function save_traffic() {
+	const d = hist.dump(traffic);
+
+	fs.unlink(SAVED);
+
+	if (!d)
+		return true;
+
+	fs.mkdir('/tmp/neophoenix-keep', 0700);
+
+	return fs.writefile(SAVED + '.new', sprintf('%J', d)) != null && fs.rename(SAVED + '.new', SAVED) != null;
+}
+
+load_traffic();
+
 // AP mode: what the Wi-Fi driver counted per station, added up over its
 // reconnects (a new association starts at 0 again). The station's upload is
 // what the radio received. Wired clients pass the bridge uncounted: none.
@@ -1274,7 +1308,7 @@ let traffic_ap = null;
 function book_traffic(rows) {
 	const now = time();
 
-	hist.sample(traffic, now, rows);
+	hist.sample(traffic, now, rows, mono());
 
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
 	// browser does not run nlbw itself
@@ -1377,6 +1411,8 @@ function forget(mac) {
 	for (let o in [ clients, traffic.rings, traffic.totals, rate_state, sta ])
 		delete o[mac];
 
+	// (the other devices' are written again at the next reboot)
+	fs.unlink(SAVED_FLASH);
 	removed[mac] = time();
 
 	const macs = sort(keys(removed), (a, b) => removed[a] - removed[b]);
@@ -1420,6 +1456,10 @@ function publish() {
 
 				return q ? { mac: mac, range: req.args?.range ?? '1h', ...q } : { error: 'invalid arguments' };
 			}
+		},
+		// (neophoenix-keep; root only)
+		save: {
+			call: (req) => save_traffic() ? { ok: true } : 2
 		},
 		status: {
 			call: (req) => ({

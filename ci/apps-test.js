@@ -99,6 +99,23 @@ assert(fl.n <= 8000);
 for (let i = 0; i < 30000; i++) F.learn(fl, 'A', 'n.example.com', [ `9.${i >> 16}.${(i >> 8) & 255}.${i & 255}` ]);
 assert(Object.keys(fl.names).length + Object.keys(fl.old).length <= 8010);
 
+/* over a reboot: the same list, the open ones too; a broken line is left out */
+{
+	const f1 = F.create(), f2 = F.create();
+	for (let i = 0; i < 1203; i++) F.add(f1, [ 'o', 'A', '3.3.3.3', '6', '443', String(i), '1', '2' ], 'x', T + i);
+	F.sweep(f1, T + 1300);
+	F.add(f1, [ 'i', 'A', '::1', '17', '53', '7', '5', '6' ], '#17/53', T + 1300, 3);
+	const d = F.dump(f1).join('\n').split('\n');
+	assert(f1.n > 1 && f1.chunks.length >= 2);
+	for (const l of [ 'x', '', '1 2 o A B', ...F.dump(f1), '5 5 q A B 6 1 1 1 1 x - - -' ]) F.load(f2, l);
+	assert.strictEqual(f2.chunks.length, 2); assert.strictEqual(f2.chunks[1].from, f1.chunks[1].from); assert.strictEqual(f2.chunks[1].seq, 1);
+	assert.deepStrictEqual(F.dump(f2).join('\n').split('\n'), d); assert.strictEqual(d.length, 1204); assert.strictEqual(f2.n, 0);
+	assert(d.some((l) => / 17 53 7 5 6 #17\/53 - - 3$/.test(l)));
+	F.forget(f2, T + 1100); const left = F.dump(f2).join('\n').split('\n');
+	assert(left.every((l) => +l.split(' ')[0] >= T + 1000) && left.length >= 104 && left.length < 604, String(left.length));
+	F.forget(f2, T + 1e6); assert.deepStrictEqual(F.dump(f2), []);
+}
+
 /* which rule blocked it, from the kernel's own account (nft monitor trace) */
 const Y = load('why.uc'), y = Y.create();
 const pk = (id, tab, ch, iif, a, b, l4) => `trace id ${id} ${tab} ${ch} packet: iif "${iif}" ether saddr c6:6e:4d:03:8a:1f ether daddr 94:83:c4:c9:a7:49 ${a.includes(':') ? 'ip6' : 'ip'} saddr ${a} ${b.includes(':') ? 'ip6' : 'ip'} daddr ${b} ip dscp cs0 ip ttl 64 ${l4} `;
@@ -122,6 +139,7 @@ const tr = [
 	pk('d4', 'inet np_blocked', 'lan', 'br-lan', '192.168.8.2', '1.1.1.1', 'ip protocol icmp ip length 84 icmp type echo-request icmp code 0'),
 	'trace id d4 inet fw4 forward policy drop ', 'noise', '' ];
 assert.strictEqual(Y.read(y, tr.join('\n')), 6);
+{ const y2 = Y.create(); Y.known(y2, y.texts); assert.deepStrictEqual(y2.texts, y.texts); Y.read(y2, tr.join('\n')); assert.deepStrictEqual(y2.texts, y.texts, 'the same numbers after a reboot'); }
 const w4 = (...a) => { const n = Y.why(y, ...a); return n == null ? null : y.texts[n]; };
 assert.strictEqual(w4('i', '10.0.0.2', '5.6.7.8', '6', '206'), 'fw4|reject_from_wan|!fw4: reject wan IPv4/IPv6 traffic|');
 assert.strictEqual(w4('i', '10.0.0.2', '77.7.7.7', '6', '206'), 'fw4|reject_from_wan|!fw4: reject wan IPv4/IPv6 traffic|', 'the same port, somebody else');
