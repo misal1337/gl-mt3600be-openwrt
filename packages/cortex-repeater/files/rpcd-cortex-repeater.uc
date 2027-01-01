@@ -123,6 +123,20 @@ function scan_iwinfo(dev) {
 	return out;
 }
 
+/* the channel of a frequency: 6 GHz counts from 5950, and has one before that */
+function channel_of(mhz) {
+	return mhz == 2484 ? 14 : mhz < 2500 ? int((mhz - 2407) / 5) :
+	       mhz == 5935 ? 2 : mhz > 5950 ? int((mhz - 5950) / 5) : int((mhz - 5000) / 5);
+}
+
+/* iw writes what is not plain text as \x and two digits. A name of zeros only
+   is a hidden network's; one with control characters stays as iw wrote it */
+function ssid_of(t) {
+	if (match(t, /^(\\x00)+$/)) return '';
+	if (match(t, /\\x([01][0-9a-f]|7f)/)) return t;
+	return replace(t, /\\x([0-9a-f][0-9a-f])/g, (m, h) => chr(hex(h)));
+}
+
 /* "iw dev <dev> scan ap-force" (or "scan dump", the last results): BSS blocks */
 function scan_iw(dev, dump) {
 	const out = [];
@@ -151,7 +165,7 @@ function scan_iw(dev, dump) {
 		if (!cur) continue;
 		if ((m = match(l, /^\tfreq: ([0-9.]+)/))) cur.mhz = int(+m[1] + 0.5);
 		else if ((m = match(l, /^\tsignal: (-?[0-9.]+) dBm/))) cur.signal = int(+m[1]);
-		else if ((m = match(l, /^\tSSID: (.*)$/))) cur.ssid = m[1];
+		else if ((m = match(l, /^\tSSID: (.*)$/))) cur.ssid = ssid_of(m[1]);
 		else if ((m = match(l, /^\t\* primary channel: ([0-9]+)/)) || (m = match(l, /^\tDS Parameter set: channel ([0-9]+)/))) cur.channel = +m[1];
 		else if (match(l, /^\tcapability: .*Privacy/)) cur.privacy = true;
 		else if (match(l, /^\tRSN:/)) rsn = '';
@@ -162,7 +176,7 @@ function scan_iw(dev, dump) {
 
 	for (let x in out) {
 		if (x.channel == null && x.mhz)
-			x.channel = x.mhz == 2484 ? 14 : x.mhz < 2500 ? int((x.mhz - 2407) / 5) : int((x.mhz - 5000) / 5);
+			x.channel = channel_of(x.mhz);
 		if (x.signal != null)
 			x.quality = max(0, min(100, 2 * (x.signal + 100)));
 	}
