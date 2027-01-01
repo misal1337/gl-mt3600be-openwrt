@@ -349,7 +349,9 @@ return baseclass.extend({
 				quiet(callRead(`${base}/brforward`, true), ''),
 				quiet(callList(`${base}/brif`), [])
 			]).then(([ fdb, ports ]) => {
-				const names = ports.map((p) => p.name).sort().join(' ');
+				/* with the inode: a port that left the bridge and came back (reboot,
+				   Wi-Fi restart) has a new one, and often another number */
+				const names = ports.map((p) => `${p.name}:${p.inode}`).sort().join(' ');
 				const known = memo(`brif.${br}`);
 
 				return (known?.names == names ? Promise.resolve(known.byNo) : Promise.all(ports.map((p) =>
