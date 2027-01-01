@@ -19,15 +19,20 @@
 //   update  { id, key?, macaddr? }
 //   remove  { id }
 //   prefer  { id }         try this network first, reconnect now
+//   priority { id, prio }  1 to 3: the order to join in by itself, 0: none (a
+//                          number another network has is swapped). Nothing
+//                          reconnects; see neophoenix-repeater.sh
 //   enable  { on }         travelmate on/off
 //   relan   { ipaddr }     move the LAN when the hotel uses the same subnet
 'use strict';
 
-import { readfile, popen, access } from 'fs';
+import { readfile, writefile, unlink, popen, access } from 'fs';
 import { cursor } from 'uci';
 
 const RT = '/var/run/travelmate/travelmate.runtime.json';
 const IFACE = 'trm_wwan';
+/* the network just switched on, tried before the priorities */
+const PICK = '/var/run/neophoenix-repeater-pick';
 const SSID_OK = (s) => type(s) == 'string' && length(s) >= 1 && length(s) <= 32;
 const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const IP4 = /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/;
@@ -178,7 +183,7 @@ function uplinks(c) {
 			id: s['.name'], radio: s.device, ssid: s.ssid, bssid: s.bssid ?? null,
 			encryption: s.encryption ?? 'none', has_key: !!length(s.key ?? ''),
 			macaddr: u?.macaddr ?? null, enabled: u ? u.enabled != '0' : true,
-			active: s.disabled != '1', open_added: u?.opensta == '1', uplink: u?.['.name'] ?? null
+			active: s.disabled != '1', open_added: u?.opensta == '1', prio: +(u?.cortex_prio ?? 0), uplink: u?.['.name'] ?? null
 		});
 	});
 	return out;
@@ -377,6 +382,7 @@ const methods = {
 
 			c.commit('wireless');
 			c.commit('travelmate');
+			writefile(PICK, id + '\n');
 			bg('sleep 1; wifi reload; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
 
 			return { ok: true, id };
@@ -439,10 +445,13 @@ const methods = {
 			const u = filter(uplinks(c), (x) => x.id == req.args?.id)[0];
 			if (!u) return { ok: false, error: 'Unknown network.' };
 
-			/* first in line, others stay saved; switch now */
-			for (let x in uplinks(c))
+			/* first in line (priorities stay as they are), others stay saved; switch now */
+			const ups = uplinks(c);
+			for (let x in ups)
 				if (x.id != u.id && x.active) c.set('wireless', x.id, 'disabled', '1');
-			c.reorder('wireless', u.id, 0);
+			if (!length(filter(ups, (x) => x.prio)))
+				c.reorder('wireless', u.id, 0);
+			writefile(PICK, u.id + '\n');
 			if (u.uplink) c.set('travelmate', u.uplink, 'enabled', '1');
 			c.set('travelmate', 'global', 'trm_enabled', '1');
 			c.commit('wireless');
@@ -452,10 +461,37 @@ const methods = {
 		}
 	},
 
+	priority: {
+		args: { id: '', prio: 0 },
+		call: function(req) {
+			const n = req.args?.prio;
+			const c = cursor();
+			c.load('wireless'); c.load('travelmate');
+
+			const ups = uplinks(c);
+			const u = filter(ups, (x) => x.id == req.args?.id)[0];
+			if (!u?.uplink) return { ok: false, error: 'Unknown network.' };
+			if (index([ 0, 1, 2, 3 ], n) < 0) return { ok: false, error: 'The priority is 1, 2, 3 or none.' };
+
+			const put = (x, p) => {
+				if (!p) return c.delete('travelmate', x.uplink, 'cortex_prio');
+				c.set('travelmate', x.uplink, 'cortex_prio', `${p}`);
+				/* travelmate may have given up on it before */
+				c.set('travelmate', x.uplink, 'enabled', '1');
+			};
+			for (let x in ups)
+				if (n && x.id != u.id && x.prio == n) put(x, u.prio);
+			put(u, n);
+			c.commit('travelmate');
+			return { ok: true };
+		}
+	},
+
 	enable: {
 		args: { on: true },
 		call: function(req) {
 			const on = !!req.args?.on;
+			unlink(PICK);
 			const c = cursor();
 			c.load('travelmate'); c.load('wireless');
 			c.set('travelmate', 'global', 'trm_enabled', on ? '1' : '0');

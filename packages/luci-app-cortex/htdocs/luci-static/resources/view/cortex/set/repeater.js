@@ -21,6 +21,7 @@ const callAdd = rpc.declare({ object: 'cortex.repeater', method: 'add', params: 
 const callUpdate = rpc.declare({ object: 'cortex.repeater', method: 'update', params: [ 'id', 'key', 'macaddr' ] });
 const callRemove = rpc.declare({ object: 'cortex.repeater', method: 'remove', params: [ 'id' ] });
 const callPrefer = rpc.declare({ object: 'cortex.repeater', method: 'prefer', params: [ 'id' ] });
+const callPriority = rpc.declare({ object: 'cortex.repeater', method: 'priority', params: [ 'id', 'prio' ] });
 const callEnable = rpc.declare({ object: 'cortex.repeater', method: 'enable', params: [ 'on' ] });
 const callRelan = rpc.declare({ object: 'cortex.repeater', method: 'relan', params: [ 'ipaddr' ] });
 
@@ -56,8 +57,8 @@ return view.extend({
 		this.timer = setTimeout(() => {
 			if (!this.root.isConnected) return;
 			L.resolveDefault(callStatus(), null).then((s) => {
-				/* not under an open form; a closed drawer stays in the page, only hidden */
-				if (s) { this.st = s; if (!cui.formDrawer?.isOpen) this.draw(); }
+				/* not under an open form or list; a closed drawer stays in the page, only hidden */
+				if (s) { this.st = s; if (!cui.formDrawer?.isOpen && !(document.activeElement?.matches('select') && this.root.contains(document.activeElement))) this.draw(); }
 				this.poll();
 			});
 		}, 5000);
@@ -203,17 +204,24 @@ return view.extend({
 	},
 
 	savedBox() {
-		const ups = this.st.uplinks || [], now = this.current();
+		const now = this.current(), last = (u) => u.prio || 9;
+		const ups = (this.st.uplinks || []).slice().sort((a, b) => last(a) - last(b)), ranked = ups.some((u) => u.prio);
 		const cur = this.st.station || {};
 		const radio = (n) => bandName((this.st.radios || []).filter((r) => r.name == n)[0]?.band) || n;
 
 		return set.box(_('Saved Networks'), 'list', [
-			E('p', { 'class': 'u-muted' }, [ _('The router joins the first saved network in range, top first.') ]),
+			E('p', { 'class': 'u-muted' }, [ ranked ?
+				_('The router joins the network with priority 1. When it goes down, it tries 2, then 3, and stays on the one that works until that goes down too. Networks without a number are joined only with their switch.') :
+				_('The router joins the first saved network in range, top first. Give up to three of them a priority to set the order yourself.') ]),
 			set.table([
 				[ _('Network'), (u) => set.status(u.ssid == cur.ssid && u.radio == cur.radio && this.st.wwan?.up, u.ssid) ],
 				[ _('Band'), (u) => radio(u.radio) ],
 				[ _('Security'), (u) => ENC[u.encryption] || u.encryption, 'u-rp-more' ],
 				[ _('MAC Address'), (u) => u.macaddr ? _('Cloned: %s').format(u.macaddr) : _('Router'), 'u-rp-more' ],
+				[ _('Priority'), (u) => E('select', { 'class': 'cbi-input-select u-rp-prio', 'aria-label': _('Priority of %s').format(u.ssid),
+					'click': (ev) => ev.stopPropagation(), 'keydown': (ev) => ev.stopPropagation(),
+					'change': (ev) => { const n = +ev.target.value; ev.target.blur(); return this.act(callPriority(u.id, n)); } },
+					[ 0, 1, 2, 3 ].map((n) => E('option', { 'value': n, 'selected': n == (u.prio || 0) ? '' : null }, [ n ? String(n) : _('None') ]))) ],
 				[ _('Connect'), (u) => E('input', { 'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': _('Connect to %s').format(u.ssid),
 					'checked': u.id == now ? '' : null, 'disabled': this.busy ? '' : null,
 					'click': (ev) => ev.stopPropagation(), 'keydown': (ev) => ev.stopPropagation(), 'change': (ev) => this.pick(u, ev.target.checked) }) ],

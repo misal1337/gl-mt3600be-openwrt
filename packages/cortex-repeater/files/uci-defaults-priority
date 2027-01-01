@@ -1,0 +1,38 @@
+#!/bin/sh
+# Repeater priorities: travelmate's f_main goes by np_queue and np_next
+# (/usr/lib/neophoenix-repeater.sh). After 64-cortex-repeater-visible, in the
+# image's own file after every flash; a file without the expected lines is
+# left as it is, and logged. $1: a folder with the file, for tests.
+T=/usr/lib/travelmate-functions.sh
+log() { logger -t cortex-repeater "$*"; }
+[ -n "$1" ] && { T=$1/travelmate-functions.sh; log() { echo "$*"; }; }
+[ -f "$T" ] && ! grep -q np_queue "$T" || exit 0
+
+awk '
+$0 == "\t\t# radio loop" {
+	print "\t\t# NeoPhoenix: the priorities of the saved networks"
+	print "\t\tnp_prio=\"\" np_radios=\"${trm_radiolist}\" np_tries=\"${trm_maxretry}\""
+	print "\t\t[ -r /usr/lib/neophoenix-repeater.sh ] && . /usr/lib/neophoenix-repeater.sh && np_queue"
+	print ""
+	main = 1
+}
+main && $0 == "\t\tfor radio in ${trm_radiolist}; do" {
+	print "\t\tfor radio in ${np_radios}; do"
+	print "\t\t\t[ -z \"${np_prio}\" ] || np_next"
+	loop++; next
+}
+main && /^\t+# retry loop$/ { retry = 1 }
+main && /^\t+done <<-EOV$/ { retry = 0 }
+retry { tries += gsub(/\$\{trm_maxretry\}/, "${np_tries}") }
+retry && /^\t+if \[ -n "\$\{trm_uplinkcfg\}" \]; then$/ { sub(/\]; then/, "] \\&\\& [ -z \"${np_prio}\" ]; then"); off++ }
+{ print }
+retry && /^\t+rm -f "\$\{trm_mailfile\}"$/ { print "\t\t\t\t\t\t\t\t\t\trm -f /var/run/neophoenix-repeater-pick"; done++ }
+END { exit !(loop == 1 && tries == 5 && off == 1 && done == 1) }
+' "$T" > "$T.new"
+if [ $? = 0 ] && [ -s "$T.new" ] && sh -n "$T.new" 2>/dev/null; then
+	cat "$T.new" > "$T"
+else
+	log "travelmate's functions changed: repeater priorities have no effect"
+fi
+rm -f "$T.new"
+exit 0
