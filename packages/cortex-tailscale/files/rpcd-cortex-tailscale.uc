@@ -319,7 +319,11 @@ const methods = {
 	connect: {
 		args: { up: true },
 		call: function(req) {
-			const r = sh(req.args?.up ? `${TS} up --timeout=30s` : `${TS} down`);
+			/* up without any option, its --timeout too: with one, Tailscale wants every
+			   setting that is not its default (the router's name) said again, and refuses */
+			const r = sh(req.args?.up
+				? `( ${TS} up </dev/null & p=$!; n=0; while kill -0 $p 2>/dev/null; do [ $n -ge 30 ] && { kill $p; echo 'Tailscale did not connect within 30 seconds.'; exit 1; }; n=$((n + 1)); sleep 1; done; wait $p )`
+				: `${TS} down`);
 			return { ok: r.code == 0, error: r.code ? trim(r.out) : null };
 		}
 	},
