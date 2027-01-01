@@ -11,7 +11,7 @@
 
 /*
  * Insights > Flows: the devices' connections as the router saw them, from
- * cortex-apps (ubus cortex.apps; off until turned on here, in memory only).
+ * cortex-apps (ubus cortex.apps; off until turned on here).
  * Finished ones come in chunks that never change, each fetched once; the
  * newest and the open ones with every reading. Filters, totals and sorting
  * are done here. What the firewall blocked comes the same way, with the
@@ -440,7 +440,7 @@ const Flows = baseclass.extend({
 			dom.content(this.node, E('div', { 'class': 'u-ins-fempty' }, [
 				E('strong', {}, [ _('Flows are off') ]),
 				E('span', {}, [ _('Turned on, the router lists every connection of your devices: which device, where to, which app, how much and when, and what the firewall blocked. Everybody who can sign in here can see it, so it is off until you want it.') ]),
-				E('span', {}, [ _('The newest %s are kept, in memory only: a restart or turning it off forgets them.').format(this.state.max.toLocaleString()) ]),
+				E('span', {}, [ _('The newest %s are kept, also over a restart or a firmware update (for up to 7 days). Turning it off forgets them.').format(this.state.max.toLocaleString()) ]),
 				E('div', {}, [ E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'click': (ev) => { ev.currentTarget.disabled = true; this.turn(true); } }, [ _('Turn On Flows') ]) ])
 			]));
 			return;

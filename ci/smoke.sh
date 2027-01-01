@@ -139,6 +139,19 @@ grep -q "^BAD" "$W/modules.txt" && bad "ucode modules do not load (see above)"
 
 S 'logger -t smoke MARK; for s in /etc/init.d/cortex-*; do [ -x "$s" ] && "$s" restart; done 2>/dev/null; /etc/init.d/rpcd restart; sleep 3; /etc/init.d/uhttpd restart; sleep 2; sleep 3'
 
+log "The traffic history over a reboot: Flows on the flash, not in a backup; turned off it is gone (3.18)"
+S 'sh -s' <<'KEEP' | tee "$W/keep.txt"
+ubus call cortex.apps flows_set '{"on":true}' >/dev/null; mkdir -p -m 700 /tmp/neophoenix-keep; n=$(date +%s); t="$n $n o 192.168.8.9 1.1.1.1 6 443 5 1 2 x - wan -"
+printf '{"v":1,"why":["route"]}\nF %s\n%s\n' ${#t} "$t" > /tmp/neophoenix-keep/flows; /etc/init.d/cortex-apps restart; sleep 4
+ubus call cortex.apps flows | grep -q "192.168.8.9 1.1.1.1" && echo KEEP_LOADED
+neophoenix-keep save; gzip -dc /etc/neophoenix-keep/flows.gz | grep -q "192.168.8.9 1.1.1.1" && echo KEEP_SAVED
+sysupgrade -l | grep -q neophoenix-keep/ || echo KEEP_NOT_IN_BACKUP
+(IMAGE=x; . /lib/upgrade/neophoenix-keep.sh; : > /tmp/kl; neophoenix_keep_save /tmp/kl; grep -q neophoenix-keep/flows.gz /tmp/kl && echo KEEP_IN_UPDATE)
+ubus call cortex.apps flows_set '{"on":false}' >/dev/null; [ ! -e /etc/neophoenix-keep/flows.gz ] && echo KEEP_GONE
+ls /etc/rc.d | grep -q S59neophoenix-keep && ls /etc/rc.d | grep -q K09neophoenix-keep && echo KEEP_ORDER
+KEEP
+for t in KEEP_LOADED KEEP_SAVED KEEP_NOT_IN_BACKUP KEEP_IN_UPDATE KEEP_GONE KEEP_ORDER; do grep -q "^$t$" "$W/keep.txt" || bad "traffic history: no $t"; done
+
 log "Top Apps: a DNS answer to a device, then traffic for it (cortex-apps)"
 S 'cat > /tmp/apps-send.uc; ubus call cortex.apps flows; ubus call cortex.apps flows_set "{\"on\":true}"; nft list table inet np_blocked >/dev/null 2>&1 && echo BLOCKED-NOTED; sleep 1; pidof nft >/dev/null && echo TRACE-ON; ucode /tmp/apps-send.uc; sleep 1; ubus call cortex.apps status "{\"ubus_rpc_session\":\"x\"}"; echo FLOWS; ubus call cortex.apps flows "{\"ubus_rpc_session\":\"x\"}"; ubus call cortex.apps flows_set "{\"on\":false}"; ubus call cortex.apps flows; nft list table inet np_blocked >/dev/null 2>&1 || echo BLOCKED-GONE; sleep 1; pidof nft >/dev/null || echo TRACE-OFF; /etc/init.d/cortex-apps restart' < "$TOP/ci/apps-send.uc" | tee "$W/apps.txt"
 for x in YouTube JioHotstar; do grep -q "\"name\": \"$x\"" "$W/apps.txt" || bad "Top Apps: $x not recognised"; done

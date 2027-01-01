@@ -18,6 +18,14 @@ export function create() {
 	return { by: {}, n: 0, old: {}, texts: [], num: {} };
 };
 
+// the reasons of a saved list, in their order
+export function known(w, texts) {
+	for (let i = 0; i < length(texts) && i < MAX_TEXTS; i++) {
+		w.num[texts[i]] = i;
+		push(w.texts, texts[i]);
+	}
+};
+
 function text_of(table, chain, rule) {
 	const m = match(rule, / comment "([^"]*)"/);
 	const body = m ? '' : substr(replace(replace(rule, / counter packets [0-9]+ bytes [0-9]+/, ''), /[|\n]/g, ' '), 0, 120);

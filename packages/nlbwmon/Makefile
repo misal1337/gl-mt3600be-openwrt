@@ -1,13 +1,12 @@
 # NeoPhoenix: the packages feed's nlbwmon (openwrt-25.12), with a patch that
-# hands the bytes per connection to cortex-apps (Top Apps), and nlbwmon-keep:
-# the history stays over a reboot. PKG_RELEASE above 99 so
+# hands the bytes per connection to cortex-apps (Top Apps). PKG_RELEASE 100 so
 # the image takes this one; ci/build.sh checks that it did (a newer one in the
 # feed would win: take its source over here then).
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nlbwmon
-PKG_RELEASE:=101
+PKG_RELEASE:=100
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/jow-/nlbwmon.git
@@ -46,11 +45,6 @@ define Package/nlbwmon/install
 	$(INSTALL_CONF) ./files/nlbwmon.config $(1)/etc/config/nlbwmon
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/nlbwmon.hotplug $(1)/etc/hotplug.d/iface/30-nlbwmon
-	$(INSTALL_BIN) ./files/nlbwmon-keep.sh $(1)/usr/sbin/nlbwmon-keep
-	$(INSTALL_BIN) ./files/nlbwmon-keep.init $(1)/etc/init.d/nlbwmon-keep
-	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
-	$(INSTALL_DATA) ./files/nlbwmon-keep.upgrade $(1)/lib/upgrade/nlbwmon-keep.sh
-	echo /etc/nlbwmon/ > $(1)/lib/upgrade/keep.d/nlbwmon-keep
 endef
 
 define Package/nlbwmon/conffiles

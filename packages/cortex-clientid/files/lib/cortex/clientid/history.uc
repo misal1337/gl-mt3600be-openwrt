@@ -4,7 +4,8 @@
 // sample() takes cumulative per-MAC counters (from nlbwmon, every 30 s)
 // and books the difference to the previous sample into the slot of now. A client gets a ring
 // buffer on its first traffic; at most max_clients (64) rings are kept and
-// the least recently active one makes way. Nothing is written to flash.
+// the least recently active one makes way. Written to the flash only at a
+// reboot and before a firmware update (neophoenix-keep).
 //
 //   const h = create({ max_clients: 64 });
 //   sample(h, now, [ [ 'AA:BB:..', rx_bytes, tx_bytes ], ... ]);
@@ -38,6 +39,8 @@ export function create(opts) {
 		max_totals: opts?.max_totals ?? 1024,
 		totals: {},    // MAC -> [ rx, tx ] at the last sample
 		rings: {},     // MAC -> ring
+		gaps: [],      // [ from, to ]: not sampled (switched off, the clock was set)
+		up: null,      // seconds since boot at the last sample
 		first: null,   // time of the first sample
 		last: null     // time of the last sample
 	};
@@ -90,9 +93,50 @@ function book(r, now, drx, dtx) {
 	}
 }
 
-export function sample(h, now, rows) {
+// what to keep over a reboot
+export function dump(h) {
+	return h.last == null ? null : { v: 1, first: h.first, last: h.last, gaps: h.gaps, rings: h.rings };
+};
+
+// into a new history; false: not usable
+export function load(h, d) {
+	if (d?.v != 1 || type(d.first) != 'int' || type(d.last) != 'int' || type(d.rings) != 'object' || type(d.gaps) != 'array')
+		return false;
+
+	for (let mac, r in d.rings) {
+		let ok = type(r) == 'object' && type(r.active) == 'int' && length(h.rings) < h.max;
+
+		for (let name, R in RANGES)
+			for (let k in [ 'rx', 'tx' ])
+				ok = ok && type(r[R.key + k]) == 'array' && length(r[R.key + k]) == R.n &&
+				     type(r[R.key + 'since']) == 'int' && type(r[R.key + 'last']) == 'int';
+
+		if (ok)
+			h.rings[mac] = r;
+	}
+
+	h.first = d.first;
+	h.last = d.last;
+	h.gaps = d.gaps;
+	h.loaded = true;
+
+	return true;
+};
+
+// up: seconds since boot (a clock that was set shows as a gap)
+export function sample(h, now, rows, up) {
 	const seen = {};
 	const baseline = (h.last == null);
+	const late = baseline ? 0 : now - h.last;
+
+	if (h.loaded ? late > 0 : (up != null && h.up != null && late - (up - h.up) > 90))
+		push(h.gaps, [ h.last, now ]);
+
+	while (length(h.gaps) > 32 || (length(h.gaps) && h.gaps[0][1] < now - 90000))
+		shift(h.gaps);
+
+	h.loaded = false;
+	h.up = up;
 
 	h.first ??= now;
 
@@ -177,6 +221,11 @@ export function query(h, mac, range) {
 			// sampled, but no traffic booked for this client
 			rx = tx = 0;
 		}
+
+		// nobody counted then
+		for (let g in h.gaps)
+			if (!rx && !tx && m * R.step >= g[0] && (m + 1) * R.step <= g[1])
+				rx = tx = null;
 
 		push(out.rx, rx);
 		push(out.tx, tx);
