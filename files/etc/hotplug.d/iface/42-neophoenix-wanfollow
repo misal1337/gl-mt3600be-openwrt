@@ -16,6 +16,10 @@ case "$(uci -q get "network.$INTERFACE.proto")" in
 	# its MTU is measured again (neophoenix-vpnmtu, from vpnfw)
 	wireguard|amneziawg|openvpn) [ "$ACTION" = ifup ] && rm -f "/var/run/neophoenix/vpnmtu-$INTERFACE" && ( sleep 2; /usr/sbin/neophoenix-wanfollow vpnfw
 		[ -x /usr/sbin/neophoenix-vpnguard ] && /usr/sbin/neophoenix-vpnguard ) >/dev/null 2>&1 &
+		# switched off on purpose: the devices' IPv6 and DNS come back now, not at
+		# the next look in up to a minute. One that only dropped keeps them blocked.
+		[ "$ACTION" = ifdown ] && [ "$(uci -q get "network.$INTERFACE.disabled")" = 1 ] && [ -x /usr/sbin/neophoenix-vpnguard ] &&
+			( sleep 2; /usr/sbin/neophoenix-vpnguard ) </dev/null >/dev/null 2>&1 &
 		exit 0 ;;
 esac
 # the DNS guard looks at once whether Encrypted DNS still gets through
