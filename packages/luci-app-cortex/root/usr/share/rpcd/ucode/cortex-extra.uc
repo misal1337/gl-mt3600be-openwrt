@@ -1057,6 +1057,14 @@ const methods = {
 
 	/* the router's own screen (neophoenix-panel, the Slate 7 Pro): its Blur IPs,
 	   apart from the web interface's, which each browser has for itself */
+	panel: {
+		call: function() {
+			const c = cursor();
+			if (!c.load('glinet_panel')) return { screen: false };
+			return { screen: true, blur: c.get('glinet_panel', '@panel[0]', 'blur_ips') == '1' };
+		}
+	},
+
 	panel_blur: {
 		args: { on: false },
 		call: function(req) {
