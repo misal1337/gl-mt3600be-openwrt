@@ -268,6 +268,86 @@ if [ -f "$T" ] && ! grep -q 'NeoPhoenix: radio order' "$T"; then
 		log "travelmate's functions changed: 2.4 GHz networks are tried before 5 GHz ones"
 	fi
 fi
+# travelmate, f_wifi: "wifi up" tears a radio down first. It was given to every
+# radio seen in transition once, and took down an uplink that had just joined;
+# now only to one that is not ready for 10 s.
+if [ -f "$T" ] && ! grep -q 'NeoPhoenix: not ready' "$T"; then
+	if [ "$(count "$T" 'if [ "${radio}" != "${radio_up}" ]; then')" = 1 ] && [ "$(count "$T" '					"${trm_wificmd}" up "${radio}"')" = 1 ]; then
+		awk '
+		index($0, "if [ \"${radio}\" != \"${radio_up}\" ]; then") {
+			print "\t\t\t\t# NeoPhoenix: not ready for 10 s, a radio in transition is left alone"
+			print "\t\t\t\t[ \"${radio}\" = \"${np_radio}\" ] || { np_radio=\"${radio}\"; np_wait=0; }"
+			print "\t\t\t\tnp_wait=$((np_wait + 1))"
+			sub(/\]; then/, "] \\&\\& [ \"${np_wait}\" -ge 10 ]; then")
+		}
+		{ sub(/^\tlocal parse status up pending radio radio_up timeout="0"$/, "& np_radio=\"\" np_wait=0"); print }
+		' "$T" > "$T.new"
+		if [ -s "$T.new" ] && sh -n "$T.new" 2>/dev/null; then
+			cat "$T.new" > "$T"
+		else
+			log "travelmate: the changed f_wifi has an error, left as it is"
+		fi
+		rm -f "$T.new"
+	else
+		log "travelmate's functions changed: f_wifi left as it is"
+	fi
+fi
+# travelmate, f_main: its triggers start it at any time. While neophoenix-join
+# connects, it waits, or it would switch off the interface without a signal.
+if [ -f "$T" ] && ! grep -q 'neophoenix-join' "$T"; then
+	if [ "$(grep -c '^	trm_active="1"$' "$T")" = 1 ]; then
+		awk '
+		$0 == "\ttrm_active=\"1\"" {
+			print "\t# NeoPhoenix: not while neophoenix-join connects"
+			print "\tlocal np_join=\"\" np_wait=0"
+			print "\twhile [ \"${np_wait}\" -lt 40 ] && read -r np_join 2>/dev/null </var/run/neophoenix-join.pid && [ -d \"/proc/${np_join:-x}\" ]; do"
+			print "\t\tsleep 1"
+			print "\t\tnp_wait=$((np_wait + 1))"
+			print "\tdone"
+			print ""
+		}
+		{ print }
+		' "$T" > "$T.new"
+		if [ -s "$T.new" ] && sh -n "$T.new" 2>/dev/null; then
+			cat "$T.new" > "$T"
+		else
+			log "travelmate: the changed f_main has an error, left as it is"
+		fi
+		rm -f "$T.new"
+	else
+		log "travelmate's functions changed: it does not wait for neophoenix-join"
+	fi
+fi
+# hostapd.uc: next to a 6 GHz uplink the router's own network did not start
+# ("Invalid center frequency index for 6 GHz"): the uplink reports no second
+# channel there, so the centre of the wide channel was not worked out. On
+# 6 GHz it follows from the channel number alone.
+if [ -f "$H" ] && ! grep -q 'NeoPhoenix: 6 GHz' "$H"; then
+	if [ "$(count "$H" '	return hostapd.freq_info(freq, sec_offset, width);')" = 1 ]; then
+		awk '
+		$0 == "\treturn hostapd.freq_info(freq, sec_offset, width);" {
+			print "\t// NeoPhoenix: 6 GHz, the second channel and the centre from the channel number"
+			print "\tif (freq > 5950) {"
+			print "\t\tlet wide = width > 0 || index(config.radio.data, \"op_class=132\") >= 0;"
+			print "\t\tlet info = hostapd.freq_info(freq, wide ? null : 0, width);"
+			print "\t\tif (info && !wide)"
+			print "\t\t\tinfo.center_seg0_idx = info.channel;"
+			print "\t\treturn info;"
+			print "\t}"
+			print ""
+		}
+		{ print }
+		' "$H" > "$H.new"
+		if [ -s "$H.new" ] && { [ -n "$1" ] || ucode -c -o /dev/null "$H.new" 2>/dev/null; }; then
+			cat "$H.new" > "$H"
+		else
+			log "hostapd.uc: the 6 GHz change does not compile, left as it is"
+		fi
+		rm -f "$H.new"
+	else
+		log "hostapd.uc changed: no own 6 GHz network next to a 6 GHz uplink"
+	fi
+fi
 if [ -f "$M" ] && ! grep -q 'NeoPhoenix' "$M"; then
 	WAKE='			[ "$(f_getgw)" = "false" ] && rc="0"'
 	if [ "$(count "$M" "$WAKE")" = 1 ]; then

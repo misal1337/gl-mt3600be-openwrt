@@ -444,7 +444,7 @@ const methods = {
 			c.commit('wireless');
 			c.commit('travelmate');
 			writefile(PICK, id + '\n');
-			bg('sleep 1; wifi reload; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
+			bg(`/usr/sbin/neophoenix-join ${id}`);
 
 			return { ok: true, id };
 		}
@@ -523,7 +523,7 @@ const methods = {
 			c.set('travelmate', 'global', 'trm_enabled', '1');
 			c.commit('wireless');
 			c.commit('travelmate');
-			bg('sleep 1; wifi reload; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart');
+			bg(`/usr/sbin/neophoenix-join ${q(req.args.id)}`);
 			return { ok: true };
 		}
 	},
@@ -570,6 +570,7 @@ const methods = {
 					if (x.active) c.set('wireless', x.id, 'disabled', '1');
 			c.commit('travelmate');
 			c.commit('wireless');
+			unlink('/var/run/neophoenix-join.pid');
 			bg(on ? 'sleep 1; /etc/init.d/travelmate enable; /etc/init.d/travelmate restart'
 				: 'sleep 1; /etc/init.d/travelmate stop; /etc/init.d/travelmate disable; wifi reload');
 			return { ok: true };

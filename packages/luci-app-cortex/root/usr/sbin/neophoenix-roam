@@ -26,7 +26,7 @@
 # interface of one cannot join an access point of the other.
 #
 # Another band, for a network saved for all its bands (trm_uplink1_6g, _5g,
-# _2g; see neophoenix-repeater.sh): a change means about half a minute without
+# _2g; see neophoenix-repeater.sh): a change means some ten seconds without
 # this connection, so it has to be worth it.
 #   - down (6, then 5, then 2.4 GHz) only when the band is as good as lost:
 #     below -80 dBm (6 GHz) or -82 dBm (5 GHz) for 40 s, nothing better found
@@ -124,11 +124,16 @@ look_at() { # section ssid band
 	iw dev "$dev" scan freq $l ap-force 2>/dev/null | strongest "$2" "$3"
 }
 
+# the same from the last scan of the chip, when it is fresh (the page's scan)
+seen_at() { # section ssid band
+	local dev
+	dev=$(ubus -S call network.wireless status "{\"device\":\"$(uci -q get "wireless.$1.device")\"}" 2>/dev/null | jsonfilter -q -e "@.*.interfaces[*].ifname" | head -n1)
+	[ -n "$dev" ] && iw dev "$dev" scan dump 2>/dev/null | strongest "$2" "$3"
+}
+
 # travelmate joins this band next (and the others in order if it refuses)
 change_band() { # from-section to-section
-	echo "$2" > $PICK
-	uci set "wireless.$1.disabled=1"; uci commit wireless
-	wifi reload; /etc/init.d/travelmate restart
+	(/usr/sbin/neophoenix-join "$2") </dev/null >/dev/null 2>&1 &
 	bwant=$2 lastband=$now lown=0 upn=0 look=60 lastlook=-999 badn=0
 }
 

@@ -1,0 +1,70 @@
+#!/bin/sh
+# neophoenix-join ID: connects the repeater to a saved network now (a section
+# of wireless, or trm_uplink1 for one saved on all its bands). Called by
+# the Repeater page and by neophoenix-roam.
+#
+# travelmate goes through its networks with a scan for each and reloads the
+# Wi-Fi in between; on 6 GHz, where there is no radar check to wait for, a
+# join of 5 s took a minute. Here the band is chosen from one scan (the last
+# one, when it is fresh), its interface is switched on once, and travelmate
+# starts when there is an address: it finds the connection and only looks
+# after it. When none comes up in 20 s, travelmate goes on with its own order (neophoenix-repeater.sh).
+ID=$1
+[ -n "$ID" ] || exit 1
+LOCKF=/var/run/neophoenix-join.pid
+echo $$ > $LOCKF
+# a newer call takes over
+mine() { [ "$(cat $LOCKF 2>/dev/null)" = $$ ]; }
+set -- lib
+. /usr/sbin/neophoenix-roam
+log() { logger -t neophoenix-join "$*"; }
+S=$(uci -q show wireless | sed -n "s/^wireless\.\([^.]*\)\.mode='sta'$/\1/p")
+
+/etc/init.d/travelmate stop
+
+# the band: 6, 5, 2.4 GHz, the first with a good signal; else the strongest
+sec= best=-999 weak=
+if [ "$(uci -q get "wireless.$ID")" = wifi-iface ]; then sec=$ID
+else
+	ssid=$(uci -q get "wireless.${ID}_6g.ssid" || uci -q get "wireless.${ID}_5g.ssid" || uci -q get "wireless.${ID}_2g.ssid")
+	for b in 6 5 2; do
+		s=${ID}_${b}g
+		[ -n "$(uci -q get "wireless.$s")" ] || continue
+		lv=$(seen_at "$s" "$ssid" $b)
+		[ -n "$lv" ] || lv=$(look_at "$s" "$ssid" $b)
+		[ -n "$lv" ] || continue
+		case $b in 6) min=-75 ;; 5) min=-78 ;; *) min=-90 ;; esac
+		[ "$lv" -ge $min ] && { sec=$s; break; }
+		[ "$lv" -gt "$best" ] && { best=$lv; weak=$s; }
+	done
+	sec=${sec:-$weak}
+fi
+mine || exit 0
+
+echo "$ID" > $PICK
+for s in $S; do
+	[ "$s" = "$sec" ] && v=0 || v=1
+	[ "$(uci -q get "wireless.$s.disabled")" = $v ] || uci set "wireless.$s.disabled=$v"
+done
+uci commit wireless
+wifi reload
+if [ -n "$sec" ]; then
+	log "joining $(uci -q get "wireless.$sec.ssid") on $(uci -q get "wireless.$(uci -q get "wireless.$sec.device").band" | sed 's/^2g/2.4g/; s/g$/ GHz/')"
+	# (travelmate switches an interface off again that has no signal yet)
+	i=0
+	while [ $i -lt 20 ] && mine; do
+		sleep 1; i=$((i + 1))
+		[ "$(ubus -S call "network.interface.$NET" status 2>/dev/null | jsonfilter -q -e '@.up')" = true ] || continue
+		# connected: the priorities count again
+		rm -f $PICK
+		log "connected after $i s"
+		break
+	done
+	[ -e $PICK ] && mine && log "no connection after $i s, travelmate goes on"
+fi
+mine || exit 0
+# (travelmate's own triggers may have started it: it waits for this file to go)
+rm -f $LOCKF
+/etc/init.d/travelmate enable
+/etc/init.d/travelmate start
+exit 0
