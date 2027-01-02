@@ -12,10 +12,12 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ucode/lvgl/assets.uc b/ucode/lvgl/assets.uc
 --- a/ucode/lvgl/assets.uc	2027-01-01 18:30:02.607210300 +0530
 +++ b/ucode/lvgl/assets.uc	2027-01-01 18:30:02.678541500 +0530
-@@ -46,6 +46,12 @@
+@@ -46,6 +46,14 @@
  export const FONT_REG_26	= face('inter_regular_26');
  export const FONT_LIGHT_27	= face('inter_light_27');
  export const FONT_LIGHT_45	= face('inter_light_45');
++export const FONT_REG_14	= face('inter_regular_14');
++export const FONT_REG_16	= face('inter_regular_16');
 +export const FONT_REG_17	= face('inter_regular_17');
 +export const FONT_REG_18	= face('inter_regular_18');
 +export const FONT_SEMI_18	= face('inter_semibold_18');

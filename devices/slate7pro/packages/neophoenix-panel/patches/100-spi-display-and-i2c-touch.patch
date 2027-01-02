@@ -802,8 +802,8 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +import * as lv from 'lv';
 +import * as uloop from 'uloop';
-+import { FONT_LIGHT_50, FONT_REG_24, FONT_REG_22, FONT_REG_20, FONT_REG_18, FONT_REG_17, FONT_SEMI_18,
-+	 FONT_REG_15, FONT_REG_13, FONT_REG_11, FONT_SEMI_10 } from 'lvgl.assets';
++import { FONT_LIGHT_50, FONT_REG_24, FONT_REG_22, FONT_REG_20, FONT_REG_18, FONT_REG_16, FONT_SEMI_18,
++	 FONT_REG_15, FONT_REG_14, FONT_REG_13, FONT_REG_11, FONT_SEMI_10 } from 'lvgl.assets';
 +import { C_TXT, C_TXT_DIM, C_ACTION, C_RAISED, C_SURFACE, C_RULE, C_OK, C_ALERT,
 +	 W, TRACK_SPACE } from 'lvgl.theme';
 +import { text_new, text_set, text_font, label_new, box_new, icon_new, switch_new, notice_new,
@@ -850,9 +850,9 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +/* one connection: the box already names it, the addresses get the room */
 +const ALONE_Y	= 113;
 +const ALONE_ROW	= 28;
-+const CAP_W	= 72;
++const CAP_W	= 68;
 +const VALUE_X	= INFO_X + CAP_W;
-+const FONT_H	= lv.font_line_height(FONT_REG_17);
++const FONT_H	= lv.font_line_height(FONT_REG_16);
 +const TIME_W	= 76;
 +
 +/* a VPN going on or off: the steps and times of the web interface's dashboard
@@ -1472,9 +1472,9 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +	for (let i = 0; i < 4; i++) {
 +		let y = ROWS_Y + i * ROW;
-+		let cap = label_new(parent, FONT_REG_15, C_TXT_DIM,
++		let cap = label_new(parent, FONT_REG_14, C_TXT_DIM,
 +				    [ 'IPv4', 'IPv6', 'DNS IPv4', 'DNS IPv6' ][i]);
-+		let row = { cap, value: text_new(parent, FONT_REG_17, C_TXT, '') };
++		let row = { cap, value: text_new(parent, FONT_REG_16, C_TXT, '') };
 +
 +		cap.set({ x: INFO_X, y: y + 1 });
 +
