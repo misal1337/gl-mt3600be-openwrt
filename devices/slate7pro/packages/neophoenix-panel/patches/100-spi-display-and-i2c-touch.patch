@@ -18,8 +18,8 @@ diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
 +export const IMAGE_GLOBE	= mark('icon_globe');
 diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 --- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/lib/links.uc	2027-01-01 18:30:02.763897300 +0530
-@@ -0,0 +1,595 @@
++++ b/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
+@@ -0,0 +1,623 @@
 +'use strict';
 +
 +/*
@@ -60,6 +60,7 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	links_known: false,	/* the router has answered */
 +	vpn: null,		/* the VPN that carries all traffic */
 +	vpns: [],		/* the pinned ones */
++	about: {},		/* each interface's name for people and its kind */
 +	vpn_busy: null,		/* name of the one being switched */
 +	modems: [],		/* mobile modems, as Settings > Internet shows them */
 +	ts: null,
@@ -341,9 +342,36 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	state.vpns = out;
 +}
 +
++/* for the Interfaces page: who provides a connection and where a VPN comes out,
++   over what it is ("Jio", USB Tethering; "Singapore", AmneziaWG) */
++function about_build() {
++	let c = uci.cursor(), out = {};
++
++	for (let net in state.iface ?? {}) {
++		if (match(net, WAN)) {
++			let who = isp?.enabled ? isp.wans?.[net]?.name : null;
++
++			if (who)
++				out[net] = { name: who, kind: name_of(net) };
++
++			continue;
++		}
++
++		let s = c.get_all('network', net);
++		let kind = PROVIDERS[s?.cortex_provider] ?? KINDS[s?.proto];
++		let label = s?.cortex_label ?? vpn_now?.names?.[net];
++
++		if (kind && label)
++			out[net] = { name: label, kind };
++	}
++
++	state.about = out;
++}
++
 +function rebuild() {
 +	links_build();
 +	vpn_build();
++	about_build();
 +}
 +
 +/* an answer came in: not in the middle of a movement, it would stutter */
@@ -1392,8 +1420,8 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	leave: settle
 +};
 diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
---- a/ucode/pages/interfaces.uc	2027-01-01 18:30:02.705080800 +0530
-+++ b/ucode/pages/interfaces.uc	2027-01-01 18:30:02.753112900 +0530
+--- a/ucode/pages/interfaces.uc	2027-01-02 12:10:27.162282300 +0530
++++ b/ucode/pages/interfaces.uc	2027-01-02 12:10:27.213102100 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -1402,16 +1430,28 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  
  const SUFFIX = [ '6', '_4', '_6' ];
  
-@@ -32,7 +33,7 @@
+@@ -26,13 +27,17 @@
+ 	let addr = entry?.['ipv4-address']?.[0];
+ 
+ 	if (addr?.address)
+-		return sprintf('%s/%d', addr.address, addr.mask);
++		return addr.address;
+ 
+ 	return null;
  }
  
- function detail_of(entry) {
+-function detail_of(entry) {
 -	return address_of(entry) ?? (entry.up ? 'Up' : 'Down');
-+	return address_of(entry) ?? 'Up';
++/* what it is and its address (the mask is on its own page) */
++function detail_of(name, entry) {
++	let kind = state.about?.[name]?.kind;
++	let addr = address_of(entry) ?? (kind ? null : 'Up');
++
++	return join(' · ', filter([ kind, addr ], (x) => x));
  }
  
  function is_loopback(entry) {
-@@ -41,6 +42,16 @@
+@@ -41,6 +46,16 @@
  	return entry?.device == 'lo' || entry?.l3_device == 'lo';
  }
  
@@ -1428,7 +1468,7 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  function rows_of() {
  	let out = [];
  
-@@ -48,18 +59,17 @@
+@@ -48,18 +63,17 @@
  		if (is_variant(name))
  			continue;
  
@@ -1437,7 +1477,7 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  			continue;
  
 -		push(out, { name, entry });
-+		push(out, { name, entry, label: iface_name(name) });
++		push(out, { name, entry, label: state.about?.[name]?.name ?? iface_name(name) });
  	}
  
  	return out;
@@ -1446,22 +1486,24 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  function key_row(row) {
 -	return sprintf('%s|%s|%s', row.name, detail_of(row.entry),
 -		       row.entry.up ? '1' : '0');
-+	return sprintf('%s|%s|%s', row.name, row.label, detail_of(row.entry));
++	return sprintf('%s|%s|%s', row.name, row.label, detail_of(row.name, row.entry));
  }
  
  function tap_handler(name) {
-@@ -71,8 +81,8 @@
+@@ -71,9 +85,9 @@
  
  function row_of(row) {
  	return {
 -		dot: row.entry.up,
 -		label: uc(row.name),
+-		secondary: detail_of(row.entry),
 +		dot: true,
 +		label: row.label,
- 		secondary: detail_of(row.entry),
++		secondary: detail_of(row.name, row.entry),
  		accessory: 'chevron',
  		on_tap: tap_handler(row.name)
-@@ -92,7 +102,7 @@
+ 	};
+@@ -92,12 +106,12 @@
  
  	let scroll = list_new(parent, { title: 'Interfaces', activity });
  
@@ -1470,6 +1512,12 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  				  large: true, activity, opacity: ctx.card_opa });
  }
  
+ return {
+-	needs: [ 'interfaces' ],
++	needs: [ 'interfaces', 'links' ],
+ 	build: page_build,
+ 	enter: page_update,
+ 	update: page_update
 diff -ruN a/ucode/pages/lock.uc b/ucode/pages/lock.uc
 --- a/ucode/pages/lock.uc	2027-01-01 18:30:02.702566300 +0530
 +++ b/ucode/pages/lock.uc	2027-01-01 18:30:02.755767100 +0530
@@ -2377,8 +2425,8 @@ diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
 +	update: page_update
 +};
 diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
---- a/ucode/subpages/interface.uc	2027-01-01 18:30:02.701060000 +0530
-+++ b/ucode/subpages/interface.uc	2027-01-01 18:30:02.753112900 +0530
+--- a/ucode/subpages/interface.uc	2027-01-02 12:10:27.514285900 +0530
++++ b/ucode/subpages/interface.uc	2027-01-02 12:10:27.557188900 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -2387,12 +2435,24 @@ diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
  
  const SUFFIX = [ '', '6', '_4', '_6' ];
  
-@@ -135,7 +136,7 @@
+@@ -91,6 +92,11 @@
+ 	push(out, [ 'flat', 'Status',
+ 		    up ? (since ? sprintf('Up · %s', since) : 'Up') : 'Down' ]);
+ 
++	let kind = state.about?.[base]?.kind;
++
++	if (kind)
++		push(out, [ 'flat', 'Type', kind ]);
++
+ 	let v4 = v4_of(entries);
+ 	let v6 = v6_of(entries);
+ 	let dns = [];
+@@ -135,7 +141,7 @@
  	activity = ctx.activity;
  	base = ctx.params?.name ?? 'wan';
  
 -	let scroll = list_new(parent, { title: uc(base), indented: true,
-+	let scroll = list_new(parent, { title: iface_name(base), indented: true,
++	let scroll = list_new(parent, { title: state.about?.[base]?.name ?? iface_name(base), indented: true,
  					height: LIST_H_SUB, activity });
  
  	list = rows_new(scroll, { empty: 'Not available', activity,
