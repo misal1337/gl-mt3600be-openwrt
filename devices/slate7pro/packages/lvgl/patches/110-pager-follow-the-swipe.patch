@@ -1,0 +1,125 @@
+--- a/src/indev/lv_indev_scroll.c	2027-01-02 12:27:41.597724600 +0530
++++ b/src/indev/lv_indev_scroll.c	2027-01-02 12:27:41.621640900 +0530
+@@ -44,8 +44,80 @@
+  *   GLOBAL FUNCTIONS
+  **********************/
+ 
++/* NeoPhoenix: what makes a page of a pager (LV_OBJ_FLAG_SCROLL_ONE, snapped to
++   the center) follow a swipe. LVGL's own rule takes the speed from the last two or
++   three readings, and the touch controller repeats some: the page fell back. And it
++   counted from wherever the page was, so a swipe during the movement of the last
++   one only ended that. Here: the speed over the last PAGER_MS, and from the page
++   the last swipe went to. */
++#define PAGER_MS        100     /* of the finger's way count for its speed */
++#define PAGER_SPEED     120     /* px/s that make a flick */
++#define PAGER_SAMPLES   16
++
++static struct {
++    uint32_t t[PAGER_SAMPLES];
++    int32_t x[PAGER_SAMPLES];
++    uint32_t n;
++    int32_t base;               /* the page the swipe starts from, as a scroll position */
++} pager;
++
++static bool pager_is(lv_obj_t * obj)
++{
++    return lv_obj_has_flag(obj, LV_OBJ_FLAG_SCROLL_ONE) &&
++           lv_obj_get_scroll_snap_x(obj) == LV_SCROLL_SNAP_CENTER &&
++           lv_obj_get_width(obj) > 0;
++}
++
++static void pager_sample(lv_indev_t * indev)
++{
++    uint32_t i = pager.n++ % PAGER_SAMPLES;
++
++    pager.t[i] = lv_tick_get();
++    pager.x[i] = indev->pointer.act_point.x;
++}
++
++/* px/s, of the last PAGER_MS before the finger came off */
++static int32_t pager_speed(lv_indev_t * indev)
++{
++    uint32_t i, n = LV_MIN(pager.n, PAGER_SAMPLES);
++    uint32_t now = lv_tick_get();
++
++    for(i = n; i > 0; i--) {
++        uint32_t k = (pager.n - i) % PAGER_SAMPLES;
++        uint32_t ms = now - pager.t[k];
++
++        if(ms <= PAGER_MS && ms > 0) return (indev->pointer.act_point.x - pager.x[k]) * 1000 / (int32_t)ms;
++    }
++
++    return 0;
++}
++
++/* how far to the page that the swipe chose */
++static int32_t pager_diff(lv_indev_t * indev, lv_obj_t * obj)
++{
++    int32_t w = lv_obj_get_width(obj);
++    int32_t way = indev->pointer.scroll_sum.x;
++    int32_t speed = pager_speed(indev);
++    int32_t to = pager.base;
++    lv_dir_t dir = lv_obj_get_scroll_dir(obj);
++
++    if(LV_ABS(speed) < PAGER_SPEED) speed = LV_ABS(way) > w / 3 ? way : 0;
++
++    /*A flick back takes the swipe back*/
++    if(speed > 0 && way > 0 && (dir & LV_DIR_LEFT)) to -= w;
++    if(speed < 0 && way < 0 && (dir & LV_DIR_RIGHT)) to += w;
++
++    to = LV_CLAMP(0, to, (lv_obj_get_scroll_x(obj) + lv_obj_get_scroll_right(obj)) / w * w);
++
++    return lv_obj_get_scroll_x(obj) - to;
++}
++
+ void lv_indev_scroll_handler(lv_indev_t * indev)
+ {
++    if(indev->pointer.scroll_obj == NULL && indev->pointer.scroll_sum.x == 0 && indev->pointer.scroll_sum.y == 0 &&
++       indev->pointer.vect.x == 0 && indev->pointer.vect.y == 0) pager.n = 0;
++    pager_sample(indev);
++
+     if(indev->pointer.vect.x == 0 && indev->pointer.vect.y == 0) {
+         return;
+     }
+@@ -183,6 +255,13 @@
+         else {
+             int32_t diff_x = lv_indev_scroll_throw_predict(indev, LV_DIR_HOR);
+             indev->pointer.scroll_throw_vect.x = 0;
++            if(pager_is(scroll_obj)) {
++                diff_x = pager_diff(indev, scroll_obj);
++                /*Also by nothing: it ends a movement that is still running*/
++                lv_obj_scroll_by(scroll_obj, diff_x, 0, LV_ANIM_ON);
++                if(indev->reset_query) return;
++                goto thrown;
++            }
+             scroll_limit_diff(indev, &diff_x, NULL);
+             int32_t x = find_snap_point_x(scroll_obj, LV_COORD_MIN, LV_COORD_MAX, diff_x);
+             lv_obj_scroll_by(scroll_obj, x + diff_x, 0, LV_ANIM_ON);
+@@ -190,6 +269,7 @@
+         }
+     }
+ 
++thrown:
+     /*Check if the scroll has finished*/
+     if(indev->pointer.scroll_throw_vect.x == 0 && indev->pointer.scroll_throw_vect.y == 0) {
+         /*Revert if scrolled in*/
+@@ -501,6 +581,19 @@
+     if(indev->pointer.scroll_area.x2 == 0) indev->pointer.scroll_area.x2 = LV_COORD_MAX;
+     if(indev->pointer.scroll_area.y1 == 0) indev->pointer.scroll_area.y1 = LV_COORD_MIN;
+     if(indev->pointer.scroll_area.y2 == 0) indev->pointer.scroll_area.y2 = LV_COORD_MAX;
++
++    if(indev->pointer.scroll_dir == LV_DIR_HOR && pager_is(obj)) {
++        int32_t w = lv_obj_get_width(obj), x = lv_obj_get_scroll_x(obj);
++        int32_t last = (x + lv_obj_get_scroll_right(obj)) / w * w;
++        lv_point_t end;
++
++        /*Where a movement leads to, or where it stands*/
++        lv_obj_get_scroll_end(obj, &end);
++        lv_obj_stop_scroll_anim(obj);
++        pager.base = LV_CLAMP(0, (end.x + w / 2) / w * w, last);
++        indev->pointer.scroll_area.x1 = pager.base < last ? x - pager.base - w : LV_COORD_MIN;
++        indev->pointer.scroll_area.x2 = pager.base > 0 ? x - pager.base + w : LV_COORD_MAX;
++    }
+ }
+ 
+ /**

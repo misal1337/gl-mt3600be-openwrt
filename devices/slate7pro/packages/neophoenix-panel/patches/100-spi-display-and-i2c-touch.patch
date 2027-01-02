@@ -19,7 +19,7 @@ diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
 diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 --- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
 +++ b/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,649 @@
 +'use strict';
 +
 +/*
@@ -61,6 +61,8 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	vpn: null,		/* the VPN that carries all traffic */
 +	vpns: [],		/* the pinned ones */
 +	about: {},		/* each interface's name for people and its kind */
++	alive: {},		/* tunnels that work: { dead: [ names ], tailscale } */
++	zt: null,		/* ZeroTier */
 +	vpn_busy: null,		/* name of the one being switched */
 +	modems: [],		/* mobile modems, as Settings > Internet shows them */
 +	ts: null,
@@ -208,6 +210,10 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	return n ? `WAN ${n}` : 'WAN';
 +}
 +
++export function is_wan(net) {
++	return !!match(net, WAN);
++};
++
 +/* the same for every other interface: a VPN by its label, LAN as it is */
 +export function iface_name(net) {
 +	if (match(net, WAN))
@@ -288,7 +294,7 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +	}
 +
 +	state.links_known = dump != null;
-+	state.links = slice(sort(out, (a, b) => (a.offline ? 1 : 0) - (b.offline ? 1 : 0) || a.metric - b.metric), 0, 3);
++	state.links = slice(sort(out, (a, b) => (a.offline ? 1 : 0) - (b.offline ? 1 : 0) || a.metric - b.metric), 0, 4);
 +}
 +
 +/* ---- the VPNs ---- */
@@ -352,7 +358,7 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +			let who = isp?.enabled ? isp.wans?.[net]?.name : null;
 +
 +			if (who)
-+				out[net] = { name: who, kind: name_of(net) };
++				out[net] = { name: who, kind: name_of(net), rank: 0 };
 +
 +			continue;
 +		}
@@ -361,8 +367,11 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +		let kind = PROVIDERS[s?.cortex_provider] ?? KINDS[s?.proto];
 +		let label = s?.cortex_label ?? vpn_now?.names?.[net];
 +
-+		if (kind && label)
-+			out[net] = { name: label, kind };
++		/* a tunnel of one's own, or a VPN service's */
++		let own = s?.proto in [ 'wireguard', 'amneziawg' ] && !PROVIDERS[s?.cortex_provider];
++
++		if (kind)
++			out[net] = { name: label ?? iface_name(net), kind, rank: own ? 4 : 5 };
 +	}
 +
 +	state.about = out;
@@ -415,6 +424,22 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +			pins = r?.pins ?? pins;
 +		});
 +	}
++}
++
++/* which tunnels work, for the Interfaces page: an interface of WireGuard is up
++   also when the other side never answers */
++function alive_read() {
++	ask('cortex.extra', 'vpn_lights', null, function(r) {
++		state.alive = r ?? state.alive;
++		source_notify('alive', true);
++	});
++
++	ask('cortex.zerotier', 'status', null, function(r) {
++		let live = r?.installed && r.enabled ? r.live : null;
++
++		state.zt = live?.state == 'up' ? live : null;
++		source_notify('alive', true);
++	});
 +}
 +
 +function vpn_settled(done, error) {
@@ -641,7 +666,8 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +export const LINK_SOURCES = [
 +	{ name: 'links',     ms: MS_LINKS, read: links_read },
 +	{ name: 'tailscale', ms: MS_TS,    read: ts_read },
-+	{ name: 'modem',     ms: MS_TS,    read: modem_read }
++	{ name: 'modem',     ms: MS_TS,    read: modem_read },
++	{ name: 'alive',     ms: MS_TS,    read: alive_read }
 +];
 diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
 --- a/ucode/pages/brightness.uc	2027-01-01 18:30:02.702566300 +0530
@@ -764,8 +790,8 @@ diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
  return {
 diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 --- a/ucode/pages/dashboard.uc	1970-01-01 05:30:00.000000000 +0530
-+++ b/ucode/pages/dashboard.uc	2027-01-01 18:30:02.753112900 +0530
-@@ -0,0 +1,653 @@
++++ b/ucode/pages/dashboard.uc	1970-01-01 05:30:00.000000000 +0530
+@@ -0,0 +1,717 @@
 +'use strict';
 +
 +/*
@@ -807,7 +833,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +const BOX_X	= 10;
 +const BOX_Y	= 65;
 +const BOX_W	= W - 2 * BOX_X;
-+const BOX_H	= 46;
++const BOX_H	= 37;
 +const SWITCH_W	= 38;
 +const SWITCH_H	= 22;
 +const SWITCH_PAD = 10;
@@ -818,13 +844,14 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +const INFO_X	= 14;
 +const INFO_W	= W - 2 * INFO_X;
-+const HEAD_Y	= 119;
-+const ROWS_Y	= 145;
-+const ROW	= 20;
++const HEAD_Y	= 110;
++const ROWS_Y	= 136;
++const ROW	= 22;
 +/* one connection: the box already names it, the addresses get the room */
-+const ALONE_Y	= 120;
-+const ALONE_ROW	= 27;
-+const CAP_W	= 68;
++const ALONE_Y	= 113;
++const ALONE_ROW	= 28;
++const CAP_W	= 72;
++const VALUE_X	= INFO_X + CAP_W;
 +const FONT_H	= lv.font_line_height(FONT_REG_17);
 +const TIME_W	= 76;
 +
@@ -833,6 +860,19 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +const SLOW	= 1.9;
 +const MS_OUT	= 120;
 +const MS_IN	= 180;
++/* a picked connection's details, from the left (fromLeft() there) */
++const MS_TAG	= 440;
++const MS_TAG_X	= 300;
++
++/* two to four connections have only their names, in one size that fits */
++const NAMES	= [ { font: FONT_REG_18, h: 23 }, { font: FONT_REG_15, h: 19 },
++		    { font: FONT_REG_13, h: 17 }, { font: FONT_REG_11, h: 14 } ];
++const NAME_LIKE	= 'Internet 4';
++
++/* the room beside a name: what the edge, the dot and the gap after it take */
++function name_room(n) {
++	return n > 3 ? { pad: 3, dot: 6, gap: 4 } : { pad: 5, dot: DOT, gap: GAP };
++}
 +
 +const MONTHS	= [ 'January', 'February', 'March', 'April', 'May', 'June', 'July',
 +		    'August', 'September', 'October', 'November', 'December' ];
@@ -919,7 +959,11 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +/* ---- the connections ---- */
 +
 +function items_of() {
-+	let out = map(state.links, (l) => ({ ...l, wan: true, text: l.title }));
++	/* as the web interface's dashboard: several connections by the names they
++	   have on the Internet page, the provider of the chosen one under them */
++	let named = !state.vpn && length(state.links) > 1;
++	let out = map(slice(state.links, 0, state.vpn ? 3 : 4),
++		      (l) => ({ ...l, wan: true, named, text: named ? l.net : l.title }));
 +
 +	if (state.vpn)
 +		push(out, { ...state.vpn, text: state.vpn.name });
@@ -934,9 +978,9 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	let title = !it ? 'No Internet connection'
 +		: vpn ? (it.title ?? (it.label ? `${it.name} · ${it.label}` : it.name))
 +		: it.title;
-+	/* the box has the providers' logos: here only the one a VPN comes out at */
-+	let logo = vpn ? (it.title_logo ?? it.logo) : null;
-+	let bare = it && !vpn;
++	/* beside a VPN the box has the providers' logos: once is enough */
++	let logo = vpn ? (it.title_logo ?? it.logo) : it?.named ? it.logo : null;
++	let bare = it && !vpn && !it.named;
 +
 +	head_logo.color.hidden(logo == null);
 +	head_logo.globe.hidden(logo != null || bare);
@@ -980,14 +1024,12 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +		row.value.obj.hidden(!it);
 +		row.cap.hidden(!it);
 +
-+		text_font(row.value, alone ? FONT_REG_17 : FONT_REG_15);
-+
 +		if (row.alone != alone) {
 +			let y = alone ? ALONE_Y + i * ALONE_ROW : ROWS_Y + i * ROW;
 +
 +			row.alone = alone;
 +			row.value.obj.set({ y });
-+			row.cap.set({ y: y + 2 });
++			row.cap.set({ y: y + 1 });
 +		}
 +	}
 +}
@@ -1003,8 +1045,25 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +/* how the box is split: who is in it decides, not their readings */
 +function key_of(items) {
-+	return join('|', [ chosen, ...map(items, (i) =>
++	return join('|', [ items[0]?.named ? '' : chosen, ...map(items, (i) =>
 +		sprintf('%s,%s,%s,%s', i.id, i.text, i.logo, i.offline)) ]);
++}
++
++/* the largest size that shows every name whole; names longer than usual are not
++   to make the others small */
++function name_face(items, room) {
++	for (let f in NAMES) {
++		let like = lv.text_width(f.font, NAME_LIKE);
++
++		if (like < room && !length(filter(items, (i) => {
++			let tw = lv.text_width(f.font, i.text);
++
++			return tw >= room && tw <= like * 1.25;
++		})))
++			return f;
++	}
++
++	return NAMES[-1];
 +}
 +
 +function box_build() {
@@ -1041,19 +1100,22 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +	if (!n) {
 +		label_new(box, FONT_REG_18, C_TXT_DIM, 'Not connected')
-+			.set({ x: SEG_PAD + 2, y: 11 });
++			.set({ x: SEG_PAD + 2, y: int((BOX_H - 2 - 23) / 2) });
 +
 +		return;
 +	}
 +
 +	/* three or four do not all fit with a name: the chosen one keeps it */
 +	let small = SEG_PAD + DOT + GAP + LOGO + SEG_PAD;
-+	let tight = n > 2;
++	let named = items[0].named;
++	let tight = n > 2 && !named;
++	let by = name_room(n);
++	let face = named ? name_face(items, int(room / n) - 2 * by.pad - by.dot - by.gap) : null;
 +	let x = 0;
 +
 +	for (let i = 0; i < n; i++) {
 +		let it = items[i], picked = it.id == chosen;
-+		let w = !tight ? int(room / n) : picked ? room - (n - 1) * small : small;
++		let w = !tight ? int(room * (i + 1) / n) - int(room * i / n) : picked ? room - (n - 1) * small : small;
 +		let seg = lv.obj(box);
 +
 +		seg.set({ x, y: 0, w, h: BOX_H - 2 });
@@ -1069,8 +1131,21 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +		dot.set({ x: SEG_PAD, y: int((BOX_H - 2 - DOT) / 2), w: DOT, h: DOT });
 +
 +		let at = SEG_PAD + DOT + GAP, mid = int((BOX_H - 2 - LOGO) / 2), logo;
++		let entry;
 +
-+		if (it.logo != null) {
++		if (named) {
++			/* in the middle of its tile; too long a name ends in dots */
++			let most = w - 2 * by.pad - by.dot - by.gap;
++			let tw = min(lv.text_width(face.font, it.text) + 2, most);
++			let dx = int((w - by.dot - by.gap - tw) / 2), tx = dx + by.dot + by.gap;
++
++			dot.set({ x: dx, y: int((BOX_H - 2 - by.dot) / 2), w: by.dot, h: by.dot });
++			entry = { id: it.id, text: label_new(seg, face.font, C_TXT, it.text) };
++			entry.text.set({ x: tx, y: int((BOX_H - 2 - face.h) / 2), w: tw, h: face.h });
++			entry.text.long_mode(lv.LABEL_LONG_DOTS);
++			entry.kids = [ { obj: dot, x: dx }, { obj: entry.text, x: tx } ];
++		}
++		else if (it.logo != null) {
 +			logo = lv.image(seg);
 +			logo.src(it.logo);
 +			logo.clickable(false);
@@ -1081,10 +1156,10 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +			logo.set({ x: at + 3, y: mid + 3 });
 +		}
 +
-+		let entry = { id: it.id, kids: [ { obj: dot, x: SEG_PAD },
-+						 { obj: logo, x: it.logo != null ? at : at + 3 } ] };
++		entry ??= { id: it.id, kids: [ { obj: dot, x: SEG_PAD },
++					       { obj: logo, x: it.logo != null ? at : at + 3 } ] };
 +
-+		if (w > small + 12) {
++		if (!named && w > small + 12) {
 +			let tx = at + LOGO + GAP;
 +
 +			entry.text = label_new(seg, FONT_REG_18, C_TXT, it.text);
@@ -1108,7 +1183,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +		if (i + 1 < n || vpn) {
 +			let rule = box_new(box, C_RULE, 0);
 +
-+			rule.set({ x: x - 1, y: 9, w: 1, h: BOX_H - 20 });
++			rule.set({ x: x - 1, y: 7, w: 1, h: BOX_H - 16 });
 +			push(rules, { obj: rule, x: x - 1 });
 +		}
 +	}
@@ -1117,7 +1192,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +	if (n == 1 && !vpn) {
 +		box_time = text_new(box, FONT_REG_15, C_TXT_DIM, '');
-+		box_time.obj.set({ x: BOX_W - 2 - 12 - TIME_W, y: 13, w: TIME_W });
++		box_time.obj.set({ x: BOX_W - 2 - 12 - TIME_W, y: int((BOX_H - 2 - 19) / 2), w: TIME_W });
 +		box_time.obj.style({ text_align: lv.TEXT_ALIGN_RIGHT });
 +	}
 +
@@ -1194,6 +1269,21 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	}
 +}
 +
++/* the picked one's logo, name, time and addresses come in from the left, as one */
++function pick_in() {
++	let parts = head_parts();
++
++	for (let row in rows)
++		push(parts, { obj: row.value.obj, x: VALUE_X });
++
++	for (let p in parts) {
++		p.obj.set({ x: p.x - 10 });
++		p.obj.style({ opa: lv.OPA_TRANSP });
++		p.obj.glide({ x: p.x }, MS_TAG_X);
++		p.obj.glide({ opa: lv.OPA_COVER }, MS_TAG);
++	}
++}
++
 +/* the addresses have more room under one connection alone */
 +function rows_move(alone, ms, delay) {
 +	for (let i = 0; i < 4; i++) {
@@ -1201,7 +1291,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +		rows[i].alone = alone;
 +		rows[i].value.obj.glide({ y }, ms, delay);
-+		rows[i].cap.glide({ y: y + 2 }, ms, delay);
++		rows[i].cap.glide({ y: y + 1 }, ms, delay);
 +	}
 +}
 +
@@ -1218,7 +1308,8 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +	for (let r in rows) {
 +		r.alone = null;
-+		r.value.obj.glide({ opa: lv.OPA_COVER }, 0);
++		r.value.obj.glide({ x: VALUE_X, opa: lv.OPA_COVER }, 0);
++		r.value.obj.set({ x: VALUE_X });
 +		r.value.obj.style({ opa: lv.OPA_COVER });
 +	}
 +
@@ -1325,7 +1416,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	values_fade(true);
 +	head_move(true, false);
 +
-+	if (length(segs) > 2)
++	if (length(segs) > 2 && mode == 'vpn')
 +		ctx.defer(box_build);
 +	else
 +		segs_paint();
@@ -1333,8 +1424,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	after(MS_OUT, function() {
 +		fading = null;
 +		info_draw();
-+		values_fade(false);
-+		head_move(false, false);
++		pick_in();
 +	});
 +};
 +
@@ -1382,14 +1472,14 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +	for (let i = 0; i < 4; i++) {
 +		let y = ROWS_Y + i * ROW;
-+		let cap = label_new(parent, FONT_REG_13, C_TXT_DIM,
++		let cap = label_new(parent, FONT_REG_15, C_TXT_DIM,
 +				    [ 'IPv4', 'IPv6', 'DNS IPv4', 'DNS IPv6' ][i]);
-+		let row = { cap, value: text_new(parent, FONT_REG_15, C_TXT, '') };
++		let row = { cap, value: text_new(parent, FONT_REG_17, C_TXT, '') };
 +
-+		cap.set({ x: INFO_X, y: y + 2 });
++		cap.set({ x: INFO_X, y: y + 1 });
 +
 +		/* a long IPv6 address ends in dots, in the same size as the rest */
-+		row.value.obj.set({ x: INFO_X + CAP_W, y, w: INFO_W - CAP_W, h: FONT_H });
++		row.value.obj.set({ x: VALUE_X, y, w: INFO_W - CAP_W, h: FONT_H });
 +		row.value.obj.style({ text_align: lv.TEXT_ALIGN_RIGHT });
 +		row.value.obj.long_mode(lv.LABEL_LONG_DOTS);
 +
@@ -1420,17 +1510,17 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	leave: settle
 +};
 diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
---- a/ucode/pages/interfaces.uc	2027-01-02 12:10:27.162282300 +0530
-+++ b/ucode/pages/interfaces.uc	2027-01-02 12:10:27.213102100 +0530
+--- a/ucode/pages/interfaces.uc	2027-01-02 12:27:40.733809200 +0530
++++ b/ucode/pages/interfaces.uc	2027-01-02 12:27:40.765964300 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
  import { rows_new } from 'lvgl.component.rows';
-+import { iface_name } from '../lib/links.uc';
++import { iface_name, is_wan } from '../lib/links.uc';
  
  const SUFFIX = [ '6', '_4', '_6' ];
  
-@@ -26,13 +27,17 @@
+@@ -26,13 +27,20 @@
  	let addr = entry?.['ipv4-address']?.[0];
  
  	if (addr?.address)
@@ -1445,13 +1535,16 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
 +/* what it is and its address (the mask is on its own page) */
 +function detail_of(name, entry) {
 +	let kind = state.about?.[name]?.kind;
-+	let addr = address_of(entry) ?? (kind ? null : 'Up');
++	let addr = address_of(entry) ??
++		   (name == 'tailscale' ? state.ts?.backend?.self?.ips?.[0] : null) ??
++		   (name == 'zerotier' ? split(state.zt?.address ?? '', '/')[0] || null : null) ??
++		   (kind ? null : 'Up');
 +
 +	return join(' · ', filter([ kind, addr ], (x) => x));
  }
  
  function is_loopback(entry) {
-@@ -41,6 +46,16 @@
+@@ -41,6 +49,47 @@
  	return entry?.device == 'lo' || entry?.l3_device == 'lo';
  }
  
@@ -1464,23 +1557,60 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
 +	return !!entry.up;
 +}
 +
-+/* NeoPhoenix: what is down or was never set up is not listed */
++/* the order of the kinds: Internet, LAN, Tailscale, ZeroTier, one's own
++   WireGuard, VPN services. 0 and 4, 5 come with the names (lib/links.uc) */
++const RANK_LAN	= 1;
++const RANK_TS	= 2;
++const RANK_ZT	= 3;
++
++function rank_of(name) {
++	return is_wan(name) ? 0 : name == 'tailscale' ? RANK_TS
++	     : state.about?.[name]?.rank ?? RANK_LAN;
++}
++
++/* the Internet connections by their priority, "lan" before the other networks */
++function place_of(name) {
++	if (name == 'lan')
++		return -1;
++
++	for (let i = 0; i < length(state.links); i++)
++		if (state.links[i].id == name)
++			return i;
++
++	return 99;
++}
++
++/* up is not enough for a tunnel: the other side has to answer */
++function works(name) {
++	if (name == 'tailscale')
++		return state.alive?.tailscale == 'up';
++
++	return index(state.alive?.dead ?? [], name) < 0;
++}
++
++/* NeoPhoenix: what is down, does not work or was never set up is not listed */
  function rows_of() {
  	let out = [];
  
-@@ -48,18 +63,17 @@
+@@ -48,18 +97,22 @@
  		if (is_variant(name))
  			continue;
  
 -		if (is_loopback(entry))
-+		if (is_loopback(entry) || !is_up(name, entry))
++		if (is_loopback(entry) || !is_up(name, entry) || !works(name))
  			continue;
  
 -		push(out, { name, entry });
-+		push(out, { name, entry, label: state.about?.[name]?.name ?? iface_name(name) });
++		push(out, { name, entry, label: state.about?.[name]?.name ?? iface_name(name),
++			    rank: rank_of(name), place: place_of(name) });
  	}
  
- 	return out;
+-	return out;
++	if (state.zt)
++		push(out, { name: 'zerotier', entry: {}, label: 'ZeroTier', rank: RANK_ZT, place: 0 });
++
++	return sort(out, (a, b) => a.rank - b.rank || a.place - b.place ||
++				   (a.name < b.name ? -1 : 1));
  }
  
  function key_row(row) {
@@ -1490,7 +1620,7 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  }
  
  function tap_handler(name) {
-@@ -71,9 +85,9 @@
+@@ -71,9 +124,9 @@
  
  function row_of(row) {
  	return {
@@ -1503,7 +1633,7 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  		accessory: 'chevron',
  		on_tap: tap_handler(row.name)
  	};
-@@ -92,12 +106,12 @@
+@@ -92,12 +145,12 @@
  
  	let scroll = list_new(parent, { title: 'Interfaces', activity });
  
@@ -1514,7 +1644,7 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  
  return {
 -	needs: [ 'interfaces' ],
-+	needs: [ 'interfaces', 'links' ],
++	needs: [ 'interfaces', 'links', 'alive' ],
  	build: page_build,
  	enter: page_update,
  	update: page_update
@@ -2425,8 +2555,8 @@ diff -ruN a/ucode/subpages/exitnode.uc b/ucode/subpages/exitnode.uc
 +	update: page_update
 +};
 diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
---- a/ucode/subpages/interface.uc	2027-01-02 12:10:27.514285900 +0530
-+++ b/ucode/subpages/interface.uc	2027-01-02 12:10:27.557188900 +0530
+--- a/ucode/subpages/interface.uc	2027-01-02 12:27:41.400817900 +0530
++++ b/ucode/subpages/interface.uc	2027-01-02 12:27:41.423686200 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
@@ -2435,7 +2565,32 @@ diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
  
  const SUFFIX = [ '', '6', '_4', '_6' ];
  
-@@ -91,6 +92,11 @@
+@@ -24,6 +25,24 @@
+ 			push(out, entry);
+ 	}
+ 
++	/* what gives its addresses to nothing but itself */
++	let own = base == 'tailscale' ? state.ts?.backend?.self?.ips
++		: base == 'zerotier' && state.zt ? [ state.zt.address, state.zt.address6 ] : null;
++
++	if (own) {
++		let entry = { up: true, uptime: 0, 'ipv4-address': [], 'ipv6-address': [] };
++
++		for (let ip in own) {
++			let part = split(ip ?? '', '/'), six = index(part[0], ':') >= 0;
++
++			if (length(part[0]))
++				push(entry[six ? 'ipv6-address' : 'ipv4-address'],
++				     { address: part[0], mask: int(part[1] ?? (six ? 128 : 32)) });
++		}
++
++		push(out, entry);
++	}
++
+ 	return out;
+ }
+ 
+@@ -91,6 +110,11 @@
  	push(out, [ 'flat', 'Status',
  		    up ? (since ? sprintf('Up · %s', since) : 'Up') : 'Down' ]);
  
@@ -2447,12 +2602,12 @@ diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
  	let v4 = v4_of(entries);
  	let v6 = v6_of(entries);
  	let dns = [];
-@@ -135,7 +141,7 @@
+@@ -135,7 +159,7 @@
  	activity = ctx.activity;
  	base = ctx.params?.name ?? 'wan';
  
 -	let scroll = list_new(parent, { title: uc(base), indented: true,
-+	let scroll = list_new(parent, { title: state.about?.[base]?.name ?? iface_name(base), indented: true,
++	let scroll = list_new(parent, { title: base == 'zerotier' ? 'ZeroTier' : state.about?.[base]?.name ?? iface_name(base), indented: true,
  					height: LIST_H_SUB, activity });
  
  	list = rows_new(scroll, { empty: 'Not available', activity,

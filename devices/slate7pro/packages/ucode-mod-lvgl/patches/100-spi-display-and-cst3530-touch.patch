@@ -1204,7 +1204,7 @@ diff -ruN a/ucode-lv-obj.c b/ucode-lv-obj.c
 diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 --- a/ucode-lv-spi.c	1970-01-01 05:30:00.000000000 +0530
 +++ b/ucode-lv-spi.c	2027-01-01 18:30:02.646225900 +0530
-@@ -0,0 +1,1320 @@
+@@ -0,0 +1,1429 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-only
 + *
@@ -1327,6 +1327,7 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +static uint16_t ts_addr = 0x58;
 +static bool ts_swap = true, ts_inv_x, ts_inv_y = true;
 +static bool ts_down;
++static bool ts_shown;		/* LVGL sees a finger */
 +static lv_point_t ts_last;
 +
 +static const char *
@@ -2377,62 +2378,170 @@ diff -ruN a/ucode-lv-spi.c b/ucode-lv-spi.c
 +	cst_xfer(&m, 1);
 +}
 +
++/*
++ * Which of the contacts is the finger. One at a time counts, and LVGL gets no
++ * jump from one to another: a contact that only rests on the glass (the hand
++ * that holds the router) gives way to one that moves, without a click, and does
++ * not take over when that one is lifted.
++ */
++#define TS_IDS			16
++#define TS_REST			8	/* px: has not moved */
++#define TS_MOVES		12	/* px: moves */
++#define TS_HELD			400	/* ms: rests, rather than about to do something */
++#define TS_BAD_MAX		3	/* garbled frames in a row before it is let go */
++
++struct ts_contact {
++	bool down;
++	lv_point_t at, from;
++};
++
++static struct ts_contact ts_was[TS_IDS];
++static int ts_lead = -1;
++static int ts_next = -1;	/* takes over at the next reading */
++static bool ts_lead_moved;
++static uint32_t ts_lead_since;
++
++static int
++ts_way(const struct ts_contact *c)
++{
++	return LV_MAX(LV_ABS(c->at.x - c->from.x), LV_ABS(c->at.y - c->from.y));
++}
++
++/* now: what touches the glass. Returns whether LVGL is to see a finger, at *p;
++   *drop: what it saw until now was no finger after all */
++static bool
++ts_follow(struct ts_contact *now, lv_point_t *p, bool *drop)
++{
++	int i, next = -1;
++	bool was = ts_lead >= 0;
++	bool held = !was || (!ts_lead_moved && lv_tick_elaps(ts_lead_since) >= TS_HELD);
++
++	*drop = false;
++
++	for (i = 0; i < TS_IDS; i++) {
++		if (!now[i].down)
++			continue;
++
++		now[i].from = ts_was[i].down ? ts_was[i].from : now[i].at;
++
++		if (i == ts_lead)
++			continue;
++
++		/* new on the glass, or on its way */
++		if ((held && !ts_was[i].down) || (!was && i == ts_next) || ts_way(&now[i]) >= TS_MOVES)
++			if (next < 0 || ts_way(&now[i]) > ts_way(&now[next]))
++				next = i;
++	}
++
++	if (was && now[ts_lead].down) {
++		if (ts_way(&now[ts_lead]) >= TS_REST)
++			ts_lead_moved = true;
++
++		if (ts_lead_moved || next < 0) {
++			*p = now[ts_lead].at;
++			memcpy(ts_was, now, sizeof(ts_was));
++
++			return true;
++		}
++
++		*drop = true;
++	}
++
++	memcpy(ts_was, now, sizeof(ts_was));
++
++	/* one reading without a finger between two of them. Those that stay are
++	   at rest from here on */
++	ts_next = *drop ? next : -1;
++
++	if (was) {
++		ts_lead = -1;
++
++		for (i = 0; i < TS_IDS; i++)
++			if (!*drop || i != next)
++				ts_was[i].from = ts_was[i].at;
++
++		return false;
++	}
++
++	if (next < 0)
++		return false;
++
++	ts_lead = next;
++	ts_lead_moved = false;
++	ts_lead_since = lv_tick_get();
++	*p = ts_was[next].from;
++
++	return true;
++}
++
 +static void
 +cst_read(lv_indev_t *dev, lv_indev_data_t *data)
 +{
++	struct ts_contact now[TS_IDS] = { 0 };
 +	struct gpio_v2_line_event ev;
 +	uint8_t f[CST_FRAME_LEN];
-+	bool poll = ts_down || ts_irq_fd < 0;
-+	int32_t x, y, t;
++	static int bad;
++	bool poll = ts_down || ts_irq_fd < 0, drop;
 +	uint16_t sum;
-+	int i, n;
++	int i, n, x, y;
 +
 +	/* the line falls for every frame the controller has ready */
 +	while (ts_irq_fd >= 0 && read(ts_irq_fd, &ev, sizeof(ev)) == sizeof(ev))
 +		poll = true;
 +
 +	if (poll) {
-+		bool down = false;
++		bool good = cst_frame(f) == 0;
 +
-+		if (cst_frame(f) == 0) {
-+			/* the checksum covers every contact; the first one counts */
++		if (good) {
++			/* the checksum covers every contact */
 +			n = (f[3] & 0x0f) + (f[3] >> 4);
 +			sum = 0x55;
 +
 +			for (i = 0; n <= CST_MAX_POINTS && i < n * CST_POINT_LEN; i++)
 +				sum += f[CST_HEAD_LEN + i];
 +
-+			if (n > 0 && n <= CST_MAX_POINTS && f[2] == 0xff &&
-+			    (uint16_t)(f[0] | f[1] << 8) == sum) {
-+				x = f[4] | (f[7] & 0x0f) << 8;
-+				y = f[5] | (f[7] & 0xf0) << 4;
++			good = n <= CST_MAX_POINTS && (!n || (f[2] == 0xff &&
++			       (uint16_t)(f[0] | f[1] << 8) == sum));
 +
-+				if (x < CST_MAX_X && y < CST_MAX_Y && (f[8] >> 4)) {
-+					/* as touchscreen_report_pos(): invert, then swap */
-+					if (ts_inv_x)
-+						x = CST_MAX_X - 1 - x;
-+					if (ts_inv_y)
-+						y = CST_MAX_Y - 1 - y;
-+					if (ts_swap) {
-+						t = x;
-+						x = y;
-+						y = t;
-+					}
++			for (i = 0; good && i < n; i++) {
++				const uint8_t *c = &f[CST_HEAD_LEN + i * CST_POINT_LEN];
 +
-+					ts_last.x = x;
-+					ts_last.y = y;
-+					down = true;
-+				}
++				x = c[0] | (c[3] & 0x0f) << 8;
++				y = c[1] | (c[3] & 0xf0) << 4;
++
++				if (x >= CST_MAX_X || y >= CST_MAX_Y || !(c[4] >> 4))
++					continue;
++
++				/* as touchscreen_report_pos(): invert, then swap */
++				if (ts_inv_x)
++					x = CST_MAX_X - 1 - x;
++				if (ts_inv_y)
++					y = CST_MAX_Y - 1 - y;
++
++				now[c[4] & 0x0f] = (struct ts_contact){ .down = true,
++					.at = { ts_swap ? y : x, ts_swap ? x : y } };
 +			}
 +
 +			cst_frame_end();
 +		}
 +
-+		ts_down = down;
++		/* one garbled frame is no lifted finger */
++		if (good || ++bad >= TS_BAD_MAX) {
++			bad = 0;
++			ts_down = false;
++
++			for (i = 0; i < TS_IDS; i++)
++				ts_down |= now[i].down;
++
++			ts_shown = ts_follow(now, &ts_last, &drop);
++
++			if (drop)
++				lv_indev_wait_release(dev);
++		}
 +	}
 +
 +	data->point = ts_last;
-+	data->state = ts_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
++	data->state = ts_shown ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 +}
 +
 +uc_value_t *
