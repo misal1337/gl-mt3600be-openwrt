@@ -469,6 +469,12 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-wddns .u-stbl td:has(> .u-wddns-host) { width: 100%; max-width: 0; }
 .u-wddns-host { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .u-wddns .u-slinks { margin-top: 6px; }
+/* the record's and the certificate's state; the dialog's message */
+.u-wddns-st { display: flex; gap: 8px; margin-top: 6px; font-size: 12px; line-height: 18px; }
+.u-wddns-st .u-dot { flex: none; margin-top: 6px; }
+.u-wddns-st span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.u-wddns-msg { min-height: 20px; margin: 8px 0; }
+.u-wddns-msg.u-bad { color: var(--u-red); }
 .u-wmodal .u-form { min-width: min(420px, 80vw); }
 
 /* Policy Engine tables (set/policytable.js, set/routing.js): 11.1's filter

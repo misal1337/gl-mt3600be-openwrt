@@ -24,6 +24,13 @@
 //   acme_eab { email, kid, hmac } -> { ok, error }
 //       registers the ACME account for Google Trust Services, which needs
 //       an External Account Binding (Google Cloud: Public CA › EAB key)
+//   ddns_check { service, zone, token } -> { ok, unknown } | { ok: false, field, error }
+//       does the provider take this token, and is the zone there? Only
+//       Cloudflare is asked (one read, nothing is changed); unknown: no answer
+//   ddns_state           -> { states: { section: { on, ok, ip, at, error } }, google }
+//       each Dynamic DNS entry: ok: the record was brought up to date at (unix
+//       time), ip: what the DNS answers, error: what went wrong since; google:
+//       this router has its account with Google Trust Services
 //   acme_renew           -> { ok }   issue/renew now (/etc/init.d/acme renew)
 //   upstream6 { action: status|install|remove, host, user, password }
 //       -> { ok, kind, installed, active, issue, allowed: [..], fingerprint, iaid, zone } | { ok: false, error }
@@ -539,6 +546,49 @@ const methods = {
 			if (!access('/usr/lib/acme/client/acme.sh', 'x')) return { ok: false, error: 'acme.sh is not installed.' };
 			const r = sh(`/usr/lib/acme/client/acme.sh --home /etc/acme --register-account --server google -m ${q(a.email)} --eab-kid ${q(a.kid)} --eab-hmac-key ${q(a.hmac)}`);
 			return r.code == 0 ? { ok: true } : { ok: false, error: trim(substr(r.out, -300)) || 'Registration failed.' };
+		}
+	},
+
+	ddns_check: {
+		args: { service: '', zone: '', token: '' },
+		call: function(req) {
+			const a = req.args ?? {}, tok = a.token ?? '', zone = a.zone ?? '';
+			if (a.service != 'cloudflare.com-v4') return { ok: true, unknown: true };
+			if (!match(zone, /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/)) return { ok: false, field: 'zone', error: 'Enter the zone, such as example.com.' };
+			if (!match(tok, /^[A-Za-z0-9_.-]{20,200}$/)) return { ok: false, field: 'token', error: 'This is not a Cloudflare API token: it has letters, numbers, - and _ only.' };
+			/* (the token in a file only root reads, never on a command line) */
+			const f = trim(sh('umask 077; mktemp /tmp/.ddnsck.XXXXXX').out);
+			if (!match(f, /^\/tmp\/\.ddnsck\.[A-Za-z0-9]+$/)) return { ok: true, unknown: true };
+			writefile(f, `header = "Authorization: Bearer ${tok}"\n`);
+			const r = sh(`curl -sS -m 10 -K ${f} 'https://api.cloudflare.com/client/v4/zones?name=${zone}'; rm -f ${f}`);
+			let j = null;
+			try { j = json(r.out); } catch (e) { j = null; }
+			if (type(j) != 'object' || j.success == null) return { ok: true, unknown: true };
+			if (!j.success) return { ok: false, field: 'token', error: 'Cloudflare does not accept this token.' };
+			if (!length(j.result)) return { ok: false, field: 'zone', error: `This token has no access to the zone ${zone}.` };
+			return { ok: true };
+		}
+	},
+
+	ddns_state: {
+		call: function() {
+			const c = cursor(), states = {}, up = clock(true)[0], now = time();
+			const rd = (f) => trim(readfile(f) ?? '');
+			c.load('ddns');
+			c.foreach('ddns', 'service', (s) => {
+				const n = s['.name'];
+				if (!match(n, /^[A-Za-z0-9_]+$/)) return;
+				const at = +rd(`/var/run/ddns/${n}.update`) || 0;
+				/* what was logged since it last worked */
+				let error = null;
+				for (let l in split(readfile(`/var/log/ddns/${n}.log`) ?? '', '\n')) {
+					if (match(l, /update successful|Starting main loop|already up to date/)) error = null;
+					const m = match(l, /^ *[0-9]+ +(WARN|ERROR|CRIT|ALERT|EMERG) *: *(.*)$/);
+					if (m && !match(m[2], /PID|[Tt]erminated|retry [0-9]/)) error = substr(replace(m[2], / - TERMINATE$/, ''), 0, 200);
+				}
+				states[n] = { on: s.enabled == '1', ok: at > 0 && !error, ip: match(rd(`/var/run/ddns/${n}.ip`), /^[0-9A-Fa-f.:]+$/)?.[0], at: at > 0 ? now - max(0, up - at) : null, error };
+			});
+			return { states, google: match(readfile('/etc/acme/ca/dv.acme-v02.api.pki.goog/directory/ca.conf') ?? '', /ACCOUNT_URL=.?https/) != null };
 		}
 	},
 
