@@ -6,7 +6,9 @@ const fs = require('fs'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js'), 'utf8');
 const names = new Function('baseclass', '_', fs.readFileSync(path.join(__dirname, '../packages/luci-app-cortex/htdocs/luci-static/resources/cortex/ddns.js'), 'utf8'))({ extend: (o) => o }, (s) => s);
 let bad = 0;
-const eabs = [];
+const eabs = [], calls = [];
+let refuse = { ok: true }, google = false;
+let commits = 0, fail = false, left = null;
 const ok = (name, got, want) => {
 	const a = JSON.stringify(got), b = JSON.stringify(want);
 	console.log(a === b ? `PASS ddns form: ${name}` : `FAIL ddns form: ${name}: ${a}, not ${b}`);
@@ -33,12 +35,12 @@ function run(entries, act, addr = '198.51.100.7') {
 		validate() { const v = this.values(); return !Object.values(this.rows).some((r) => (!r.o.show || r.o.show(v)) && r.o.validate?.(r.val, v)); }
 		shown() { const v = this.values(); return [ 'zone', 'url', 'token', 'user', 'pass' ].filter((k) => !this.rows[k].o.show || this.rows[k].o.show(v)); }
 	}
-	const set = { Form, table: (c, rows, edit) => { drawn = true; table = rows.map((r) => () => edit(r)); return el(); }, links: (l) => { if (!drawn) table = []; drawn = false; set.create = l[0][1]; return el(); }, info: el, IP4: /^\d+\.\d+\.\d+\.\d+$/,
+	const set = { Form, table: (c, rows, edit) => { drawn = true; table = rows.map((r) => () => edit(r)); return el(); }, links: (l) => { if (!drawn) table = []; drawn = false; set.create = l[0][1]; return el(); }, info: el, commit: () => { commits++; return fail ? Promise.reject(new Error('x')) : Promise.resolve(true); }, IP4: /^\d+\.\d+\.\d+\.\d+$/,
 		put: (c, s, o, v) => { if (v == null || v === '') delete db[c][s][o]; else db[c][s][o] = v; } };
 	const ui = { showModal: (t, n) => { }, hideModal() {}, addNotification() {} };
 	const E2 = (tag, attr, kids) => { if (tag == 'button' && attr?.click) buttons.push([ String(kids), attr.click ]); return E(tag, attr); };
 	const M = new Function('baseclass', 'dom', 'fs', 'uci', 'ui', 'data', 'set', 'wan', 'rpc', 'ddns', 'vpnlogos', 'E', '_', 'L', 'window', 'document', src)(
-		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: (d) => d.method == 'acme_eab' ? (...a) => { eabs.push(a); return Promise.resolve({ ok: true }); } : () => Promise.resolve([]) }, names, { logo: (n) => n }, E2, (s) => s,
+		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: (d) => d.method == 'ddns_check' ? (...a) => { calls.push('check'); return Promise.resolve(refuse); } : d.method == 'ddns_state' ? () => Promise.resolve({ states: {}, google }) : d.method == 'acme_eab' ? (...a) => { eabs.push(a); calls.push('google'); return Promise.resolve({ ok: true }); } : () => Promise.resolve([]) }, names, { logo: (n) => n }, E2, (s) => s,
 		{ toArray: (x) => x == null ? [] : Array.isArray(x) ? x : [ x ], resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, { clearTimeout() {}, setTimeout() {} }, {});
 	M.have = { ddns: true, acme: true };
 	M.providers = [ 'desec.io', 'duckdns.org', 'dynv6.com', 'he.net', 'no-ip.com', 'cloudflare.com-v4' ];
@@ -49,7 +51,9 @@ function run(entries, act, addr = '198.51.100.7') {
 	const press = async (re) => { await buttons.filter((b) => re.test(b[0])).pop()[1](); };
 	const type = (v) => { for (const k in v) form.rows[k].val = v[k]; };
 	return (async () => {
+		await new Promise((r) => setTimeout(r, 1));	/* the first answers are in */
 		const out = await act({ create: () => set.create(), edit: (i) => table[i](), rows: () => table.length, type, press, form: () => form });
+		left = field.get().length;
 		M.saveExtras('wan', { ddns: field.get() }, {}, '');
 		return [ db, out ];
 	})();
@@ -104,6 +108,22 @@ const make = (v, addr) => run({}, async (p) => { p.create(); p.type(v); const s 
 		ok(`${t}: the example removed`, [ s, Object.keys(db.ddns), db['neophoenix-labels'].ddns_noexample?.wan ], [ 0, Object.keys(e), '1' ]);
 	}
 	[ , s ] = await run(old, async (p) => p.rows()); ok('no example next to real entries', s, 4);
+
+	/* saved at once, nothing left for Apply Changes; not saved: it is */
+	const cfv = { service: 'cloudflare.com-v4', host: 'r.example.net', zone: 'example.net', token: 'C' };
+	commits = 0; [ db ] = await make(cfv); ok('Create saves at once', [ commits, left, Object.keys(db.ddns) ], [ 1, 0, [ 'wan_ddns' ] ]);
+	commits = 0; [ db ] = await make({ ...cfv, ipv: 'both' }); ok('IPv4 + IPv6: one save', [ commits, left, Object.keys(db.ddns) ], [ 1, 0, [ 'wan_ddns', 'wan_ddns6' ] ]);
+	commits = 0; [ db ] = await run(old, async (p) => { p.edit(0); await p.press(/^Done$/); }); ok('Done without a change saves nothing', [ commits, left ], [ 0, 0 ]);
+	commits = 0; [ db ] = await run(old, async (p) => { p.edit(0); await p.press(/^Remove$/); }); ok('Remove saves at once', [ commits, left, Object.keys(db.ddns) ], [ 1, 0, [ 'e', 'f', 'g' ] ]);
+
+	/* the token is checked before Google's key is used; refused: nothing is saved */
+	const gk = { ...cfv, ssl: true, ca: 'google', email: 'susan@example.com', hmac: 'AbC-dEf_0123456789xyz', kid: '0123456789abcdef' };
+	calls.length = 0; commits = 0; [ db ] = await make(gk); ok('token first, then Google', [ calls, commits ], [ [ 'check', 'google' ], 1 ]);
+	refuse = { ok: false, error: 'no' }; calls.length = 0; commits = 0; [ db ] = await make(gk); ok('token refused: Google not asked, nothing saved', [ calls, commits, db.ddns ], [ [ 'check' ], 0, {} ]);
+	commits = 0; [ db ] = await run({ g: { interface: 'wan', enabled: '1', service_name: 'cloudflare.com-v4', domain: 'r@example.com', lookup_host: 'r.example.com', username: 'Bearer', password: 'C' } }, async (p) => { p.edit(0); p.type({ enabled: false }); await p.press(/^Done$/); });
+	ok('an unchanged token is not asked again', [ commits, db.ddns.g.enabled ], [ 1, '0' ]);
+	refuse = null; commits = 0; [ db ] = await make(cfv); ok('no answer from Cloudflare: saved all the same', commits, 1); refuse = { ok: true };
+	google = true; calls.length = 0; commits = 0; [ db ] = await make({ ...gk, hmac: '', kid: '' }); ok('registered with Google: no key asked', [ calls, commits ], [ [ 'check' ], 1 ]); google = false;
 
 	/* Google's key as its command prints it, brackets and names copied along */
 	const g = { service: 'cloudflare.com-v4', host: 'r.example.net', zone: 'example.net', token: 'C', ssl: true, ca: 'google', email: 'susan@example.com' }, H = 'AbC-dEf_0123456789xyz', K = '0123456789abcdef0123456789abcdef';
