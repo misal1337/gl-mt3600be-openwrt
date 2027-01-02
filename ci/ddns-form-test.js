@@ -14,14 +14,14 @@ const ok = (name, got, want) => {
 String.prototype.format ??= function (...a) { let i = 0; return this.replace(/%[sd]/g, () => a[i++]); };
 
 function run(entries, act, addr = '198.51.100.7') {
-	const db = { ddns: {}, acme: {}, network: { wan: {}, wan6: {} } };
+	const db = { ddns: {}, acme: {}, network: { wan: {}, wan6: {} }, 'neophoenix-labels': {} };
 	for (const k in entries) db.ddns[k] = Object.assign({ '.name': k, '.type': 'service' }, entries[k]);
 	const uci = {
 		get: (c, s, o) => o ? db[c]?.[s]?.[o] : db[c]?.[s], sections: (c, t) => Object.values(db[c] || {}).filter((x) => x['.type'] == t),
 		add: (c, t, n) => { n ||= `x${Object.keys(db[c]).length}`; db[c][n] = { '.name': n, '.type': t }; return n; }, remove: (c, s) => { delete db[c][s]; } };
 	const el = () => ({ classList: { toggle() {} }, closest: () => null, querySelector: () => ({ classList: { toggle() {} } }), appendChild() {}, isConnected: false });
 	const E = (tag, attr) => Object.assign(el(), { attr });
-	let form = null, table = [], buttons = [];
+	let form = null, table = [], buttons = [], drawn = false;
 	class Form {
 		constructor() { this.rows = {}; form = this; }
 		row(k, val, o) { const r = { val: val ?? '', o: o || {}, ctl: el() }; if (k) this.rows[k] = r; return r; }
@@ -32,7 +32,7 @@ function run(entries, act, addr = '198.51.100.7') {
 		validate() { const v = this.values(); return !Object.values(this.rows).some((r) => (!r.o.show || r.o.show(v)) && r.o.validate?.(r.val, v)); }
 		shown() { const v = this.values(); return [ 'zone', 'url', 'token', 'user', 'pass' ].filter((k) => !this.rows[k].o.show || this.rows[k].o.show(v)); }
 	}
-	const set = { Form, table: (c, rows, edit) => { table = rows.map((r) => () => edit(r)); return el(); }, links: (l) => { set.create = l[0][1]; return el(); }, info: el, IP4: /^\d+\.\d+\.\d+\.\d+$/,
+	const set = { Form, table: (c, rows, edit) => { drawn = true; table = rows.map((r) => () => edit(r)); return el(); }, links: (l) => { if (!drawn) table = []; drawn = false; set.create = l[0][1]; return el(); }, info: el, IP4: /^\d+\.\d+\.\d+\.\d+$/,
 		put: (c, s, o, v) => { if (v == null || v === '') delete db[c][s][o]; else db[c][s][o] = v; } };
 	const ui = { showModal: (t, n) => { }, hideModal() {}, addNotification() {} };
 	const E2 = (tag, attr, kids) => { if (tag == 'button' && attr?.click) buttons.push([ String(kids), attr.click ]); return E(tag, attr); };
@@ -48,7 +48,7 @@ function run(entries, act, addr = '198.51.100.7') {
 	const press = async (re) => { await buttons.filter((b) => re.test(b[0])).pop()[1](); };
 	const type = (v) => { for (const k in v) form.rows[k].val = v[k]; };
 	return (async () => {
-		const out = await act({ create: () => set.create(), edit: (i) => table[i](), type, press, form: () => form });
+		const out = await act({ create: () => set.create(), edit: (i) => table[i](), rows: () => table.length, type, press, form: () => form });
 		M.saveExtras('wan', { ddns: field.get() }, {}, '');
 		return [ db, out ];
 	})();
@@ -91,6 +91,18 @@ const make = (v, addr) => run({}, async (p) => { p.create(); p.type(v); const s 
 	[ db ] = await run(old, async (p) => { p.edit(0); p.type({ token: 'NEW' }); await p.press(/^Done$/); p.edit(1); p.type({ token: 'NEW2' }); await p.press(/^Done$/); });
 	ok('older Duck DNS entry, new token', pick(db.ddns.d), { service_name: 'duckdns.org', domain: 'old', lookup_host: 'old.duckdns.org', username: 'x', password: 'NEW' });
 	ok('older deSEC entry keeps its user name', pick(db.ddns.e), { service_name: 'desec.io', domain: 'b.dedyn.io', lookup_host: 'b.dedyn.io', username: 'mine', password: 'NEW2' });
+
+	/* the example: shown without an entry, never saved as it is, filled in or removed */
+	const smp = { s: { interface: 'wan', enabled: '0', service_name: 'dyndns.org', domain: 'yourhost.example.com', lookup_host: 'yourhost.example.com' } };
+	for (const [ t, e ] of [ [ 'no entry', {} ], [ "OpenWrt's sample", smp ] ]) {
+		[ db, s ] = await run(e, async (p) => p.rows());
+		ok(`${t}: one example, nothing saved`, [ s, Object.keys(db.ddns), db['neophoenix-labels'] ], [ 1, Object.keys(e), {} ]);
+		[ db, s ] = await run(e, async (p) => { p.edit(0); p.type({ token: 'C' }); const a = p.form().validate(); p.type({ host: 'r.example.net', zone: 'example.net' }); const b = p.form().validate(); await p.press(/^Create$/); return [ a, b, p.rows() ]; });
+		ok(`${t}: the example filled in`, [ s, pick(db.ddns.wan_ddns), db.ddns.wan_ddns.enabled ], [ [ false, true, 1 ], { service_name: 'cloudflare.com-v4', domain: 'r@example.net', lookup_host: 'r.example.net', username: 'Bearer', password: 'C' }, '1' ]);
+		[ db, s ] = await run(e, async (p) => { p.edit(0); await p.press(/^Remove$/); return p.rows(); });
+		ok(`${t}: the example removed`, [ s, Object.keys(db.ddns), db['neophoenix-labels'].ddns_noexample?.wan ], [ 0, Object.keys(e), '1' ]);
+	}
+	[ , s ] = await run(old, async (p) => p.rows()); ok('no example next to real entries', s, 4);
 
 	/* no public address: set up all the same (hotel Wi-Fi, CGNAT), ddns-scripts waits */
 	const fam = (db) => Object.values(db.ddns).map((d) => [ d.interface, d.use_ipv6 || '0', d.enabled ]);
