@@ -330,8 +330,13 @@ function usbdev(dev) {
 	return null;
 }
 
-/* its serial ports, the AT one (interface 2) first, without those another
-   program has open: two readers would take each other's answers */
+/* an Android phone or tablet's debug port (ADB): vendor-specific like a modem's
+   serial ports, but modem commands sent there silence it until it is replugged */
+const isadb = (d) => join('', map([ 'bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol' ], (f) => trim(fs.readfile(`${d}/${f}`) ?? ''))) == 'ff4201';
+const adbport = (usb) => length(filter(fs.glob(`${usb}/*:*`) ?? [], isadb)) > 0;
+
+/* its serial ports, the AT one (interface 2) first, without its debug port and
+   those another program has open: two readers would take each other's answers */
 function atports(usb) {
 	let held = {}, out = [];
 	for (let l in fs.glob('/proc/[0-9]*/fd/*')) {
@@ -341,7 +346,7 @@ function atports(usb) {
 	}
 	/* a Quectel answers on interface 2; any other: each port in turn */
 	const ifn = (d) => +(match(d, /\.([0-9]+)$/)?.[1] ?? 99);
-	let ifs = sort(fs.glob(`${usb}/*:*.*`) ?? [], (a, b) => ifn(a) - ifn(b));
+	let ifs = sort(filter(fs.glob(`${usb}/*:*.*`) ?? [], (d) => !isadb(d)), (a, b) => ifn(a) - ifn(b));
 	if (trim(fs.readfile(`${usb}/idVendor`) ?? '') == '2c7c')
 		ifs = [ ...filter(ifs, (d) => ifn(d) == 2), ...filter(ifs, (d) => ifn(d) != 2) ];
 	for (let d in ifs)
@@ -352,10 +357,10 @@ function atports(usb) {
 	return slice(out, 0, 4);
 }
 
-/* an Android phone or tablet's debug port (ADB): vendor-specific like a modem's
-   serial ports, but modem commands sent there silence it until it is replugged */
-const adbport = (usb) => length(filter(fs.glob(`${usb}/*:*`) ?? [], (d) => join('', map([ 'bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol' ],
-	(f) => trim(fs.readfile(`${d}/${f}`) ?? ''))) == 'ff4201')) > 0;
+/* the USB vendor IDs of makers of modems only (Quectel, SIMCom, Fibocom, Telit,
+   Sierra, MeiG): a modem of theirs that runs Linux can have a debug port too
+   (RM520N-GL), which makes it no phone */
+const MODEMS = [ '2c7c', '1e0e', '2cb7', '1bc7', '1199', '2dee' ];
 
 /* makers of Android phones and tablets as they write themselves; not those
    that build USB modems too (Huawei, ZTE, TCL): theirs count with USB
@@ -372,6 +377,7 @@ const PHONES = { '04e8': 'Samsung', '18d1': 'Android', '2717': 'Xiaomi', '22d9':
    else. By the name it gives over USB, its vendor ID or its debug port */
 function android(usb) {
 	const rd = (f) => trim(fs.readfile(`${usb}/${f}`) ?? ''), b = brandof(rd('manufacturer')) ?? brandof(rd('product')), m = PHONES[rd('idVendor')];
+	if (rd('idVendor') in MODEMS) return null;
 	return b ?? m ?? (adbport(usb) || match(rd('product'), /android/i) ? 'Android' : null);
 }
 
