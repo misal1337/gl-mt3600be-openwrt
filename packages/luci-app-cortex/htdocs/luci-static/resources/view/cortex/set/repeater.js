@@ -36,6 +36,8 @@ const BANDS = [ '2g', '5g', '6g' ];
 const bandsName = (l) => `${l.map((b) => bandName(b).replace(' GHz', '')).join(' / ')} GHz`;
 /* open and secured networks may share a name: they are not the same one */
 const secKind = (e) => [ 'none', 'owe', 'wep', 'enterprise' ].includes(e) ? e : 'key';
+/* a saved network, whatever its section is called after a reorder */
+const netKey = (u) => [ u.ssid, u.bssid || '', secKind(u.encryption) ].join('\n');
 const bars = (q) => q == null ? '-' : `${q}%`;
 /* link rate: 2882.3 -> "2.88 Gbps", 6 -> "6 Mbps" */
 const mbps = (r) => r == null ? "-" : r >= 1000 ? `${(r / 1000).toFixed(2)} Gbps` : `${Math.round(r)} Mbps`;
@@ -165,7 +167,7 @@ return view.extend({
 
 		return set.box(_('Available Networks'), 'search', [
 			E('div', { 'class': 'u-slinks' }, [ btn(this.scanning ? _('Scanning %s…').format(bandName(this.scanning)) : _('Scan'), () => this.doScan(), 'cbi-button-positive important') ]),
-			failed.map((r) => set.info(`${bandName(r.band)}: ${scan.errors[r.name]}`)),
+			...failed.map((r) => set.info(`${bandName(r.band)}: ${scan.errors[r.name]}`)),
 			scan && (nets.length || !this.scanning) ? set.table([
 				[ _('Network'), (n) => E('div', {}, [ n.ssid, E('span', { 'class': 'u-rp-less u-muted' }, [ _('%s, channel %s').format(bandsName(n.on.map((o) => o.band)), n.on.map((o) => o.channel ?? '-').join(' / ')) ]) ]) ],
 				[ _('Signal'), (n) => `${bars(n.best.quality)}${n.best.signal ? ` (${n.best.signal} dBm)` : ''}` ],
@@ -211,20 +213,40 @@ return view.extend({
 		return (on.find((u) => u.ssid == cur.ssid && u.radio == cur.radio) || on[0])?.id ?? null;
 	},
 
+	/* the saved networks as listed: by priority, else as the router has them. A
+	   switch puts the chosen one first there at once: here the rows stay where
+	   they are until it is connected */
+	saved() {
+		const last = (u) => u.prio || 9, cur = this.st.station || {}, h = this.held;
+		const ups = (this.st.uplinks || []).slice();
+
+		if (h && (!this.st.enabled || !ups.some((u) => netKey(u) == h.key) ||
+			!this.busy && this.st.wwan?.up && ups.some((u) => netKey(u) == h.key && u.active && u.ssid == cur.ssid && u.radio == cur.radio)))
+			this.held = null;
+		if (this.held) {
+			const at = (u) => { const i = this.held.order.indexOf(netKey(u)); return i < 0 ? 99 : i; };
+			ups.sort((a, b) => at(a) - at(b));
+		}
+		return ups.sort((a, b) => last(a) - last(b));
+	},
+
 	/* on: switch to this network, the others go off. Off: the repeater stops
 	   (the router would join the next saved network, or this one again) */
 	pick(u, on) {
 		if (this.busy) return;
 		this.busy = true;
+		this.held = on ? { key: netKey(u), order: this.saved().map(netKey) } : null;
 		this.picked = on ? { id: u.id, until: Date.now() + 60000 } : null;
 		if (on) this.st = Object.assign({}, this.st, { enabled: true });
 		this.draw();
 
 		return this.act((on ? callPrefer(u.id) : callEnable(false)).then((r) => {
-			if (r?.ok === false) this.picked = null;
+			if (r?.ok === false) this.picked = this.held = null;
+			/* (at the bottom: a notice on top moved the whole page down) */
+			else if (on) set.toast('busy', _('Switching to %s…').format(u.ssid), 6000);
 			return r;
-		}), on ? _('Switching to %s…').format(u.ssid) : null).catch((e) => {
-			this.picked = null;
+		})).catch((e) => {
+			this.picked = this.held = null;
 			ui.addNotification(null, E('p', {}, [ e.message || String(e) ]), 'danger');
 		}).finally(() => { this.busy = false; this.draw(); });
 	},
@@ -241,8 +263,7 @@ return view.extend({
 	},
 
 	savedBox() {
-		const now = this.current(), last = (u) => u.prio || 9;
-		const ups = (this.st.uplinks || []).slice().sort((a, b) => last(a) - last(b)), ranked = ups.some((u) => u.prio);
+		const now = this.current(), ups = this.saved(), ranked = ups.some((u) => u.prio);
 		const cur = this.st.station || {};
 		const radio = (n) => bandName((this.st.radios || []).filter((r) => r.name == n)[0]?.band) || n;
 
