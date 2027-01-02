@@ -95,6 +95,7 @@ timeout 60 sh "$TOP/packages/luci-app-cortex/tests/keep/keep.sh" || { echo "== t
 node "$TOP/ci/apps-test.js" || { echo "== the app counter"; bad=1; }
 node "$TOP/ci/geo-test.js" || { echo "== the country lookup"; bad=1; }
 node "$TOP/ci/ddns-form-test.js" || { echo "== the Dynamic DNS form"; bad=1; }
+node "$TOP/ci/repeater-page-test.js" || { echo "== the Repeater page"; bad=1; }
 node "$TOP/ci/dash-nowan-test.js" "$TOP/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js" || { echo "== the Dashboard with no connection"; bad=1; }
 node "$TOP/ci/dash-dns-test.js" "$TOP/packages/luci-app-cortex/htdocs/luci-static/resources" || { echo "== the Dashboard's DNS rows"; bad=1; }
 
