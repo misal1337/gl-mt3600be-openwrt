@@ -340,6 +340,9 @@ return baseclass.extend({
 			this.certs = [];
 			L.resolveDefault(callCerts(), []).then((c) => { this.certs = c || []; draw(); });
 		}
+		/* Google's command prints [b64MacKey: … keyId: …]: what was copied along goes */
+		const eab = (t) => String(t || '').replace(/^[\s\["']*(?:(?:b64MacKey|keyId)\s*:)?[\s"']*/, '').replace(/[\s\]"',]+$/, '');
+		const google = (all) => all.ssl && !!SSL_DNS[all.service] && all.ca == 'google';
 		const edit = (it) => {
 			/* the example is filled in like a new entry */
 			const ex = !!it?.example, neu = !it || ex;
@@ -404,9 +407,11 @@ return baseclass.extend({
 					ext('https://cloud.google.com/certificate-manager/docs/public-ca-tutorial', _('Google\'s guide')), '.' ])
 			]), { show: (v) => ssl(v) && v.ca == 'google' });
 			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true, placeholder: 'b64MacKey',
-				help: _('The b64MacKey the command printed.') });
+				help: _('The b64MacKey the command printed.'),
+				validate: (v, all) => !google(all) || (!v && !all.kid && it?.ssl && it.ca == 'google') || /^[A-Za-z0-9_=-]{16,}$/.test(eab(v)) ? null : _('Enter the b64MacKey: letters, numbers, - and _ only.') });
 			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google', placeholder: 'keyId',
-				help: _('The keyId the command printed. Needed only the first time.') });
+				help: _('The keyId the command printed. Needed only the first time.'),
+				validate: (v, all) => !google(all) || (!v && !all.hmac && it?.ssl && it.ca == 'google') || /^[A-Za-z0-9_-]{8,}$/.test(eab(v)) ? null : _('Enter the keyId: letters and numbers only.') });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
 				help: _('Once issued, https://<hostname> and its web terminal show no certificate warning. Every Dynamic DNS name can have its own: the router answers each name with its own certificate. Until then the page keeps its own certificate.') });
 			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
@@ -471,6 +476,8 @@ return baseclass.extend({
 				if (!m.validate()) return;
 				const v = m.values();
 				if (v.service == DUCK) v.host = duckHost(v.host);
+				v.kid = eab(v.kid);
+				v.hmac = eab(v.hmac);
 
 				if (ssl(v) && v.ca == 'google' && (v.kid || v.hmac || !(it?.ssl && it.ca == 'google'))) {
 					okBtn.disabled = true;
