@@ -737,7 +737,7 @@ diff -ruN a/ucode/pages/brightness.uc b/ucode/pages/brightness.uc
 diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 --- a/ucode/pages/dashboard.uc	1970-01-01 05:30:00.000000000 +0530
 +++ b/ucode/pages/dashboard.uc	2027-01-01 18:30:02.753112900 +0530
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,653 @@
 +'use strict';
 +
 +/*
@@ -818,6 +818,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +let fading, timer;
 +let redraw, switched, pick;
 +let head, head_logo, uptime, rows;
++let head_x = INFO_X;	/* of the name: after the logo, when there is one */
 +
 +function ordinal(n) {
 +	if (n >= 11 && n <= 13)
@@ -905,10 +906,12 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	let title = !it ? 'No Internet connection'
 +		: vpn ? (it.title ?? (it.label ? `${it.name} · ${it.label}` : it.name))
 +		: it.title;
-+	let logo = vpn ? (it.title_logo ?? it.logo) : it?.logo;
++	/* the box has the providers' logos: here only the one a VPN comes out at */
++	let logo = vpn ? (it.title_logo ?? it.logo) : null;
++	let bare = it && !vpn;
 +
 +	head_logo.color.hidden(logo == null);
-+	head_logo.globe.hidden(logo != null);
++	head_logo.globe.hidden(logo != null || bare);
 +	head_logo.globe.style({ image_recolor: it && !it.offline ? C_TXT_DIM : C_ALERT });
 +
 +	if (logo != null && head_logo.shown != logo) {
@@ -916,7 +919,8 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +		head_logo.color.src(logo);
 +	}
 +
-+	head.obj.set({ x: INFO_X + LOGO + 8, w: INFO_W - LOGO - 8 - (it ? TIME_W : 0) });
++	head_x = bare ? INFO_X : INFO_X + LOGO + 8;
++	head.obj.set({ x: head_x, w: INFO_X + INFO_W - head_x - (it ? TIME_W : 0) });
 +	text_set(head, title);
 +	text_set(uptime, it ? since(it.uptime) : '');
 +
@@ -1146,7 +1150,7 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +
 +/* the name and the logo over the addresses */
 +function head_parts() {
-+	return [ { obj: head.obj, x: INFO_X + LOGO + 8 }, { obj: uptime.obj, x: INFO_X + INFO_W - TIME_W },
++	return [ { obj: head.obj, x: head_x }, { obj: uptime.obj, x: INFO_X + INFO_W - TIME_W },
 +		 { obj: head_logo.color, x: INFO_X }, { obj: head_logo.globe, x: INFO_X + 3 } ];
 +}
 +
@@ -1318,10 +1322,10 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	clock.obj.set({ x: TIME_X, y: TIME_Y });
 +	half = text_new(parent, FONT_REG_13, C_TXT_DIM, '');
 +
-+	day = text_new(parent, FONT_REG_20, C_TXT_DIM, '');
-+	suffix = text_new(parent, FONT_REG_13, C_TXT_DIM, '');
-+	month = text_new(parent, FONT_REG_20, C_TXT_DIM, '');
-+	year = text_new(parent, FONT_REG_15, C_TXT_DIM, '');
++	day = text_new(parent, FONT_REG_20, C_TXT, '');
++	suffix = text_new(parent, FONT_REG_13, C_TXT, '');
++	month = text_new(parent, FONT_REG_20, C_TXT, '');
++	year = text_new(parent, FONT_REG_15, C_TXT, '');
 +
 +	/* over the clock and the date, above the box */
 +	let top = lv.obj(parent);
