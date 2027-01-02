@@ -19,7 +19,7 @@ diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
 diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 --- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
 +++ b/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,650 @@
 +'use strict';
 +
 +/*
@@ -355,10 +355,10 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +
 +	for (let net in state.iface ?? {}) {
 +		if (match(net, WAN)) {
-+			let who = isp?.enabled ? isp.wans?.[net]?.name : null;
++			let who = isp?.enabled ? isp.wans?.[net] : null;
 +
-+			if (who)
-+				out[net] = { name: who, kind: name_of(net), rank: 0 };
++			out[net] = { name: who?.name ?? name_of(net), kind: who?.name ? name_of(net) : null,
++				     logo: logo_isp(who?.asn) ?? logo_of('globe'), rank: 0 };
 +
 +			continue;
 +		}
@@ -371,7 +371,8 @@ diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 +		let own = s?.proto in [ 'wireguard', 'amneziawg' ] && !PROVIDERS[s?.cortex_provider];
 +
 +		if (kind)
-+			out[net] = { name: label ?? iface_name(net), kind, rank: own ? 4 : 5 };
++			out[net] = { name: label ?? iface_name(net), kind, rank: own ? 4 : 5,
++				     logo: vpn_title(net, s.proto, s.cortex_provider).logo };
 +	}
 +
 +	state.about = out;
@@ -1510,13 +1511,13 @@ diff -ruN a/ucode/pages/dashboard.uc b/ucode/pages/dashboard.uc
 +	leave: settle
 +};
 diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
---- a/ucode/pages/interfaces.uc	2027-01-02 12:27:40.733809200 +0530
-+++ b/ucode/pages/interfaces.uc	2027-01-02 12:27:40.765964300 +0530
+--- a/ucode/pages/interfaces.uc	2027-01-02 12:34:31.371355300 +0530
++++ b/ucode/pages/interfaces.uc	2027-01-02 12:34:31.425572900 +0530
 @@ -4,6 +4,7 @@
  import { list_new } from 'lvgl.widget';
  import { key_of } from 'lvgl.layout';
  import { rows_new } from 'lvgl.component.rows';
-+import { iface_name, is_wan } from '../lib/links.uc';
++import { iface_name, is_wan, logo_of } from '../lib/links.uc';
  
  const SUFFIX = [ '6', '_4', '_6' ];
  
@@ -1592,7 +1593,7 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
  function rows_of() {
  	let out = [];
  
-@@ -48,18 +97,22 @@
+@@ -48,18 +97,28 @@
  		if (is_variant(name))
  			continue;
  
@@ -1611,16 +1612,22 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
 +
 +	return sort(out, (a, b) => a.rank - b.rank || a.place - b.place ||
 +				   (a.name < b.name ? -1 : 1));
++}
++
++/* its provider's or VPN's logo, a network's own for the rest */
++function logo_for(name) {
++	return state.about?.[name]?.logo ??
++	       logo_of(name in [ 'tailscale', 'zerotier' ] ? name : 'network');
  }
  
  function key_row(row) {
 -	return sprintf('%s|%s|%s', row.name, detail_of(row.entry),
 -		       row.entry.up ? '1' : '0');
-+	return sprintf('%s|%s|%s', row.name, row.label, detail_of(row.name, row.entry));
++	return sprintf('%s|%s|%s|%s', row.name, logo_for(row.name), row.label, detail_of(row.name, row.entry));
  }
  
  function tap_handler(name) {
-@@ -71,9 +124,9 @@
+@@ -71,9 +130,10 @@
  
  function row_of(row) {
  	return {
@@ -1628,12 +1635,13 @@ diff -ruN a/ucode/pages/interfaces.uc b/ucode/pages/interfaces.uc
 -		label: uc(row.name),
 -		secondary: detail_of(row.entry),
 +		dot: true,
++		logo: logo_for(row.name),
 +		label: row.label,
 +		secondary: detail_of(row.name, row.entry),
  		accessory: 'chevron',
  		on_tap: tap_handler(row.name)
  	};
-@@ -92,12 +145,12 @@
+@@ -92,12 +152,12 @@
  
  	let scroll = list_new(parent, { title: 'Interfaces', activity });
  
