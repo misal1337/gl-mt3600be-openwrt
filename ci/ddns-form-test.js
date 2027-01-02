@@ -6,6 +6,7 @@ const fs = require('fs'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js'), 'utf8');
 const names = new Function('baseclass', '_', fs.readFileSync(path.join(__dirname, '../packages/luci-app-cortex/htdocs/luci-static/resources/cortex/ddns.js'), 'utf8'))({ extend: (o) => o }, (s) => s);
 let bad = 0;
+const eabs = [];
 const ok = (name, got, want) => {
 	const a = JSON.stringify(got), b = JSON.stringify(want);
 	console.log(a === b ? `PASS ddns form: ${name}` : `FAIL ddns form: ${name}: ${a}, not ${b}`);
@@ -37,7 +38,7 @@ function run(entries, act, addr = '198.51.100.7') {
 	const ui = { showModal: (t, n) => { }, hideModal() {}, addNotification() {} };
 	const E2 = (tag, attr, kids) => { if (tag == 'button' && attr?.click) buttons.push([ String(kids), attr.click ]); return E(tag, attr); };
 	const M = new Function('baseclass', 'dom', 'fs', 'uci', 'ui', 'data', 'set', 'wan', 'rpc', 'ddns', 'vpnlogos', 'E', '_', 'L', 'window', 'document', src)(
-		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: () => () => Promise.resolve([]) }, names, { logo: (n) => n }, E2, (s) => s,
+		{ extend: (o) => o }, { content() {} }, {}, uci, ui, {}, set, {}, { declare: (d) => d.method == 'acme_eab' ? (...a) => { eabs.push(a); return Promise.resolve({ ok: true }); } : () => Promise.resolve([]) }, names, { logo: (n) => n }, E2, (s) => s,
 		{ toArray: (x) => x == null ? [] : Array.isArray(x) ? x : [ x ], resolveDefault: (p, d) => Promise.resolve(p).catch(() => d) }, { clearTimeout() {}, setTimeout() {} }, {});
 	M.have = { ddns: true, acme: true };
 	M.providers = [ 'desec.io', 'duckdns.org', 'dynv6.com', 'he.net', 'no-ip.com', 'cloudflare.com-v4' ];
@@ -103,6 +104,14 @@ const make = (v, addr) => run({}, async (p) => { p.create(); p.type(v); const s 
 		ok(`${t}: the example removed`, [ s, Object.keys(db.ddns), db['neophoenix-labels'].ddns_noexample?.wan ], [ 0, Object.keys(e), '1' ]);
 	}
 	[ , s ] = await run(old, async (p) => p.rows()); ok('no example next to real entries', s, 4);
+
+	/* Google's key as its command prints it, brackets and names copied along */
+	const g = { service: 'cloudflare.com-v4', host: 'r.example.net', zone: 'example.net', token: 'C', ssl: true, ca: 'google', email: 'susan@example.com' }, H = 'AbC-dEf_0123456789xyz', K = '0123456789abcdef0123456789abcdef';
+	for (const [ h, k, want ] of [ [ H, K, true ], [ `[b64MacKey: ${H}`, `${K}]`, true ], [ `${H} `, `keyId: ${K}]`, true ], [ H, 'two words]', false ], [ '', K, false ], [ '', '', false ] ]) {
+		eabs.length = 0;
+		[ , s ] = await run({}, async (p) => { p.create(); p.type({ ...g, hmac: h, kid: k }); const a = p.form().validate(); await p.press(/^Create$/); return a; });
+		ok(`Google key typed as ${h} | ${k}`, [ s, eabs ], want ? [ true, [ [ 'susan@example.com', K, H ] ] ] : [ false, [] ]);
+	}
 
 	/* no public address: set up all the same (hotel Wi-Fi, CGNAT), ddns-scripts waits */
 	const fam = (db) => Object.values(db.ddns).map((d) => [ d.interface, d.use_ipv6 || '0', d.enabled ]);
