@@ -85,6 +85,9 @@ while IFS= read -r f; do
 done < <(find "$TOP/packages" -path '*/htdocs/*' -name '*.js' -not -path '*/tests/*')
 
 # the Dynamic DNS form: what is typed, as ddns-scripts needs it
+# in ucode \s, \d and \w inside [ ] are a backslash and the letter: every e-mail
+# address with an s was refused ([[:space:]], [0-9] and so on work)
+git -C "$TOP" grep -nE '\[[^]/]*\\[sSdDwW][^]]*\]' -- '*.uc' $(git -C "$TOP" grep -lE '^#!.*ucode' -- packages files) && { echo "== a class like \\s inside [ ]"; bad=1; }
 # made on Windows, a new script has no executable bit, and would not run
 git -C "$TOP" ls-files -s -- 'packages/*/root/etc/init.d/*' 'packages/*/root/usr/sbin/*' | grep -v '^100755' && { echo "== not executable (git update-index --chmod=+x)"; bad=1; }
 timeout 60 sh "$TOP/ci/roam-test.sh" || { echo "== the repeater's roaming"; bad=1; }

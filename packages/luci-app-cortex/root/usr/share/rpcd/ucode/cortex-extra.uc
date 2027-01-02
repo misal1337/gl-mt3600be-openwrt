@@ -532,7 +532,8 @@ const methods = {
 		args: { email: '', kid: '', hmac: '' },
 		call: function(req) {
 			const a = req.args ?? {};
-			if (!match(a.email ?? '', /^[^@\s'"]+@[^@\s'"]+\.[A-Za-z]{2,}$/)) return { ok: false, error: 'Enter a valid e-mail address.' };
+			/* (ucode: \s inside [ ] is the letter s and a backslash) */
+			if (!match(a.email ?? '', /^[^@[:space:]'"\\]+@[^@[:space:]'"\\]+\.[A-Za-z]{2,}$/)) return { ok: false, error: 'Enter a valid e-mail address.' };
 			if (!match(a.kid ?? '', /^[A-Za-z0-9_-]{8,}$/) || !match(a.hmac ?? '', /^[A-Za-z0-9_=-]{16,}$/))
 				return { ok: false, error: 'Enter the EAB key ID and HMAC key from Google Cloud.' };
 			if (!access('/usr/lib/acme/client/acme.sh', 'x')) return { ok: false, error: 'acme.sh is not installed.' };
