@@ -283,13 +283,20 @@ return baseclass.extend({
 				ssl: !!c && c.cortex_manual != '1', manual: c?.cortex_manual == '1', ca: c?.acme_server || 'letsencrypt', email: email0, web: c ? c.cortex_web == '1' : true, renew: c?.cortex_renew_before ?? '5', kid: '', hmac: '' };
 
 			it.follow = d.cortex_fixed != '1';
-			/* OpenWrt's sample entry, untouched: IPv6 where IPv4 cannot work */
+			/* OpenWrt's sample entry, untouched */
 			it.sample = sample;
-			if (it.sample && !pub.v4 && pub.v6) it.ipv = '6';
 			it.was = Object.assign({}, it);
 			return it;
 		};
-		const items = uci.sections('ddns', 'service').filter(mine).map(toItem);
+		/* an example (Cloudflare) while the connection has no entry: opened, it is
+		   filled in and becomes a real one; removed, it stays away (kept with the
+		   names, neophoenix-labels: nothing reloads). Never saved as it is.
+		   OpenWrt's own sample (yourhost.example.com) is not shown */
+		const EX = { host: 'home.example.com', zone: 'example.com' };
+		const example = { sid: null, iface: n, service: CF, host: EX.host, zone: EX.zone, token: '', user: '', pass: '', url: '', enabled: false, ipv: pub.v4 || !pub.v6 ? '4' : '6',
+			ssl: false, manual: false, ca: 'letsencrypt', email: email0, web: true, renew: '5', kid: '', hmac: '', follow: true, example: true };
+		let noEx = !!n && uci.get('neophoenix-labels', 'ddns_noexample', n) == '1', hide = false;
+		const items = uci.sections('ddns', 'service').filter(mine).map(toItem).filter((i) => !i.sample);
 		/* entries of other connections, to use here (with their certificate) */
 		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem).filter((i) => !i.sample);
 		/* a warning, not a lock: a private IPv4 (another router or CGNAT in
@@ -301,20 +308,22 @@ return baseclass.extend({
 		const done = () => { ui.hideModal(); draw(); f.changed(); };
 		const label = (s) => DD_NAME[s] || s;
 		const draw = () => {
-			/* the sample only while there is nothing else */
-			const live = items.filter((i) => !i.del), own = live.filter((i) => !i.sample || i.host != 'yourhost.example.com');
-			const shown = own.length ? own : live.slice(0, 1);
+			/* the example only while there is nothing else */
+			const own = items.filter((i) => !i.del), shown = own.length || noEx ? own : [ example ];
+			const unsaved = items.some((i) => i.del || !i.sid || keys.some((k) => i[k] !== i.was[k]));
 
 			dom.content(wrap, [
 				shown.length ? set.table([
 					[ _('Service'), (i) => i.service ? label(i.service) : '-' ],
 					[ _('Hostname'), (i) => E('span', { 'class': 'u-wddns-host', 'title': i.host || null }, [ i.host || '-' ]) ],
-					[ _('Address'), (i) => E('span', { 'class': 'u-wssl-a' }, [ this.sslLock(i), `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.enabled ? '' : ` · ${_('Off')}`}` ]) ],
+					[ _('Address'), (i) => E('span', { 'class': 'u-wssl-a' }, [ this.sslLock(i), `${i.ipv == '6' ? 'IPv6' : 'IPv4'}${i.example ? ` · ${_('Example')}` : i.enabled ? '' : ` · ${_('Off')}`}` ]) ],
 					[ _('SSL'), (i) => i.manual ? _('Uploaded') : i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
 				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ _('No Dynamic DNS service uses this connection.') ]),
+				shown[0]?.example ? E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ _('An example, not in use. Select it to enter your own hostname and token.') ]) : '',
+				unsaved ? set.info(n ? _('Not saved yet: select Apply Changes at the bottom.') : _('Saved together with the connection.')) : '',
 				/* a failed certificate request, until clicked away */
 				...shown.map((i) => this.sslFail(i, draw)).filter(Boolean),
-				...[ why4, why6 ].filter(Boolean).map((w) => E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ w ])),
+				...(own.length ? [ why4, why6 ] : []).filter(Boolean).map((w) => E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ w ])),
 				set.links([ [ _('Create New'), () => edit(null) ], ...(n && others().length ? [ [ _('Use Existing'), () => use() ] ] : []) ])
 			]);
 			/* while a request runs, ask again every 5 s */
@@ -332,19 +341,21 @@ return baseclass.extend({
 			L.resolveDefault(callCerts(), []).then((c) => { this.certs = c || []; draw(); });
 		}
 		const edit = (it) => {
+			/* the example is filled in like a new entry */
+			const ex = !!it?.example, neu = !it || ex;
 			const m = new set.Form();
 			const name = (p) => label(p).toLowerCase();
 			const provs = [ CF ].concat(this.providers.filter((p) => p != CF && (DD_HIDE.indexOf(p) < 0 || p == it?.service)).sort((a, b) => name(a) < name(b) ? -1 : 1)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF && it.service != CUSTOM ? [ it.service ] : [], [ CUSTOM ]);
 			const cf = (v) => zoned(v.service);
 			const dnsOk = (v) => !!SSL_DNS[v.service];
 			const ssl = (v) => dnsOk(v) && v.ssl;
-			const ipvs = [ [ '4', 'IPv4' ], [ '6', 'IPv6' ], it ? null : [ 'both', _('IPv4 + IPv6') ] ].filter(Boolean);
+			const ipvs = [ [ '4', 'IPv4' ], [ '6', 'IPv6' ], neu ? [ 'both', _('IPv4 + IPv6') ] : null ].filter(Boolean);
 
 			m.select('service', _('Service'), it?.service || CF, provs.map((p) => [ p, label(p) ]),
 				{ validate: (v) => v ? null : _('Select a provider.') });
 			m.input('host', _('Hostname'), it?.host || '', { placeholder: 'home.example.com', helpPopover: true,
 				help: _('The full name to keep pointed at this connection.'),
-				validate: (v) => /^@?[A-Za-z0-9*_-]+([.@][A-Za-z0-9_-]+)*$/.test(v) ? null : _('Enter a host name, such as home.example.com.') });
+				validate: (v) => ex && v == EX.host ? _('Enter your own hostname: this one is the example.') : /^@?[A-Za-z0-9*_-]+([.@][A-Za-z0-9_-]+)*$/.test(v) ? null : _('Enter a host name, such as home.example.com.') });
 			m.input('url', _('Update URL'), it?.url || '', { show: (v) => v.service == CUSTOM, trim: true, helpPopover: true, placeholder: 'https://example.com/update?host=[DOMAIN]&token=[PASSWORD]&ip=[IP]',
 				help: _('The address your provider gives for updates. The router fills in [DOMAIN] with the hostname, [IP] with the address, and [USERNAME] and [PASSWORD] with the fields below.'),
 				validate: (v, all) => all.service != CUSTOM || /^https?:\/\/\S+$/i.test(v) ? null : _('Enter an address that starts with https:// or http://, without spaces.') });
@@ -362,7 +373,7 @@ return baseclass.extend({
 			m.radios('ipv', _('Address'), it?.ipv || (pub.v4 || !pub.v6 ? '4' : '6'), ipvs, { help: _('Which record it keeps up to date: A (IPv4) or AAAA (IPv6).') });
 			if (why4) m.text('', set.info(why4), { show: (v) => v.ipv != '6' });
 			if (why6) m.text('', set.info(why6), { show: (v) => v.ipv != '4' });
-			m.check('enabled', _('Status'), it ? it.enabled : true, _('Enabled'));
+			m.check('enabled', _('Status'), neu ? true : it.enabled, _('Enabled'));
 			m.check('follow', '', it ? it.follow : true, _('Follow the active Internet connection'),
 				{ help: _('When the connection in use changes (another port, USB, failover), the record moves to it. Off: it stays on this connection.') });
 
@@ -400,7 +411,7 @@ return baseclass.extend({
 				help: _('Once issued, https://<hostname> and its web terminal show no certificate warning. Every Dynamic DNS name can have its own: the router answers each name with its own certificate. Until then the page keeps its own certificate.') });
 			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
 			   name, when no automatic certificate is requested */
-			if (it?.host) {
+			if (it?.host && !ex) {
 				const pick = (accept) => E('input', { 'type': 'file', 'accept': accept, 'style': 'max-width:100%' });
 				const fc = pick('.crt,.pem,.cer,.txt'), fk = pick('.key,.pem,.txt');
 				const webU = E('input', { 'type': 'checkbox', 'checked': it.manual ? (it.web ? '' : null) : '' });
@@ -455,16 +466,19 @@ return baseclass.extend({
 			}
 			m.refresh();
 
+			const okBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => ok() }, [ neu ? _('Create') : _('Done') ]);
 			const ok = async () => {
 				if (!m.validate()) return;
 				const v = m.values();
 				if (v.service == DUCK) v.host = duckHost(v.host);
 
 				if (ssl(v) && v.ca == 'google' && (v.kid || v.hmac || !(it?.ssl && it.ca == 'google'))) {
+					okBtn.disabled = true;
 					const r = await L.resolveDefault(callEab(v.email, v.kid, v.hmac), { ok: false, error: _('The router did not answer.') });
+					okBtn.disabled = false;
 					if (!r?.ok) return ui.addNotification(null, E('p', {}, [ r?.error || _('Registration with Google failed.') ]), 'danger');
 				}
-				if (it) Object.assign(it, v);
+				if (!neu) Object.assign(it, v);
 				else if (v.ipv == 'both') {
 					items.push(Object.assign({ sid: null, iface: n }, v, { ipv: '4' }));
 					items.push(Object.assign({ sid: null, iface: n }, v, { ipv: '6' }));
@@ -473,13 +487,13 @@ return baseclass.extend({
 				done();
 			};
 
-			ui.showModal(it ? _('Dynamic DNS') : _('Create Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node ]), E('div', { 'class': 'right' }, [
+			ui.showModal(!neu ? _('Dynamic DNS') : _('Create Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node ]), E('div', { 'class': 'right' }, [
 				it ? E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': () => {
-					if (it.sid) it.del = true; else items.splice(items.indexOf(it), 1);
+					if (ex) noEx = hide = true; else if (it.sid) it.del = true; else items.splice(items.indexOf(it), 1);
 					done();
 				} }, [ _('Remove') ]) : '', ' ',
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
-				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': ok }, [ it ? _('Done') : _('Create') ])
+				okBtn
 			]) ]);
 		};
 
@@ -513,7 +527,7 @@ return baseclass.extend({
 
 		return f.add({ key: 'ddns', ctl: wrap, show,
 			get: () => items.filter((i) => !i.sid || i.del || keys.some((k) => i[k] !== i.was[k])).map((i) => Object.assign({ sid: i.sid, del: !!i.del, was: i.was || null },
-				Object.fromEntries(keys.map((k) => [ k, i[k] ])))) }, _('Dynamic DNS'));
+				Object.fromEntries(keys.map((k) => [ k, i[k] ])))).concat(hide ? [ { noexample: true } ] : []) }, _('Dynamic DNS'));
 	},
 
 	/* the public addresses connection n has now: { v4, v6, addr } (addr: its
@@ -571,8 +585,7 @@ return baseclass.extend({
 		const v6 = (...m) => (v) => m.indexOf(v.v6mode) >= 0;
 		const needs6 = (v) => v.v6mode != 'off' && (!ppp(v) || v.v6mode == 'static');
 		const custom = [ r.macaddr, r.mtu1500 ? '' : r.mtu, r.service, r.ac, r.hostuniq, r.demand, r.padiattempts, r.paditimeout, r.pppdopts, r.hostname, r.vendorid, r.clientid ].some(Boolean) ||
-			r.proto == 'pppoe' && (r.lcpfail != '5' || r.lcpint != '1' || !r.lcpadaptive) || x.sqm || x.upnp ||
-			this.have.ddns && !!n && uci.sections('ddns', 'service').some((d) => [ n, `${n}6`, `${n}_6` ].some((i) => d.interface == i || d.ip_network == i));
+			r.proto == 'pppoe' && (r.lcpfail != '5' || r.lcpint != '1' || !r.lcpadaptive) || x.sqm || x.upnp;
 		let last = r.mtu1500;
 		const f = new set.Form(() => {
 			const box = c1500.ctl.querySelector('input');
@@ -628,8 +641,12 @@ return baseclass.extend({
 		f.input('vlan', '', r.vlan, { show: (v) => v.tagged, placeholder: '1-4094',
 			validate: (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 4094 ? null : _('Enter a VLAN ID from 1 to 4094.') }).ctl.setAttribute('aria-label', _('VLAN ID'));
 
+		/* always in view: under Advanced nobody found it */
+		if (this.have.ddns)
+			this.ddns(f, n, (v) => v.port != REPEATER);
+
 		const adv = f.radios('advmode', _('Advanced'), custom || ctx?.manual ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
-			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below, except Dynamic DNS.') });
+			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below.') });
 
 		f.check('macclone', _('MAC Address Clone'), !!r.macaddr, _('Use a different MAC address on this port'), { show: (v) => man(v) && !tun(v) });
 		f.input('macaddr', '', r.macaddr, { show: (v) => man(v) && !tun(v) && v.macclone, placeholder: 'aa:bb:cc:dd:ee:ff',
@@ -646,9 +663,6 @@ return baseclass.extend({
 
 		if (this.have.upnpd)
 			f.check('upnp', _('UPnP'), x.upnp, _('Let local devices open ports on this connection (UPnP and NAT-PMP)'), { show: man });
-
-		if (this.have.ddns)
-			this.ddns(f, n, man);
 
 		const mtu = f.input('mtu', _('MTU'), r.mtu, { show: (v) => { mtu.ctl.placeholder = ppp(v) ? '1492' : tun(v) ? '1280' : '1500'; return man(v); },
 			validate: (v) => !v || (/^\d+$/.test(v) && +v >= 576 && +v <= 9200) ? null : _('Enter 576-9200.') });
@@ -759,7 +773,7 @@ return baseclass.extend({
 	save(n, v, ports, before) {
 		const name = n || v.name;
 
-		/* Auto: the Advanced settings at their defaults (Dynamic DNS stays) */
+		/* Auto: the Advanced settings at their defaults (Dynamic DNS is no part of them) */
 		if (v.advmode == 'auto')
 			v = Object.assign({}, v, { macclone: false, mtu: v.mtu1500 && v.proto == 'pppoe' ? '1500' : '', service: '', ac: '', hostuniq: '',
 				lcpfail: '5', lcpint: '1', lcpadaptive: true, demand: '', padiattempts: '', paditimeout: '', pppdopts: '',
@@ -817,6 +831,12 @@ return baseclass.extend({
 		}
 
 		(this.have.ddns && v.ddns || []).forEach((d) => {
+			/* the example was removed: not shown again for this connection */
+			if (d.noexample) {
+				if (!uci.get('neophoenix-labels', 'ddns_noexample')) uci.add('neophoenix-labels', 'labels', 'ddns_noexample');
+				set.put('neophoenix-labels', 'ddns_noexample', name, '1');
+				return;
+			}
 			let sid = d.sid;
 			const was = d.was || {};
 			const cf = d.service == CF;

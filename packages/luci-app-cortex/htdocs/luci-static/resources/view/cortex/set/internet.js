@@ -112,12 +112,12 @@ return view.extend(Object.assign({}, inet.mixin, {
 		const ed = uci.get('network', /^#edit=([\w.-]+)$/.exec(hash)?.[1] || '-');
 		if (ed?.['.type'] == 'interface') /^trm_/.test(ed['.name']) ? this.editRepeater(ed) : this.edit(ed);
 		data.poll(() => this.tick(), 3);
-		/* #ddns=<wan>: that connection's pane, Advanced on, at Dynamic DNS
+		/* #ddns=<wan>: that connection's pane, at Dynamic DNS
 		   (the VPN page links here when clients get a bare address) */
 		const ddnsFor = /^#ddns=([\w.-]+)$/.exec(hash)?.[1];
 		const ddnsSec = ddnsFor ? uci.get('network', ddnsFor) : null;
 		if (ddnsSec?.['.type'] == 'interface') {
-			this.edit(ddnsSec, true);
+			this.edit(ddnsSec);
 			setTimeout(() => document.querySelector('.u-wddns')?.scrollIntoView({ block: 'center' }), 300);
 		}
 
