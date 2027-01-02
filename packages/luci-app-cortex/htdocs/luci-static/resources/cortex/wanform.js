@@ -60,6 +60,8 @@ const DD_NAME = ddns.NAMES;
 const SSL_DNS = { 'cloudflare.com-v4': [ 'dns_cf', 'CF_Token' ], 'duckdns.org': [ 'dns_duckdns', 'DuckDNS_Token' ], 'dynv6.com': [ 'dns_dynv6', 'DYNV6_TOKEN' ] };
 const callDump = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const callEab = rpc.declare({ object: 'cortex.extra', method: 'acme_eab', params: [ 'email', 'kid', 'hmac' ] });
+const callDdnsCheck = rpc.declare({ object: 'cortex.extra', method: 'ddns_check', params: [ 'service', 'zone', 'token' ] });
+const callDdnsState = rpc.declare({ object: 'cortex.extra', method: 'ddns_state' });
 const callMtu = rpc.declare({ object: 'cortex.extra', method: 'mtu_probe', params: [ 'iface' ] });
 const callCerts = rpc.declare({ object: 'cortex.extra', method: 'certs', expect: { certs: [] } });
 const callCertExport = rpc.declare({ object: 'cortex.extra', method: 'cert_export', params: [ 'domain' ] });
@@ -173,6 +175,21 @@ return baseclass.extend({
 			try { localStorage.setItem(key, String(f.time)); } catch (e) {}
 			redraw();
 		} }, [ data.icon('triangle-alert'), E('span', {}, [ _('SSL for %s failed%s').format(i.host, f.reason ? `: ${f.reason}` : '.') ]) ]);
+	},
+
+	/* an entry's state in words, under the table: its record, its certificate */
+	ddnsLines(i) {
+		const s = i.sid && i.enabled ? this.ddnsState?.states?.[i.sid] : null, c = this.sslState(i) == 'ok' ? this.sslCert(i) : null, st = this.sslState(i);
+		const line = (cls, text) => E('div', { 'class': 'u-wddns-st' }, [ E('span', { 'class': `u-dot ${cls}` }), E('span', {}, [ text ]) ]);
+		const day = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
+		const at = s?.at ? new Date(s.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+		return [
+			!s ? null : s.error ? line('bad', _('DNS record not updated: %s').format(s.error)) :
+				s.ok ? line('ok', _('DNS record up to date since %s%s').format(at, s.ip ? `: ${s.ip}` : '')) : line('warn', _('Updating the DNS record…')),
+			!i.sid || !st || st == 'fail' ? null : st == 'run' ? line('warn', _('Getting the SSL certificate: this takes a minute or two.')) :
+				line('ok', i.manual ? _('SSL certificate uploaded, valid until %s').format(day(c?.expires)) : _('SSL certificate installed, valid until %s. Renewed by itself.').format(day(c?.expires)))
+		].filter(Boolean);
 	},
 	REPEATER: REPEATER,
 
@@ -295,8 +312,13 @@ return baseclass.extend({
 		const EX = { host: 'home.example.com', zone: 'example.com' };
 		const example = { sid: null, iface: n, service: CF, host: EX.host, zone: EX.zone, token: '', user: '', pass: '', url: '', enabled: false, ipv: pub.v4 || !pub.v6 ? '4' : '6',
 			ssl: false, manual: false, ca: 'letsencrypt', email: email0, web: true, renew: '5', kid: '', hmac: '', follow: true, example: true };
-		let noEx = !!n && uci.get('neophoenix-labels', 'ddns_noexample', n) == '1', hide = false;
-		const items = uci.sections('ddns', 'service').filter(mine).map(toItem).filter((i) => !i.sample);
+		const gone = () => !!n && uci.get('neophoenix-labels', 'ddns_noexample', n) == '1';
+		const saved = () => uci.sections('ddns', 'service').filter(mine).map(toItem).filter((i) => !i.sample);
+		let noEx = gone(), hide = false, saving = false;
+		const items = saved();
+		/* what differs from the router's settings, for saveExtras() */
+		const todo = () => items.filter((i) => !i.sid || i.del || keys.some((k) => i[k] !== i.was[k])).map((i) => Object.assign({ sid: i.sid, del: !!i.del, was: i.was || null },
+			Object.fromEntries(keys.map((k) => [ k, i[k] ])))).concat(hide ? [ { noexample: true } ] : []);
 		/* entries of other connections, to use here (with their certificate) */
 		const others = () => uci.sections('ddns', 'service').filter((d) => !mine(d) && !items.some((i) => i.sid == d['.name'])).map(toItem).filter((i) => !i.sample);
 		/* a warning, not a lock: a private IPv4 (another router or CGNAT in
@@ -305,12 +327,39 @@ return baseclass.extend({
 			_('IPv4 DDNS will not work now: this connection has no public IPv4 address. The record is updated by itself once it has one.');
 		const why6 = pub.v6 ? null : _('IPv6 DDNS will not work now: this connection has no public IPv6 address. The record is updated by itself once it has one.');
 		const wrap = E('div', { 'class': 'u-wddns' });
-		const done = () => { ui.hideModal(); draw(); f.changed(); };
+		/* an entry is saved by itself, at once: the connection's own fields have
+		   nothing to do with it. (A new connection: together with it.) Not saved:
+		   it stays in the list, for another try with Apply Changes */
+		const done = async () => {
+			ui.hideModal();
+			const list = todo();
+			if (!n || !list.length) { draw(); f.changed(); return; }
+			saving = true;
+			draw();
+			this.saveExtras(n, { ddns: list }, {}, '');
+			const ok = await set.commit().then(() => true, () => false);
+			const now = saved();
+			saving = false;
+			if (ok || list.every((d) => d.noexample ? gone() : d.del ? !now.some((i) => i.sid == d.sid) : now.some((i) => i.host == d.host && i.ipv == d.ipv))) {
+				items.splice(0, items.length, ...now);
+				noEx = gone();
+				hide = false;
+			}
+			draw();
+			f.changed();
+			ask();
+		};
 		const label = (s) => DD_NAME[s] || s;
+		/* the certificates and the records' state, then the table anew */
+		const ask = () => Promise.all([ L.resolveDefault(callCerts(), null), L.resolveDefault(callDdnsState(), null) ]).then(([ c, d ]) => {
+			if (c) this.certs = c;
+			if (d?.states) this.ddnsState = d;
+			if (!saving) draw();
+		});
 		const draw = () => {
 			/* the example only while there is nothing else */
 			const own = items.filter((i) => !i.del), shown = own.length || noEx ? own : [ example ];
-			const unsaved = items.some((i) => i.del || !i.sid || keys.some((k) => i[k] !== i.was[k]));
+			const unsaved = !saving && todo().length > 0;
 
 			dom.content(wrap, [
 				shown.length ? set.table([
@@ -320,26 +369,24 @@ return baseclass.extend({
 					[ _('SSL'), (i) => i.manual ? _('Uploaded') : i.ssl ? ({ letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', google: 'Google' }[i.ca] || i.ca) : '-' ]
 				], shown, (i) => edit(i)) : E('div', { 'class': 'u-muted' }, [ _('No Dynamic DNS service uses this connection.') ]),
 				shown[0]?.example ? E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ _('An example, not in use. Select it to enter your own hostname and token.') ]) : '',
+				saving ? E('div', { 'class': 'u-muted spinning', 'style': 'margin-top:6px' }, [ _('Saving…') ]) : '',
 				unsaved ? set.info(n ? _('Not saved yet: select Apply Changes at the bottom.') : _('Saved together with the connection.')) : '',
+				...(saving ? [] : shown.flatMap((i) => this.ddnsLines(i))),
 				/* a failed certificate request, until clicked away */
 				...shown.map((i) => this.sslFail(i, draw)).filter(Boolean),
-				...(own.length ? [ why4, why6 ] : []).filter(Boolean).map((w) => E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ w ])),
+				...[ own.some((i) => i.ipv != '6') && why4, own.some((i) => i.ipv == '6') && why6 ].filter(Boolean).map((w) => E('div', { 'class': 'u-muted', 'style': 'margin-top:6px' }, [ w ])),
 				set.links([ [ _('Create New'), () => edit(null) ], ...(n && others().length ? [ [ _('Use Existing'), () => use() ] ] : []) ])
 			]);
 			/* while a request runs, ask again every 5 s */
 			window.clearTimeout(this.sslTimer);
-			if (shown.some((i) => this.sslState(i) == 'run'))
-				this.sslTimer = window.setTimeout(() => {
-					if (!wrap.isConnected) return;
-					L.resolveDefault(callCerts(), null).then((c) => { if (c) this.certs = c; if (wrap.isConnected) draw(); });
-				}, 5000);
+			const wait = (i) => { const s = this.ddnsState?.states?.[i.sid]; return i.sid && (this.sslState(i) == 'run' || i.enabled && s && !s.ok); };
+			if (shown.some(wait))
+				this.sslTimer = window.setTimeout(() => { if (wrap.isConnected) ask(); }, 5000);
 		};
 		/* the certificates (~50 ms) only when the editing pane opens, not
 		   with the Internet page */
-		if (!this.certs) {
-			this.certs = [];
-			L.resolveDefault(callCerts(), []).then((c) => { this.certs = c || []; draw(); });
-		}
+		this.certs ||= [];
+		ask();
 		/* Google's command prints [b64MacKey: … keyId: …]: what was copied along goes */
 		const eab = (t) => String(t || '').replace(/^[\s\["']*(?:(?:b64MacKey|keyId)\s*:)?[\s"']*/, '').replace(/[\s\]"',]+$/, '');
 		const google = (all) => all.ssl && !!SSL_DNS[all.service] && all.ca == 'google';
@@ -347,6 +394,8 @@ return baseclass.extend({
 			/* the example is filled in like a new entry */
 			const ex = !!it?.example, neu = !it || ex;
 			const m = new set.Form();
+			/* this router has its account with Google: no key needed any more */
+			const known = () => !!this.ddnsState?.google;
 			const name = (p) => label(p).toLowerCase();
 			const provs = [ CF ].concat(this.providers.filter((p) => p != CF && (DD_HIDE.indexOf(p) < 0 || p == it?.service)).sort((a, b) => name(a) < name(b) ? -1 : 1)).concat(it?.service && this.providers.indexOf(it.service) < 0 && it.service != CF && it.service != CUSTOM ? [ it.service ] : [], [ CUSTOM ]);
 			const cf = (v) => zoned(v.service);
@@ -405,11 +454,12 @@ return baseclass.extend({
 				]),
 				E('div', { 'class': 'u-muted' }, [ _('Use the key within 7 days; each key works once, and this router keeps the account after that. More in '),
 					ext('https://cloud.google.com/certificate-manager/docs/public-ca-tutorial', _('Google\'s guide')), '.' ])
-			]), { show: (v) => ssl(v) && v.ca == 'google' });
-			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true, placeholder: 'b64MacKey',
+			]), { show: (v) => ssl(v) && v.ca == 'google' && !known() });
+			m.text(_('Google Account'), _('This router is registered with Google: no key is needed.'), { show: (v) => ssl(v) && v.ca == 'google' && known() });
+			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google' && !known(), password: true, placeholder: 'b64MacKey',
 				help: _('The b64MacKey the command printed.'),
 				validate: (v, all) => !google(all) || (!v && !all.kid && it?.ssl && it.ca == 'google') || /^[A-Za-z0-9_=-]{16,}$/.test(eab(v)) ? null : _('Enter the b64MacKey: letters, numbers, - and _ only.') });
-			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google', placeholder: 'keyId',
+			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google' && !known(), placeholder: 'keyId',
 				help: _('The keyId the command printed. Needed only the first time.'),
 				validate: (v, all) => !google(all) || (!v && !all.hmac && it?.ssl && it.ca == 'google') || /^[A-Za-z0-9_-]{8,}$/.test(eab(v)) ? null : _('Enter the keyId: letters and numbers only.') });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
@@ -472,18 +522,30 @@ return baseclass.extend({
 			m.refresh();
 
 			const okBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'click': () => ok() }, [ neu ? _('Create') : _('Done') ]);
+			/* what went wrong, in the form itself: a notice would be behind it */
+			const msg = E('div', { 'class': 'u-wddns-msg', 'role': 'alert' });
+			const busy = (t) => { okBtn.disabled = !!t; msg.className = `u-wddns-msg${t ? ' spinning' : ''}`; dom.content(msg, [ t || '' ]); };
+			const fail = (t) => { busy(null); msg.className = 'u-wddns-msg u-bad'; dom.content(msg, [ t ]); };
 			const ok = async () => {
-				if (!m.validate()) return;
+				busy(null);
+				if (!m.validate()) return fail(_('Check the highlighted fields.'));
 				const v = m.values();
 				if (v.service == DUCK) v.host = duckHost(v.host);
 				v.kid = eab(v.kid);
 				v.hmac = eab(v.hmac);
 
-				if (ssl(v) && v.ca == 'google' && (v.kid || v.hmac || !(it?.ssl && it.ca == 'google'))) {
-					okBtn.disabled = true;
+				/* the token and the zone first: a Google key works only once */
+				if (v.service == CF && (neu || it.token !== v.token || it.zone !== v.zone || it.service != CF)) {
+					busy(_('Checking the token with Cloudflare…'));
+					const r = await L.resolveDefault(callDdnsCheck(v.service, v.zone, v.token), null);
+					if (r?.ok === false) return fail(r.error);
+					busy(null);
+				}
+				if (ssl(v) && v.ca == 'google' && !known() && (v.kid || v.hmac || !(it?.ssl && it.ca == 'google'))) {
+					busy(_('Registering with Google…'));
 					const r = await L.resolveDefault(callEab(v.email, v.kid, v.hmac), { ok: false, error: _('The router did not answer.') });
-					okBtn.disabled = false;
-					if (!r?.ok) return ui.addNotification(null, E('p', {}, [ r?.error || _('Registration with Google failed.') ]), 'danger');
+					if (!r?.ok) return fail(r?.error || _('Registration with Google failed.'));
+					busy(null);
 				}
 				if (!neu) Object.assign(it, v);
 				else if (v.ipv == 'both') {
@@ -491,13 +553,13 @@ return baseclass.extend({
 					items.push(Object.assign({ sid: null, iface: n }, v, { ipv: '6' }));
 				}
 				else items.push(Object.assign({ sid: null, iface: n }, v));
-				done();
+				return done();
 			};
 
-			ui.showModal(!neu ? _('Dynamic DNS') : _('Create Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node ]), E('div', { 'class': 'right' }, [
+			ui.showModal(!neu ? _('Dynamic DNS') : _('Create Dynamic DNS'), [ E('div', { 'class': 'u-wmodal' }, [ m.node ]), msg, E('div', { 'class': 'right' }, [
 				it ? E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': () => {
 					if (ex) noEx = hide = true; else if (it.sid) it.del = true; else items.splice(items.indexOf(it), 1);
-					done();
+					return done();
 				} }, [ _('Remove') ]) : '', ' ',
 				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
 				okBtn
@@ -525,7 +587,7 @@ return baseclass.extend({
 						if (!it) return;
 						Object.assign(it, { ipv: v.ipv, follow: v.follow, iface: n });
 						items.push(it);
-						done();
+						return done();
 					} }, [ _('Use Here') ])
 				]) ]);
 		};
@@ -533,8 +595,7 @@ return baseclass.extend({
 		draw();
 
 		return f.add({ key: 'ddns', ctl: wrap, show,
-			get: () => items.filter((i) => !i.sid || i.del || keys.some((k) => i[k] !== i.was[k])).map((i) => Object.assign({ sid: i.sid, del: !!i.del, was: i.was || null },
-				Object.fromEntries(keys.map((k) => [ k, i[k] ])))).concat(hide ? [ { noexample: true } ] : []) }, _('Dynamic DNS'));
+			get: () => saving ? [] : todo() }, _('Dynamic DNS'));
 	},
 
 	/* the public addresses connection n has now: { v4, v6, addr } (addr: its
