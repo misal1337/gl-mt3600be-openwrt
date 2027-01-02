@@ -286,4 +286,12 @@ for b in POCO vivo OPPO OnePlus Nothing samsung LAVA Xiaomi realme Redmi Sony mo
 done
 phone no abcd Zed ZX-900_Android; ok "phone: a brand not known here, by its USB name" "$(J '@.wans.wwan.usb')" "Zed ZX-900 Android"
 phone no 0e8d MediaTek 'LTE Modem'; ok "a stick with the same vendor ID is no phone" "$(J '@.wans.wwan.source')" ""
+# 14. a Quectel modem that has a debug port as well (RM520N-GL): no phone, asked
+#     on its AT port, never on the debug port
+stick; echo 2c7c > $U/idVendor; echo 0801 > $U/idProduct; echo Quectel > $U/manufacturer; echo RM520N-GL > $U/product; port 0 0; port 2 1
+echo ff > $U/1-1:1.0/bInterfaceClass; echo 42 > $U/1-1:1.0/bInterfaceSubClass; echo 01 > $U/1-1:1.0/bInterfaceProtocol
+printf 'ATE0\r\nOK\r\nWRONG\r\nOK\r\n+CESQ: 99,99,255,255,10,20\r\nOK\r\n' > $T/at.ttyUSB0
+run; ok "modem with a debug port: no phone, its debug port is not asked" "$(J '@.wans.wwan.source')" ""
+printf 'ATE0\r\nOK\r\nRM520N-GL\r\nOK\r\n+COPS: 0,0,"Test Mobile",11\r\nOK\r\nERROR\r\nERROR\r\n+CESQ: 99,99,255,255,30,50\r\nOK\r\n' > $T/at.ttyUSB1
+rm -f $T/run/modem.json; run; ok "modem with a debug port: its signal" "$(J '@.wans.wwan.phone')|$(J '@.wans.wwan.model')|$(J '@.wans.wwan.rsrp')" "|RM520N-GL|-91"
 rm -rf $T
