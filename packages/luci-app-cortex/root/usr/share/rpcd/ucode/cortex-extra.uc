@@ -535,7 +535,7 @@ const methods = {
 			/* (ucode: \s inside [ ] is the letter s and a backslash) */
 			if (!match(a.email ?? '', /^[^@[:space:]'"\\]+@[^@[:space:]'"\\]+\.[A-Za-z]{2,}$/)) return { ok: false, error: 'Enter a valid e-mail address.' };
 			if (!match(a.kid ?? '', /^[A-Za-z0-9_-]{8,}$/) || !match(a.hmac ?? '', /^[A-Za-z0-9_=-]{16,}$/))
-				return { ok: false, error: 'Enter the EAB key ID and HMAC key from Google Cloud.' };
+				return { ok: false, error: 'Enter the EAB HMAC key and key ID from Google Cloud.' };
 			if (!access('/usr/lib/acme/client/acme.sh', 'x')) return { ok: false, error: 'acme.sh is not installed.' };
 			const r = sh(`/usr/lib/acme/client/acme.sh --home /etc/acme --register-account --server google -m ${q(a.email)} --eab-kid ${q(a.kid)} --eab-hmac-key ${q(a.hmac)}`);
 			return r.code == 0 ? { ok: true } : { ok: false, error: trim(substr(r.out, -300)) || 'Registration failed.' };

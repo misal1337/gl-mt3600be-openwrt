@@ -387,15 +387,15 @@ return baseclass.extend({
 					E('li', {}, [ ext('https://console.cloud.google.com/', _('Sign in to the Google Cloud console')), ' ', _('and pick a project (or create one).') ]),
 					E('li', {}, [ ext('https://console.cloud.google.com/apis/library/publicca.googleapis.com', _('Enable the Public Certificate Authority API')), ' ', _('for that project.') ]),
 					E('li', {}, [ ext('https://shell.cloud.google.com/?show=terminal', _('Open Cloud Shell')), ' ', _('and run:'), E('br'), cmd('gcloud publicca external-account-keys create') ]),
-					E('li', {}, [ _('Copy keyId into EAB Key ID and b64MacKey into EAB HMAC Key below.') ])
+					E('li', {}, [ _('Copy b64MacKey into EAB HMAC Key and keyId into EAB Key ID below.') ])
 				]),
 				E('div', { 'class': 'u-muted' }, [ _('Use the key within 7 days; each key works once, and this router keeps the account after that. More in '),
 					ext('https://cloud.google.com/certificate-manager/docs/public-ca-tutorial', _('Google\'s guide')), '.' ])
 			]), { show: (v) => ssl(v) && v.ca == 'google' });
-			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google', placeholder: 'keyId',
-				help: _('The keyId the command printed. Needed only the first time.') });
 			m.input('hmac', _('EAB HMAC Key'), '', { show: (v) => ssl(v) && v.ca == 'google', password: true, placeholder: 'b64MacKey',
 				help: _('The b64MacKey the command printed.') });
+			m.input('kid', _('EAB Key ID'), '', { show: (v) => ssl(v) && v.ca == 'google', placeholder: 'keyId',
+				help: _('The keyId the command printed. Needed only the first time.') });
 			m.check('web', '', it ? it.web : true, _('Use it for this router\'s web page'), { show: ssl,
 				help: _('Once issued, https://<hostname> and its web terminal show no certificate warning. Every Dynamic DNS name can have its own: the router answers each name with its own certificate. Until then the page keeps its own certificate.') });
 			/* a certificate from elsewhere (e.g. certbot on a PC): for a saved
