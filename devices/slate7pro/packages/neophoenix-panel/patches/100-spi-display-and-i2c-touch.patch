@@ -1,6 +1,6 @@
 diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
---- a/ucode/lib/assets.uc	2027-01-01 18:30:02.696762100 +0530
-+++ b/ucode/lib/assets.uc	2027-01-01 18:30:02.763897300 +0530
+--- a/ucode/lib/assets.uc	2027-01-02 14:34:50.927277000 +0530
++++ b/ucode/lib/assets.uc	2027-01-02 14:34:50.962884400 +0530
 @@ -12,6 +12,7 @@
  	return lv.image_load(sprintf('%s/%s.png', ICON_DIR, name), true);
  }
@@ -9,13 +9,15 @@ diff -ruN a/ucode/lib/assets.uc b/ucode/lib/assets.uc
  export const IMAGE_COMPUTER	= mark('icon_computer');
  export const IMAGE_PHONE	= mark('icon_phone');
  export const IMAGE_TV		= mark('icon_tv');
-@@ -40,3 +41,6 @@
+@@ -40,3 +41,8 @@
  
  /* RGB565, not coverage: the logo is the one mark that carries its own colour. */
  export const IMAGE_LOGO = lv.image_load(ICON_DIR + '/openwrt_logo.png');
 +
 +/* NeoPhoenix */
 +export const IMAGE_GLOBE	= mark('icon_globe');
++export const IMAGE_PORT_ETH	= mark('icon_port_eth');
++export const IMAGE_PORT_USB	= mark('icon_port_usb');
 diff -ruN a/ucode/lib/links.uc b/ucode/lib/links.uc
 --- a/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
 +++ b/ucode/lib/links.uc	1970-01-01 05:30:00.000000000 +0530
@@ -2306,9 +2308,9 @@ diff -ruN a/ucode/pages/wifitoggles.uc b/ucode/pages/wifitoggles.uc
 -	update: page_update
 -};
 diff -ruN a/ucode/panel.uc b/ucode/panel.uc
---- a/ucode/panel.uc	2027-01-01 18:30:02.701060000 +0530
-+++ b/ucode/panel.uc	2027-01-01 18:30:02.747262800 +0530
-@@ -3,18 +3,24 @@
+--- a/ucode/panel.uc	2027-01-02 14:34:50.570509500 +0530
++++ b/ucode/panel.uc	2027-01-02 14:34:50.610733900 +0530
+@@ -3,18 +3,25 @@
  import * as lv from 'lv';
  import * as ubus from 'ubus';
  import * as uloop from 'uloop';
@@ -2325,6 +2327,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  	 settings } from 'lvgl.runtime';
  import { SOURCES, DEFAULTS, CHART_POINTS,
  	 wan_device_read } from './lib/sources.uc';
++import { PORT_SOURCES, PORT_DEFAULTS } from './lib/ports.uc';
 +import { LINK_SOURCES, LINK_DEFAULTS, LINK_ACTIONS, modem_known,
 +	 modem_watch } from './lib/links.uc';
 +import { blur_set } from 'lvgl.blur';
@@ -2336,7 +2339,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  const APP_DIR = '/usr/share/ucode/glinet-panel-ui';
  
  const SHOT_DIR = '/tmp';
-@@ -66,26 +72,88 @@
+@@ -66,26 +73,88 @@
  if (!lv.init())
  	die('cannot initialise LVGL');
  
@@ -2374,8 +2377,8 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  uloop.init();
 -sampler_init([ ...SOURCES, ...sources_new({ config: CONFIG }) ],
 -	     { ...SYSTEM_DEFAULTS, ...DEFAULTS });
-+sampler_init([ ...SOURCES, ...LINK_SOURCES, ...sources_new({ config: CONFIG }) ],
-+	     { ...SYSTEM_DEFAULTS, ...DEFAULTS, ...LINK_DEFAULTS });
++sampler_init([ ...SOURCES, ...LINK_SOURCES, ...PORT_SOURCES, ...sources_new({ config: CONFIG }) ],
++	     { ...SYSTEM_DEFAULTS, ...DEFAULTS, ...LINK_DEFAULTS, ...PORT_DEFAULTS });
  
  wan_device_read();
  
@@ -2429,7 +2432,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  const PAGES = pages_load(names, settings.sections);
  
  for (let page in PAGES)
-@@ -108,7 +176,8 @@
+@@ -108,7 +177,8 @@
  sampler_awake(true);
  ui_build(PAGES, LOCK, PIN, settings.pin, background_load(), settings.scroll,
  	 settings.clock_24h,
@@ -2439,7 +2442,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  
  /* Draw and commit before the applet goes: until this frame is on the plane the
     applet's buffer is, and the kernel disables the CRTC to reclaim one in use. */
-@@ -120,6 +189,22 @@
+@@ -120,6 +190,22 @@
  
  runtime_start();
  
@@ -2462,7 +2465,7 @@ diff -ruN a/ucode/panel.uc b/ucode/panel.uc
  ubus.listener('network.interface', function() {
  	wan_device_read();
  	state.wan_ts = null;
-@@ -172,6 +257,16 @@
+@@ -172,6 +258,16 @@
  		args: { name: '', params: {} }
  	},
  
@@ -2619,3 +2622,498 @@ diff -ruN a/ucode/subpages/interface.uc b/ucode/subpages/interface.uc
  					height: LIST_H_SUB, activity });
  
  	list = rows_new(scroll, { empty: 'Not available', activity,
+diff -ruN a/ucode/lib/ports.uc b/ucode/lib/ports.uc
+--- a/ucode/lib/ports.uc	1970-01-01 05:30:00.000000000 +0530
++++ b/ucode/lib/ports.uc	1970-01-01 05:30:00.000000000 +0530
+@@ -0,0 +1,195 @@
++'use strict';
++
++/*
++ * The router's ports for the Ports page, by the rules of Gateway Ports in the
++ * web interface (Settings > Internet): the built-in ones in the board's order,
++ * WAN or LAN as set up now, then what is on USB (cortex.extra usbtether and
++ * usbports), coloured by link speed. The USB port is always shown, a fourth
++ * tile only with a hub.
++ */
++import * as ubus from 'ubus';
++import * as uci from 'uci';
++import { lsdir, readfile } from 'fs';
++import { state, source_notify } from 'lvgl.sampler';
++
++const MS_PORTS	= 3000;
++const MAX	= 4;
++const WAN_PROTO	= /^(dhcp|pppoe|static|dslite|map)$/;
++const USB	= '/sys/bus/usb/devices';
++
++export const PORT_DEFAULTS = { np_ports: [] };
++
++let calls = {}, tether = [], adapters = [], board;
++
++function ask(method, done) {
++	if (calls[method])
++		return;
++
++	try {
++		calls[method] = ubus.defer({ object: 'cortex.extra', method, data: {},
++			cb: function(status, reply) {
++				delete calls[method];
++
++				if (status == ubus.STATUS_OK)
++					done(reply?.ports ?? []);
++			} });
++	}
++	catch (e) {
++		delete calls[method];
++	}
++}
++
++function file(path) {
++	return trim(readfile(path) ?? '');
++}
++
++/* the colour of a speed, as .u-gp-* in the web interface's set.css */
++function tier(mbps, usb) {
++	if (usb)
++		return mbps >= 5000 ? 'u3' : 'u2';
++
++	return !(mbps > 0) ? 'auto' : mbps > 10000 ? 'xg' : mbps >= 10000 ? '10g' : mbps >= 5000 ? '5g' :
++		mbps >= 2500 ? '2g5' : mbps >= 1000 ? '1g' : mbps >= 100 ? '100' : '10';
++}
++
++function port_new(name, device, kind, up, speed, more) {
++	return { name, device, kind, up, speed: up && speed > 0 ? speed : null,
++		 tier: up ? tier(speed, kind == 'usb') : 'off', ...(more ?? {}) };
++}
++
++function netdev(device) {
++	let at = `/sys/class/net/${device}`;
++	let up = file(`${at}/carrier`) == '1';
++
++	return { up, speed: up ? +file(`${at}/speed`) : 0,
++		 duplex: up ? file(`${at}/duplex`) : null,
++		 rx: +file(`${at}/statistics/rx_bytes`), tx: +file(`${at}/statistics/tx_bytes`) };
++}
++
++/* the built-in ports, WAN first */
++function builtin() {
++	if (board)
++		return board;
++
++	let net;
++
++	try {
++		net = json(readfile('/etc/board.json'))?.network;
++	}
++	catch (e) {
++		return [];
++	}
++
++	board = filter([ net?.wan?.device, ...(net?.lan?.ports ?? [ net?.lan?.device ]) ], (d) => d);
++
++	return board;
++}
++
++/* port -> the connection on it ("wan", "wan2"); a connection parked while its
++   port serves the LAN (cortex_lan) is none */
++function wans() {
++	let c = uci.cursor(), vlan = {}, out = {}, bridged = {};
++
++	c.foreach('network', 'device', function(s) {
++		if (match(s.type ?? '', /^8021(q|ad)$/))
++			vlan[s.name] = s.ifname;
++		else if (s.type == 'bridge')
++			for (let p in (type(s.ports) == 'array' ? s.ports : split(s.ports ?? '', ' ')))
++				bridged[p] = true;
++	});
++
++	c.foreach('network', 'interface', function(s) {
++		if (!match(s.proto ?? '', WAN_PROTO) || !s.device || s.cortex_lan == '1' || s.cortex_onu ||
++		    match(s['.name'], /^trm_/) || match(s['.name'], /6$/) || match(s.device, /^(@|br-)/))
++			return;
++
++		let base = vlan[s.device] ?? split(s.device, '.')[0];
++
++		if (!bridged[base])
++			out[base] ??= s['.name'];
++	});
++
++	return out;
++}
++
++/* what is plugged in on USB and is no hub: [ { id, mbps, product, nets } ] */
++function usb_devices() {
++	let out = [];
++
++	for (let id in sort(lsdir(USB) ?? [])) {
++		if (!match(id, /^[0-9]+-[0-9.]+$/))
++			continue;
++
++		let kind = file(`${USB}/${id}/bDeviceClass`);
++
++		/* (a hub, a hub's own "billboard") */
++		if (kind == '09' || kind == '11')
++			continue;
++
++		let nets = [];
++
++		for (let part in lsdir(`${USB}/${id}`) ?? [])
++			if (index(part, ':') > 0)
++				push(nets, ...(lsdir(`${USB}/${id}/${part}/net`) ?? []));
++
++		push(out, { id, nets, mbps: +file(`${USB}/${id}/speed`),
++			    product: file(`${USB}/${id}/product`) });
++	}
++
++	return out;
++}
++
++function ports_build() {
++	let on = wans(), out = [], usb = [], known = {}, lans = 0;
++	let many = length(filter(builtin(), (d) => !on[d])) > 1;
++
++	for (let dev in builtin()) {
++		let link = netdev(dev), wan = on[dev];
++		let n = wan ? match(wan, /^wan([0-9]+)$/)?.[1] : many || lans ? lans + 1 : null;
++
++		if (!wan)
++			lans++;
++
++		push(out, port_new((wan ? 'WAN' : 'LAN') + (n ? ` ${n}` : ''), dev, 'ethernet',
++				   link.up, link.speed, { duplex: link.duplex, rx: link.rx, tx: link.tx }));
++	}
++
++	for (let t in tether) {
++		let link = netdev(t.name);
++
++		known[t.name] = true;
++		push(usb, port_new('USB', t.name, 'usb', link.up, t.usb_speed,
++				   { product: t.phone ?? t.product, rx: link.rx, tx: link.tx }));
++	}
++
++	/* USB Ethernet adapters: more LAN ports, by their Ethernet speed */
++	for (let a in adapters) {
++		let link = netdev(a.name);
++
++		known[a.name] = true;
++		push(usb, { ...port_new(`LAN ${max(lans, 1) + 1}`, a.name, 'adapter', link.up, link.speed,
++					{ duplex: link.duplex, product: a.product, rx: link.rx, tx: link.tx }) });
++		lans = max(lans, 1) + 1;
++	}
++
++	/* a drive or anything else that is no network */
++	for (let d in usb_devices())
++		if (!length(filter(d.nets, (n) => known[n])))
++			push(usb, port_new('USB', d.id, 'usb', true, d.mbps, { product: d.product }));
++
++	if (!length(usb))
++		push(usb, port_new('USB', 'usb', 'usb', false, 0));
++
++	state.np_ports = slice([ ...out, ...usb ], 0, MAX);
++	source_notify('np_ports', true);
++}
++
++function ports_read() {
++	ask('usbtether', function(list) { tether = list; ports_build(); });
++	ask('usbports', function(list) { adapters = list; ports_build(); });
++	ports_build();
++}
++
++export const PORT_SOURCES = [
++	{ name: 'np_ports', ms: MS_PORTS, read: ports_read }
++];
+diff -ruN a/ucode/pages/ports.uc b/ucode/pages/ports.uc
+--- a/ucode/pages/ports.uc	2027-01-02 14:34:51.104115000 +0530
++++ b/ucode/pages/ports.uc	2027-01-02 14:34:51.150465500 +0530
+@@ -1,149 +1,106 @@
+ 'use strict';
+ 
+ import * as lv from 'lv';
+-import { C_TXT, C_TXT_DIM, C_OK, C_DOWN, W } from 'lvgl.theme';
+-import { label_new, icon_new, header_new } from 'lvgl.widget';
+-import { body_new, flow_new, pct } from 'lvgl.layout';
+-import { FONT_REG_15, FONT_SEMI_10, FONT_REG_11,
+-	 FONT_REG_13 } from 'lvgl.assets';
+-import { IMAGE_CAGE_LG, IMAGE_CAGE_SM, IMAGE_JACK_LG,
+-	 IMAGE_JACK_SM } from '../lib/assets.uc';
+-
+-const PAD	= 10;
+-const GAP_X	= 6;
+-const GAP_Y	= 7;
+-const LABEL_GAP	= 2;
+-
+-const LARGE_MAX	= 8;
+-const LARGE = {
+-	per_row: 4, jack: IMAGE_JACK_LG, cage: IMAGE_CAGE_LG,
+-	icon_h: 46, name: FONT_REG_15, speed: FONT_REG_13
++import { C_TXT, C_TXT_DIM } from 'lvgl.theme';
++import { box_new, icon_new, label_new, header_new } from 'lvgl.widget';
++import { body_new, flow_new } from 'lvgl.layout';
++import { FONT_REG_14, FONT_REG_16 } from 'lvgl.assets';
++import { IMAGE_PORT_ETH, IMAGE_PORT_USB } from '../lib/assets.uc';
++
++const ICON	= 44;
++const RADIUS	= 12;
++const GAP	= 4;
++
++/* [ tile, icon ]: the colours of Gateway Ports in the web interface */
++const COLOURS = {
++	'10':	[ 0xf0802e, 0x111111 ],
++	'100':	[ 0xf5c518, 0x111111 ],
++	'1g':	[ 0x3ecf6e, 0x111111 ],
++	'2g5':	[ 0x7cc4f4, 0x111111 ],
++	'5g':	[ 0xf28c28, 0x111111 ],
++	'10g':	[ 0xf4f4f5, 0x111111 ],
++	'xg':	[ 0x9b5de5, 0xffffff ],
++	'u3':	[ 0xf7b6d2, 0x3a1d2b ],
++	'u2':	[ 0xfbe7a1, 0x3b3110 ],
++	'auto':	[ 0x4b5058, 0xc9ccd1 ],
++	'off':	[ 0x4b5058, 0xc9ccd1 ]
+ };
+-const SMALL = {
+-	per_row: 5, jack: IMAGE_JACK_SM, cage: IMAGE_CAGE_SM,
+-	icon_h: 23, name: FONT_SEMI_10, speed: FONT_REG_11
+-};
+-
+-function tier_height(tier) {
+-	return tier.icon_h + LABEL_GAP + lv.font_line_height(tier.name) +
+-	       LABEL_GAP + lv.font_line_height(tier.speed);
+-}
+ 
+ let state, activity, open;
+ let parent_obj, holder;
+ let shown;
+ 
+ function speed_of(port) {
+-	if (!port.up || !port.speed)
+-		return '—';
++	/* (the small fonts have no dash) */
++	if (!port.up)
++		return port.device == 'usb' ? 'Empty' : 'No link';
+ 
+-	if (port.speed >= 1000) {
+-		let gig = port.speed / 1000.0;
++	if (!port.speed)
++		return 'On';
+ 
+-		return gig == int(gig) ? sprintf('%dG', int(gig))
+-				       : sprintf('%.1fG', gig);
+-	}
++	if (port.speed < 1000)
++		return sprintf('%d Mbps', port.speed);
+ 
+-	return sprintf('%dM', port.speed);
++	return port.speed % 1000 ? sprintf('%.1f Gbps', port.speed / 1000.0)
++				 : sprintf('%d Gbps', port.speed / 1000);
+ }
+ 
+ function signature(list) {
+-	let parts = [];
++	return join('\n', map(list, (p) => join('|', [ p.name, p.device, p.kind, p.tier, speed_of(p) ])));
++}
+ 
+-	for (let port in list)
+-		push(parts, sprintf('%s|%s|%s', port.name, speed_of(port),
+-				    port.up ? '1' : '0'));
++function text_new(parent, font, colour, text, w) {
++	let out = label_new(parent, font, colour, text);
+ 
+-	return join('\n', parts);
++	out.set({ w });
++	out.style({ text_align: lv.TEXT_ALIGN_CENTER });
+ }
+ 
+-function tap_handler(device) {
+-	return function() {
++function tile_build(row, port, size, w) {
++	let cell = flow_new(row, { dir: 'column', cross: 'centre', gap: GAP, w,
++				   h: size + 2 * GAP + lv.font_line_height(FONT_REG_16) +
++				      lv.font_line_height(FONT_REG_14) });
++	let device = port.device, colour = COLOURS[port.tier];
++
++	cell.clickable(true);
++	cell.on(lv.EVENT_PRESSED, activity);
++	cell.on(lv.EVENT_CLICKED, function() {
+ 		activity();
+ 		open('port', { device });
+-	};
+-}
++	});
+ 
+-function rows_split(count, per_row) {
+-	let rows = int((count + per_row - 1) / per_row);
+-	let base = int(count / rows);
+-	let extra = count % rows;
+-	let out = [];
++	let box = box_new(cell, colour[0], RADIUS);
+ 
+-	for (let i = 0; i < rows; i++)
+-		push(out, base + (i < extra ? 1 : 0));
++	box.set({ w: size, h: size });
++	icon_new(box, port.kind == 'ethernet' ? IMAGE_PORT_ETH : IMAGE_PORT_USB, colour[1])
++		.set({ x: int((size - ICON) / 2), y: int((size - ICON) / 2) });
+ 
+-	return out;
++	text_new(cell, FONT_REG_16, port.up ? C_TXT : C_TXT_DIM, port.name, w);
++	text_new(cell, FONT_REG_14, C_TXT_DIM, speed_of(port), w);
+ }
+ 
+-function icon_for(port, tier) {
+-	return index(lc(port.name), 'sfp') >= 0 ? tier.cage : tier.jack;
+-}
+-
+-function tile_build(row, port, tw, th, tier) {
+-	let tile = flow_new(row, { dir: 'column', cross: 'centre',
+-				   gap: LABEL_GAP, w: tw, h: th });
+-
+-	tile.clickable(true);
+-	tile.on(lv.EVENT_PRESSED, activity);
+-	tile.on(lv.EVENT_CLICKED, tap_handler(port.device));
+-
+-	icon_new(tile, icon_for(port, tier), port.up ? C_OK : C_DOWN);
+-
+-	let name = label_new(tile, tier.name, port.up ? C_TXT : C_TXT_DIM,
+-			     port.name);
+-
+-	name.set({ w: tw });
+-	name.style({ text_align: lv.TEXT_ALIGN_CENTER });
++function page_update(source) {
++	let list = state.np_ports, sig = signature(list);
+ 
+-	let speed = label_new(tile, tier.speed, C_TXT_DIM, speed_of(port));
++	if (shown == sig)
++		return;
+ 
+-	speed.set({ w: tw });
+-	speed.style({ text_align: lv.TEXT_ALIGN_CENTER });
+-}
++	shown = sig;
+ 
+-function view_build(list) {
+-	if (holder) {
++	if (holder)
+ 		holder.delete();
+-		holder = null;
+-	}
+ 
+-	let count = length(list);
++	holder = null;
+ 
+-	if (!count)
++	if (!length(list))
+ 		return;
+ 
+-	let tier = count <= LARGE_MAX ? LARGE : SMALL;
+-	/* Remainder on the earlier rows, which flex wrap cannot express. */
+-	let split = rows_split(count, tier.per_row);
+-	let tw = int((W - 2 * PAD - (tier.per_row - 1) * GAP_X) / tier.per_row);
+-	let th = tier_height(tier);
+-
+-	holder = body_new(parent_obj, { dir: 'column', main: 'centre',
+-					cross: 'centre', gap: GAP_Y });
+-
+-	let taken = 0;
+-
+-	for (let row = 0; row < length(split); row++) {
+-		let wide = split[row];
+-		let line = flow_new(holder, { dir: 'row', main: 'centre',
+-					      gap: GAP_X, w: pct(100), h: th });
++	let four = length(list) > 3, size = four ? 64 : 76, w = four ? 74 : 92;
+ 
+-		for (let col = 0; col < wide; col++)
+-			tile_build(line, list[taken + col], tw, th, tier);
++	holder = body_new(parent_obj, { dir: 'row', main: 'centre', cross: 'centre', gap: four ? 2 : 6 });
+ 
+-		taken += wide;
+-	}
+-}
+-
+-function page_update(source) {
+-	let sig = signature(state.ports);
+-
+-	if (shown == sig)
+-		return;
+-
+-	shown = sig;
+-	view_build(state.ports);
++	for (let port in list)
++		tile_build(holder, port, size, w);
+ }
+ 
+ function page_build(parent, ctx) {
+@@ -156,7 +113,7 @@
+ }
+ 
+ return {
+-	needs: [ 'ports' ],
++	needs: [ 'np_ports' ],
+ 	build: page_build,
+ 	enter: page_update,
+ 	update: page_update
+diff -ruN a/ucode/subpages/port.uc b/ucode/subpages/port.uc
+--- a/ucode/subpages/port.uc	2027-01-02 14:34:51.126933400 +0530
++++ b/ucode/subpages/port.uc	2027-01-02 14:34:51.166289500 +0530
+@@ -5,8 +5,6 @@
+ import { key_of } from 'lvgl.layout';
+ import { rows_new } from 'lvgl.component.rows';
+ 
+-const DUPLEX_FULL = 1;
+-
+ const KB = 1000;
+ 
+ let state, activity;
+@@ -14,7 +12,7 @@
+ let device;
+ 
+ function port_of() {
+-	for (let entry in state.ports)
++	for (let entry in state.np_ports)
+ 		if (entry.device == device)
+ 			return entry;
+ 
+@@ -47,12 +45,13 @@
+ 	if (!port.up || !port.speed)
+ 		return null;
+ 
+-	let duplex = port.duplex == DUPLEX_FULL ? 'full' : 'half';
++	/* full duplex is the rule, and USB has no such thing */
++	let half = port.duplex == 'half' ? ' half' : '';
+ 
+ 	if (port.speed >= 1000)
+-		return sprintf('%.1f Gb/s %s', port.speed / 1000.0, duplex);
++		return sprintf(port.speed % 1000 ? '%.1f Gbps%s' : '%.0f Gbps%s', port.speed / 1000.0, half);
+ 
+-	return sprintf('%d Mb/s %s', port.speed, duplex);
++	return sprintf('%d Mbps%s', port.speed, half);
+ }
+ 
+ function rows_of() {
+@@ -61,14 +60,18 @@
+ 	if (!port)
+ 		return [];
+ 
+-	let out = [ [ 'Status', port.up ? 'Up' : 'Down',
++	let out = [ [ 'Status', port.up ? 'Connected' : 'Disconnected',
+ 		      port.up ? C_OK : C_TXT_DIM ] ];
+ 	let speed = speed_of(port);
+ 
+ 	if (speed)
+ 		push(out, [ 'Speed', speed ]);
+ 
+-	push(out, [ 'Device', port.device ]);
++	if (port.product)
++		push(out, [ 'Plugged in', port.product ]);
++
++	if (port.device != 'usb')
++		push(out, [ 'Device', port.device ]);
+ 
+ 	let rx = bytes_of(port.rx);
+ 	let tx = bytes_of(port.tx);
+@@ -111,7 +114,7 @@
+ }
+ 
+ return {
+-	needs: [ 'ports' ],
++	needs: [ 'np_ports' ],
+ 	build: page_build,
+ 	update: page_update
+ };
